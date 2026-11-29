@@ -17,7 +17,8 @@ module.exports = { casos: [
     const l = await core().calcular({ gatewayCall: gw, config:{}, user:{ nivel:'gerente' } });
     const por = id => l.find(a => a.id === id) || {};
     t.ok(por('os-pend-a').nivel === 'danger' && /falta pedra/.test(por('os-pend-a').sub) && por('os-pend-a').data === iso(2), 'pendência com motivo da Oficina');
-    t.ok(por('os-venc-b').nivel === 'danger' && por('os-pronto-c').nivel === 'wait' && !l.some(a => /-d$/.test(a.id)), 'atraso, pronto parado, entregue fora');
+    // 29/11 (ordem do Felipe): "Prontos sem retirada" NÃO aparece mais na Agenda para ninguém (regra antiga de 22/11 substituída)
+    t.ok(por('os-venc-b').nivel === 'danger' && !l.some(a => /^os-pronto-/.test(a.id)) && !l.some(a => /-d$/.test(a.id)), 'atraso; pronto parado fora da Agenda (29/11); entregue fora');
     t.ok(por('orc-venc-o1').data === iso(-1) && por('orc-parado-o2').data === null && !l.some(a => /o3$/.test(a.id)), 'orçamento vencido no dia; parado sem data; aprovado fora');
     t.ok(por('dp-exp-f1').nivel === 'danger' && por('dp-exp-f1').data === iso(5) && por('dp-ficha-f1').data === null, 'fim da experiência no dia; ficha sem data');
     t.ok(l[0].nivel === 'danger' && l[l.length - 1].nivel !== 'danger', 'urgentes primeiro');
@@ -33,9 +34,13 @@ module.exports = { casos: [
     const vend = await core().calcular({ gatewayCall: gw2, config:cfg2, user:{ nivel:'vendedora', nome:'PATY', funcionarioId:'fP' } });
     t.ok(ids(vend) === 'dp-ficha-x,orc-venc-q1,os-pend-p1,os-venc-p3', 'vendedora: só as vias dela e a própria ficha → ' + ids(vend));
     const ger = await core().calcular({ gatewayCall: gw2, config:cfg2, user:{ nivel:'gerente', nome:'CAMILA' } });
-    t.ok(['os-pend-p1','os-pend-p2','os-venc-p3','os-pronto-p4','orc-venc-q1','orc-venc-q2'].every(id => ger.some(a => a.id === id)), 'gerente: todas as vias da loja');
+    t.ok(['os-pend-p1','os-pend-p2','os-venc-p3','orc-venc-q1','orc-venc-q2'].every(id => ger.some(a => a.id === id)), 'gerente: todas as vias da loja');
     const of = await core().calcular({ gatewayCall: gw2, config:cfg2, user:{ nivel:'oficina', nome:'OFICINA' } });
     t.ok(ids(of.filter(a => /^os|^orc/.test(a.id))) === 'os-pend-p1,os-pend-p2', 'oficina: só pedidos em poder dela');
+    // 29/11 (ordem do Felipe): pendência com ciente some para todos, menos a Oficina
+    const dados3 = { ordens_servico: [ { id:'k1', status:'pendencia', data:iso(1), observacoes:[{ id:'ob1', origem:'oficina', descricao:'[OFICINA] falta pedra', ciente:true, criadoEm:1 }] } ] };
+    const gw3 = async b => ({ data: (dados3[b.table] || []).map(p => ({ payload:p })) });
+    for (const nv of ['diretoria','gerente','adm','vendedora']) { const r = await core().calcular({ gatewayCall: gw3, config:{}, user:{ nivel:nv, nome:'X' } }); t.ok(!r.some(a => a.id === 'os-pend-k1'), nv + ': pendência com ciente não aparece'); }
     const semPerm = await core().calcular({ gatewayCall: async () => ({ error:'sem permissão' }), config:{}, user:{} });
     t.ok(Array.isArray(semPerm) && semPerm.length === 0, 'sem permissão: nada, sem erro');
   } },
