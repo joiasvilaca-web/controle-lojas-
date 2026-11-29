@@ -55,19 +55,20 @@
   }
   function cartaoProblema(){
     if(!(S.user && (S.user.nivel === 'diretoria' || S.user.nivel === 'gerente'))) return '';
-    return '<div class="cp-card"><h4>'+ic('mensagem',14)+'Reportar um problema</h4><div class="cp-meta-s" style="margin-bottom:6px;">Conte o que aconteceu. O sistema anexa a tela, os erros e o que ficou pendente neste aparelho.</div>'
-      + '<textarea id="cpProbTxt" rows="3" maxlength="3000" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:8px;font:inherit;" placeholder="Ex.: venda da cliente X sumiu, R$ 761"></textarea>'
-      + '<div style="margin-top:6px;"><button type="button" class="cp-b pri" data-cp-prob="enviar">Enviar para correção</button> <span id="cpProbMsg" class="cp-meta-s"></span></div></div>';
+    return '<div class="cp-card"><h4>'+ic('mensagem',14)+'Reportar problema ou sugestão</h4><div class="cp-meta-s" style="margin-bottom:6px;">Conte o que aconteceu ou a ideia que você teve. O sistema anexa a tela, os erros e o que ficou pendente neste aparelho.</div>'
+      + '<div style="margin-bottom:6px;display:flex;gap:14px;"><label><input type="radio" name="cpProbTipo" value="problema" checked> Problema</label><label><input type="radio" name="cpProbTipo" value="sugestao"> Sugestão</label></div>'
+      + '<textarea id="cpProbTxt" rows="3" maxlength="3000" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:8px;font:inherit;" placeholder="Ex.: a venda da cliente X sumiu (R$ 761) — ou — seria bom ter um filtro por loja no caixa"></textarea>'
+      + '<div style="margin-top:6px;"><button type="button" class="cp-b pri" data-cp-prob="enviar">Enviar</button> <span id="cpProbMsg" class="cp-meta-s"></span></div></div>';
   }
   document.addEventListener('click', async function(ev){
     var b = ev.target && ev.target.closest ? ev.target.closest('[data-cp-prob]') : null; if(!b) return;
     var t = document.getElementById('cpProbTxt'), m = document.getElementById('cpProbMsg'), txt = (t && t.value || '').trim();
-    if(txt.length < 5){ if(m) m.textContent = 'Descreva o problema.'; return; }
+    if(txt.length < 5){ if(m) m.textContent = 'Escreva o problema ou a sugestão.'; return; }
     b.disabled = true; if(m) m.textContent = 'Enviando…';
     var ctx = coletarContexto(), vis = ctx.iframes.filter(function(f){ return f.visivel; })[0];
     try{
-      var r = await (await fetch(URL_FN('reportar-problema'), { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ senha:S.senha, op:'reportar', texto:txt, tela:(vis && vis.src) || location.pathname, loja:lojaShell(), contexto:ctx }) })).json();
-      if(r && r.ok){ if(t) t.value = ''; if(m) m.textContent = 'Enviado (nº ' + r.id + '). Já está na fila para correção.'; }
+      var r = await (await fetch(URL_FN('reportar-problema'), { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ senha:S.senha, op:'reportar', texto:txt, tipo:(document.querySelector('input[name=cpProbTipo]:checked')||{}).value || 'problema', tela:(vis && vis.src) || location.pathname, loja:lojaShell(), contexto:ctx }) })).json();
+      if(r && r.ok){ if(t) t.value = ''; if(m) m.textContent = 'Enviado (nº ' + r.id + '). Já está na fila.'; }
       else if(m) m.textContent = (r && r.error) || 'Não consegui enviar. Tente de novo.';
     }catch(e){ if(m) m.textContent = 'Sem conexão. Tente de novo.'; }
     b.disabled = false;
