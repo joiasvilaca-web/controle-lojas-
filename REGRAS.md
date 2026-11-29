@@ -14,10 +14,9 @@
 
 ---
 
-## ⚠️ Conflitos encontrados (aguardando a última palavra do Felipe)
+## Conflitos
 
-- **C-1 Fiado: preço à vista ou do cartão?** 02/11 o Felipe disse "Fiado segue o preço do cartão". Hoje isso só vale na **Venda** (`vendas.html: CondPag.fiadoPrazo=true`). **Pedido e Orçamento** ainda tratam Fiado como à vista, e o AGENTS.md §0 diz "à vista = dinheiro, PIX, ouro, fiado".
-- **C-2 WhatsApp automático do Pedido ao salvar.** 16/11 (R-060): só sai sozinho com status **APROVADO**. 27/11 o Felipe disse "mensagem automática da via deve ir sempre: **pedidos abertos**, vendas e orçamentos". "Pedidos abertos" = só APROVADO ou qualquer pedido em aberto?
+Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Felipe — ver R-020 e R-060.)
 
 ---
 
@@ -38,7 +37,7 @@
 
 ## 2. Venda, Pedido e pagamento
 
-- **R-020** (01/11) À vista (dinheiro, PIX, ouro, crédito, cashback) = valor após desconto, 1x. Cartão e LINK ECO = +20% (mesmo em 1x), até 12x sem acréscimo. (Fiado: ver **C-1**.) **Onde:** condicoes-pagamento.js. **Teste:** 25
+- **R-020** (29/11) À vista (dinheiro, PIX, ouro, crédito, cashback) = valor após desconto, 1x. Cartão, LINK ECO e **FIADO** = preço do cartão (+20%, mesmo em 1x), até 12x sem acréscimo. Fiado só existe como forma na Venda; Pedido e Orçamento não oferecem Fiado (o "pagar depois" do Pedido é saldo, não fiado: cada pagamento posterior segue a própria forma). Se o Fiado for incluído no Pedido/Orçamento, vale o preço do cartão. **Onde:** condicoes-pagamento.js, vendas.html. **Teste:** 25, 70
 - **R-021** (02/11) Na hora da venda mostra só "à vista (valor)" e "ou 12x de (parcela) no cartão", sem %. Depois de concluída, o total = o que o cliente pagou (o que passou na maquininha), no impresso, na lista e nos relatórios. **Onde:** vendas.html, painel-ordens.html, condicoes-pagamento.js. **Teste:** 13
 - **R-022** (31/10) Venda não permite "pagar depois". Pedido permite (não entra no caixa até pagar) e não pode ser ENTREGUE com saldo a pagar. **Onde:** vendas.html, painel-ordens.html. **Teste:** 13, 64
 - **R-023** (27/11) Produto e serviço não ficam na mesma via; 1 produto por via; cada item de serviço ocupa 1 vaga na agenda. **Onde:** painel-ordens.html. **Teste:** —
@@ -67,7 +66,7 @@
 
 ## 5. WhatsApp
 
-- **R-060** (16/11 + 22/11) **REGRA FIXA DO DISPARO.** Sai sozinho só: (1) Venda ao salvar; (2) Pedido ao salvar com APROVADO (ver **C-2**); (3) Orçamento, todos os status; (4) Aniversário; (5) Pós-venda (venda: N dias; pedido: no dia em que fica ENTREGUE); (6) Pedido PRONTO com pagamento em aberto; (7) Prazo de retirada do PRONTO (sem pagamento 15/30 dias; com pagamento 30/60). Todo o resto só com clique humano. Mudar status NUNCA envia pela tela. **Onde:** acompanhamento-auto, disparo-cloud, enviar-via. **Teste:** 14, 64, 65
+- **R-060** (16/11 + 22/11) **REGRA FIXA DO DISPARO.** Sai sozinho só: (1) Venda ao salvar; (2) Pedido ao salvar (salvar = APROVADO = dispara; RASCUNHO não dispara — confirmado 29/11); (3) Orçamento, todos os status; (4) Aniversário; (5) Pós-venda (venda: N dias; pedido: no dia em que fica ENTREGUE); (6) Pedido PRONTO com pagamento em aberto; (7) Prazo de retirada do PRONTO (sem pagamento 15/30 dias; com pagamento 30/60). Todo o resto só com clique humano. Mudar status NUNCA envia pela tela. **Onde:** acompanhamento-auto, disparo-cloud, enviar-via, painel-ordens.html. **Teste:** 14, 64, 65, 70
 - **R-061** (11/11) Todo envio sai pela API oficial do +55 32 98830-7617; exceto Reforma Joias (instância `reformajoias`). Em teste NUNCA enviar a cliente real. **Teste:** 09, 10, 11
 - **R-062** (22/11) Via abandonada: crédito = pago − 20%; prazo e desmanche aparecem só no cartão do link. **Teste:** 65
 
@@ -123,7 +122,7 @@
 
 - 22/11 "Prontos sem retirada na Agenda" → R-081 (29/11).
 - 06/11 "Sobra do ouro entra no caixa no ato" → R-042 (12/11).
-- 01/11 "Fiado = à vista" → 02/11 "Fiado = cartão" (ver C-1).
+- 01/11 "Fiado = à vista" → R-020 (Fiado = cartão, confirmado 29/11).
 - 21/11 "Vilacinha feminino" → R-090 (23/11).
 - 08/11 "Publicar via branch teste e depois merge" → R-900 (29/11).
 - 18/09 "Cursor + Sonnet 4.6" → Cursor cancelado em 23/10; R-903.
