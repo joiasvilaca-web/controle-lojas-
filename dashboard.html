@@ -1381,6 +1381,15 @@
     const recBruto = mvP.totEntradas;
     const recDevol = mvP.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").reduce((s,m)=> s + m.valor, 0);
     const recLiq = recBruto - recDevol;
+    /* 29/11 (Felipe, REGRAS.md R-057): POR LOJA = recebido de vendas + recebido de pedidos − cancelamentos = líquido (mesma conta do Caixa, pela data do pagamento). */
+    const recLoja = {};
+    const recL = id=>{ const k = id || "—"; if(!recLoja[k]) recLoja[k] = { nome: nomeLojaDash(id) || "Sem loja", vendas:0, pedidos:0, canc:0 }; return recLoja[k]; };
+    mvP.entradas.forEach(m=>{ const r = recL(m.lojaId); if(m.ehOS) r.pedidos += m.valor; else r.vendas += m.valor; });
+    mvP.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").forEach(m=>{ recL(m.lojaId).canc += m.valor; });
+    const recLojas = Object.values(recLoja).map(r=> Object.assign(r, { liq: r.vendas + r.pedidos - r.canc })).sort((a,b)=> b.liq - a.liq);
+    const recTot = recLojas.reduce((t,r)=> ({ vendas:t.vendas+r.vendas, pedidos:t.pedidos+r.pedidos, canc:t.canc+r.canc, liq:t.liq+r.liq }), { vendas:0, pedidos:0, canc:0, liq:0 });
+    const linhaRec = (r, tot)=> `<tr${tot?' class="tot"':''}><td class="td-princ">${escapeHtml(r.nome)}</td><td class="r" data-label="Vendas">${fmtMoeda(r.vendas)}</td><td class="r" data-label="Pedidos">${fmtMoeda(r.pedidos)}</td><td class="r" data-label="Cancelamentos">${r.canc>0?'−'+fmtMoeda(r.canc):fmtMoeda(0)}</td><td class="r" data-label="Líquido"><b>${fmtMoeda(r.liq)}</b></td></tr>`;
+    const tabelaRecLoja = recLojas.length ? `<div class="tabela-wrap"><table class="tbl"><thead><tr><th>Loja</th><th class="r">Vendas</th><th class="r">Pedidos</th><th class="r">Cancelamentos</th><th class="r">Líquido</th></tr></thead><tbody>${recLojas.map(r=> linhaRec(r)).join("")}</tbody><tfoot>${linhaRec(Object.assign({ nome:"TOTAL DAS LOJAS" }, recTot), true)}</tfoot></table></div>` : `<div class="vg-vazio">Nada recebido neste período.</div>`;
     let futFiado = 0, futEntrega = 0;
     vendasP.concat(ordensP).forEach(r=>{
       if(vgEhCanc(r) || r.status === "abandonada") return;
@@ -1479,8 +1488,8 @@
         </div>
         <div class="vg-card">
           <h3>Por loja</h3>
-          <p class="vg-sub">Vendas + O.S. no período</p>
-          ${barras(lojasLista, true)}
+          <p class="vg-sub">Recebido no período (pela data do pagamento): vendas + pedidos − cancelamentos = líquido</p>
+          ${tabelaRecLoja}
         </div>
       </div>
       <div class="vg-card" style="margin-top:12px;">

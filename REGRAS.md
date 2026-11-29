@@ -59,6 +59,7 @@ Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Fel
 - **R-050** (06/11) Caixa e Dashboard usam a MESMA conta (`CaixaCalc.movimentos`): todo pagamento conta no DIA EM QUE FOI PAGO. **Onde:** caixa-calc.js. **Teste:** 67
 - **R-051** (29/11) Dashboard: mostra separado "Recebido (líquido, menos cancelamentos)" e "Lançado p/ pagamento futuro". O que vence hoje e não foi recebido não entra. O.S. conta pelo dia em que foi lançada. **Onde:** dashboard.html. **Teste:** 69
 - **R-052** (29/11) Fechamento do mês, comissão e "quanto vendeu" = só o recebido menos cancelamentos (líquido). **Onde:** dashboard.html, dp.html, lancamentos-api. **Teste:** —
+- **R-057** (29/11) Dashboard › Visão geral › **Por loja**: tabela por loja com recebido de VENDAS, recebido de PEDIDOS, − CANCELAMENTOS e LÍQUIDO, mais a linha TOTAL DAS LOJAS. Mesma conta do Caixa (`CaixaCalc.movimentos`, pela data do pagamento); o total bate com o KPI "Recebido no período (líquido)". **Onde:** dashboard.html. **Teste:** 71
 - **R-053** (01/10) Comissão PROGRESSIVA por faixas (por loja e por mês), sobre o líquido da vendedora somando todas as lojas. **Onde:** dp.html, lancamentos-api. **Teste:** —
 - **R-054** (27/11) Fechamento do caixa: saídas lançadas por adm/diretoria = gastos do escritório (fora do saldo da loja); as de vendedora/gerente ficam no caixa. **Onde:** caixa.html. **Teste:** 69
 - **R-055** (01/11) Ao fechar o caixa, resumo do dia vai por WhatsApp para a diretoria. **Teste:** —
