@@ -754,8 +754,26 @@ function addHistorico(o, acao){
   o.historico.push({ em: new Date().toISOString(), por: (currentUser && currentUser.nome) || '', acao });
 }
 function fmtDataHora(iso){ if(!iso) return '—'; const d=new Date(iso); return isNaN(d)?'—':d.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
+/** 29/11: o robô de envio grava msgEnviadas/acoesLog/autoMensagensEnviadas no servidor. Uma tela aberta há tempo tem cópia antiga e,
+ *  ao salvar, apagava esses registros (sumia o visto ✓ e o robô podia mandar a mesma mensagem de novo). Antes de salvar, junta o que o servidor já tem. */
+async function mesclarCamposDoRobo(o){
+  try{
+    const r = await gatewayCall({ op:'selectOne', table:'orcamentos', params:{ column:'id', value:o.id } });
+    const s = r && !r.error && r.data && r.data.payload; if(!s) return;
+    const m = Object.assign({}, s.msgEnviadas || {});
+    Object.entries(o.msgEnviadas || {}).forEach(([k, v])=>{ if(!m[k] || String(v) > String(m[k])) m[k] = v; });
+    if(Object.keys(m).length) o.msgEnviadas = m;
+    const chave = a=> [a && a.em, a && a.passo, a && a.via].join('|');
+    const tem = new Set((o.acoesLog || []).map(chave));
+    const extra = (s.acoesLog || []).filter(a=> !tem.has(chave(a)));
+    if(extra.length) o.acoesLog = (o.acoesLog || []).concat(extra).sort((x, y)=> String(x.em).localeCompare(String(y.em)));
+    if(!o.__reiniciou && Number(s.autoMensagensEnviadas || 0) > Number(o.autoMensagensEnviadas || 0)) o.autoMensagensEnviadas = s.autoMensagensEnviadas;
+  }catch(e){ console.error('mesclarCamposDoRobo', e); }
+  delete o.__reiniciou;
+}
 async function orcamentoSalvar(o){
   try{
+    await mesclarCamposDoRobo(o);
     const { error } = await supabaseClient.from('orcamentos').upsert({ id: o.id, payload: o });
     if(error) throw error;
     return true;
@@ -852,6 +870,7 @@ function reiniciarAutoAposMudancaManual(o){
   o.autoBaseData = d;
   o.autoMensagensEnviadas = idx>=0 ? idx+1 : 0;   // a mensagem deste status sai agora (ou não existe): o robô não repete
   o.editadoManualmente = false;
+  o.__reiniciou = true;   // 29/11: o reinício é proposital — a mescla do salvamento não pode desfazer
   delete o.autoAgenda;
 }
 /** Mudança manual de status (arrastar no Quadro, popup, bloco ou detalhe): troca o status e DISPARA na hora a mensagem do novo status,
@@ -2247,9 +2266,9 @@ function renderQuadroOrc(base){
     const prim = String(o.cliente||'Sem cliente').trim().split(/\s+/)[0];
     const venc = estaVencido(o);
     return `<div class="qo-card" data-qoid="${escapeHtml(o.id)}" ${o.rascunho?'':'draggable="true"'} title="Toque para ver detalhes${o.rascunho?'':' · arraste para outra coluna para mudar o status e enviar a mensagem'}">
-      <span class="qo-linha"><span class="qo-via">${escapeHtml(o.codigoVia||o.numero||'—')}</span><span class="qo-curto">${escapeHtml(prim)}</span>${melhoriaBadgeHtml(o)}${msgEnviadaDoStatus(o) ? `<span class="qo-visto" title="Mensagem deste status enviada em ${fmtDate(String(msgEnviadaDoStatus(o)).slice(0,10))}">${ic('check',13)}</span>` : ''}${(o.telefone && !o.rascunho) ? `<button type="button" class="btn-icone wa qo-wa" data-qowa="${escapeHtml(o.id)}" title="Enviar a mensagem deste status pelo WhatsApp" aria-label="Enviar WhatsApp">${waIconSvg(15)}</button>` : ''}</span>
+      <span class="qo-linha"><span class="qo-via">${escapeHtml(o.codigoVia||o.numero||'—')}</span><span class="qo-curto">${escapeHtml(prim)}</span>${melhoriaBadgeHtml(o)}${(!o.telefone && !o.rascunho && !o.convertidoEm) ? `<span class="qo-visto" style="color:var(--danger);font-weight:700;font-size:11px;" title="Sem celular válido: nenhuma mensagem automática será enviada. Edite o orçamento e coloque o WhatsApp do cliente.">sem cel.</span>` : ''}${msgEnviadaDoStatus(o) ? `<span class="qo-visto" title="Mensagem deste status enviada em ${fmtDate(String(msgEnviadaDoStatus(o)).slice(0,10))}">${ic('check',13)}</span>` : ''}${(o.telefone && !o.rascunho) ? `<button type="button" class="btn-icone wa qo-wa" data-qowa="${escapeHtml(o.id)}" title="Enviar a mensagem deste status pelo WhatsApp" aria-label="Enviar WhatsApp">${waIconSvg(15)}</button>` : ''}</span>
       <div class="qo-cheio">
-        <div class="qo-nome"><span class="qo-via">${escapeHtml(o.codigoVia||o.numero||'—')}</span> · ${escapeHtml(o.cliente||'Sem cliente')} ${melhoriaBadgeHtml(o)}${msgEnviadaDoStatus(o) ? ` <span class="qo-visto" title="Mensagem deste status enviada em ${fmtDate(String(msgEnviadaDoStatus(o)).slice(0,10))}">${ic('check',14)}</span>` : ''}${(o.telefone && !o.rascunho) ? `<button type="button" class="btn-icone wa qo-wa" data-qowa="${escapeHtml(o.id)}" title="Enviar a mensagem deste status pelo WhatsApp" aria-label="Enviar WhatsApp">${waIconSvg(15)}</button>` : ''}</div>
+        <div class="qo-nome"><span class="qo-via">${escapeHtml(o.codigoVia||o.numero||'—')}</span> · ${escapeHtml(o.cliente||'Sem cliente')} ${melhoriaBadgeHtml(o)}${(!o.telefone && !o.rascunho && !o.convertidoEm) ? `<span class="qo-visto" style="color:var(--danger);font-weight:700;font-size:11px;" title="Sem celular válido: nenhuma mensagem automática será enviada. Edite o orçamento e coloque o WhatsApp do cliente.">sem cel.</span>` : ''}${msgEnviadaDoStatus(o) ? ` <span class="qo-visto" title="Mensagem deste status enviada em ${fmtDate(String(msgEnviadaDoStatus(o)).slice(0,10))}">${ic('check',14)}</span>` : ''}${(o.telefone && !o.rascunho) ? `<button type="button" class="btn-icone wa qo-wa" data-qowa="${escapeHtml(o.id)}" title="Enviar a mensagem deste status pelo WhatsApp" aria-label="Enviar WhatsApp">${waIconSvg(15)}</button>` : ''}</div>
         <div class="qo-sub">${escapeHtml(o.loja||'—')} · ${escapeHtml(o.vendedora||'—')}</div>
         <div class="qo-sub">${fmtDate(o.data)} · <span${venc?' style="color:var(--danger);font-weight:700;"':''}>validade ${fmtDate(o.validade)}${venc?' (vencido)':''}</span></div>
         <div class="qo-acoes"><b>${fmtMoeda(o.valorTotal)}</b><button type="button" class="btn btn-ghost btn-sm" data-qostatus="${escapeHtml(o.id)}">${o.rascunho?'Continuar':'Mudar status'}</button></div>
@@ -3079,6 +3098,21 @@ function renderTabs(){
   if(EMBEDDED && currentUser) parent.postMessage({ type:'tabs', modulo:'orcamentos', tabs: tabsForLevel(), active: currentTab }, '*');
   if(EMBEDDED) parent.postMessage({ type:'activeTab', modulo:'orcamentos', tabId: currentTab }, '*');
 }
+/** 29/11: a lista era carregada uma vez só. Mensagens que o robô manda depois (e o visto ✓) só apareciam ao recarregar o app. Agora a lista se atualiza ao voltar para a tela e a cada 90 s. */
+let __orcAtualizando = false;
+async function atualizarOrcDoServidor(){
+  try{
+    if(__orcAtualizando || document.hidden || __mudandoStatusOrc || currentTab==='novo') return;   // formulário aberto: nunca redesenha
+    const ov = document.getElementById('modalOverlay'); if(ov && ov.classList.contains('show')) return;
+    const ae = document.activeElement; if(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+    __orcAtualizando = true;
+    const novos = filtrarVisiveisParaMim(await orcamentosGet());
+    if(!window.__orcErroCarregar && Array.isArray(novos) && novos.length) { orcamentos = novos; renderView(); }
+  }catch(e){ console.error('atualizarOrcDoServidor', e); }
+  finally{ __orcAtualizando = false; }
+}
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) atualizarOrcDoServidor(); });
+setInterval(atualizarOrcDoServidor, 90000);
 function renderView(){
   const main = document.getElementById('mainContent');
   if(!main) return;
