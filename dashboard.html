@@ -1365,7 +1365,9 @@
     const noPeriodo = d=> d && d >= ini && d <= fim;
 
     const vendasP = (vendas||[]).filter(v=> noPeriodo(v.data));
-    const ordensP = ordensVisiveis().filter(o=> o.status !== "rascunho" && noPeriodo(o.data));
+    /* 29/11: O.S. conta no dia em que foi LANÇADA (não na data de entrega agendada). */
+    const diaOS = o=> (window.CaixaCalc && CaixaCalc.diaLancamento(o)) || o.data;
+    const ordensP = ordensVisiveis().filter(o=> o.status !== "rascunho" && noPeriodo(diaOS(o)));
     const devV = (vendas||[]).filter(v=> vgEhCanc(v) && noPeriodo(vgDataCanc(v)));
     const devO = ordensVisiveis().filter(o=> vgEhCanc(o) && noPeriodo(vgDataCanc(o)));
     const somaVT = l=> l.reduce((s,r)=> s + (Number(r.valorTotal)||0), 0);
@@ -1373,6 +1375,20 @@
     const totVendas = somaVT(vendasP) - somaVT(devV);
     const totOrdens = somaVT(ordensP) - somaVT(devO);
     const total = totVendas + totOrdens;
+    /* 29/11 (Felipe): RECEBIDO = o que entrou no período (data do pagamento) menos devoluções de cancelamento; LANÇADO P/ FUTURO = fiado e pagamento na entrega lançados no período.
+       O que vence hoje mas ainda não foi recebido NÃO entra. */
+    const mvP = CaixaCalc.movimentos(dadosCaixaDash(), ini, fim, "");
+    const recBruto = mvP.totEntradas;
+    const recDevol = mvP.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").reduce((s,m)=> s + m.valor, 0);
+    const recLiq = recBruto - recDevol;
+    let futFiado = 0, futEntrega = 0;
+    vendasP.concat(ordensP).forEach(r=>{
+      if(vgEhCanc(r) || r.status === "abandonada") return;
+      const pg = r.pagamentos || [];
+      futFiado += pg.filter(p=> p.formaId === "__fiado").reduce((s,p)=> s + (Number(p.valor)||0), 0);
+      if(r.momentoPagamento === "na_volta" && r.status !== "entregue") futEntrega += Math.max(0, (Number(r.valorTotal)||0) - pg.reduce((s,p)=> s + (Number(p.valor)||0), 0));
+    });
+    const futuro = futFiado + futEntrega;
     const ticket = vendasP.length ? totVendas / vendasP.length : 0;
     const osAbertas = ordensVisiveis().filter(o=> o.status !== "entregue" && o.status !== "cancelado").length;
     const aReceber = ordensVisiveis().filter(o=> o.status !== "cancelado").reduce((s,o)=> s + valorAReceberDe(o), 0)
@@ -1396,7 +1412,7 @@
     const chaveSerie = d=> vgPeriodo === "ano" ? String(d||"").slice(0,7) : d;
     const idx = {}; dias.forEach((d,i)=> idx[d.data] = i);
     vendasP.forEach(v=>{ const k = chaveSerie(v.data); if(idx[k]!==undefined) dias[idx[k]].v += Number(v.valorTotal)||0; });
-    ordensP.forEach(o=>{ const k = chaveSerie(o.data); if(idx[k]!==undefined) dias[idx[k]].o += Number(o.valorTotal)||0; });
+    ordensP.forEach(o=>{ const k = chaveSerie(diaOS(o)); if(idx[k]!==undefined) dias[idx[k]].o += Number(o.valorTotal)||0; });
     devV.forEach(v=>{ const k = chaveSerie(vgDataCanc(v)); if(idx[k]!==undefined) dias[idx[k]].v -= Number(v.valorTotal)||0; });
     devO.forEach(o=>{ const k = chaveSerie(vgDataCanc(o)); if(idx[k]!==undefined) dias[idx[k]].o -= Number(o.valorTotal)||0; });
 
@@ -1440,7 +1456,8 @@
         </div>
       </div>
       <div class="vg-kpis">
-        <div class="vg-kpi"><div class="lbl">Movimento no período</div><div class="num" title="${escapeHtml(fmtMoeda(total))}">${fmtMoeda(total)}</div><div class="det">Vendas ${fmtMoeda(totVendas)} · O.S. ${fmtMoeda(totOrdens)}${totDevolucoes>0?` · devoluções −${fmtMoeda(totDevolucoes)}`:''}</div></div>
+        <div class="vg-kpi"><div class="lbl">Recebido no período (líquido)</div><div class="num" title="${escapeHtml(fmtMoeda(recLiq))}">${fmtMoeda(recLiq)}</div><div class="det">Entrou ${fmtMoeda(recBruto)}${recDevol>0?` · cancelamentos −${fmtMoeda(recDevol)}`:''}</div></div>
+        <div class="vg-kpi"><div class="lbl">Lançado p/ pagamento futuro</div><div class="num" title="${escapeHtml(fmtMoeda(futuro))}">${fmtMoeda(futuro)}</div><div class="det">Fiado ${fmtMoeda(futFiado)} · na entrega ${fmtMoeda(futEntrega)}</div></div>
         <div class="vg-kpi"><div class="lbl">Vendas no PDV</div><div class="num">${fmtNum(vendasP.length)}</div><div class="det">Ticket médio ${fmtMoeda(ticket)}</div></div>
         <div class="vg-kpi${osAbertas?" alerta":""}"><div class="lbl">O.S. em aberto${osAbertas?` <span class="badge wait">Acompanhar</span>`:""}</div><div class="num">${fmtNum(osAbertas)}</div><div class="det">Ainda não entregues (todas as datas)</div></div>
         <div class="vg-kpi${aReceber>0?" alerta":""}"><div class="lbl">A receber${aReceber>0?` <span class="badge wait">Em aberto</span>`:""}</div><div class="num" title="${escapeHtml(fmtMoeda(aReceber))}">${fmtMoeda(aReceber)}</div><div class="det">Saldo de O.S. e vendas (todas as datas)</div></div>
