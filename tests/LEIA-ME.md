@@ -3,6 +3,10 @@
 Rodar tudo (antes de publicar): `node tests/run.js` — ou só um grupo: `node tests/run.js 04`.
 Precisa só de Node + Playwright instalados **na máquina de quem testa** (`npm i -g playwright && playwright install chromium`). O app continua sem npm/bundler; esta pasta não vai para o ar (`.vercelignore`).
 
+## Livro de regras (29/11)
+- As regras de negócio ficam em `REGRAS.md` (raiz). Antes de publicar: `node tests/regras.js` (lista as regras tocadas pelos arquivos alterados → avisar o Felipe se a mudança altera alguma) e `node tests/regras.js --checar`.
+- Regra nova ou mudada: atualizar a linha no `REGRAS.md` (com o nº do teste) e o teste. O teste 68 falha se o livro citar teste/arquivo que não existe.
+
 ## Regra (ordem do Felipe, 10/11)
 1. **Todo bug corrigido ganha um teste** em `tests/regressao/NN-assunto.test.js` — o teste tem que FALHAR com o bug e PASSAR com a correção (prove desfazendo a correção por um instante).
 2. **Os testes ficam para sempre**: nunca apagar nem enfraquecer um teste para "ficar verde". Se a regra de negócio mudou de verdade, ajuste o teste e escreva o motivo no comentário.
