@@ -14,6 +14,10 @@
 (function(){
   'use strict';
   if(window.Copiloto) return;
+(function(){ if(window.__vilacaErros) return; window.__vilacaErros = []; function add(m){ try{ window.__vilacaErros.push({ t:new Date().toISOString(), m:String(m).slice(0,400) }); if(window.__vilacaErros.length > 30) window.__vilacaErros.shift(); }catch(e){} }
+  window.addEventListener('error', function(e){ add((e.message||'erro') + ' @' + (e.filename||'') + ':' + (e.lineno||'')); });
+  window.addEventListener('unhandledrejection', function(e){ add('promessa: ' + ((e.reason && e.reason.message) || e.reason)); });
+  var ce = console.error; console.error = function(){ try{ add(Array.prototype.slice.call(arguments).map(function(x){ return (x && x.message) || String(x); }).join(' ')); }catch(e){} return ce.apply(console, arguments); }; })();
   var S = { senha:null, user:null, lojaNome:'', dia:null, hist:[], aberto:false, balaoTimer:null, rodizio:0, falando:false, licoes:null, pd:null, prog:null, recados:[], cientes:{} };
   var URL_FN = function(n){ return (window.SUPABASE_URL||'') + '/functions/v1/' + n; };
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
@@ -41,6 +45,33 @@
       if(r.status===404) return { ok:false, sem:true }; return await r.json(); }
     catch(e){ return { ok:false, error:'Sem conexão.' }; }
   }
+  /* 29/11: "Reportar um problema" (diretoria/gerência) — grava na fila problemas_reportados com tela, erros recentes e lançamentos pendentes no aparelho. */
+  function coletarContexto(){
+    var c = { url: location.href, quando: new Date().toISOString(), navegador: navigator.userAgent, iframes: [], erros: [], pendentes: [] };
+    try{ document.querySelectorAll('iframe').forEach(function(f){ var o = { src: f.getAttribute('src') || '', visivel: f.offsetParent !== null }; try{ o.erros = (f.contentWindow.__vilacaErros || []).slice(-15); }catch(e){} c.iframes.push(o); }); }catch(e){}
+    try{ c.erros = (window.__vilacaErros || []).slice(-15); }catch(e){}
+    try{ c.pendentes = JSON.parse(localStorage.getItem('vilaca_pendentes_v1') || '[]').map(function(p){ return { k:p.k, ts:p.ts, row: p.body && p.body.params && p.body.params.row }; }); }catch(e){}
+    return c;
+  }
+  function cartaoProblema(){
+    if(!(S.user && (S.user.nivel === 'diretoria' || S.user.nivel === 'gerente'))) return '';
+    return '<div class="cp-card"><h4>'+ic('mensagem',14)+'Reportar um problema</h4><div class="cp-meta-s" style="margin-bottom:6px;">Conte o que aconteceu. O sistema anexa a tela, os erros e o que ficou pendente neste aparelho.</div>'
+      + '<textarea id="cpProbTxt" rows="3" maxlength="3000" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:8px;font:inherit;" placeholder="Ex.: venda da cliente X sumiu, R$ 761"></textarea>'
+      + '<div style="margin-top:6px;"><button type="button" class="cp-b pri" data-cp-prob="enviar">Enviar para correção</button> <span id="cpProbMsg" class="cp-meta-s"></span></div></div>';
+  }
+  document.addEventListener('click', async function(ev){
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-cp-prob]') : null; if(!b) return;
+    var t = document.getElementById('cpProbTxt'), m = document.getElementById('cpProbMsg'), txt = (t && t.value || '').trim();
+    if(txt.length < 5){ if(m) m.textContent = 'Descreva o problema.'; return; }
+    b.disabled = true; if(m) m.textContent = 'Enviando…';
+    var ctx = coletarContexto(), vis = ctx.iframes.filter(function(f){ return f.visivel; })[0];
+    try{
+      var r = await (await fetch(URL_FN('reportar-problema'), { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ senha:S.senha, op:'reportar', texto:txt, tela:(vis && vis.src) || location.pathname, loja:lojaShell(), contexto:ctx }) })).json();
+      if(r && r.ok){ if(t) t.value = ''; if(m) m.textContent = 'Enviado (nº ' + r.id + '). Já está na fila para correção.'; }
+      else if(m) m.textContent = (r && r.error) || 'Não consegui enviar. Tente de novo.';
+    }catch(e){ if(m) m.textContent = 'Sem conexão. Tente de novo.'; }
+    b.disabled = false;
+  });
   /* 25/11: diretoria não tem meta pessoal. Ela vê quanto falta para a META GERAL de cada loja (Dashboard › Editar metas). */
   async function apiOuro(){
     try{ return await fetch(URL_FN('mercado-ouro'), { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body:JSON.stringify({ senha:S.senha, op:'farol' }) }).then(function(x){ return x.json(); }); }
@@ -100,6 +131,7 @@
   }
   function desenharAdm(c){
     var h = cartaoRecados() + cartaoControles();
+    h += cartaoProblema();
     h += '<div class="cp-card"><h4>'+ic('mensagem',14)+'Converse com o Vilacinha</h4><div class="cp-chat" id="cpChat">' + (S.hist.length ? S.hist.map(function(m){ return '<div class="cp-msg '+(m.de==='ia'?'ia':'eu')+'">'+(m.de==='ia' ? esc(m.texto).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|\n)\s*[*-]\s+/g,'$1• ') : esc(m.texto))+'</div>'; }).join('') : '<div class="cp-meta-s">Pergunte sobre rotina da administração: nota de devolução, fechamento de caixa, conciliação, vias, DP.</div>') + '</div></div>';
     c.innerHTML = h;
     ligarRecados(c);
@@ -703,6 +735,7 @@
     var va = d.vendaAtiva||[];
     h += cartaoChamar(va, d);
     if(S.user && (S.user.nivel === 'diretoria' || S.user.nivel === 'gerente')) h += '<div class="cp-card"><h4>'+ic('usuarios',14)+'Base de clientes: quem volta e quem sumiu</h4><div id="cpBase"><button type="button" class="cp-b" data-cp="base">Ver a base e a recompra</button></div></div>';
+    h += cartaoProblema();
     if(S.user && S.user.nivel === 'diretoria') h += '<div class="cp-card"><h4>'+ic('estrela',14)+'Avisos e quiz da equipe (só diretoria)</h4><div id="cpAvisos"><button type="button" class="cp-b" data-cp="avisos">Ver avisos e resultados</button></div></div>';
     if(S.user && S.user.nivel === 'diretoria') h += '<div class="cp-card"><h4>'+ic('usuarios',14)+'Equipe: bem-estar (só diretoria)</h4><div id="cpEquipe"><button type="button" class="cp-b" data-cp="equipe">Ver como a equipe está</button></div></div>';
     if(d.ranking && d.ranking.length) h += '<div class="cp-card"><h4>'+ic('usuarios',14)+'Ranking da loja (gerência)</h4><table class="cp-rank">' + d.ranking.map(function(r,i){ return '<tr><td>'+(i+1)+'º '+esc(r.nome)+'</td><td class="r">'+r.vendas+' vendas</td><td class="r">'+brl0(r.total)+'</td></tr>'; }).join('') + '</table></div>';

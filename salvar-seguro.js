@@ -2,6 +2,10 @@
    Antes de enviar, guarda uma cópia no aparelho. Envia com até 3 tentativas e CONFIRMA lendo de volta do servidor.
    Se não confirmar, a cópia continua guardada e aparece uma faixa vermelha "ENVIAR AGORA" até enviar (ou descartar).
    Uso: no gatewayCall do módulo: if(SalvarSeguro.cuida(body)) return SalvarSeguro.upsert(body, gatewayCallBruto). */
+(function(){ if(window.__vilacaErros) return; window.__vilacaErros = []; function add(m){ try{ window.__vilacaErros.push({ t:new Date().toISOString(), m:String(m).slice(0,400) }); if(window.__vilacaErros.length > 30) window.__vilacaErros.shift(); }catch(e){} }
+  window.addEventListener('error', function(e){ add((e.message||'erro') + ' @' + (e.filename||'') + ':' + (e.lineno||'')); });
+  window.addEventListener('unhandledrejection', function(e){ add('promessa: ' + ((e.reason && e.reason.message) || e.reason)); });
+  var ce = console.error; console.error = function(){ try{ add(Array.prototype.slice.call(arguments).map(function(x){ return (x && x.message) || String(x); }).join(' ')); }catch(e){} return ce.apply(console, arguments); }; })();
 (function(){
   'use strict';
   var CHAVE = 'vilaca_pendentes_v1', TABELAS = ['vendas_pdv','ordens_servico','clientes_cadastro'];
