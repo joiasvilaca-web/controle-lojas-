@@ -55,6 +55,7 @@
 <script src="leitor-codigo.js"></script>
 <script src="busca-vias.js"></script>
 <script src="cadastro-incompleto.js"></script>
+<script src="salvar-seguro.js"></script>
 <script src="cupom.js"></script>
 <script src="vias-impressao.js"></script>
 <script>/* condicoes-pagamento (embutido em vendas.html) */
@@ -746,6 +747,10 @@ document.addEventListener('keydown', (e)=>{
 let __gatewaySenha = null;
 
 async function gatewayCall(body){
+  if(window.SalvarSeguro && SalvarSeguro.cuida(body)) return SalvarSeguro.upsert(body, gatewayCallBruto);   // 29/11: não perde venda/pedido/cliente se o envio falhar
+  return gatewayCallBruto(body);
+}
+async function gatewayCallBruto(body){
   try{
     if(body && body.op==='mergeConfigKey' && body.params && ['posVendaAuto','orcamentoAcoes','orcamentoAutoMsgConfig','statusOrcamento','pedidoAcoes'].indexOf(body.params.key)>=0){   // 10/11: o gateway só aceita 2 chaves; estas passam pela função config-chave
       const _rc = await fetch(window.SUPABASE_URL + '/functions/v1/config-chave', { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha:__gatewaySenha, key:body.params.key, value:body.params.value }) });
@@ -763,6 +768,7 @@ async function gatewayCall(body){
     return { error: 'Não foi possível conectar. Verifique sua internet.' };
   }
 }
+try{ if(window.SalvarSeguro) SalvarSeguro.iniciar(gatewayCallBruto); }catch(e){}
 async function gatewayLogin(senhaTentativa){
   return gatewayCall({ op:'login', senha: senhaTentativa });
 }
@@ -965,7 +971,7 @@ async function vendaSalvar(venda){
     const { error } = await supabaseClient.from('vendas_pdv').upsert({ id: venda.id, payload: venda, updated_at: new Date().toISOString() });
     if(error) throw error;
     return true;
-  }catch(e){ console.error('erro ao salvar venda', e); showToast('Não foi possível salvar. Tente novamente.'); return false; }
+  }catch(e){ console.error('erro ao salvar venda', e); showToast('NÃO chegou ao servidor, mas a venda ficou guardada neste aparelho. Toque em ENVIAR AGORA na faixa vermelha — não refaça a venda.'); return false; }
 }
 
 let produtosEstoque = [];
