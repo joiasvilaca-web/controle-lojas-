@@ -421,7 +421,9 @@ async function calcularAvisos(){
     // 04/11: vendedora = gerente — vê os orçamentos de todas as vendedoras das lojas dela
     const abertos = orcs.filter(o=> !STATUS_ORC_FECHADOS.includes(o.status));
     const expirados = abertos.filter(o=> o.validade && o.validade < hoje);
-    const parados = abertos.filter(o=> !(o.validade && o.validade < hoje) && (diasDesde(o.data||o.autoBaseData)||0) >= DIAS_ORCAMENTO_ABERTO);
+    /* 29/11: conta desde a última mudança de status (manual ou do robô), não desde a criação */
+    const diaMudou = o=>{ const ds = []; if(o.statusAtualizadoEm) ds.push(String(o.statusAtualizadoEm)); (o.acoesLog||[]).forEach(a=>{ if(a&&a.em) ds.push(String(a.em)); }); (o.historico||[]).forEach(x=>{ if(x&&x.em&&/^Status/i.test(String(x.acao||''))) ds.push(String(x.em)); }); const u = ds.sort().pop(); if(u){ const d = new Date(u); if(!isNaN(d)) return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); } return o.data||o.autoBaseData; };
+    const parados = abertos.filter(o=> !(o.validade && o.validade < hoje) && (diasDesde(diaMudou(o))||0) >= DIAS_ORCAMENTO_ABERTO);
     const grupos = [];
     if(expirados.length) grupos.push({ titulo:'Validade vencida, ainda em aberto', tipo:'danger', itens: expirados.map(o=>({
       titulo: `${o.codigoVia ? o.codigoVia+' — ' : ''}${o.cliente||'Sem cliente'}`,
@@ -432,7 +434,7 @@ async function calcularAvisos(){
     if(parados.length) grupos.push({ titulo:`Abertos há ${DIAS_ORCAMENTO_ABERTO}+ dias sem mudar de status`, tipo:'wait', itens: parados.map(o=>({
       titulo: `${o.codigoVia ? o.codigoVia+' — ' : ''}${o.cliente||'Sem cliente'}`,
       sub: `Status: ${nomeStatusOrc(o.status)} · criado ${fmtDate(o.data)}${o.validade?' · vale até '+fmtDate(o.validade):''}${o.vendedora?' · '+o.vendedora:''}`,
-      tag: `${plural(diasDesde(o.data||o.autoBaseData)||0,'dia','dias')}`, tagTipo:'wait',
+      tag: `${plural(diasDesde(diaMudou(o))||0,'dia','dias')}`, tagTipo:'wait',
       abrir:{ alvo:'orcamentos', tab:'followup' },
     }))});
     if(grupos.length) modulos.push({ nome:'CAIXA', icone:'dinheiro', abas:[{ nome:'Orçamento', icone:'documento', alvo:'orcamentos', grupos }] });

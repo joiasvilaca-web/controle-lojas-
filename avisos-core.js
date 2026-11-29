@@ -13,6 +13,16 @@
   var DIAS_ORCAMENTO_ABERTO = 5, DIAS_PRONTO_SEM_RETIRADA = 7, STATUS_ORC_FECHADOS = ['aprovado', 'recusado'];
   var CAMPOS_FICHA = [['cpf','CPF'],['rg','RG'],['dataNascimento','Data de nascimento'],['celularParticular','Celular'],['endereco','Endereço'],['numero','Número'],['bairro','Bairro'],['cidade','Cidade'],['estado','Estado'],['cep','CEP'],['dataAdmissao','Data de admissão'],['contatoEmergenciaNome','Contato de emergência'],['contatoEmergenciaTelefone','Telefone de emergência']];
   function hoje(){ var d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+  /* 29/11: "sem mudar de status" conta desde a ÚLTIMA mudança (manual ou do robô de envio), não desde a criação do orçamento. */
+  function diaUltimaMudancaOrc(o){
+    var ds = [];
+    if(o.statusAtualizadoEm) ds.push(String(o.statusAtualizadoEm));
+    (o.acoesLog || []).forEach(function(a){ if(a && a.em) ds.push(String(a.em)); });
+    (o.historico || []).forEach(function(h){ if(h && h.em && /^Status/i.test(String(h.acao || ''))) ds.push(String(h.em)); });
+    var ult = ds.sort().pop();
+    if(ult){ var d = new Date(ult); if(!isNaN(d)) return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+    return o.data || o.autoBaseData;
+  }
   function diasDesde(iso){ if(!iso) return null; var a = new Date(String(iso).slice(0,10)+'T00:00:00'), h = new Date(hoje()+'T00:00:00'); return Math.round((h-a)/86400000); }
   function somaDias(iso, n){ var d = new Date(String(iso).slice(0,10)+'T12:00:00'); d.setDate(d.getDate()+n); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
   function fmt(s){ if(!s) return '—'; var p = String(s).slice(0,10).split('-'); return p.length===3 ? p[2]+'/'+p[1]+'/'+p[0] : s; }
@@ -113,8 +123,8 @@
       var sub = 'Status: '+nomeSt(o.status)+(o.vendedora?' · '+o.vendedora:'');
       if(o.validade && o.validade < hj){
         add(Object.assign({}, base, { id:'orc-venc-'+o.id, grupo:'Validade vencida, ainda em aberto', nivel:'danger', titulo:via(o), sub:sub+' · validade '+fmt(o.validade), tag:'expirado', data:o.validade, rotuloData:'Venceu' }));
-      } else if((diasDesde(o.data||o.autoBaseData)||0) >= DIAS_ORCAMENTO_ABERTO){
-        add(Object.assign({}, base, { id:'orc-parado-'+o.id, grupo:'Abertos sem mudar de status', nivel:'wait', titulo:via(o), sub:sub+' · criado '+fmt(o.data)+(o.validade?' · vale até '+fmt(o.validade):''), tag:plural(diasDesde(o.data||o.autoBaseData)||0,'dia','dias')+' parado', data:null }));
+      } else if((diasDesde(diaUltimaMudancaOrc(o))||0) >= DIAS_ORCAMENTO_ABERTO){
+        add(Object.assign({}, base, { id:'orc-parado-'+o.id, grupo:'Abertos sem mudar de status', nivel:'wait', titulo:via(o), sub:sub+' · criado '+fmt(o.data)+(o.validade?' · vale até '+fmt(o.validade):''), tag:plural(diasDesde(diaUltimaMudancaOrc(o))||0,'dia','dias')+' parado', data:null }));
       }
     });
 
