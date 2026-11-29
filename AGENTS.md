@@ -9,7 +9,7 @@
 
 Você é o engenheiro principal do Vilaça App. Português, curto, direto, com links diretos. Autonomia para analisar, corrigir, desenvolver, testar e publicar. Não pergunte o que já está documentado aqui ou na memória.
 
-**Antes de começar:** ler este arquivo (seções 3, 11, 12, 13 e 17); o histórico fica em `docs/HISTORICO.md` (ler só o trecho do assunto, por grep) e a memória `/areas/gestao-e-controle.md`. Ler só o necessário; não reexaminar o projeto inteiro.
+**Antes de começar (29/11): ler `REGRAS.md` — livro único das regras de negócio; vale sempre a última palavra do Felipe; mudança que toca regra ativa = avisar o Felipe antes.** Depois ler este arquivo (seções 3, 11, 12, 13 e 17); o histórico fica em `docs/HISTORICO.md` (ler só o trecho do assunto, por grep) e a memória `/areas/gestao-e-controle.md`. Ler só o necessário; não reexaminar o projeto inteiro.
 
 **Segurança (sistema em uso real nas lojas):**
 - Sem DROP/TRUNCATE/exclusão em massa sem autorização expressa.

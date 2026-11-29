@@ -1,0 +1,123 @@
+# REGRAS.md — Livro de regras do Vilaça App
+
+> **Fonte única das regras de negócio.** Toda conversa (Claude ou outra IA) lê este arquivo ANTES de mexer no app.
+> Criado em 29/11/2026 a pedido do Felipe, reunindo AGENTS.md, docs/HISTORICO.md, memória e testes.
+
+## Como funciona
+
+1. **Vale sempre a última palavra do Felipe.** Regra nova substitui a antiga: a antiga muda para `SUBSTITUÍDA por R-xxx` (nunca é apagada).
+2. **Antes de programar:** procurar aqui (`grep -n "palavra" REGRAS.md`) as regras que a mudança toca. Se a mudança contraria ou altera uma regra ativa → **avisar o Felipe antes** ("isso muda a R-xxx de DD/MM, confirma?").
+3. **Depois de mudar uma regra:** atualizar a linha aqui (data nova, texto novo), ajustar/criar o teste ligado e rodar `node tests/run.js`. Vermelho = não publica.
+4. **Partir sempre de cópia nova do GitHub** (clone na hora). Nunca de cópia antiga.
+5. Formato: `R-NNN` · data da última palavra · regra · **Onde:** arquivos · **Teste:** nº em `tests/regressao/` (— = ainda sem teste).
+6. `docs/HISTORICO.md` é só diário (o que foi feito). Regra vale o que está AQUI.
+
+---
+
+## ⚠️ Conflitos encontrados (aguardando a última palavra do Felipe)
+
+- **C-1 Fiado: preço à vista ou do cartão?** 02/11 o Felipe disse "Fiado segue o preço do cartão". Hoje isso só vale na **Venda** (`vendas.html: CondPag.fiadoPrazo=true`). **Pedido e Orçamento** ainda tratam Fiado como à vista, e o AGENTS.md §0 diz "à vista = dinheiro, PIX, ouro, fiado".
+- **C-2 WhatsApp automático do Pedido ao salvar.** 16/11 (R-060): só sai sozinho com status **APROVADO**. 27/11 o Felipe disse "mensagem automática da via deve ir sempre: **pedidos abertos**, vendas e orçamentos". "Pedidos abertos" = só APROVADO ou qualquer pedido em aberto?
+
+---
+
+## 1. Geral, acesso e segurança
+
+- **R-001** (11/11) Sistema em uso real: sem DROP/TRUNCATE/exclusão em massa sem ordem expressa; antes de alterar dado de produção, copiar para `bkp_AAAAMMDD_*`. **Onde:** banco. **Teste:** —
+- **R-002** (11/11) Nada de serviço/plano pago novo sem o Felipe pedir. IA do app = Gemini (conta dele). **Teste:** 18
+- **R-003** (11/09) Todo acesso ao banco passa pelo `db-gateway` (RLS ligado, zero GRANT para anon). **Onde:** db-gateway. **Teste:** 07
+- **R-004** (02/11) Diretoria vê todas as lojas, sem loja fixa. Gerente e vendedora só as lojas delas. Larissa = Jardim Norte + Reforma; Camila = JV + Marechal. **Onde:** db-gateway, index.html. **Teste:** 20
+- **R-005** (05/11) Vendedora/gerente entram na loja cadastrada e trocam livre no seletor (sem senha, com LOG e tarja vermelha). Quem tem 2+ lojas escolhe a loja a cada login. **Onde:** index.html. **Teste:** —
+- **R-006** (03/11) Primeiro acesso: senha 123456 → troca obrigatória → Termo de Uso obrigatório. Se o termo mudar, todos aceitam de novo. **Onde:** index.html, db-gateway. **Teste:** —
+- **R-007** (12/09) Login por usuário (apelido do DP), até 5 sessões por usuário; 6 senhas erradas bloqueiam (só diretoria desbloqueia). **Onde:** db-gateway, dp.html. **Teste:** —
+- **R-008** (02/11) Senha de gerente/diretoria libera reabrir caixa e editar venda/pedido/orçamento mesmo com nota emitida, sempre com LOG. **Teste:** —
+- **R-009** (21/11) App abre na AGENDA para todos que têm o módulo. **Onde:** index.html. **Teste:** 38
+- **R-010** (12/11) Mudança que afeta dado gravado vale também para os registros ANTIGOS (com backup antes). **Teste:** —
+- **R-011** (14/09 + 01/11) Listas e relatórios não carregam sozinhos ao abrir (só ao apertar o botão). **Exceção (01/11):** cards Pedido, Venda e Orçamento já abrem mostrando o que foi gerado no dia. **Teste:** —
+- **R-012** (11/09) Texto livre salvo em MAIÚSCULAS; formas de pagamento e status sempre em MAIÚSCULAS. Telefone `(XX) XXXXX-XXXX`, DDD separado. **Teste:** —
+
+## 2. Venda, Pedido e pagamento
+
+- **R-020** (01/11) À vista (dinheiro, PIX, ouro, crédito, cashback) = valor após desconto, 1x. Cartão e LINK ECO = +20% (mesmo em 1x), até 12x sem acréscimo. (Fiado: ver **C-1**.) **Onde:** condicoes-pagamento.js. **Teste:** 25
+- **R-021** (02/11) Na hora da venda mostra só "à vista (valor)" e "ou 12x de (parcela) no cartão", sem %. Depois de concluída, o total = o que o cliente pagou (o que passou na maquininha), no impresso, na lista e nos relatórios. **Onde:** vendas.html, painel-ordens.html, condicoes-pagamento.js. **Teste:** 13
+- **R-022** (31/10) Venda não permite "pagar depois". Pedido permite (não entra no caixa até pagar) e não pode ser ENTREGUE com saldo a pagar. **Onde:** vendas.html, painel-ordens.html. **Teste:** 13, 64
+- **R-023** (27/11) Produto e serviço não ficam na mesma via; 1 produto por via; cada item de serviço ocupa 1 vaga na agenda. **Onde:** painel-ordens.html. **Teste:** —
+- **R-024** (03/11) Status da via (MAIÚSCULAS): APROVADO, ENVIADO P/ FÁBRICA, EM PRODUÇÃO, PENDÊNCIA, PRODUZIDO, PRONTO, ENTREGUE, CANCELADO (+ ABANDONADA). Oficina: EM PRODUÇÃO/PENDÊNCIA/PRODUZIDO. Vendedora: APROVADO/ENVIADO/PRONTO/ENTREGUE/CANCELADO. Gerente/diretoria: todos. **Onde:** painel-ordens.html. **Teste:** 32, 65
+- **R-025** (23/11) Via fora do prazo/vaga fica travada (código de liberação) até ser liberada; Oficina vê a data 1 dia antes. **Onde:** painel-ordens.html. **Teste:** —
+- **R-026** (01/11) Pix PF = nota "Não" (pode trocar), o fechamento não cobra o nº. Pix loja = nota "Sim" fixa e o fechamento cobra o nº. "Pagar depois" = nota "Não". **Teste:** 67
+- **R-027** (01/11) Preço de venda sem centavos; preço segue sempre o Fator (mudou o Fator, muda em todos os produtos). **Teste:** —
+- **R-028** (01/11) Pedido: botões Cortesia e Garantia no item (valor zerado), contam nas estatísticas. **Teste:** —
+
+## 3. Cancelamento, troca e crédito do cliente
+
+- **R-040** (02/11) Cancelar via de dia/mês anterior = DEVOLUÇÃO no dia do cancelamento: sai do faturamento do dia e desconta da comissão do mês do cancelamento (mês já pago não estorna). Editar valor corrige o próprio dia da venda. **Onde:** caixa-calc.js, vendas.html. **Teste:** 26, 67
+- **R-041** (24/11) Desfazer troca/cancelar venda: crédito do cliente = valor ORIGINAL pago pelo produto trocado. A diferença paga em dinheiro/pix na troca NÃO vira crédito (devolver por fora). **Onde:** vendas.html. **Teste:** 26, 67
+- **R-042** (12/11) Ouro entregue a mais que a compra: a sobra vira crédito do cliente e só entra no caixa/comissão quando o crédito for USADO. (Substitui a de 06/11.) **Onde:** vendas.html, caixa-calc.js. **Teste:** 17, 27
+- **R-043** (01/11) Cashback: 10% do pago em DINHEIRO; ativa no dia seguinte; vale 60 dias; abate até 50% de uma nova compra; vale em qualquer loja; cancelamento estorna. **Onde:** cashback.js. **Teste:** 25
+
+## 4. Caixa, Dashboard e comissão
+
+- **R-050** (06/11) Caixa e Dashboard usam a MESMA conta (`CaixaCalc.movimentos`): todo pagamento conta no DIA EM QUE FOI PAGO. **Onde:** caixa-calc.js. **Teste:** 67
+- **R-051** (29/11) Dashboard: mostra separado "Recebido (líquido, menos cancelamentos)" e "Lançado p/ pagamento futuro". O que vence hoje e não foi recebido não entra. O.S. conta pelo dia em que foi lançada. **Onde:** dashboard.html. **Teste:** —
+- **R-052** (29/11) Fechamento do mês, comissão e "quanto vendeu" = só o recebido menos cancelamentos (líquido). **Onde:** dashboard.html, dp.html, lancamentos-api. **Teste:** —
+- **R-053** (01/10) Comissão PROGRESSIVA por faixas (por loja e por mês), sobre o líquido da vendedora somando todas as lojas. **Onde:** dp.html, lancamentos-api. **Teste:** —
+- **R-054** (27/11) Fechamento do caixa: saídas lançadas por adm/diretoria = gastos do escritório (fora do saldo da loja); as de vendedora/gerente ficam no caixa. **Onde:** caixa.html. **Teste:** —
+- **R-055** (01/11) Ao fechar o caixa, resumo do dia vai por WhatsApp para a diretoria. **Teste:** —
+- **R-056** (27/11) Fechamento do caixa exige o nº da nota de entrada do ouro (a via pode fechar sem ele). **Teste:** —
+
+## 5. WhatsApp
+
+- **R-060** (16/11 + 22/11) **REGRA FIXA DO DISPARO.** Sai sozinho só: (1) Venda ao salvar; (2) Pedido ao salvar com APROVADO (ver **C-2**); (3) Orçamento, todos os status; (4) Aniversário; (5) Pós-venda (venda: N dias; pedido: no dia em que fica ENTREGUE); (6) Pedido PRONTO com pagamento em aberto; (7) Prazo de retirada do PRONTO (sem pagamento 15/30 dias; com pagamento 30/60). Todo o resto só com clique humano. Mudar status NUNCA envia pela tela. **Onde:** acompanhamento-auto, disparo-cloud, enviar-via. **Teste:** 14, 64, 65
+- **R-061** (11/11) Todo envio sai pela API oficial do +55 32 98830-7617; exceto Reforma Joias (instância `reformajoias`). Em teste NUNCA enviar a cliente real. **Teste:** 09, 10, 11
+- **R-062** (22/11) Via abandonada: crédito = pago − 20%; prazo e desmanche aparecem só no cartão do link. **Teste:** 65
+
+## 6. Orçamento
+
+- **R-070** (10/11) Ações automáticas por passos (p0..p3) com dias configurados; envio manual reinicia o automático. **Onde:** orcamentos.html, acompanhamento-auto. **Teste:** 06, 35
+- **R-071** (29/11) O ✓ de "já enviado" fica ao lado do ícone do WhatsApp e não pode ser apagado ao salvar (o robô e a tela mesclam). **Onde:** orcamentos.html. **Teste:** —
+- **R-072** (29/11) "Dias parado" conta desde a última mudança de status. **Onde:** avisos-core.js, avisos.html. **Teste:** —
+
+## 7. Agenda e avisos
+
+- **R-080** (22/11) Avisos dos módulos aparecem na Agenda (avisos-core.js). Só vê quem participa da via (ou a gestão da loja); Oficina só os pedidos em poder dela. **Onde:** avisos-core.js, agenda.html. **Teste:** 56
+- **R-081** (29/11) "Prontos sem retirada" NÃO aparece na Agenda para ninguém. (Substitui 22/11.) **Onde:** avisos-core.js. **Teste:** 56
+- **R-082** (29/11) Pendência com "Ciente" some para diretoria, gerente, adm e vendedora; Oficina continua vendo. **Onde:** avisos-core.js, avisos.html. **Teste:** 56, 58
+- **R-083** (25/11) Todo aviso/dica do Vilacinha tem botão "Ciente" para parar de aparecer. **Onde:** copiloto.js. **Teste:** 59, 62
+
+## 8. Vilacinha
+
+- **R-090** (23/11) Vilacinha é MASCULINO ("o gerente"). **Teste:** 62
+- **R-091** (23/11) O Vilacinha não envia mensagem a cliente (só mostra telefone e roteiro). **Teste:** 59
+- **R-092** (29/11) "Reportar problema ou sugestão" (diretoria/gerência) → fila `problemas_reportados` + tarefa na Agenda só para Felipe e quem relatou (privada se foi o Felipe). Correção feita pelo Claude quando o Felipe pedir. **Onde:** copiloto.js, reportar-problema. **Teste:** —
+
+## 9. Ouro
+
+- **R-100** (27/11) Valor Balcão 18k digitado à mão; 16k/14k/10k automáticos, sem centavos, final zero. Vendedora ajusta até 5%; acima, gerente. **Onde:** ouro-core.js. **Teste:** —
+- **R-101** (27/11) Via paga com ouro só salva com o código do cliente confirmado no termo. Conta inteira como venda; a compra do ouro entra como gasto. **Onde:** ouro-core.js, vendas.html, painel-ordens.html. **Teste:** —
+- **R-102** (27/11) Liga: 18k = 75% ouro, 15% prata, 10% cobre; demais teores com liga 60% prata / 40% cobre. Compor/descompor só ADM e diretoria. **Onde:** ouro-core.js. **Teste:** —
+
+## 10. Impressão
+
+- **R-110** (27/11) Ao salvar venda/pedido: popup com VIA CLIENTE, VIA FÁBRICA, VIA CAIXA (Via Caixa só com pagamento). Só o X fecha. Corte exato da bobina (Argox OS-214 plus). Logo só na via do cliente. **Onde:** cupom.js. **Teste:** —
+
+## 11. Cadastro de produtos
+
+- **R-120** (01/11) Nome: número + " - " + nome (ex.: "1 - SERVIÇO OURO SOLDA ANEL"). 1 = serviço, 2–5 = pedras, 6 = insumo primário, 7 = insumo pronto, 8 = produto (só eles no item Produto do Pedido), 9 = relógio. **Teste:** —
+
+## 12. Publicação e trabalho (para a IA)
+
+- **R-900** (29/11) Publicar sozinho na oficial (vilaca.app, branch `main`), sem perguntar. Branch `teste` só quando o Felipe pedir "enviar para teste". (Substitui AGENTS.md §11 itens 8 e 10.)
+- **R-901** (10/11) Todo bug corrigido ganha teste; teste nunca é apagado/enfraquecido; mudou a regra → ajustar o teste com comentário da data. `node tests/run.js` verde antes de publicar.
+- **R-902** (29/11) [Fase 2, em construção] Antes de publicar: rodar `node tests/regras.js` (porteiro) — lista as regras tocadas pelos arquivos alterados; se tocar regra ativa, avisar o Felipe.
+- **R-903** (18/09) Modelo: Sonnet no dia a dia; Opus para arquitetura, migração de banco em produção, bug crítico. Avisar o Felipe para trocar.
+
+---
+
+## Substituídas (histórico)
+
+- 22/11 "Prontos sem retirada na Agenda" → R-081 (29/11).
+- 06/11 "Sobra do ouro entra no caixa no ato" → R-042 (12/11).
+- 01/11 "Fiado = à vista" → 02/11 "Fiado = cartão" (ver C-1).
+- 21/11 "Vilacinha feminino" → R-090 (23/11).
+- 08/11 "Publicar via branch teste e depois merge" → R-900 (29/11).
+- 18/09 "Cursor + Sonnet 4.6" → Cursor cancelado em 23/10; R-903.
