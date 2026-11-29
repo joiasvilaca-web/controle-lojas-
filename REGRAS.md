@@ -58,10 +58,10 @@
 ## 4. Caixa, Dashboard e comissão
 
 - **R-050** (06/11) Caixa e Dashboard usam a MESMA conta (`CaixaCalc.movimentos`): todo pagamento conta no DIA EM QUE FOI PAGO. **Onde:** caixa-calc.js. **Teste:** 67
-- **R-051** (29/11) Dashboard: mostra separado "Recebido (líquido, menos cancelamentos)" e "Lançado p/ pagamento futuro". O que vence hoje e não foi recebido não entra. O.S. conta pelo dia em que foi lançada. **Onde:** dashboard.html. **Teste:** —
+- **R-051** (29/11) Dashboard: mostra separado "Recebido (líquido, menos cancelamentos)" e "Lançado p/ pagamento futuro". O que vence hoje e não foi recebido não entra. O.S. conta pelo dia em que foi lançada. **Onde:** dashboard.html. **Teste:** 69
 - **R-052** (29/11) Fechamento do mês, comissão e "quanto vendeu" = só o recebido menos cancelamentos (líquido). **Onde:** dashboard.html, dp.html, lancamentos-api. **Teste:** —
 - **R-053** (01/10) Comissão PROGRESSIVA por faixas (por loja e por mês), sobre o líquido da vendedora somando todas as lojas. **Onde:** dp.html, lancamentos-api. **Teste:** —
-- **R-054** (27/11) Fechamento do caixa: saídas lançadas por adm/diretoria = gastos do escritório (fora do saldo da loja); as de vendedora/gerente ficam no caixa. **Onde:** caixa.html. **Teste:** —
+- **R-054** (27/11) Fechamento do caixa: saídas lançadas por adm/diretoria = gastos do escritório (fora do saldo da loja); as de vendedora/gerente ficam no caixa. **Onde:** caixa.html. **Teste:** 69
 - **R-055** (01/11) Ao fechar o caixa, resumo do dia vai por WhatsApp para a diretoria. **Teste:** —
 - **R-056** (27/11) Fechamento do caixa exige o nº da nota de entrada do ouro (a via pode fechar sem ele). **Teste:** —
 
@@ -74,25 +74,25 @@
 ## 6. Orçamento
 
 - **R-070** (10/11) Ações automáticas por passos (p0..p3) com dias configurados; envio manual reinicia o automático. **Onde:** orcamentos.html, acompanhamento-auto. **Teste:** 06, 35
-- **R-071** (29/11) O ✓ de "já enviado" fica ao lado do ícone do WhatsApp e não pode ser apagado ao salvar (o robô e a tela mesclam). **Onde:** orcamentos.html. **Teste:** —
-- **R-072** (29/11) "Dias parado" conta desde a última mudança de status. **Onde:** avisos-core.js, avisos.html. **Teste:** —
+- **R-071** (29/11) O ✓ de "já enviado" fica ao lado do ícone do WhatsApp e não pode ser apagado ao salvar (o robô e a tela mesclam). **Onde:** orcamentos.html. **Teste:** 69
+- **R-072** (29/11) "Dias parado" conta desde a última mudança de status (manual ou do robô). **Onde:** avisos-core.js, avisos.html. **Teste:** 68
 
 ## 7. Agenda e avisos
 
-- **R-080** (22/11) Avisos dos módulos aparecem na Agenda (avisos-core.js). Só vê quem participa da via (ou a gestão da loja); Oficina só os pedidos em poder dela. **Onde:** avisos-core.js, agenda.html. **Teste:** 56
+- **R-080** (22/11) Avisos dos módulos aparecem na Agenda (avisos-core.js). Só vê quem participa da via (ou a gestão da loja); Oficina só os pedidos em poder dela. Regra única em `AvisosCore.regras` (Agenda e PAINEL › Avisos usam a mesma). **Onde:** avisos-core.js, avisos.html, agenda.html. **Teste:** 56, 68
 - **R-081** (29/11) "Prontos sem retirada" NÃO aparece na Agenda para ninguém. (Substitui 22/11.) **Onde:** avisos-core.js. **Teste:** 56
-- **R-082** (29/11) Pendência com "Ciente" some para diretoria, gerente, adm e vendedora; Oficina continua vendo. **Onde:** avisos-core.js, avisos.html. **Teste:** 56, 58
+- **R-082** (29/11) Pendência com "Ciente" some para diretoria, gerente, adm e vendedora; Oficina continua vendo. **Onde:** avisos-core.js, avisos.html. **Teste:** 56, 58, 68
 - **R-083** (25/11) Todo aviso/dica do Vilacinha tem botão "Ciente" para parar de aparecer. **Onde:** copiloto.js. **Teste:** 59, 62
 
 ## 8. Vilacinha
 
 - **R-090** (23/11) Vilacinha é MASCULINO ("o gerente"). **Teste:** 62
 - **R-091** (23/11) O Vilacinha não envia mensagem a cliente (só mostra telefone e roteiro). **Teste:** 59
-- **R-092** (29/11) "Reportar problema ou sugestão" (diretoria/gerência) → fila `problemas_reportados` + tarefa na Agenda só para Felipe e quem relatou (privada se foi o Felipe). Correção feita pelo Claude quando o Felipe pedir. **Onde:** copiloto.js, reportar-problema. **Teste:** —
+- **R-092** (29/11) "Reportar problema ou sugestão" (diretoria/gerência) → fila `problemas_reportados` + tarefa na Agenda só para Felipe e quem relatou (privada se foi o Felipe). Correção feita pelo Claude quando o Felipe pedir. **Onde:** copiloto.js, reportar-problema. **Teste:** 69
 
 ## 9. Ouro
 
-- **R-100** (27/11) Valor Balcão 18k digitado à mão; 16k/14k/10k automáticos, sem centavos, final zero. Vendedora ajusta até 5%; acima, gerente. **Onde:** ouro-core.js. **Teste:** —
+- **R-100** (27/11) Valor Balcão 18k digitado à mão; 16k/14k/10k automáticos, sem centavos, final zero. Vendedora ajusta até 5%; acima, gerente. **Onde:** ouro-core.js. **Teste:** 69
 - **R-101** (27/11) Via paga com ouro só salva com o código do cliente confirmado no termo. Conta inteira como venda; a compra do ouro entra como gasto. **Onde:** ouro-core.js, vendas.html, painel-ordens.html. **Teste:** —
 - **R-102** (27/11) Liga: 18k = 75% ouro, 15% prata, 10% cobre; demais teores com liga 60% prata / 40% cobre. Compor/descompor só ADM e diretoria. **Onde:** ouro-core.js. **Teste:** —
 
@@ -104,11 +104,17 @@
 
 - **R-120** (01/11) Nome: número + " - " + nome (ex.: "1 - SERVIÇO OURO SOLDA ANEL"). 1 = serviço, 2–5 = pedras, 6 = insumo primário, 7 = insumo pronto, 8 = produto (só eles no item Produto do Pedido), 9 = relógio. **Teste:** —
 
-## 12. Publicação e trabalho (para a IA)
+## 12. Configurações (gestao_config)
+
+- **R-130** (29/11) Chaves essenciais da configuração não podem sumir nem ficar vazias: lojas, users, funcionarios, formasPagamento, statusOrcamento, tiposServico, fator, viaSequences, impressao, orcamentoAcoes, posVendaAuto, mensagens. O `db-gateway` já recusa salvar config que zere users/lojas. Vigia diário no banco (`config_vigia()`, 06:27 UTC) abre um item em `problemas_reportados` se alguma faltar. **Onde:** sql/config-vigia.sql. **Teste:** —
+- **R-131** (29/11) Foto diária da configuração (sem senhas) em `config_historico`, guardada 90 dias — para restaurar configuração que "mudou sozinha" e ver o que mudou de um dia para o outro. **Onde:** sql/config-vigia.sql. **Teste:** —
+- Quem edita cada chave: lojas/formasPagamento/tiposServico/serviceTypes/fornecedores/tiposProduto → ADMINISTRAÇÃO › Cadastro; funcionarios/users/funcoesAcesso → DP; fator → Cadastro › Produto › Fator; statusOrcamento/orcamentoAcoes/orcamentoAutoMsgConfig → Orçamentos; posVendaAuto/pedidoAcoes/mensagens/mensagensWa → Modelos WhatsApp; metasMensais → Dashboard/Lançamentos; impressao/etiquetaJoia → Configurações de impressão; viaSequences → automático (numeração das vias, não editar à mão).
+
+## 13. Publicação e trabalho (para a IA)
 
 - **R-900** (29/11) Publicar sozinho na oficial (vilaca.app, branch `main`), sem perguntar. Branch `teste` só quando o Felipe pedir "enviar para teste". (Substitui AGENTS.md §11 itens 8 e 10.)
-- **R-901** (10/11) Todo bug corrigido ganha teste; teste nunca é apagado/enfraquecido; mudou a regra → ajustar o teste com comentário da data. `node tests/run.js` verde antes de publicar.
-- **R-902** (29/11) [Fase 2, em construção] Antes de publicar: rodar `node tests/regras.js` (porteiro) — lista as regras tocadas pelos arquivos alterados; se tocar regra ativa, avisar o Felipe.
+- **R-901** (10/11) Todo bug corrigido e toda regra nova ganham teste; teste nunca é apagado/enfraquecido; mudou a regra → ajustar o teste com comentário da data. `node tests/run.js` verde antes de publicar.
+- **R-902** (29/11) Antes de publicar: `node tests/regras.js` (porteiro) lista as regras tocadas pelos arquivos alterados; se a mudança altera regra ativa, avisar o Felipe. `node tests/regras.js --checar` confere o livro. **Teste:** 68
 - **R-903** (18/09) Modelo: Sonnet no dia a dia; Opus para arquitetura, migração de banco em produção, bug crítico. Avisar o Felipe para trocar.
 
 ---

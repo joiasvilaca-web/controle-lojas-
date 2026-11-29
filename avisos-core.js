@@ -1,5 +1,5 @@
 /* avisos-core.js (22/11/2026) — os AVISOS dos módulos num formato único, para a AGENDA (quadro "Avisos do sistema" e calendário).
- * Mesmas regras da tela PAINEL › Avisos (avisos.html → calcularAvisos). Ao mudar uma regra lá, mude aqui também.
+ * As regras ficam em AvisosCore.regras (29/11): avisos.html usa as mesmas funções. Mudou a regra? Mude SÓ aqui e no REGRAS.md.
  * Uso: const lista = await AvisosCore.calcular({ gatewayCall, config, user });
  * Cada aviso: { id, modulo, area, icone, grupo, nivel:'danger'|'wait'|'info', titulo, sub, tag,
  *               data:'AAAA-MM-DD'|null (dia no calendário), rotuloData, abrir:{ alvo, registroId?, tab? }, classe:'urgente'|'importante'|'normal' }
@@ -30,6 +30,21 @@
   function nomeFunc(f){ var ap = (f && f.apelido || '').trim(); return ap || (f && f.nome) || ''; }
   function via(o){ return (o.codigoVia ? o.codigoVia+' — ' : '') + (o.cliente || 'Sem cliente'); }
   var CLASSE = { danger:'urgente', wait:'importante', info:'normal' };
+
+  /* 29/11 — REGRAS ÚNICAS dos avisos (REGRAS.md R-072, R-081, R-082). A Agenda (calcular) e a tela PAINEL › Avisos (avisos.html)
+   * usam ESTAS funções; não copiar a regra para outro arquivo. */
+  function obsOficina(o){ return (o.observacoes||[]).filter(function(x){ return x && x.origem==='oficina'; }).sort(function(a,b){ return (b.criadoEm||0)-(a.criadoEm||0); })[0]; }
+  var R = {
+    DIAS_ORCAMENTO_ABERTO: DIAS_ORCAMENTO_ABERTO, DIAS_PRONTO_SEM_RETIRADA: DIAS_PRONTO_SEM_RETIRADA, STATUS_ORC_FECHADOS: STATUS_ORC_FECHADOS,
+    hoje: hoje, diasDesde: diasDesde, diaUltimaMudancaOrc: diaUltimaMudancaOrc, obsOficina: obsOficina,
+    /* R-082: pendência com Ciente some para todos, menos a Oficina */
+    pendenciaVisivel: function(o, user){ if(o.status!=='pendencia') return false; var ob = obsOficina(o); return (user && user.nivel==='oficina') || !(ob && ob.ciente===true); },
+    osVencida: function(o, hj){ return o.status==='aguardando' && !!o.data && o.data < (hj||hoje()); },
+    orcAberto: function(o){ return STATUS_ORC_FECHADOS.indexOf(o.status) < 0 && !o.rascunho && !o.convertidoEm; },
+    orcVencido: function(o, hj){ return !!o.validade && o.validade < (hj||hoje()); },
+    /* R-072: parado = dias desde a última mudança de status */
+    orcParado: function(o, hj){ return !R.orcVencido(o, hj) && (diasDesde(diaUltimaMudancaOrc(o))||0) >= DIAS_ORCAMENTO_ABERTO; },
+  };
 
   /* 23/11: função ADMINISTRATIVO (marca em user.permissoes._perfil, gravada pelo DP › Funções). */
   function ehAdm(user){ return !!(user && user.permissoes && user.permissoes._perfil==='administrativo'); }
@@ -107,22 +122,22 @@
       var base = { modulo:'CAIXA', area:'Pedido', icone:'recibo', abrir:{ alvo:'os', registroId:o.id } };
       var sub = (o.serviceTypeName||o.descricao||'Serviço') + (o.loja?' · '+o.loja:'') + (o.vendedora?' · '+o.vendedora:'');
       if(o.status==='pendencia'){
-        var ob = (o.observacoes||[]).filter(function(x){ return x && x.origem==='oficina'; }).sort(function(a,b){ return (b.criadoEm||0)-(a.criadoEm||0); })[0];
-        if(!oficina && ob && ob.ciente === true) return;   // 29/11: com CIENTE dado, a pendência some para diretoria, gerência, adm e vendedoras
+        if(!R.pendenciaVisivel(o, user)) return;   // 29/11 (R-082): com CIENTE dado, some para todos menos a Oficina
+        var ob = R.obsOficina(o);
         var motivo = ob ? String(ob.descricao||'').replace(/^\[OFICINA\]\s*/,'').trim() : '';
         add(Object.assign({}, base, { id:'os-pend-'+o.id, grupo:'Vias em pendência', nivel:'danger', titulo:via(o), sub: motivo ? 'Oficina: '+motivo : sub, tag:'pendência', data:o.data||null, rotuloData:'Pendência', ordem:o, obsId: ob ? ob.id : null }));   // 22/11: ordem/obsId → Ciente e recado ao cliente
-      } else if(o.status==='aguardando' && o.data && o.data < hj){
+      } else if(R.osVencida(o, hj)){
         add(Object.assign({}, base, { id:'os-venc-'+o.id, grupo:'Vencidos ainda na oficina', nivel:'danger', titulo:via(o), sub:sub+' · entrega prevista '+fmt(o.data), tag:plural(diasDesde(o.data),'dia','dias')+' de atraso', data:o.data, rotuloData:'Atrasado' }));
       }   // 29/11: "Prontos sem retirada" não aparece mais na Agenda para ninguém
     });
 
     // ---------- CAIXA › Orçamento ----------
-    (adm ? [] : (orcs||[])).filter(function(o){ return !STATUS_ORC_FECHADOS.includes(o.status) && !o.rascunho && !o.convertidoEm && vejoVia(o, false); }).forEach(function(o){
+    (adm ? [] : (orcs||[])).filter(function(o){ return R.orcAberto(o) && vejoVia(o, false); }).forEach(function(o){
       var base = { modulo:'CAIXA', area:'Orçamento', icone:'documento', abrir:{ alvo:'orcamentos', registroId:o.id } };
       var sub = 'Status: '+nomeSt(o.status)+(o.vendedora?' · '+o.vendedora:'');
-      if(o.validade && o.validade < hj){
+      if(R.orcVencido(o, hj)){
         add(Object.assign({}, base, { id:'orc-venc-'+o.id, grupo:'Validade vencida, ainda em aberto', nivel:'danger', titulo:via(o), sub:sub+' · validade '+fmt(o.validade), tag:'expirado', data:o.validade, rotuloData:'Venceu' }));
-      } else if((diasDesde(diaUltimaMudancaOrc(o))||0) >= DIAS_ORCAMENTO_ABERTO){
+      } else if(R.orcParado(o, hj)){
         add(Object.assign({}, base, { id:'orc-parado-'+o.id, grupo:'Abertos sem mudar de status', nivel:'wait', titulo:via(o), sub:sub+' · criado '+fmt(o.data)+(o.validade?' · vale até '+fmt(o.validade):''), tag:plural(diasDesde(diaUltimaMudancaOrc(o))||0,'dia','dias')+' parado', data:null }));
       }
     });
@@ -152,5 +167,5 @@
     out.sort(function(a,b){ return (ordem[a.nivel]-ordem[b.nivel]) || String(a.data||'9').localeCompare(String(b.data||'9')); });
     return out;
   }
-  window.AvisosCore = { calcular: calcular, controlesAdm: controlesAdm, ehAdm: ehAdm };
+  window.AvisosCore = { calcular: calcular, controlesAdm: controlesAdm, ehAdm: ehAdm, regras: R };
 })();

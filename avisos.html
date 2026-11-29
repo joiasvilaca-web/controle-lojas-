@@ -256,8 +256,8 @@ async function listarRecados(){
 }
 
 /* ===== Regras (dias) ===== */
-const DIAS_ORCAMENTO_ABERTO = 5;   // orçamento aberto há X dias sem mudar de status
-const DIAS_PRONTO_SEM_RETIRADA = 7; // O.S. pronta e não retirada há X dias
+const DIAS_ORCAMENTO_ABERTO = AvisosCore.regras.DIAS_ORCAMENTO_ABERTO;   // 29/11: regra única em avisos-core.js
+const DIAS_PRONTO_SEM_RETIRADA = AvisosCore.regras.DIAS_PRONTO_SEM_RETIRADA; // 29/11: regra única em avisos-core.js
 const STATUS_ORC_FECHADOS = ['aprovado', 'recusado'];
 const CAMPOS_FICHA_OBRIGATORIOS = [
   ['cpf','CPF'], ['rg','RG'], ['dataNascimento','Data de nascimento'], ['celularParticular','Celular'],
@@ -367,14 +367,13 @@ async function calcularAvisos(){
   if(ordens){
     __ordensAv = ordens;
     // 04/11: vendedora = gerente — vê os avisos de todas as vias das lojas dela (o servidor já manda só as lojas dela)
-    const vencidas = ordens.filter(o=> o.status==='aguardando' && o.data && o.data < hoje)
+    const vencidas = ordens.filter(o=> AvisosCore.regras.osVencida(o, hoje))
       .sort((a,b)=> (a.data||'').localeCompare(b.data||''));
     const prontas = ordens.filter(o=> o.status==='pronto' && o.data && (diasDesde(o.data)||0) >= DIAS_PRONTO_SEM_RETIRADA)
       .sort((a,b)=> (a.data||'').localeCompare(b.data||''));
     // 10/11: vias EM PENDÊNCIA (a Oficina parou por um problema): mostra em vermelho o que falta e abre a via para editar
     // 29/11: com CIENTE dado, a pendência some para todos (menos a Oficina, que precisa resolver)
-    const obsOficinaRecente = o=> (o.observacoes||[]).filter(x=> x && x.origem==='oficina').sort((a,b)=> (b.criadoEm||0)-(a.criadoEm||0))[0];
-    const pendentes = ordens.filter(o=> o.status==='pendencia' && !(!(currentUser && currentUser.nivel==='oficina') && (obsOficinaRecente(o)||{}).ciente===true))
+    const pendentes = ordens.filter(o=> AvisosCore.regras.pendenciaVisivel(o, currentUser))
       .sort((a,b)=> (a.data||'').localeCompare(b.data||''));
     // 23/11: diretoria vê só as vias que ENTRARAM como abandonada (últimos 7 dias), no lugar das "prontas sem retirada"
     const abandonadas = ordens.filter(o=> o.status==='abandonada' && (Date.now() - (Number((o.abandono&&o.abandono.em)||o.statusEm)||0)) <= 7*86400000)
@@ -419,11 +418,11 @@ async function calcularAvisos(){
   let orcs = (ehDiretoria() || souAdm) ? null : await lerTabela('orcamentos');   // 23/11: diretoria não recebe aviso de orçamento
   if(orcs){
     // 04/11: vendedora = gerente — vê os orçamentos de todas as vendedoras das lojas dela
-    const abertos = orcs.filter(o=> !STATUS_ORC_FECHADOS.includes(o.status));
-    const expirados = abertos.filter(o=> o.validade && o.validade < hoje);
+    const abertos = orcs.filter(o=> AvisosCore.regras.orcAberto(o));
+    const expirados = abertos.filter(o=> AvisosCore.regras.orcVencido(o, hoje));
     /* 29/11: conta desde a última mudança de status (manual ou do robô), não desde a criação */
-    const diaMudou = o=>{ const ds = []; if(o.statusAtualizadoEm) ds.push(String(o.statusAtualizadoEm)); (o.acoesLog||[]).forEach(a=>{ if(a&&a.em) ds.push(String(a.em)); }); (o.historico||[]).forEach(x=>{ if(x&&x.em&&/^Status/i.test(String(x.acao||''))) ds.push(String(x.em)); }); const u = ds.sort().pop(); if(u){ const d = new Date(u); if(!isNaN(d)) return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); } return o.data||o.autoBaseData; };
-    const parados = abertos.filter(o=> !(o.validade && o.validade < hoje) && (diasDesde(diaMudou(o))||0) >= DIAS_ORCAMENTO_ABERTO);
+    const diaMudou = AvisosCore.regras.diaUltimaMudancaOrc;   // 29/11: regra única em avisos-core.js
+    const parados = abertos.filter(o=> AvisosCore.regras.orcParado(o, hoje));
     const grupos = [];
     if(expirados.length) grupos.push({ titulo:'Validade vencida, ainda em aberto', tipo:'danger', itens: expirados.map(o=>({
       titulo: `${o.codigoVia ? o.codigoVia+' — ' : ''}${o.cliente||'Sem cliente'}`,
