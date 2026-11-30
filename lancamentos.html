@@ -1280,6 +1280,7 @@ async function exportarFolha(){
     const m = modeloFolha();
     if(!m.linhas.length){ toast('Ninguém na folha deste mês.'); btn.disabled = false; return; }
     const X = await carregarXLSX();
+    await carregarLojasFuncionarios();
     const mes = document.getElementById('mes').value; const [ano, mm] = mes.split('-');
     const d = dadosFolhaExport(m);
     const cab = ['Nome', ...FOLHA_DOC_COLS.map(c=> c[1])];
@@ -1306,10 +1307,38 @@ async function exportarFolha(){
 /* 29/11 (Felipe, REGRAS.md R-058): folha exportada (Word e Excel) com os MESMOS dados: um bloco por loja cadastrada, nesta ordem de colunas.
  * Total bruto da exportação = soma das colunas listadas (extra … vale-transporte). */
 const FOLHA_DOC_COLS = [['extra','Extra'],['salario','Salário'],['diaEx','Dia extra'],['comissao','Comissão'],['dsr','DSR'],['assid','Assiduidade'],['hextra','H. extra'],['premio','Prêmio'],['vt','Vale-transporte'],['bruto','Total bruto']];
+/* 30/11 (Felipe): a loja de cada pessoa vem do cadastro do DP (ficha › Loja); sem loja lá, vale a loja da vendedora no fator. */
+const BLOCOS_FOLHA = [['loja_mc','Marechal',/OURIVESARIA|MARECHAL/],['loja_jb','João Beraldo',/^JV |JOAO BERALDO/],['loja_jn','Jardim Norte',/JARDIM NORTE/],['loja_ec','Ecommerce',/ECOMMERCE/],['loja_rj','Reforma',/REFORMA/],['loja_of','Oficina',/OFICINA/]];
+const MODULO_PARA_BLOCO = { MARECHAL:'loja_mc', 'JOAO BERALDO':'loja_jb', 'JARDIM NORTE':'loja_jn', REFORMA:'loja_rj' };
+let LOJA_FUNC = {};   // chave da folha (1º nome) → id do bloco
+const ALIAS_FOLHA = { LARYSSA:'LARISSA', EDYLENE:'EDILENE', MEIRE:'MEIRIELI', PATY:'PATRICIA', PHA:'PHABRINNE' };
+const semAc = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
+function lojaDoCadastro(nomeLoja){ const n = semAc(nomeLoja); if(!n) return ''; const b = BLOCOS_FOLHA.find(x=> x[2].test(n)); return b ? b[0] : ''; }
+function mapaLojasFuncionarios(fichas){
+  const out = {}, ativo = {};
+  (fichas||[]).forEach(f=>{
+    if(!f) return; const id = lojaDoCadastro(f.loja); if(!id) return;
+    const at = f.status !== 'desligado';
+    const chaves = [semAc(f.nome).split(/\s+/)[0], semAc(f.apelido)].filter(Boolean);
+    chaves.slice().forEach(k=>{ if(ALIAS_FOLHA[k]) chaves.push(ALIAS_FOLHA[k]); });
+    chaves.forEach(k=>{ if(out[k] && ativo[k] && !at) return; out[k] = id; ativo[k] = at; });
+  });
+  return out;
+}
+async function carregarLojasFuncionarios(){
+  try{
+    const res = await fetch(SUPABASE_URL + '/functions/v1/db-gateway', { method:'POST', headers:{ 'Content-Type':'application/json','apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __senha, op:'selectAll', table:'dp_funcionarios' }) });
+    const j = await res.json();
+    if(j && !j.error) LOJA_FUNC = mapaLojasFuncionarios((j.data||[]).map(r=> r.payload));
+  }catch(e){ console.error('lojas do DP', e); }
+}
 function blocosFolhaDoc(m){
-  const blocos = LOJAS.map(l=>({ nome: LOJA_LABEL[l], linhas: [] }));
-  const outros = { nome: 'Sem loja fixa (gerência, administrativo, oficina e diretoria)', linhas: [] };
-  m.linhas.forEach(l=>{ const i = LOJAS.indexOf(LOJA_DA_VENDEDORA[l.nome]); (i >= 0 ? blocos[i] : outros).linhas.push(l); });
+  const blocos = BLOCOS_FOLHA.map(b=>({ id: b[0], nome: b[1], linhas: [] }));
+  const outros = { nome: 'Sem loja no cadastro', linhas: [] };
+  m.linhas.forEach(l=>{
+    const id = LOJA_FUNC[l.nome] || MODULO_PARA_BLOCO[LOJA_DA_VENDEDORA[l.nome]] || '';
+    (blocos.find(b=> b.id === id) || outros).linhas.push(l);
+  });
   return blocos.concat([outros]).filter(b=> b.linhas.length);
 }
 /* números prontos: { blocos:[{ nome, linhas:[{ nome, v:[…10 números] }], tot:[…] }], geral:[…] } */
@@ -1328,7 +1357,8 @@ function dadosFolhaExport(m){
   });
   return { blocos, geral: geral.map(r2) };
 }
-function exportarFolhaDoc(){
+async function exportarFolhaDoc(){
+  await carregarLojasFuncionarios();
   const m = modeloFolha();
   if(!m.linhas.length){ toast('Ninguém na folha deste mês.'); return; }
   const mes = document.getElementById('mes').value; const [ano, mm] = mes.split('-');
