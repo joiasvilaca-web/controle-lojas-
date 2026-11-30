@@ -3029,6 +3029,37 @@ function cancDetalheHtml(r){
     </div>
   </div>`;
 }
+/* 30/11 (Felipe): no Cancelamento, perguntar se cancela a VIA INTEIRA ou só UM ITEM.
+ * Item = a devolução de item que já existe (Venda: abrirDevolucaoItem; Pedido: abrirDevolverItemOrdem no card Pedido) —
+ * o item volta ao estoque e o valor sai do caixa ou vira crédito, gravado em trocas[] (tipoMov 'devolucao'). */
+function cancItensDisponiveis(r){
+  return (r.reg.itens||[]).filter(it=> it && !it.trocado && !it.devolvido && (r.tipo==='venda' || Number(it.valorUnitario)>0));
+}
+function cancViaInteira(r){
+  if(r.tipo==='venda') abrirCancelarVenda(r.reg);
+  else if(EMBEDDED){ showToast('Abrindo o cancelamento no card Pedido…'); __canc.ordens = null; parent.postMessage({ type:'irParaModulo', alvo:'os', registroId:'cancelar:'+r.reg.id }, '*'); }
+  else showToast('Abra pelo sistema (card Pedido) para cancelar o pedido.');
+}
+function cancSoItem(r){
+  if(r.tipo==='venda') abrirDevolucaoItem(r.reg);
+  else if(EMBEDDED){ showToast('Abrindo a devolução do item no card Pedido…'); __canc.ordens = null; parent.postMessage({ type:'irParaModulo', alvo:'os', registroId:'devolver:'+r.reg.id }, '*'); }
+  else showToast('Abra pelo sistema (card Pedido) para devolver o item.');
+}
+function cancEscolherInteiraOuItem(r){
+  const itens = cancItensDisponiveis(r);
+  const umItem = itens.length > 0;
+  openModal(`
+    <h3>Cancelar ${r.tipo==='venda'?'venda':'pedido'} ${escapeHtml(r.via||'')}</h3>
+    <p class="muted">${escapeHtml(r.cliente||'Cliente não identificado')} · ${fmtMoeda(r.valor)}. Você quer cancelar a via inteira ou só um item?</p>
+    <div style="display:grid;gap:10px;margin-top:14px;">
+      <button class="btn btn-danger" id="cc_inteira" style="justify-content:flex-start;">${ic('cancelar',16)} Via inteira <span style="font-weight:400;margin-left:6px;opacity:.9;">— todos os itens</span></button>
+      <button class="btn btn-ghost" id="cc_item" style="justify-content:flex-start;" ${umItem?'':'disabled'}>${ic('devolver',16)} Selecionar item <span class="muted" style="font-weight:400;margin-left:6px;">— ${umItem ? itens.length+' '+(itens.length===1?'item disponível':'itens disponíveis') : 'nenhum item disponível'}</span></button>
+    </div>
+    <div class="modal-actions"><button class="btn btn-ghost" id="cc_voltar">Voltar</button></div>`);
+  document.getElementById('cc_voltar').addEventListener('click', closeModal);
+  document.getElementById('cc_inteira').addEventListener('click', ()=>{ closeModal(); cancViaInteira(r); });
+  const bi = document.getElementById('cc_item'); if(bi && umItem) bi.addEventListener('click', ()=>{ closeModal(); cancSoItem(r); });
+}
 async function renderCancelBusca(main){
   main.innerHTML = `<div class="page-head"><div><h1 class="page-title">Cancelamento</h1><p class="page-sub">Busque a via pelo <b>cliente</b> (nome, telefone ou CPF), pelo <b>código da via</b> ou pela <b>data</b> (ex.: 15/10/2026). A via cancelada fica no dia em que foi feita e entra como <b>devolução</b> no dia do cancelamento — sai do faturamento e da comissão desse dia.</p></div></div>
     <div class="card"><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
@@ -3064,9 +3095,7 @@ async function renderCancelBusca(main){
     }));
     box.querySelectorAll('[data-ccanc]').forEach(b=> b.addEventListener('click', ()=>{
       const r = achar(b.dataset.ccanc); if(!r) return;
-      if(r.tipo==='venda') abrirCancelarVenda(r.reg);
-      else if(EMBEDDED){ showToast('Abrindo o cancelamento no card Pedido…'); __canc.ordens = null; parent.postMessage({ type:'irParaModulo', alvo:'os', registroId:'cancelar:'+r.reg.id }, '*'); }
-      else showToast('Abra pelo sistema (card Pedido) para cancelar o pedido.');
+      cancEscolherInteiraOuItem(r);   // 30/11 (Felipe, REGRAS.md R-044): pergunta se é a via inteira ou só um item
     }));
   }
   desenhar();
@@ -3080,16 +3109,23 @@ async function renderDevolucoes(main){
   await ordensParaCancelamento(true);
   function desenhar(){
     const box = document.getElementById('devRes'); if(!box) return;
-    const lista = cancTodas().filter(r=> r.cancelada && cancDataLocal(r.reg.canceladoEm).slice(0,7)===__canc.mes)
-      .sort((a,b)=> Number(b.reg.canceladoEm||0)-Number(a.reg.canceladoEm||0));
+    /* 30/11: via inteira cancelada + itens devolvidos (cancelamento de um item) no mês */
+    const lista = [];
+    cancTodas().forEach(r=>{
+      if(r.cancelada && cancDataLocal(r.reg.canceladoEm).slice(0,7)===__canc.mes) lista.push(Object.assign({}, r, { quando: cancDataLocal(r.reg.canceladoEm), ord: Number(r.reg.canceladoEm||0), oque: 'Via inteira', motivo: r.reg.motivoCancelamento||'', por: r.reg.canceladoPor||'' }));
+      (r.reg.trocas||[]).filter(t=> t && t.tipoMov==='devolucao' && String(t.data||'').slice(0,7)===__canc.mes).forEach(t=>{
+        lista.push(Object.assign({}, r, { valor: Number(t.itemAntigoValor)||Math.abs(Number(t.diferenca))||0, quando: String(t.data).slice(0,10), ord: Number(t.criadoEm||0), oque: 'Item: '+(t.itemAntigoDescricao||''), motivo: t.motivo||'', por: t.feitoPor||'' }));
+      });
+    });
+    lista.sort((a,b)=> b.ord - a.ord);
     const tot = lista.reduce((a,r)=>a+r.valor,0);
     const porVend = {}; lista.forEach(r=>{ porVend[r.vendedora] = (porVend[r.vendedora]||0) + r.valor; });
     if(!lista.length){ box.innerHTML = `<div class="card" style="margin-top:14px;"><div class="muted">Nenhuma devolução neste mês${cancLoja()?' nesta loja':''}.</div></div>`; return; }
     box.innerHTML = `<div class="card" style="margin-top:14px;">
       <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;"><div class="section-label" style="margin:0;">${lista.length} devolução(ões)</div><b>Total ${fmtMoeda(tot)}</b></div>
       <div class="muted" style="font-size:13px;margin:6px 0 10px;">Por vendedora: ${Object.entries(porVend).sort((a,b)=>b[1]-a[1]).map(([n,v])=>escapeHtml(n)+' '+fmtMoeda(v)).join(' · ')}</div>
-      <div class="table-wrap"><table><thead><tr><th>Cancelada em</th><th>Tipo</th><th>Via</th><th>Feita em</th><th>Loja</th><th>Cliente</th><th>Vendedora</th><th style="text-align:right;">Valor</th><th>Motivo</th><th>Por</th></tr></thead><tbody>
-      ${lista.map(r=>`<tr><td style="white-space:nowrap;">${fmtDate(cancDataLocal(r.reg.canceladoEm))}</td><td>${r.tipo==='venda'?'Venda':'Pedido'}</td><td><b>${escapeHtml(r.via||'—')}</b></td><td style="white-space:nowrap;">${fmtDate(r.data)}</td><td>${escapeHtml(cancNomeLoja(r.lojaId))}</td><td>${escapeHtml(r.cliente||'—')}</td><td>${escapeHtml(r.vendedora)}</td><td style="text-align:right;white-space:nowrap;">${fmtMoeda(r.valor)}</td><td>${escapeHtml(r.reg.motivoCancelamento||'')}</td><td>${escapeHtml(r.reg.canceladoPor||'')}</td></tr>`).join('')}
+      <div class="table-wrap"><table><thead><tr><th>Cancelada em</th><th>Tipo</th><th>Via</th><th>Feita em</th><th>Loja</th><th>Cliente</th><th>Vendedora</th><th>O que saiu</th><th style="text-align:right;">Valor</th><th>Motivo</th><th>Por</th></tr></thead><tbody>
+      ${lista.map(r=>`<tr><td style="white-space:nowrap;">${fmtDate(r.quando)}</td><td>${r.tipo==='venda'?'Venda':'Pedido'}</td><td><b>${escapeHtml(r.via||'—')}</b></td><td style="white-space:nowrap;">${fmtDate(r.data)}</td><td>${escapeHtml(cancNomeLoja(r.lojaId))}</td><td>${escapeHtml(r.cliente||'—')}</td><td>${escapeHtml(r.vendedora)}</td><td>${escapeHtml(r.oque)}</td><td style="text-align:right;white-space:nowrap;">${fmtMoeda(r.valor)}</td><td>${escapeHtml(r.motivo)}</td><td>${escapeHtml(r.por)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
   }
   desenhar();
