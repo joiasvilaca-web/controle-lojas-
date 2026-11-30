@@ -5,6 +5,7 @@
 <script src="tema.js"></script>
 <script src="maiusculas.js"></script>
 <script src="busca.js"></script>
+<script src="cancelamento-regras.js"></script>
 <script src="usuario-confirma.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -4336,6 +4337,8 @@ function podeCancelarVenda(venda){
 }
 async function abrirCancelarVenda(venda){
   if(!venda || venda.status==='cancelada') return;
+  if(CancRegras.soPeloCard(venda, MODO_CANCEL, showToast, EMBEDDED)) return;   // 30/11 R-046
+  if(await CancRegras.bloqueioDiretoria(venda, currentUser, 'cancelar', caixaFechadoEm, alert)) return;   // 30/11 R-045
   if(!podeCancelarVenda(venda) && !__vendasLiberadas.has(venda.id)){ const a = await autorizarGerencia('cancelar_venda', 'Cancelar a venda '+(venda.codigoVia||'')+' de '+(venda.cliente||''), venda.id, venda.lojaId); if(!a) return; __vendasLiberadas.add(venda.id); }
   if(await bloqueadoPorCaixaFechado(venda.lojaId)) return;
   if(venda.trocas && venda.trocas.some(t=>!t.desfeita && t.tipoMov!=='estornoTroca')){ showToast('Esta venda já teve item devolvido ou trocado. Desfaça a troca/devolução (em "Ver venda completa") ou devolva os itens que sobraram um a um em vez de cancelar a venda inteira (cancelar devolveria ao estoque também a peça que já voltou).'); return; }
@@ -4343,7 +4346,7 @@ async function abrirCancelarVenda(venda){
   openModal(`
     <h3>Cancelar venda</h3>
     <p class="muted">Venda de ${escapeHtml(venda.cliente||'cliente não identificado')} · ${fmtDate(venda.data)} · <b>${fmtMoeda(venda.valorTotal)}</b></p>
-    ${recebido>0 ? `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Esta venda já recebeu ${fmtMoeda(recebido)}.</b><small>Ao confirmar, você escolhe: deixar como crédito do cliente ou devolver o valor.</small></div></div>` : ''}
+    ${recebido>0 ? `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Esta venda já recebeu ${fmtMoeda(recebido)}.</b><small>Ao confirmar, o valor pago vira <b>crédito do cliente</b> (qualquer que tenha sido a forma de pagamento).</small></div></div>` : ''}
     ${venda.estoqueConsumido && Object.keys(venda.estoqueConsumido).length>0 ? `<div class="aviso aviso-info">${ic('pacote')}<div>Os itens desta venda voltam ao estoque automaticamente.</div></div>` : `<div class="aviso aviso-wait">${ic('alerta')}<div><b>Venda antiga, sem registro de baixa de estoque.</b><small>Se ela baixou estoque, ajuste à mão em Configurações › Cadastro › Produto.</small></div></div>`}
     <div class="aviso aviso-info">${ic('alerta')}<div>A venda fica na lista como <b>CANCELADA</b>, para consulta.${venda.data !== hoje() ? '<small>Venda de outro dia: ela fica no dia em que foi feita e entra como <b>devolução hoje</b> (desconta no faturamento e na comissão de hoje).</small>' : ''}</div></div>
     <div class="field" style="margin-top:14px;"><label for="cv_motivo">Motivo do cancelamento <span class="muted">(obrigatório)</span></label><textarea id="cv_motivo" style="min-height:70px;" placeholder="Ex.: cliente desistiu, erro de lançamento"></textarea></div>
@@ -4357,10 +4360,10 @@ async function abrirCancelarVenda(venda){
     const motivo = maiusc(document.getElementById('cv_motivo').value);
     if(!motivo){ showToast('Escreva o motivo do cancelamento.'); return; }
     let dest = null;
-    if(recebido > 0.004){
+    if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
       const cli = await localizarClienteDaVenda(venda);
-      dest = await perguntarDestinoEstorno(recebido, !!cli, 'Esta venda');
-      if(!dest){ closeModal(); return; }
+      if(!cli){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return; }
+      dest = { tipo:'credito' };
     }
     closeModal();   // 27/11: fecha assim que confirma o destino; o resto roda por trás
     try{ await executarCancelamentoVenda(venda, motivo, dest); }
@@ -4819,8 +4822,11 @@ async function devolverEstoqueDoItem(venda, item, lojaEstoque){
     }
   }
 }
-function abrirDevolucaoItem(venda){
+async function abrirDevolucaoItem(venda){
   if(!venda || venda.status==='cancelada') return;
+  if(CancRegras.soPeloCard(venda, MODO_CANCEL, showToast, EMBEDDED)) return;   // 30/11 R-046
+  if(await CancRegras.bloqueioDiretoria(venda, currentUser, 'devolver o item', caixaFechadoEm, alert)) return;   // 30/11 R-045
+  const soCredito = CancRegras.viaPaga(venda);   // 30/11 R-047: via paga → o valor do item vira crédito do cliente
   if(!podeDevolverItem()){ showToast('A oficina não registra devolução.'); return; }
   const disponiveis = (venda.itens||[]).map((it,idx)=>({it,idx})).filter(x=>!x.it.trocado && !x.it.devolvido);
   if(disponiveis.length===0){ showToast('Não há itens desta venda disponíveis pra devolução.'); return; }
@@ -4831,7 +4837,7 @@ function abrirDevolucaoItem(venda){
     <div class="field" style="margin-top:14px;"><label for="dv_item">Item devolvido</label>
       <select id="dv_item">${disponiveis.map(x=>`<option value="${x.idx}">${x.it.quantidade}× ${escapeHtml(x.it.produto)}${x.it.metal?' ('+escapeHtml(x.it.metal)+')':''} — ${fmtMoeda(Number(x.it.quantidade)*Number(x.it.valorUnitario||0))}</option>`).join('')}</select></div>
     <div class="field"><label for="dv_forma">Devolver o valor como</label>
-      <select id="dv_forma"><option value="" selected>Escolha…</option><option value="__credito">CRÉDITO DO CLIENTE (fica para a próxima compra)</option>${(config.formasPagamento||[]).map(pt=>`<option value="${pt.id}">${escapeHtml(String(pt.nome||'').toUpperCase())}</option>`).join('')}</select></div>
+      ${soCredito ? `<select id="dv_forma" disabled><option value="__credito" selected>CRÉDITO DO CLIENTE (o valor pago vira crédito)</option></select>` : `<select id="dv_forma"><option value="" selected>Escolha…</option><option value="__credito">CRÉDITO DO CLIENTE (fica para a próxima compra)</option>${(config.formasPagamento||[]).map(pt=>`<option value="${pt.id}">${escapeHtml(String(pt.nome||'').toUpperCase())}</option>`).join('')}</select>`}</div>
     <div class="field"><label for="dv_motivo">Motivo</label><input id="dv_motivo" placeholder="Ex.: cliente desistiu, defeito"></div>
     <div id="dv_hint" class="aviso aviso-info" style="font-weight:700;"></div>
     <div class="modal-actions"><button class="btn btn-ghost" id="dv_fechar">Voltar</button><button class="btn btn-danger" id="dv_confirmar">${ic('devolver')} Confirmar devolução</button></div>
@@ -5487,6 +5493,7 @@ function abrirNotaVenda(v){
    ============================================================ */
 async function abrirEditarVenda(v){
   if(!v || v.status==='cancelada') return;
+  if(await CancRegras.bloqueioDiretoria(v, currentUser, 'editar', caixaFechadoEm, alert)) return;   // 30/11 R-045: senha de gerente não libera
   if(!podeCancelarVenda(v) && !__vendasLiberadas.has(v.id)){ const a = await autorizarGerencia('editar_venda', 'Editar a venda '+(v.codigoVia||'')+' de '+(v.cliente||''), v.id, v.lojaId); if(!a) return; __vendasLiberadas.add(v.id); }
   openModal(`
     <h3>Editar venda</h3>

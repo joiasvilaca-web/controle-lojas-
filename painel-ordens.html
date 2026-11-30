@@ -16,6 +16,7 @@
 <script src="cupom.js"></script>
 <script src="vias-impressao.js"></script>
 <script src="condicoes-pagamento.js"></script>
+<script src="cancelamento-regras.js"></script>
 <script src="ouro-core.js"></script>
 <script src="vilaca-extras.js"></script>
 <script src="acompanhamento-ui.js"></script>
@@ -1816,13 +1817,15 @@ const refazerOuroDaVia = v=> OuroVia.refazer(v);
 
 /** Retorna false se a pessoa voltou atrás na escolha do destino (nada foi alterado). */
 async function aplicarCancelamentoOrdem(order, motivo){
+  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED)) return false;   // 30/11 R-046
+  if(await CancRegras.bloqueioDiretoria(order, currentUser, 'cancelar', caixaFechadoEm, alert)) return false;   // 30/11 R-045
   if(await bloqueadoPorCaixaFechado(order.lojaId)) return false;
   const recebido = valorRecebidoDe(order);
   let dest = null;
-  if(recebido > 0.004){
+  if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
     const cliDest = await localizarClienteDaOrdem(order);
-    dest = await perguntarDestinoEstorno(recebido, !!cliDest, 'Este pedido');
-    if(!dest) return false;
+    if(!cliDest){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return false; }
+    dest = { tipo:'credito' };
   }
   closeModal();   // 27/11: a janela fecha assim que o cancelamento é confirmado (antes ficava parada até tudo terminar)
   await reverterFiadoECreditoOrdem(order);
@@ -1856,6 +1859,8 @@ async function abrirCancelarOrdem(order){
   if(!order || order.status==='cancelado') return;
   /* 23/11: pedido que já teve devolução de item não pode ser cancelado direto — o cancelamento
      devolveria ao estoque também a peça que já voltou, e tiraria do caixa um valor já devolvido. */
+  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED)) return;   // 30/11 R-046
+  if(await CancRegras.bloqueioDiretoria(order, currentUser, 'cancelar', caixaFechadoEm, alert)) return;   // 30/11 R-045
   if((order.trocas||[]).length>0){ showToast('Este pedido já teve item devolvido. Para encerrar o resto, devolva os itens que sobraram um a um em vez de cancelar o pedido inteiro.'); return; }
   if(!podeCancelarOrdem(order)){ const a = await autorizarGerencia('cancelar_pedido', 'Cancelar o pedido '+(viaTxt(order)||'')+' de '+(order.cliente||''), order.id, order.lojaId); if(!a) return; }
   if(await bloqueadoPorCaixaFechado(order.lojaId)) return;
@@ -1863,7 +1868,7 @@ async function abrirCancelarOrdem(order){
   openModal(`
     <h3>Cancelar pedido</h3>
     <p>${escapeHtml(order.cliente||'Cliente não identificado')} · Via ${escapeHtml(viaTxt(order)||'—')} · <b>${fmtMoeda(order.valorTotal)}</b></p>
-    ${recebido>0 ? `<div class="aviso-linha excede" style="margin-bottom:12px;">${ico('alerta')}<span>Este pedido já recebeu ${fmtMoeda(recebido)}. Ao confirmar, você escolhe: crédito do cliente ou devolução.</span></div>` : ''}
+    ${recebido>0 ? `<div class="aviso-linha excede" style="margin-bottom:12px;">${ico('alerta')}<span>Este pedido já recebeu ${fmtMoeda(recebido)}. Ao confirmar, o valor pago vira <b>crédito do cliente</b> (qualquer que tenha sido a forma de pagamento).</span></div>` : ''}
     <div class="field"><label>Motivo do cancelamento <span class="muted">(obrigatório)</span></label><textarea id="co_motivo" style="min-height:70px;" placeholder="Ex: cliente desistiu, erro de lançamento..."></textarea></div>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="co_fechar">Voltar</button>
@@ -3678,6 +3683,7 @@ function mountObservacoes(container, orderLike, persisted){
    ============================================================ */
 const EMBEDDED = window.self !== window.top;
 let pendingAbrirId = null;
+let __viaDoCardCancel = null;   // id do pedido aberto pelo card Cancelamento (PDV)
 /* abrirRegistro: "<id>" abre o pedido; "cancelar:<id>" (card Cancelamento) abre direto o cancelamento; "devolver:<id>" a devolução de um item. */
 function abrirPendente(){
   const bruto = String(pendingAbrirId||''); pendingAbrirId = null;
@@ -3685,6 +3691,7 @@ function abrirPendente(){
   const id = cancelar ? bruto.slice(9) : devolver ? bruto.slice(9) : bruto;
   const alvo = orders.find(o=>o.id===id);
   if(!alvo){ if(cancelar || devolver) showToast('Pedido não encontrado.'); return; }
+  __viaDoCardCancel = (cancelar || devolver) ? alvo.id : null;   // 30/11 R-046: via paga só se cancela vindo do card Cancelamento
   if(cancelar) abrirCancelarOrdem(alvo); else if(devolver) abrirDevolverItemOrdem(alvo); else openEditModal(alvo.id, false);
 }
 function atualizarFaixaLoja(){
@@ -4639,7 +4646,10 @@ async function abrirDevolverItemOrdem(order){
   if(!order) return;
   if(order.status==='cancelado' || order.status==='rascunho'){ showToast('Pedido cancelado ou rascunho não tem devolução.'); return; }
   if(!podeDevolverItemOrdem()){ showToast('A oficina não registra devolução.'); return; }
+  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED)) return;   // 30/11 R-046
+  if(await CancRegras.bloqueioDiretoria(order, currentUser, 'devolver o item', caixaFechadoEm, alert)) return;   // 30/11 R-045
   if(await bloqueadoPorCaixaFechado(order.lojaId)) return;
+  const soCredito = CancRegras.viaPaga(order);   // 30/11 R-047
   const disponiveis = (order.itens||[]).map((it,idx)=>({it,idx})).filter(x=> x.it && !x.it.devolvido && Number(x.it.valorUnitario)>0);
   if(!disponiveis.length){ showToast('Não há itens com valor disponíveis para devolução neste pedido.'); return; }
   const lojaEstoque = estoqueLojaIdDaOrdem(order) || order.reservaLojaId || order.lojaId;
@@ -4651,7 +4661,7 @@ async function abrirDevolverItemOrdem(order){
     <div class="campo"><label for="do_item">Item devolvido</label>
       <select id="do_item" style="width:100%">${disponiveis.map(x=>`<option value="${x.idx}">${escapeHtml(String(x.it.quantidade))}× ${escapeHtml(x.it.produto||'Item')}${x.it.metal?' ('+escapeHtml(x.it.metal)+')':''} — ${fmtMoeda(Number(x.it.quantidade)*Number(x.it.valorUnitario||0))}</option>`).join('')}</select></div>
     <div class="campo"><label for="do_forma">Devolver o valor como</label>
-      <select id="do_forma" style="width:100%"><option value="" selected>Escolha…</option><option value="__credito">CRÉDITO DO CLIENTE (fica para a próxima compra)</option>${formas.map(f=>`<option value="${escapeHtml(f.id)}">${escapeHtml(String(f.nome||f.label||f.id).toUpperCase())}</option>`).join('')}</select></div>
+      ${soCredito ? `<select id="do_forma" style="width:100%" disabled><option value="__credito" selected>CRÉDITO DO CLIENTE (o valor pago vira crédito)</option></select>` : `<select id="do_forma" style="width:100%"><option value="" selected>Escolha…</option><option value="__credito">CRÉDITO DO CLIENTE (fica para a próxima compra)</option>${formas.map(f=>`<option value="${escapeHtml(f.id)}">${escapeHtml(String(f.nome||f.label||f.id).toUpperCase())}</option>`).join('')}</select>`}</div>
     <div class="campo"><label for="do_motivo">Motivo</label><input id="do_motivo" style="width:100%" placeholder="Ex.: cliente desistiu, defeito"></div>
     <div class="aviso-linha" id="do_hint" style="margin:10px 0;font-weight:700;"></div>
     ${comNota
@@ -6165,6 +6175,8 @@ async function openEditModal(orderId, somenteLeitura, soPagamento){
   if(currentUser.nivel==='oficina'){
     openEditModalOficina(order);
   } else {
+    /* 30/11 R-045: via paga com caixa fechado — só a diretoria edita (os demais abrem só para ver; status segue pela lista/quadro; receber saldo segue liberado) */
+    if(!somenteLeitura && !soPagamento && await CancRegras.bloqueioDiretoria(order, currentUser, 'editar', caixaFechadoEm, showToast)) somenteLeitura = true;
     openEditModalCompleto(order, { somenteLeitura: !!somenteLeitura, soPagamento: !!soPagamento });
   }
 }

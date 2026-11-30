@@ -54,7 +54,11 @@ Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Fel
 - **R-041** (24/11) Desfazer troca/cancelar venda: crédito do cliente = valor ORIGINAL pago pelo produto trocado. A diferença paga em dinheiro/pix na troca NÃO vira crédito (devolver por fora). **Onde:** vendas.html. **Teste:** 26, 67
 - **R-042** (12/11) Ouro entregue a mais que a compra: a sobra vira crédito do cliente e só entra no caixa/comissão quando o crédito for USADO. (Substitui a de 06/11.) **Onde:** vendas.html, caixa-calc.js. **Teste:** 17, 27
 - **R-043** (01/11) Cashback: 10% do pago em DINHEIRO; ativa no dia seguinte; vale 60 dias; abate até 50% de uma nova compra; vale em qualquer loja; cancelamento estorna. **Onde:** cashback.js. **Teste:** 25
-- **R-044** (30/11) ADM › **Cancelamento**: cada via mostra já de início dois botões: **Cancelar via inteira** e **Cancelar item**. Item = devolução do item que já existe (Venda: Devolver item; Pedido: Devolver item do pedido) — o item volta ao estoque e o valor sai do caixa ou vira crédito, no dia da devolução (conta como devolução no caixa e na comissão, igual à R-040). A aba Devoluções mostra as vias inteiras e os itens devolvidos. Na devolução do item, a forma de devolver **não vem pré-escolhida** (30/11): a pessoa escolhe CRÉDITO DO CLIENTE (primeira opção) ou a forma em que o dinheiro sai. **Onde:** vendas.html, painel-ordens.html. **Teste:** 74, 75
+- **R-044** (30/11) PDV › **Cancelamento** (card no PDV desde 30/11, R-048): cada via mostra já de início dois botões: **Cancelar via inteira** e **Cancelar item**. Item = devolução do item que já existe (Venda: Devolver item; Pedido: Devolver item do pedido) — o item volta ao estoque e o valor sai do caixa ou vira crédito, no dia da devolução (conta como devolução no caixa e na comissão, igual à R-040). A aba Devoluções mostra as vias inteiras e os itens devolvidos. Na devolução do item, a forma de devolver **não vem pré-escolhida** (30/11): a pessoa escolhe CRÉDITO DO CLIENTE (primeira opção) ou a forma em que o dinheiro sai. **Onde:** vendas.html, painel-ordens.html. **Teste:** 74, 75
+- **R-045** (30/11) Via já **paga** e com o **caixa fechado** (do dia da via ou de algum pagamento): só a **DIRETORIA** edita ou cancela. Senha de vendedora ou de gerente não libera. No Pedido, quem não é diretoria abre só para ver (status pela lista/quadro e receber saldo continuam liberados). **Onde:** cancelamento-regras.js, vendas.html, painel-ordens.html. **Teste:** 76
+- **R-046** (30/11) Cancelar uma via **paga** (inteira ou um item) só pelo card **Cancelamento** do PDV; fora dele o app avisa e abre o card. **Onde:** cancelamento-regras.js, vendas.html, painel-ordens.html. **Teste:** 76
+- **R-047** (30/11) Ao cancelar (via inteira ou item), o valor pago vira **crédito do cliente**, qualquer que tenha sido a forma de pagamento (sem devolução em dinheiro/pix/cartão pelo app). Cliente precisa estar no cadastro. Como o dinheiro fica na loja, não há saída no caixa; a venda continua no faturamento/comissão e o uso do crédito depois não conta de novo. (Substitui a escolha "crédito ou devolver" de 02/11–27/11.) **Onde:** vendas.html, painel-ordens.html. **Teste:** 76
+- **R-048** (30/11) O card **CANCELAMENTO** fica no **PDV** (saiu do ADM). **Onde:** index.html. **Teste:** 76
 
 ## 4. Caixa, Dashboard e comissão
 
@@ -129,4 +133,6 @@ Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Fel
 - 01/11 "Fiado = à vista" → R-020 (Fiado = cartão, confirmado 29/11).
 - 21/11 "Vilacinha feminino" → R-090 (23/11).
 - 08/11 "Publicar via branch teste e depois merge" → R-900 (29/11).
+- 02/11–27/11 "Cancelamento: escolher crédito do cliente ou devolver o valor" → R-047 (30/11, sempre crédito).
+- 30/11 card Cancelamento no ADM → R-048 (PDV).
 - 18/09 "Cursor + Sonnet 4.6" → Cursor cancelado em 23/10; R-903.
