@@ -381,7 +381,7 @@ table.ger input.din,table.ger input.pct{width:100px;padding:5px 6px;font-size:12
         <span class="muted" id="infoFolha"></span>
         <div class="acoes">
           <button class="btn btn-ghost" id="copiarFolha" title="Copia a tabela para colar no Excel"><span data-ico="copiar"></span>Copiar tabela</button>
-          <button class="btn btn-ghost" id="exportarFolha" title="Baixa a planilha .xlsx (abas Folha e Regras)"><span data-ico="baixar"></span>Exportar folha</button>
+          <button class="btn btn-ghost" id="exportarFolha" title="Baixa a planilha .xlsx com os mesmos dados do Word (por loja)"><span data-ico="baixar"></span>Exportar folha</button>
           <button class="btn btn-ghost" id="exportarFolhaDoc" title="Baixa um arquivo do Word com a folha separada por loja"><span data-ico="baixar"></span>Exportar em Word</button>
           <button class="btn btn-accent" id="salvarFolha">Salvar folha</button>
         </div>
@@ -1274,38 +1274,37 @@ function carregarXLSX(){
   return new Promise((ok, erro)=>{ const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; sc.onload = ()=> ok(window.XLSX); sc.onerror = erro; document.head.appendChild(sc); });
 }
 async function exportarFolha(){
+  /* 29/11 (Felipe, REGRAS.md R-058): a planilha mostra os MESMOS dados do Word — blocos por loja, mesmas colunas, total bruto = soma do listado. */
   const btn = document.getElementById('exportarFolha'); btn.disabled = true;
   try{
+    const m = modeloFolha();
+    if(!m.linhas.length){ toast('Ninguém na folha deste mês.'); btn.disabled = false; return; }
     const X = await carregarXLSX();
     const mes = document.getElementById('mes').value; const [ano, mm] = mes.split('-');
-    const { m, cab, linhas, tot } = matrizFolha();
-    const titulo = [[`GRUPO VILAÇA JOIAS — FOLHA DE PAGAMENTO ${MESES[Number(mm)-1].toUpperCase()}/${ano}`], [`Gerada em ${new Date().toLocaleString('pt-BR')}${currentUser&&currentUser.nome?' por '+currentUser.nome:''}`], []];
-    const ws = X.utils.aoa_to_sheet([...titulo, cab, ...linhas, tot]);
-    const ini = titulo.length + 1, fim = ini + linhas.length;
-    for(let r = ini; r <= fim; r++) for(let c = 2; c < cab.length; c++){
-      const cel = ws[X.utils.encode_cell({ r, c })]; if(cel && cel.t==='n') cel.z = FOLHA_COLS[c-2].nosum ? '0' : (FOLHA_COLS[c-2].k==='fator' ? '0.00"%"' : '#,##0.00');
-    }
-    ws['!cols'] = cab.map((h,i)=>({ wch: i===0 ? 12 : i===1 ? 24 : Math.max(11, h.length+2) }));
-    ws['!freeze'] = { xSplit:1, ySplit:titulo.length+1 };
-    const p = folhaEstado.params;
-    const regras = [['REGRA','VALOR'], ...Object.keys(PARAMS_LABEL).map(k=>[PARAMS_LABEL[k], Number(p[k])||0]),
-      [], ['Dias úteis (seg. a sáb., sem feriados)', m.cal.diasUteis], ['Domingos + feriados (DSR)', m.cal.descanso], ['Feriados', m.cal.nomes.join(' · ') || '—'],
-      [], ['Ordem de preenchimento do total do mês', 'salário → VR → dia extra → comissão → DSR → assiduidade → H. extra → prêmio'],
-      ['Somam por fora (não entram na divisão)', 'vale-transporte e plano dental'],
-      ['Total base', 'todas as verbas, sem VT e dental'], ['Total bruto', 'total base + VT + dental'], ['Total líquido', 'total bruto − vale adiantamento'],
-      ['Total líquido descontos', 'total líquido − INSS − IRRF − desconto VT − outros descontos'],
-      ['Base INSS (estimativa)', 'salário, dia extra, comissão, DSR, assiduidade, H. extra (sem prêmio, VR, VT, dental) — tabela 2026'],
-      ['Base IRRF (estimativa)', 'total base sem VR — tabela 2026 com redução até R$ 5 mil / R$ 7.350'],
-      ['Valores digitados à mão', m.linhas.filter(l=> l.inp.man && Object.keys(l.inp.man).length).map(l=> l.nome+': '+Object.keys(l.inp.man).map(k=> (VERBA_LABEL[k]||k)+' '+fmt(l.inp.man[k])).join(', ')).join(' · ') || '—']];
-    const wr = X.utils.aoa_to_sheet(regras); wr['!cols'] = [{ wch:44 }, { wch:90 }];
+    const d = dadosFolhaExport(m);
+    const cab = ['Nome', ...FOLHA_DOC_COLS.map(c=> c[1])];
+    const aoa = [[`GRUPO VILAÇA JOIAS — FOLHA DE PAGAMENTO ${MESES[Number(mm)-1].toUpperCase()}/${ano}`],
+      [`Gerada em ${new Date().toLocaleString('pt-BR')}${currentUser&&currentUser.nome?' por '+currentUser.nome:''}. Valores em R$. Total bruto = soma das colunas desta lista.`], []];
+    const numLinhas = [];   // linhas com números (para formatar)
+    const pushNum = r=>{ numLinhas.push(aoa.length); aoa.push(r); };
+    d.blocos.forEach(b=>{
+      aoa.push([b.nome]); aoa.push(cab);
+      b.linhas.forEach(l=> pushNum([l.nome, ...l.v]));
+      pushNum(['Total', ...b.tot]); aoa.push([]);
+    });
+    aoa.push(['Total geral']); aoa.push(cab); pushNum(['TODAS AS LOJAS', ...d.geral]);
+    const ws = X.utils.aoa_to_sheet(aoa);
+    numLinhas.forEach(r=>{ for(let c = 1; c < cab.length; c++){ const cel = ws[X.utils.encode_cell({ r, c })]; if(cel && cel.t==='n') cel.z = '#,##0.00'; } });
+    ws['!cols'] = cab.map((h,i)=>({ wch: i===0 ? 22 : Math.max(11, h.length+2) }));
     const wb = X.utils.book_new();
-    X.utils.book_append_sheet(wb, ws, 'Folha'); X.utils.book_append_sheet(wb, wr, 'Regras');
+    X.utils.book_append_sheet(wb, ws, 'Folha');
     X.writeFile(wb, `folha-vilaca-${mes}.xlsx`);
-  }catch(e){ toast('Não consegui gerar a planilha. Confira a internet ou use “Copiar tabela”.'); }
+  }catch(e){ console.error(e); toast('Não consegui gerar a planilha. Confira a internet ou use “Copiar tabela”.'); }
   btn.disabled = false;
 }
 
-/* 29/11 (Felipe, REGRAS.md R-058): folha em Word (.doc), um bloco por loja cadastrada, nesta ordem de colunas. */
+/* 29/11 (Felipe, REGRAS.md R-058): folha exportada (Word e Excel) com os MESMOS dados: um bloco por loja cadastrada, nesta ordem de colunas.
+ * Total bruto da exportação = soma das colunas listadas (extra … vale-transporte). */
 const FOLHA_DOC_COLS = [['extra','Extra'],['salario','Salário'],['diaEx','Dia extra'],['comissao','Comissão'],['dsr','DSR'],['assid','Assiduidade'],['hextra','H. extra'],['premio','Prêmio'],['vt','Vale-transporte'],['bruto','Total bruto']];
 function blocosFolhaDoc(m){
   const blocos = LOJAS.map(l=>({ nome: LOJA_LABEL[l], linhas: [] }));
@@ -1313,28 +1312,39 @@ function blocosFolhaDoc(m){
   m.linhas.forEach(l=>{ const i = LOJAS.indexOf(LOJA_DA_VENDEDORA[l.nome]); (i >= 0 ? blocos[i] : outros).linhas.push(l); });
   return blocos.concat([outros]).filter(b=> b.linhas.length);
 }
+/* números prontos: { blocos:[{ nome, linhas:[{ nome, v:[…10 números] }], tot:[…] }], geral:[…] } */
+function dadosFolhaExport(m){
+  const n = FOLHA_DOC_COLS.length, zero = ()=> Array(n).fill(0);
+  const geral = zero();
+  const blocos = blocosFolhaDoc(m).map(b=>{
+    const tot = zero();
+    const linhas = b.linhas.map(l=>{
+      const v = FOLHA_DOC_COLS.slice(0, -1).map(c=> r2(Number(valFolha(l, c[0]))||0));
+      v.push(r2(v.reduce((a,x)=> a + x, 0)));   // total bruto = soma do que foi listado
+      v.forEach((x,i)=>{ tot[i] += x; geral[i] += x; });
+      return { nome: l.nome, v };
+    });
+    return { nome: b.nome, linhas, tot: tot.map(r2) };
+  });
+  return { blocos, geral: geral.map(r2) };
+}
 function exportarFolhaDoc(){
   const m = modeloFolha();
   if(!m.linhas.length){ toast('Ninguém na folha deste mês.'); return; }
   const mes = document.getElementById('mes').value; const [ano, mm] = mes.split('-');
   const esc = t => String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  const v = (l,k)=> Number(valFolha(l,k))||0;
   const th = 'style="border:1px solid #999;background:#eee;padding:2px 3px;font-size:8pt;text-align:center;"', td = 'style="border:1px solid #999;padding:2px 3px;font-size:8pt;text-align:right;white-space:nowrap;mso-number-format:\'#,##0.00\';"', tdn = 'style="border:1px solid #999;padding:2px 3px;font-size:8pt;"';
   const cab = `<colgroup><col style="width:16%">${FOLHA_DOC_COLS.map(()=>'<col style="width:8.4%">').join('')}</colgroup><tr><th ${th}>Nome</th>${FOLHA_DOC_COLS.map(c=>`<th ${th}>${c[1]}</th>`).join('')}</tr>`;
-  const geral = {}; FOLHA_DOC_COLS.forEach(c=> geral[c[0]] = 0);
-  const corpo = blocosFolhaDoc(m).map(b=>{
-    const tot = {}; FOLHA_DOC_COLS.forEach(c=> tot[c[0]] = 0);
-    const linhas = b.linhas.map(l=> `<tr><td ${tdn}>${esc(l.nome)}</td>${FOLHA_DOC_COLS.map(c=>{ const x = v(l,c[0]); tot[c[0]] += x; geral[c[0]] += x; return `<td ${td}>${fmt(x)}</td>`; }).join('')}</tr>`).join('');
-    return `<h3 style="font-family:Arial;font-size:12pt;margin:14pt 0 4pt;">${esc(b.nome)}</h3>
-      <table style="border-collapse:collapse;width:100%;table-layout:fixed;font-family:Arial;">${cab}${linhas}
-      <tr><td ${tdn}><b>Total</b></td>${FOLHA_DOC_COLS.map(c=>`<td ${td}><b>${fmt(tot[c[0]])}</b></td>`).join('')}</tr></table>`;
-  }).join('');
-  const totalGeral = `<h3 style="font-family:Arial;font-size:12pt;margin:14pt 0 4pt;">Total geral</h3><table style="border-collapse:collapse;width:100%;table-layout:fixed;font-family:Arial;">${cab}<tr><td ${tdn}><b>TODAS AS LOJAS</b></td>${FOLHA_DOC_COLS.map(c=>`<td ${td}><b>${fmt(geral[c[0]])}</b></td>`).join('')}</tr></table>`;
+  const tabela = (linhasHtml)=> `<table style="border-collapse:collapse;width:100%;table-layout:fixed;font-family:Arial;">${cab}${linhasHtml}</table>`;
+  const linha = (nome, v, negrito)=> `<tr><td ${tdn}>${negrito?'<b>':''}${esc(nome)}${negrito?'</b>':''}</td>${v.map(x=>`<td ${td}>${negrito?'<b>':''}${fmt(x)}${negrito?'</b>':''}</td>`).join('')}</tr>`;
+  const d = dadosFolhaExport(m);
+  const corpo = d.blocos.map(b=> `<h3 style="font-family:Arial;font-size:12pt;margin:14pt 0 4pt;">${esc(b.nome)}</h3>` + tabela(b.linhas.map(l=> linha(l.nome, l.v)).join('') + linha('Total', b.tot, true))).join('');
+  const totalGeral = `<h3 style="font-family:Arial;font-size:12pt;margin:14pt 0 4pt;">Total geral</h3>` + tabela(linha('TODAS AS LOJAS', d.geral, true));
   const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Folha ${mm}/${ano}</title>
     <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->
     <style>@page Section1{size:841.9pt 595.3pt;mso-page-orientation:landscape;margin:1.5cm 1.2cm;} div.Section1{page:Section1;}</style></head>
     <body><div class="Section1"><h2 style="font-family:Arial;font-size:14pt;margin:0;">GRUPO VILAÇA JOIAS — FOLHA DE PAGAMENTO ${MESES[Number(mm)-1].toUpperCase()}/${ano}</h2>
-    <p style="font-family:Arial;font-size:9pt;color:#555;margin:2pt 0 0;">Gerada em ${new Date().toLocaleString('pt-BR')}${currentUser&&currentUser.nome?' por '+esc(currentUser.nome):''}. Valores em R$. O total bruto inclui também VR e plano dental, que não aparecem nesta lista.</p>
+    <p style="font-family:Arial;font-size:9pt;color:#555;margin:2pt 0 0;">Gerada em ${new Date().toLocaleString('pt-BR')}${currentUser&&currentUser.nome?' por '+esc(currentUser.nome):''}. Valores em R$. Total bruto = soma das colunas desta lista.</p>
     ${corpo}${totalGeral}</div></body></html>`;
   const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `folha-vilaca-${mes}.doc`;
