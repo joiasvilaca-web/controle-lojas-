@@ -20,14 +20,30 @@ module.exports = { casos: [
       Blob: function(partes){ saida = partes.join(''); }, URL: { createObjectURL: ()=> 'blob:x', revokeObjectURL: ()=>{} },
       document: { getElementById: ()=>({ value:'2026-11' }), createElement: ()=>{ const a = { click(){ nomeArq = a.download; }, remove(){} }; return a; }, body: { appendChild(){} } },
     });
-    vm.runInContext(s.slice(i, j) + '\nexportarFolhaDoc();', ctx);
+    await vm.runInContext(s.slice(i, j) + '\nexportarFolhaDoc();', ctx);
     t.ok(saida && nomeArq === 'folha-vilaca-2026-11.doc', 'gera o arquivo .doc');
     const cab = (saida.match(/<tr><th[^>]*>Nome<\/th>(.*?)<\/tr>/) || [,''])[1].replace(/<[^>]+>/g, '|').split('|').filter(Boolean);
     t.igual(cab.join(','), 'Extra,Salário,Dia extra,Comissão,DSR,Assiduidade,H. extra,Prêmio,Vale-transporte,Total bruto', 'ordem das colunas');
-    const ia = saida.indexOf('>Marechal</h3>'), ib = saida.indexOf('>Jardim Norte</h3>'), ic = saida.indexOf('Sem loja fixa');
+    const ia = saida.indexOf('>Marechal</h3>'), ib = saida.indexOf('>Jardim Norte</h3>'), ic = saida.indexOf('Sem loja no cadastro');
     t.ok(ia > 0 && ib > ia && ic > ib && saida.indexOf('>ANA<') > ia && saida.indexOf('>ANA<') < ib && saida.indexOf('>BIA<') > ib && saida.indexOf('>CAMILA<') > ic, 'um bloco por loja; quem não tem loja vai no fim');
     t.ok(!/>João Beraldo<\/h3>/.test(saida), 'loja sem ninguém não aparece');
     t.ok(/TODAS AS LOJAS<\/b><\/td>(<td[^>]*><b>[^<]*<\/b><\/td>){9}<td[^>]*><b>7994\.00<\/b>/.test(saida), 'total bruto = soma das colunas listadas (2754 + 2240 + 3000)');
+  } },
+  { nome: 'Loja de cada pessoa vem do cadastro do DP (ativo vence desligado; apelido e alias)', bug: 'funcionário com loja no DP aparecia sem loja', rodar: async ({ t, ler }) => {
+    const s = ler('lancamentos.html');
+    const ctx = vm.createContext({});
+    vm.runInContext(s.slice(s.indexOf('const BLOCOS_FOLHA'), s.indexOf('async function carregarLojasFuncionarios')) + ';this.f = mapaLojasFuncionarios;', ctx);
+    const m = ctx.f([
+      { nome:'LARISSA ANTUNES', apelido:'LARISSA JV', loja:'JV JOALHERIA EIRELI EPP', status:'desligado' },
+      { nome:'LARYSSA ALVES', apelido:'LARYSSA', loja:'VILAÇA SHOPPING JARDIM NORTE LTDA', status:'ativo' },
+      { nome:'SAMUEL SAYMON MARQUES', apelido:'SAYMON', loja:'VILAÇA ECOMMERCE LTDA', status:'ativo' },
+      { nome:'SILVANO DUKE', apelido:'SILVANO', loja:'OFICINA', status:'ativo' },
+      { nome:'CAMILA FERRAZ', apelido:'CAMILA', loja:'VILACA JOALHERIA E OURIVESARIA LTDA', status:'ativo' },
+      { nome:'EDYLENE NASCIMENTO', apelido:'EDYLENE', loja:'VILACA JOALHERIA E OURIVESARIA LTDA', status:'ativo' },
+      { nome:'PATRICIA TROVATO', apelido:'PATY', loja:'JV JOALHERIA EIRELI EPP', status:'ativo' },
+    ]);
+    t.igual([m.LARISSA, m.SAYMON, m.SILVANO, m.CAMILA, m.EDILENE, m.PATRICIA].join(','), 'loja_jn,loja_ec,loja_of,loja_mc,loja_mc,loja_jb');
+    t.ok(/await carregarLojasFuncionarios\(\);\n  const m = modeloFolha\(\);/.test(s) && /await carregarLojasFuncionarios\(\);\n    const mes/.test(s), 'Word e Excel leem o DP antes de montar');
   } },
   { nome: 'Excel da folha: mesmos dados do Word (blocos por loja, colunas, total bruto)', bug: 'planilha diferente do Word', rodar: async ({ t, ler }) => {
     const s = ler('lancamentos.html');
