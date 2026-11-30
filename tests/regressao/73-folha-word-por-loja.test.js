@@ -1,4 +1,4 @@
-/* 29/11 (Felipe, REGRAS.md R-058): Folha de PG › Exportar em Word — por loja cadastrada, colunas nesta ordem:
+/* 29/11 (Felipe, REGRAS.md R-058): Folha de PG › Exportar em Word e Excel (mesmos dados); total bruto = soma das colunas listadas — por loja cadastrada, colunas nesta ordem:
  * nome, extra, salário, dia extra, comissão, DSR, assiduidade, H. extra, prêmio, vale-transporte, total bruto (tudo na mesma linha). */
 const vm = require('vm');
 module.exports = { casos: [
@@ -6,11 +6,12 @@ module.exports = { casos: [
     const s = ler('lancamentos.html');
     t.ok(/id="exportarFolhaDoc"/.test(s) && /getElementById\('exportarFolhaDoc'\)\.addEventListener\('click', exportarFolhaDoc\)/.test(s), 'botão ligado');
     const i = s.indexOf('const FOLHA_DOC_COLS'), j = s.indexOf('/* ---------- MESES (cards) ---------- */');
+    const r2 = n => Math.round(n*100)/100;
     let saida = null, nomeArq = '';
     const ctx = vm.createContext({
       LOJAS: ['MARECHAL','JOAO BERALDO','JARDIM NORTE','REFORMA'], LOJA_LABEL: { MARECHAL:'Marechal', 'JOAO BERALDO':'João Beraldo', 'JARDIM NORTE':'Jardim Norte', REFORMA:'Reforma' },
       LOJA_DA_VENDEDORA: { ANA:'MARECHAL', BIA:'JARDIM NORTE' }, MESES: ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'],
-      currentUser: { nome:'FELIPE' }, toast: ()=>{}, fmt: n => (Number(n)||0).toFixed(2), String, Number, Date, setTimeout: ()=>{},
+      currentUser: { nome:'FELIPE' }, toast: ()=>{}, r2, fmt: n => (Number(n)||0).toFixed(2), String, Number, Date, setTimeout: ()=>{},
       valFolha: (l,k)=> l.calc[k],
       modeloFolha: ()=>({ linhas: [
         { nome:'ANA', calc:{ extra:1, salario:2000, diaEx:3, comissao:400, dsr:50, assid:60, hextra:70, premio:80, vt:90, bruto:2800 } },
@@ -26,6 +27,27 @@ module.exports = { casos: [
     const ia = saida.indexOf('>Marechal</h3>'), ib = saida.indexOf('>Jardim Norte</h3>'), ic = saida.indexOf('Sem loja fixa');
     t.ok(ia > 0 && ib > ia && ic > ib && saida.indexOf('>ANA<') > ia && saida.indexOf('>ANA<') < ib && saida.indexOf('>BIA<') > ib && saida.indexOf('>CAMILA<') > ic, 'um bloco por loja; quem não tem loja vai no fim');
     t.ok(!/>João Beraldo<\/h3>/.test(saida), 'loja sem ninguém não aparece');
-    t.ok(/TODAS AS LOJAS<\/b><\/td>(<td[^>]*><b>[^<]*<\/b><\/td>){9}<td[^>]*><b>8100\.00<\/b>/.test(saida), 'total geral do bruto');
+    t.ok(/TODAS AS LOJAS<\/b><\/td>(<td[^>]*><b>[^<]*<\/b><\/td>){9}<td[^>]*><b>7994\.00<\/b>/.test(saida), 'total bruto = soma das colunas listadas (2754 + 2240 + 3000)');
+  } },
+  { nome: 'Excel da folha: mesmos dados do Word (blocos por loja, colunas, total bruto)', bug: 'planilha diferente do Word', rodar: async ({ t, ler }) => {
+    const s = ler('lancamentos.html');
+    const ini = s.indexOf('async function exportarFolha(){'), fim = s.indexOf('/* ---------- MESES (cards) ---------- */');
+    const r2 = n => Math.round(n*100)/100;
+    let aoa = null, arq = '';
+    const X = { utils: { aoa_to_sheet: a => { aoa = a; return {}; }, encode_cell: ()=> 'A1', book_new: ()=> ({}), book_append_sheet: ()=>{} }, writeFile: (wb, n)=>{ arq = n; } };
+    const ctx = vm.createContext({
+      LOJAS: ['MARECHAL','JOAO BERALDO','JARDIM NORTE','REFORMA'], LOJA_LABEL: { MARECHAL:'Marechal', 'JOAO BERALDO':'João Beraldo', 'JARDIM NORTE':'Jardim Norte', REFORMA:'Reforma' },
+      LOJA_DA_VENDEDORA: { ANA:'MARECHAL' }, MESES: ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'],
+      currentUser: { nome:'FELIPE' }, toast: ()=>{}, r2, console, Date, Number, String, Math, Array,
+      valFolha: (l,k)=> l.calc[k], carregarXLSX: async ()=> X,
+      modeloFolha: ()=>({ linhas: [ { nome:'ANA', calc:{ extra:1, salario:2000, diaEx:3, comissao:400, dsr:50, assid:60, hextra:70, premio:80, vt:90, bruto:9999, vr:500 } } ] }),
+      document: { getElementById: id => id==='mes' ? { value:'2026-11' } : { disabled:false } },
+    });
+    await vm.runInContext(s.slice(ini, fim) + '\nexportarFolha();', ctx);
+    t.ok(arq === 'folha-vilaca-2026-11.xlsx' && aoa, 'gera a planilha');
+    const txt = JSON.stringify(aoa);
+    t.ok(txt.includes('["Marechal"]') && txt.includes('["Nome","Extra","Salário","Dia extra","Comissão","DSR","Assiduidade","H. extra","Prêmio","Vale-transporte","Total bruto"]'), 'bloco da loja e colunas iguais às do Word');
+    t.ok(txt.includes('["ANA",1,2000,3,400,50,60,70,80,90,2754]') && txt.includes('["TODAS AS LOJAS",1,2000,3,400,50,60,70,80,90,2754]'), 'linha e total geral, bruto = soma do listado');
+    t.ok(!/abas Folha e Regras/.test(s), 'sem a aba Regras');
   } },
 ] };
