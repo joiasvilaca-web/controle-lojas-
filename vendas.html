@@ -3004,7 +3004,7 @@ function cancLinhaHtml(r){
     <td>${escapeHtml(r.vendedora)}</td>
     <td style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;">${fmtMoeda(r.valor)}</td>
     <td>${cancSituacao(r)}</td>
-    <td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm" data-cver="${r.tipo}:${r.reg.id}">${ic('olho',14)} Ver</button>${r.cancelada?'':` <button class="btn btn-danger btn-sm" data-ccanc="${r.tipo}:${r.reg.id}">${ic('cancelar',14)} Cancelar</button>`}</td>
+    <td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm" data-cver="${r.tipo}:${r.reg.id}">${ic('olho',14)} Ver</button>${r.cancelada?'':cancBotoesHtml(r, true)}</td>
   </tr>`;
 }
 function cancDetalheHtml(r){
@@ -3025,7 +3025,7 @@ function cancDetalheHtml(r){
     ${r.cancelada?`<div class="muted" style="margin-top:10px;font-size:13px;">Cancelada por ${escapeHtml(reg.canceladoPor||'—')}: ${escapeHtml(reg.motivoCancelamento||'')}</div>`:''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
       ${r.tipo==='venda'?`<button class="btn btn-ghost" data-cver="venda:${reg.id}">${ic('olho',14)} Ver venda completa</button>`:''}
-      ${r.cancelada?'':`<button class="btn btn-danger" data-ccanc="${r.tipo}:${reg.id}">${ic('cancelar',14)} Cancelar esta via</button>`}
+      ${r.cancelada?'':cancBotoesHtml(r, false)}
     </div>
   </div>`;
 }
@@ -3045,20 +3045,11 @@ function cancSoItem(r){
   else if(EMBEDDED){ showToast('Abrindo a devolução do item no card Pedido…'); __canc.ordens = null; parent.postMessage({ type:'irParaModulo', alvo:'os', registroId:'devolver:'+r.reg.id }, '*'); }
   else showToast('Abra pelo sistema (card Pedido) para devolver o item.');
 }
-function cancEscolherInteiraOuItem(r){
-  const itens = cancItensDisponiveis(r);
-  const umItem = itens.length > 0;
-  openModal(`
-    <h3>Cancelar ${r.tipo==='venda'?'venda':'pedido'} ${escapeHtml(r.via||'')}</h3>
-    <p class="muted">${escapeHtml(r.cliente||'Cliente não identificado')} · ${fmtMoeda(r.valor)}. Você quer cancelar a via inteira ou só um item?</p>
-    <div style="display:grid;gap:10px;margin-top:14px;">
-      <button class="btn btn-danger" id="cc_inteira" style="justify-content:flex-start;">${ic('cancelar',16)} Via inteira <span style="font-weight:400;margin-left:6px;opacity:.9;">— todos os itens</span></button>
-      <button class="btn btn-ghost" id="cc_item" style="justify-content:flex-start;" ${umItem?'':'disabled'}>${ic('devolver',16)} Selecionar item <span class="muted" style="font-weight:400;margin-left:6px;">— ${umItem ? itens.length+' '+(itens.length===1?'item disponível':'itens disponíveis') : 'nenhum item disponível'}</span></button>
-    </div>
-    <div class="modal-actions"><button class="btn btn-ghost" id="cc_voltar">Voltar</button></div>`);
-  document.getElementById('cc_voltar').addEventListener('click', closeModal);
-  document.getElementById('cc_inteira').addEventListener('click', ()=>{ closeModal(); cancViaInteira(r); });
-  const bi = document.getElementById('cc_item'); if(bi && umItem) bi.addEventListener('click', ()=>{ closeModal(); cancSoItem(r); });
+/** Botões de cancelamento já na via: via inteira ou só um item (desabilitado se não houver item disponível). */
+function cancBotoesHtml(r, compacto){
+  const k = r.tipo+':'+r.reg.id, n = cancItensDisponiveis(r).length, sm = compacto ? ' btn-sm' : '';
+  return ` <button class="btn btn-danger${sm}" data-cinteira="${k}">${ic('cancelar',14)} Cancelar via inteira</button>`
+    + ` <button class="btn btn-ghost${sm}" data-citem="${k}" ${n?'':'disabled title="Nenhum item disponível para cancelar"'}>${ic('devolver',14)} Cancelar item</button>`;
 }
 async function renderCancelBusca(main){
   main.innerHTML = `<div class="page-head"><div><h1 class="page-title">Cancelamento</h1><p class="page-sub">Busque a via pelo <b>cliente</b> (nome, telefone ou CPF), pelo <b>código da via</b> ou pela <b>data</b> (ex.: 15/10/2026). A via cancelada fica no dia em que foi feita e entra como <b>devolução</b> no dia do cancelamento — sai do faturamento e da comissão desse dia.</p></div></div>
@@ -3093,10 +3084,9 @@ async function renderCancelBusca(main){
       if(r.tipo==='venda') abrirDetalheVenda(r.reg);
       else { box.innerHTML = cancDetalheHtml(r); ligar(box, [r]); }
     }));
-    box.querySelectorAll('[data-ccanc]').forEach(b=> b.addEventListener('click', ()=>{
-      const r = achar(b.dataset.ccanc); if(!r) return;
-      cancEscolherInteiraOuItem(r);   // 30/11 (Felipe, REGRAS.md R-044): pergunta se é a via inteira ou só um item
-    }));
+    /* 30/11 (Felipe, REGRAS.md R-044): dois botões já na via — Cancelar via inteira / Cancelar item */
+    box.querySelectorAll('[data-cinteira]').forEach(b=> b.addEventListener('click', ()=>{ const r = achar(b.dataset.cinteira); if(r) cancViaInteira(r); }));
+    box.querySelectorAll('[data-citem]').forEach(b=> b.addEventListener('click', ()=>{ const r = achar(b.dataset.citem); if(r) cancSoItem(r); }));
   }
   desenhar();
 }
