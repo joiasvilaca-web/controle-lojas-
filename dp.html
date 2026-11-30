@@ -1690,7 +1690,7 @@ function funcionarioOptionsHtml(selected){
    'comissaoFechamento' (id comfech_AAAA-MM). Sem tabela nova.
    ============================================================================================ */
 const COM_NIVEIS_PADRAO = 7;
-const COM_FORMAS_NAO_RECEBIDAS = ['__fiado','__credito','__sem_custo','__cashback'];
+const COM_FORMAS_NAO_RECEBIDAS = ['__fiado','__sem_custo','__cashback'];   // 30/11 (R-049): crédito do cliente conta como venda quando é usado
 let comCache = { produtos:null, ordens:null };
 let comEstado = { mes: new Date().toISOString().slice(0,7), sub:'vendedoras', calc:null };
 
@@ -1734,8 +1734,8 @@ async function comOrdensGet(){
 /** 12/11 (Felipe): ouro entregue a mais — a SOBRA vira crédito do cliente e NÃO entra na comissão na entrega; entra quando o crédito
  *  de ouro for usado (pagamento __credito com creditoOuro, na data do uso). Crédito de cancelamento/recarga usado continua fora. */
 function comCreditoOuro(p){ if(!p || p.formaId!=='__credito') return 0; const c = Number(p.creditoOuro); return isFinite(c) && c>0 ? Math.min(c, comNumBR(p.valor)) : 0; }
-function comValorEntrada(p){ return p && p.formaId==='__credito' ? comCreditoOuro(p) : comNumBR(p && p.valor); }
-function comConta(p){ return p && (!COM_FORMAS_NAO_RECEBIDAS.includes(p.formaId) || comCreditoOuro(p)>0); }
+function comValorEntrada(p){ return comNumBR(p && p.valor); }   // 30/11 (R-049): todo crédito usado conta (antes só o de sobra de ouro)
+function comConta(p){ return !!p && !COM_FORMAS_NAO_RECEBIDAS.includes(p.formaId); }
 function comValorRecebido(reg){
   return comR2((reg.pagamentos||[]).reduce((acc,p)=> acc + (comConta(p) ? comValorEntrada(p) : 0), 0));
 }
@@ -1781,7 +1781,8 @@ function comFuncionarioDoRegistro(reg){
     • troca: diferença paga pelo cliente (entrada) ou devolvida em dinheiro (devolução) na data da troca;
     • devolução de item: valor devolvido em dinheiro na data da devolução;
     • cancelamento: o valor que saiu do caixa, na data do cancelamento.
-    Crédito do cliente e fiado não entram como dinheiro. */
+    30/11 (R-049): crédito do cliente conta como venda quando é USADO; cancelamento/devolução que vira crédito desconta no dia.
+    Fiado, cashback e recarga de crédito não entram. */
 function comLancamentosDoMes(mes, vendas, ordens, produtos){
   const lanc = []; const aReceber = [];
   const noMes = d=> d && d.slice(0,7)===mes;
@@ -1796,6 +1797,7 @@ function comLancamentosDoMes(mes, vendas, ordens, produtos){
 
   (vendas||[]).forEach(v=>{
     if(!v) return;
+    if(v.tipo==='recargaCredito') return;   // 30/11 (R-049): recarga não é venda — conta quando o crédito for usado
     if(v.tipo==='recebimentoFiado'){
       const ref = v.refFiado && v.refFiado.debitoId ? origemPorDebito[v.refFiado.debitoId] : null;
       const base = ref ? { ...baseDe(ref.reg, ref.origem), codigo:(ref.reg.codigoVia||'') + ' (fiado)' }
@@ -1813,7 +1815,7 @@ function comLancamentosDoMes(mes, vendas, ordens, produtos){
       (v.trocas||[]).forEach(t=>{
         const dif = comNumBR(t.diferenca); const dt = comDataLocal(t.data);
         if(dif>0 && !COM_FORMAS_NAO_RECEBIDAS.includes(t.formaDiferenca)) entrada(base, dt, dif, { troca:true });
-        else if(dif<0 && t.formaDiferenca!=='__credito') devol(base, dt, Math.abs(dif), t.tipoMov==='devolucao' ? 'Devolução de item' : 'Troca com devolução de diferença');
+        else if(dif<0) devol(base, dt, Math.abs(dif), t.tipoMov==='devolucao' ? 'Devolução de item' : 'Troca com devolução de diferença');   // 30/11 (R-049): devolução para crédito também desconta
       });
       const fiado = comValorAReceber(v); if(fiado>0 && noMes(dataVenda)) aReceber.push({ ...base, data:dataVenda, valor:fiado, motivo:'fiado' });
     }
@@ -1837,7 +1839,7 @@ function comLancamentosDoMes(mes, vendas, ordens, produtos){
       (o.trocas||[]).forEach(t=>{
         const dif = comNumBR(t.diferenca); const dt = comDataLocal(t.data);
         if(dif>0 && !COM_FORMAS_NAO_RECEBIDAS.includes(t.formaDiferenca)) entrada(base, dt, dif, { troca:true });
-        else if(dif<0 && t.formaDiferenca!=='__credito') devol(base, dt, Math.abs(dif), t.tipoMov==='devolucao' ? 'Devolução de item' : 'Troca com devolução de diferença');
+        else if(dif<0) devol(base, dt, Math.abs(dif), t.tipoMov==='devolucao' ? 'Devolução de item' : 'Troca com devolução de diferença');   // 30/11 (R-049): devolução para crédito também desconta
       });
     }
     if(!cancelada && naVolta && o.status!=='entregue' && comNumBR(o.valorTotal)>0) aReceber.push({ ...base, data:dataCriacao, valor:comNumBR(o.valorTotal), motivo:'pedido a receber na entrega' });
