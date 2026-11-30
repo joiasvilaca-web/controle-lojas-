@@ -382,6 +382,7 @@ table.ger input.din,table.ger input.pct{width:100px;padding:5px 6px;font-size:12
         <div class="acoes">
           <button class="btn btn-ghost" id="copiarFolha" title="Copia a tabela para colar no Excel"><span data-ico="copiar"></span>Copiar tabela</button>
           <button class="btn btn-ghost" id="exportarFolha" title="Baixa a planilha .xlsx (abas Folha e Regras)"><span data-ico="baixar"></span>Exportar folha</button>
+          <button class="btn btn-ghost" id="exportarFolhaDoc" title="Baixa um arquivo do Word com a folha separada por loja"><span data-ico="baixar"></span>Exportar em Word</button>
           <button class="btn btn-accent" id="salvarFolha">Salvar folha</button>
         </div>
       </div>
@@ -1304,6 +1305,42 @@ async function exportarFolha(){
   btn.disabled = false;
 }
 
+/* 29/11 (Felipe, REGRAS.md R-058): folha em Word (.doc), um bloco por loja cadastrada, nesta ordem de colunas. */
+const FOLHA_DOC_COLS = [['extra','Extra'],['salario','Salário'],['diaEx','Dia extra'],['comissao','Comissão'],['dsr','DSR'],['assid','Assiduidade'],['hextra','H. extra'],['premio','Prêmio'],['vt','Vale-transporte'],['bruto','Total bruto']];
+function blocosFolhaDoc(m){
+  const blocos = LOJAS.map(l=>({ nome: LOJA_LABEL[l], linhas: [] }));
+  const outros = { nome: 'Sem loja fixa (gerência, administrativo, oficina e diretoria)', linhas: [] };
+  m.linhas.forEach(l=>{ const i = LOJAS.indexOf(LOJA_DA_VENDEDORA[l.nome]); (i >= 0 ? blocos[i] : outros).linhas.push(l); });
+  return blocos.concat([outros]).filter(b=> b.linhas.length);
+}
+function exportarFolhaDoc(){
+  const m = modeloFolha();
+  if(!m.linhas.length){ toast('Ninguém na folha deste mês.'); return; }
+  const mes = document.getElementById('mes').value; const [ano, mm] = mes.split('-');
+  const esc = t => String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const v = (l,k)=> Number(valFolha(l,k))||0;
+  const th = 'style="border:1px solid #999;background:#eee;padding:2px 3px;font-size:8pt;text-align:center;"', td = 'style="border:1px solid #999;padding:2px 3px;font-size:8pt;text-align:right;white-space:nowrap;mso-number-format:\'#,##0.00\';"', tdn = 'style="border:1px solid #999;padding:2px 3px;font-size:8pt;"';
+  const cab = `<colgroup><col style="width:16%">${FOLHA_DOC_COLS.map(()=>'<col style="width:8.4%">').join('')}</colgroup><tr><th ${th}>Nome</th>${FOLHA_DOC_COLS.map(c=>`<th ${th}>${c[1]}</th>`).join('')}</tr>`;
+  const geral = {}; FOLHA_DOC_COLS.forEach(c=> geral[c[0]] = 0);
+  const corpo = blocosFolhaDoc(m).map(b=>{
+    const tot = {}; FOLHA_DOC_COLS.forEach(c=> tot[c[0]] = 0);
+    const linhas = b.linhas.map(l=> `<tr><td ${tdn}>${esc(l.nome)}</td>${FOLHA_DOC_COLS.map(c=>{ const x = v(l,c[0]); tot[c[0]] += x; geral[c[0]] += x; return `<td ${td}>${fmt(x)}</td>`; }).join('')}</tr>`).join('');
+    return `<h3 style="font-family:Arial;font-size:12pt;margin:14pt 0 4pt;">${esc(b.nome)}</h3>
+      <table style="border-collapse:collapse;width:100%;table-layout:fixed;font-family:Arial;">${cab}${linhas}
+      <tr><td ${tdn}><b>Total</b></td>${FOLHA_DOC_COLS.map(c=>`<td ${td}><b>${fmt(tot[c[0]])}</b></td>`).join('')}</tr></table>`;
+  }).join('');
+  const totalGeral = `<h3 style="font-family:Arial;font-size:12pt;margin:14pt 0 4pt;">Total geral</h3><table style="border-collapse:collapse;width:100%;table-layout:fixed;font-family:Arial;">${cab}<tr><td ${tdn}><b>TODAS AS LOJAS</b></td>${FOLHA_DOC_COLS.map(c=>`<td ${td}><b>${fmt(geral[c[0]])}</b></td>`).join('')}</tr></table>`;
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Folha ${mm}/${ano}</title>
+    <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View></w:WordDocument></xml><![endif]-->
+    <style>@page Section1{size:841.9pt 595.3pt;mso-page-orientation:landscape;margin:1.5cm 1.2cm;} div.Section1{page:Section1;}</style></head>
+    <body><div class="Section1"><h2 style="font-family:Arial;font-size:14pt;margin:0;">GRUPO VILAÇA JOIAS — FOLHA DE PAGAMENTO ${MESES[Number(mm)-1].toUpperCase()}/${ano}</h2>
+    <p style="font-family:Arial;font-size:9pt;color:#555;margin:2pt 0 0;">Gerada em ${new Date().toLocaleString('pt-BR')}${currentUser&&currentUser.nome?' por '+esc(currentUser.nome):''}. Valores em R$. O total bruto inclui também VR e plano dental, que não aparecem nesta lista.</p>
+    ${corpo}${totalGeral}</div></body></html>`;
+  const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `folha-vilaca-${mes}.doc`;
+  document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
 /* ---------- MESES (cards) ---------- */
 let _porMesCache = null;
 async function irParaMeses(){
@@ -1588,6 +1625,7 @@ function iniciarUI(){
   document.getElementById('salvarFolha').addEventListener('click', salvarFolha);
   document.getElementById('copiarFolha').addEventListener('click', copiarFolha);
   document.getElementById('exportarFolha').addEventListener('click', exportarFolha);
+  document.getElementById('exportarFolhaDoc').addEventListener('click', exportarFolhaDoc);
   document.querySelectorAll('#tabs button').forEach(b=> b.addEventListener('click', ()=>{
     document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active', x===b));
     document.querySelectorAll('section[data-sec]').forEach(s=> s.style.display = s.dataset.sec===b.dataset.tab ? '' : 'none');
