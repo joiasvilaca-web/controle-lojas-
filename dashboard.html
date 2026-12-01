@@ -793,6 +793,7 @@
   }
   async function loadAllData(){
     await loadAllDataBruto();
+    if(currentUser && currentUser.nivel !== "diretoria"){ try{ await dpFuncionariosGetDash(); }catch(e){} }
     baseGrupo = { vendas: vendas.slice(), orders: orders.slice() };   // 01/12 (R-077): total do GRUPO (todas as lojas) para o "% do grupo", antes de filtrar pelas lojas da pessoa
     if(lojasDashIds){
       orders = orders.filter(regDaMinhaLoja); vendas = vendas.filter(regDaMinhaLoja); orcamentos = orcamentos.filter(regDaMinhaLoja);
@@ -804,11 +805,29 @@
   }
   let baseGrupo = null;
   /** A vendedora logada é esta pessoa? (compara nome e apelido já normalizados pelo cadastro) */
-  function ehEuDash(nomeGravado){
-    const norm = x=> String(nomeVendedoraNormalizado(x)||"").trim().toLowerCase();
-    const a = norm(nomeGravado); if(!a || !currentUser) return false;
-    return [currentUser.nome, currentUser.apelido].filter(Boolean).some(x=> norm(x) === a);
+  function meusNomesDash(){
+    const set = new Set(); if(!currentUser) return set;
+    const low = x=> String(x||"").trim().toLowerCase();
+    const add = x=>{ const n = low(x); if(n){ set.add(n); set.add(low(nomeVendedoraNormalizado(x))); } };
+    add(currentUser.nome); add(currentUser.apelido);
+    const f = currentUser.funcionarioId ? (((configCompleto && configCompleto.funcionarios) || []).find(x=> x.id === currentUser.funcionarioId)) : null;   // 01/12 (R-078): acha a pessoa pelo cadastro (id), não só pelo nome digitado
+    if(f){ add(f.nome); add(f.apelido); }
+    return set;
   }
+  function ehEuDash(nomeGravado){
+    const a = String(nomeGravado||"").trim().toLowerCase(); if(!a || !currentUser) return false;
+    const meus = meusNomesDash();
+    return meus.has(a) || meus.has(String(nomeVendedoraNormalizado(nomeGravado)||"").trim().toLowerCase());
+  }
+  function ehMeuReg(r){ return !!r && ((currentUser && currentUser.funcionarioId && r.vendedoraId === currentUser.funcionarioId) || ehEuDash(r.vendedora)); }
+  /** Nº de vendedoras ATIVAS da loja (cadastro do DP); se o DP não responder, usa quem vendeu no mês + a própria. */
+  function qtdVendedorasLoja(l, vendMes){
+    const dp = (dpFuncionariosCache || []).filter(f=> f && f.status !== "desligado" && /vendedor/i.test(String(f.cargo||"")) && String(f.loja||"").trim().toLowerCase() === String(l.nome||"").trim().toLowerCase());
+    if(dp.length) return dp.length;
+    const nomes = Object.keys(vendMes||{}); if(ehVendDash() && !nomes.some(ehEuDash)) nomes.push("__eu__");
+    return nomes.length || 1;
+  }
+  function ehVendDash(){ return !!(currentUser && currentUser.nivel === "vendedora"); }
   async function loadAllDataBruto(){
     falhasCargaDash = [];
     const rOrdens = await gatewayCall({ op:'selectAll', table:'ordens_servico' });
@@ -1254,6 +1273,7 @@
       const somaG = (m, sinal)=>{ const r = m.reg || {}; if(!r.vendedora) return; if(m.tipo !== "Venda" && m.tipo !== "Pedido" && m.tipo !== "Devolução (cancelamento)") return; grupoTot += sinal*m.valor; lojaTot[m.lojaId || ""] = (lojaTot[m.lojaId || ""]||0) + sinal*m.valor; };
       mvG.entradas.forEach(m=> somaG(m, 1)); mvG.saidas.forEach(m=> somaG(m, -1));
     }
+    rankingVendedoras.totais = { lojaTot, grupoTot };
     return Object.values(acc).sort((a,b)=> b.valor - a.valor).map(x=> Object.assign(x, { pctLoja: (lojaTot[x.lojaId] > 0) ? x.valor / lojaTot[x.lojaId] * 100 : 0, pctGrupo: grupoTot > 0 ? x.valor / grupoTot * 100 : 0, lojaTotal: lojaTot[x.lojaId]||0, grupoTotal: grupoTot }));
   }
 
@@ -1512,7 +1532,16 @@
     const pzCat = pizza([{ nome:"Serviço", valor:catTot.servico, cor:"#D7263D" }, { nome:"Relógio", valor:catTot.relogio, cor:"#2f6f8f" }, { nome:"Aliança", valor:catTot.alianca, cor:"#E0A100" }, { nome:"Fabricação (início 8)", valor:catTot.fabricacao, cor:"#0B63D6" }, { nome:"Itens início 9", valor:catTot.itens9, cor:"#4f8f5a" }, { nome:"Outros / sem item", valor:catTot.outros, cor:"#8a8f98" }], "Total por tipo de item");
     const grA = catTot.relogio + catTot.itens9 + catTot.outros, grB = catTot.alianca + catTot.servico + catTot.fabricacao;
     const pzGrupos = pizza([{ nome:"Relógio + Itens 9 + Outros", valor:grA, cor:"#2f6f8f" }, { nome:"Aliança + Serviço + Fabricação", valor:grB, cor:"#E0A100" }], "Dois conjuntos somados");
-    const pzLoja = pizza(recLojas.map(r=> ({ nome:r.nome, valor:r.liq })), "Total líquido por loja");
+    /* 01/12 (R-078): a pizza "Total líquido por loja" mostra TODAS as lojas do grupo (dado bruto), mesmo para gerente/vendedora e mesmo com o seletor de lojas. */
+    let fatiasLoja = recLojas.map(r=> ({ nome:r.nome, valor:r.liq }));
+    if(baseGrupo){
+      const mvTodas = CaixaCalc.movimentosVenda({ vendas: baseGrupo.vendas, ordens: baseGrupo.orders, formas: (configCompleto && configCompleto.formasPagamento) || [], lojas: [] }, ini, fim, "");
+      const porL = {}, nomeL = id=> { const l = (todasLojasDash||[]).find(x=> x.id === id); return l ? l.nome : (nomeLojaDash(id) || "Sem loja"); };
+      mvTodas.entradas.forEach(m=>{ const k = nomeL(m.lojaId); porL[k] = (porL[k]||0) + m.valor; });
+      mvTodas.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").forEach(m=>{ const k = nomeL(m.lojaId); porL[k] = (porL[k]||0) - m.valor; });
+      fatiasLoja = Object.entries(porL).map(([nome,valor])=>({ nome, valor })).filter(x=> x.valor > 0).sort((a,b)=> b.valor - a.valor);
+    }
+    const pzLoja = pizza(fatiasLoja, "Total líquido por loja");
     /* 30/11 (Felipe, R-064): pizza das formas de pagamento (entradas do período; 9 maiores + Demais) e pizza das O.S. (cobrado × cortesias × garantia). */
     const fpMap = {}; mvP.entradas.forEach(m=>{ const k = m.forma || "Outros"; fpMap[k] = (fpMap[k]||0) + m.valor; });
     const fpLista = Object.entries(fpMap).map(([nome,valor])=>({ nome, valor })).filter(x=> x.valor > 0).sort((a,b)=> b.valor - a.valor);
@@ -1614,6 +1643,25 @@
         <div class="vg-kpi"><div class="lbl">Total com nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.com))}">${fmtMoeda(nota.com)}</div><div class="det">${recLiq>0 ? Math.round(nota.com/recLiq*100) : 0}% do líquido</div></div>
         <div class="vg-kpi"><div class="lbl">Total sem nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.sem))}">${fmtMoeda(nota.sem)}</div><div class="det">${recLiq>0 ? Math.round(nota.sem/recLiq*100) : 0}% do líquido · com + sem = total líquido</div></div>
       </div>`}
+      ${ehVendDash() ? (()=>{
+        const meuMv = x=> x.reg && ehMeuReg(x.reg);
+        const mBruto = mvP.entradas.filter(meuMv).reduce((t,m)=> t + m.valor, 0);
+        const mDev = mvP.saidas.filter(m=> m.tipo === "Devolução (cancelamento)" && meuMv(m)).reduce((t,m)=> t + m.valor, 0);
+        const mViasV = viasV.filter(ehMeuReg), mViasO = viasO.filter(ehMeuReg);
+        const mTkV = mViasV.length ? somaV(mViasV)/mViasV.length : 0, mTkO = mViasO.length ? somaV(mViasO)/mViasO.length : 0;
+        return `<div class="vg-head" style="margin-top:14px;"><div><h2 class="section-title">Totais da loja</h2><p class="section-sub">Todas as vendedoras da sua loja no período</p></div></div>
+        <div class="vg-kpis">
+          <div class="vg-kpi destaque"><div class="lbl">Total líquido da loja</div><div class="num">${fmtMoeda(recLiq)}</div><div class="det">Recebido ${fmtMoeda(recBruto)} − cancelamentos ${fmtMoeda(recDevol)}</div></div>
+          <div class="vg-kpi"><div class="lbl">Vias de vendas</div><div class="num">${fmtNum(viasV.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkV)}</div></div>
+          <div class="vg-kpi"><div class="lbl">Vias de pedidos</div><div class="num">${fmtNum(viasO.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkO)}</div></div>
+        </div>
+        <div class="vg-head" style="margin-top:14px;"><div><h2 class="section-title">Meus totais</h2><p class="section-sub">Só o que foi lançado por você no período</p></div></div>
+        <div class="vg-kpis">
+          <div class="vg-kpi destaque"><div class="lbl">Meu total líquido</div><div class="num">${fmtMoeda(mBruto - mDev)}</div><div class="det">Recebido ${fmtMoeda(mBruto)} − cancelamentos ${fmtMoeda(mDev)}</div></div>
+          <div class="vg-kpi"><div class="lbl">Minhas vias de vendas</div><div class="num">${fmtNum(mViasV.length)}</div><div class="det">Ticket médio ${fmtMoeda(mTkV)}</div></div>
+          <div class="vg-kpi"><div class="lbl">Minhas vias de pedidos</div><div class="num">${fmtNum(mViasO.length)}</div><div class="det">Ticket médio ${fmtMoeda(mTkO)}</div></div>
+        </div>`;
+      })() : ""}
       <div class="vg-fonte">Líquido = o que entrou no período (pela data do pagamento) menos cancelamentos. A receber (fiado e pagar na entrega) não entra no líquido. Nota = a nota marcada em cada via de venda/pedido.</div>
     `;
     if(ehDir) renderFarolTopo(false);
@@ -1678,13 +1726,26 @@
     const mesDeHoje = hoje.getFullYear()===new Date().getFullYear() && hoje.getMonth()===new Date().getMonth();
     const diaDoMes = mesDeHoje ? new Date().getDate() : diasNoMes;
     const fracaoDoMes = diaDoMes / diasNoMes;
+    let minhasVendasHtml = "";
+    if(ehVendD){
+      const meus = rankVend.filter(x=> ehEuDash(x.vendedora));
+      const tot = meus.reduce((t,x)=> t + x.valor, 0);
+      const tt = rankingVendedoras.totais || { lojaTot:{}, grupoTot:0 };
+      const idsMinhas = (Array.isArray(currentUser.lojas) && currentUser.lojas.length) ? currentUser.lojas : Object.keys(tt.lojaTot);
+      const lojaTotal = idsMinhas.reduce((t,id)=> t + (tt.lojaTot[id]||0), 0), grupoTotal = tt.grupoTot || 0;
+      const pL = lojaTotal > 0 ? tot / lojaTotal * 100 : 0, pG = grupoTotal > 0 ? tot / grupoTotal * 100 : 0;
+      const fp = v=> v.toFixed(1).replace(".",",") + "%";
+      minhasVendasHtml = `<div class="dash-sec-t"><h3>Minhas vendas</h3><span>Seu líquido no período (recebido − cancelamentos)</span></div>
+        <div class="kpis compactos" style="margin-bottom:14px;">${kpiHtml("Total líquido vendido", fmtMoeda(tot), "accent")}${kpiHtml("% da loja", fp(pL))}${kpiHtml("% do grupo (todas as lojas)", fp(pG))}</div>`;
+    }
 
     el.innerHTML = `
+      ${ehVendD ? minhasVendasHtml : ""}
       <div class="dash-sec-t"><h3>Metas do mês</h3><span>Recebido no mês (vendas + O.S.) contra a meta de cada loja
         ${ehDirD ? `<button class="btn btn-ghost btn-sm" id="btnEditarMetas" style="margin-left:10px;">${ico("lapis")} Editar metas</button>` : ""}</span></div>
       <div id="metasLista"></div>
 
-      <div class="dash-sec-t"><h3>${ehDirD ? "Produtos e vendedoras" : (ehVendD ? "Minhas vendas" : "Vendedoras")}</h3><span>${ehDirD ? "Listas com barra de rolagem" : (ehVendD ? "Seu líquido no período" : "Ranking das vendedoras das suas lojas")}</span></div>
+      ${ehVendD ? "" : `<div class="dash-sec-t"><h3>${ehDirD ? "Produtos e vendedoras" : "Vendedoras"}</h3><span>${ehDirD ? "Listas com barra de rolagem" : "Ranking das vendedoras das suas lojas"}</span></div>`}
 
       <div class="grade-2">
 ${ehDirD ? `        <div class="card">
@@ -1709,20 +1770,7 @@ ${ehDirD ? `        <div class="card">
         </div>
 
 ` : ""}
-${ehVendD ? `        <div class="card">
-          <div class="card-head" style="padding:16px 18px 0;">
-            <div><span class="card-title">Minhas vendas</span><span class="card-sub">Líquido do período (recebido − cancelamentos)</span></div>
-          </div>
-          ${(()=>{
-            const meus = rankVend.filter(x=> ehEuDash(x.vendedora));
-            const tot = meus.reduce((t,x)=> t + x.valor, 0);
-            const lojaTotal = meus.reduce((t,x)=> t + (x.lojaTotal||0), 0), grupoTotal = meus.length ? meus[0].grupoTotal : 0;
-            const pL = lojaTotal > 0 ? tot / lojaTotal * 100 : 0, pG = grupoTotal > 0 ? tot / grupoTotal * 100 : 0;
-            const fp = v=> v.toFixed(1).replace(".",",") + "%";
-            return `<div class="kpis compactos" style="padding:14px 18px 18px;">${kpiHtml("Total líquido vendido", fmtMoeda(tot), "accent")}${kpiHtml("% da loja", fp(pL))}${kpiHtml("% do grupo (todas as lojas)", fp(pG))}</div>`;
-          })()}
-        </div>
-` : `        <div class="card">
+${ehVendD ? "" : `        <div class="card">
           <div class="card-head" style="padding:16px 18px 0;">
             <div><span class="card-title">Ranking de vendedoras</span><span class="card-sub">As 10 melhores, de quem mais vendeu para quem menos vendeu · líquido do período (recebido − cancelamentos)</span></div>
           </div>
@@ -1854,6 +1902,7 @@ ${ehVendD ? `        <div class="card">
       const wrap = document.getElementById("metasLista");
       const lojas = lojasMetas();
       if(lojas.length===0){ wrap.innerHTML = vazioHtml("Nenhuma loja cadastrada.", "Cadastre as lojas em Configurações › Cadastro."); return; }
+      const ritmo = ehDirD ? { cartoes:"", html:"" } : ritmoVendedorasHtml(lojas);
       wrap.innerHTML = `<div class="metas-grid">` + lojas.map(l=>{
         const meta = Number(metas[l.nome])||0;
         const atual = totaisMes[l.nome]||0;
@@ -1867,32 +1916,34 @@ ${ehVendD ? `        <div class="card">
           <div class="meta-valores"><b>${fmtMoeda(atual)}</b>${meta>0 ? ` de ${fmtMoeda(meta)}` : " recebido no mês"}</div>
           ${meta>0 ? `<div class="meta-trilho" title="A linha marca onde a loja deveria estar hoje"><div class="prog ${corProg}" style="width:${Math.min(pctAtual*100,100).toFixed(1)}%;"></div><span class="ritmo" style="left:calc(${(fracaoDoMes*100).toFixed(1)}%);"></span></div>` : `<div class="meta-trilho"></div>`}
         </div>`;
-      }).join("") + `</div><div class="meta-legenda"><i></i>Linha = onde a loja deveria estar hoje (dia ${diaDoMes} de ${diasNoMes})</div>` + (ehDirD ? "" : ritmoVendedorasHtml(lojas));
+      }).join("") + ritmo.cartoes + `</div><div class="meta-legenda"><i></i>Linha = onde a loja (ou você) deveria estar hoje (dia ${diaDoMes} de ${diasNoMes})</div>` + ritmo.html;
     }
     /* 01/12 (R-077): RITMO DA VENDEDORA — a meta da loja dividida pelo nº de vendedoras da loja (as que venderam no mês + a própria), com a mesma linha de ritmo da loja.
        Vendedora vê só o cartão dela; gerente vê a tabela das vendedoras das lojas dela. */
     function ritmoVendedorasHtml(lojas){
       const mes = mesPorVendedoraLoja();
-      const blocos = lojas.map(l=>{
-        const meta = Number(metas[l.nome])||0; if(!(meta>0)) return "";
+      const cartoesVend = [], blocos = [];
+      lojas.forEach(l=>{
+        const meta = Number(metas[l.nome])||0; if(!(meta>0)) return;
         const vend = Object.assign({}, mes[l.nome] || {});
-        if(ehVendD){ const eu = nomeVendedoraNormalizado(currentUser.nome); if(!Object.keys(vend).some(ehEuDash)) vend[eu] = 0; }
-        const nomes = Object.keys(vend); const n = nomes.length || 1, parte = meta / n;
+        const n = qtdVendedorasLoja(l, vend), parte = meta / n;   // 01/12 (R-078): meta da loja ÷ nº de vendedoras da loja
         const linha = (nome, valor)=>{ const pct = parte > 0 ? valor / parte : 0, noRitmo = pct >= fracaoDoMes;
           return { nome, valor, pct, noRitmo, corProg: noRitmo ? "cor-ok" : "cor-danger" }; };
         if(ehVendD){
-          const nome = nomes.find(ehEuDash); const x = linha(nome, vend[nome]||0);
-          return `<div class="meta-card"><div class="meta-topo"><span class="nome">Você · ${escapeHtml(l.rotulo)}</span><span class="badge ${x.noRitmo?"ok":"erro"}">${x.noRitmo?"No ritmo":"Atrás do ritmo"}</span></div>
+          const meu = Object.entries(vend).filter(([nm])=> ehEuDash(nm)).reduce((t,[,v])=> t + v, 0);
+          const x = linha("Você", meu);
+          cartoesVend.push(`<div class="meta-card"><div class="meta-topo"><span class="nome">Seu ritmo · ${escapeHtml(l.rotulo)}</span><span class="badge ${x.noRitmo?"ok":"erro"}">${x.noRitmo?"No ritmo":"Atrás do ritmo"}</span></div>
             <div class="meta-pct">${(x.pct*100).toFixed(0)}%</div>
             <div class="meta-valores"><b>${fmtMoeda(x.valor)}</b> de ${fmtMoeda(parte)} <span class="muted">(meta da loja ÷ ${n} vendedora${n>1?"s":""})</span></div>
-            <div class="meta-trilho" title="A linha marca onde você deveria estar hoje"><div class="prog ${x.corProg}" style="width:${Math.min(x.pct*100,100).toFixed(1)}%;"></div><span class="ritmo" style="left:calc(${(fracaoDoMes*100).toFixed(1)}%);"></span></div></div>`;
+            <div class="meta-trilho" title="A linha marca onde você deveria estar hoje"><div class="prog ${x.corProg}" style="width:${Math.min(x.pct*100,100).toFixed(1)}%;"></div><span class="ritmo" style="left:calc(${(fracaoDoMes*100).toFixed(1)}%);"></span></div></div>`);
+          return;
         }
-        const linhas = nomes.map(nm=> linha(nm, vend[nm]||0)).sort((a,b)=> b.valor - a.valor);
-        return `<div class="card" style="margin-top:12px;"><div class="card-head" style="padding:16px 18px 0;"><div><span class="card-title">Ritmo das vendedoras · ${escapeHtml(l.rotulo)}</span><span class="card-sub">Meta da loja ${fmtMoeda(meta)} ÷ ${n} vendedora${n>1?"s":""} = ${fmtMoeda(parte)} cada · hoje ${(fracaoDoMes*100).toFixed(0)}% do mês</span></div></div>
-          <div class="tabela-wrap"><table class="tbl"><thead><tr><th>Vendedora</th><th class="r">Vendeu</th><th class="r">% da meta dela</th><th>Ritmo</th></tr></thead><tbody>${linhas.map(x=>`<tr><td class="td-princ">${escapeHtml(x.nome)}</td><td class="r" data-label="Vendeu">${fmtMoeda(x.valor)}</td><td class="r" data-label="% da meta dela">${(x.pct*100).toFixed(0)}%</td><td data-label="Ritmo"><span class="badge ${x.noRitmo?"ok":"erro"}">${x.noRitmo?"No ritmo":"Atrás do ritmo"}</span></td></tr>`).join("")}</tbody></table></div></div>`;
-      }).join("");
-      if(!blocos) return "";
-      return ehVendD ? `<div class="dash-sec-t" style="margin-top:14px;"><h3>Seu ritmo</h3><span>Sua parte da meta da loja</span></div><div class="metas-grid">${blocos}</div>` : `<div class="dash-sec-t" style="margin-top:14px;"><h3>Ritmo das vendedoras</h3><span>Meta da loja dividida pelas vendedoras</span></div>${blocos}`;
+        const linhas = Object.keys(vend).map(nm=> linha(nm, vend[nm]||0)).sort((a,b)=> b.valor - a.valor);
+        blocos.push(`<div class="card" style="margin-top:12px;"><div class="card-head" style="padding:16px 18px 0;"><div><span class="card-title">Ritmo das vendedoras · ${escapeHtml(l.rotulo)}</span><span class="card-sub">Meta da loja ${fmtMoeda(meta)} ÷ ${n} vendedora${n>1?"s":""} = ${fmtMoeda(parte)} cada · hoje ${(fracaoDoMes*100).toFixed(0)}% do mês</span></div></div>
+          <div class="tabela-wrap"><table class="tbl"><thead><tr><th>Vendedora</th><th class="r">Vendeu</th><th class="r">% da meta dela</th><th>Ritmo</th></tr></thead><tbody>${linhas.map(x=>`<tr><td class="td-princ">${escapeHtml(x.nome)}</td><td class="r" data-label="Vendeu">${fmtMoeda(x.valor)}</td><td class="r" data-label="% da meta dela">${(x.pct*100).toFixed(0)}%</td><td data-label="Ritmo"><span class="badge ${x.noRitmo?"ok":"erro"}">${x.noRitmo?"No ritmo":"Atrás do ritmo"}</span></td></tr>`).join("")}</tbody></table></div></div>`);
+      });
+      if(ehVendD) return { cartoes: cartoesVend.join(""), html: "" };
+      return { cartoes: "", html: blocos.length ? `<div class="dash-sec-t" style="margin-top:14px;"><h3>Ritmo das vendedoras</h3><span>Meta da loja dividida pelas vendedoras</span></div>${blocos.join("")}` : "" };
     }
     renderMetasLista();
 
