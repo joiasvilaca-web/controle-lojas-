@@ -28,11 +28,11 @@ module.exports = { casos: [
     t.ok(/soCredito \? `<select id="dv_forma" disabled><option value="__credito" selected>/.test(v) && /soCredito \? `<select id="do_forma" style="width:100%" disabled><option value="__credito" selected>/.test(o), 'item de via paga: só crédito');
     t.ok(/CancRegras\.bloqueioDiretoria\(v, currentUser, 'editar'/.test(v) && /CancRegras\.bloqueioDiretoria\(order, currentUser, 'editar', caixaFechadoEm, showToast\)\) somenteLeitura = true/.test(o), 'editar: venda e pedido');
   } },
-  { nome: 'R-048: card Cancelamento no PDV (saiu do ADM)', bug: '—', rodar: async ({ t, ler }) => {
+  { nome: 'R-048 (substituída pela R-074): cancelamento no PDV, agora pelos botões Cancelar venda / Cancelar pedido', bug: '—', rodar: async ({ t, ler }) => {
     const s = ler('index.html');
     const pdv = s.slice(s.indexOf('const PDV_SUBMODULOS'), s.indexOf('const CAIXA_SUBMODULOS'));
-    const adm = s.slice(s.indexOf('const CAIXA_SUBMODULOS'), s.indexOf('const GRUPO_CARDS'));
-    t.ok(/cancel: \{ label:'Cancelamento'/.test(pdv) && !/cancel: \{ label:'Cancelamento'/.test(adm), 'submódulo no PDV');
-    t.ok(/if\(ativo\('vendas'\) \|\| ativo\('os'\)\) out\.push\('cancel'\);/.test(s) && /\['pdv','reserva','os','orc','cancel'\]/.test(s) && /cancelamento:\['pdvg','cancel'\]/.test(s), 'permissão e atalho');
+    const adm = s.slice(s.indexOf('const CAIXA_SUBMODULOS'), s.indexOf('let caixaSubAtual'));
+    t.ok(/cancv: +\{ label:'Cancelar venda'/.test(pdv) && /cancp: +\{ label:'Cancelar pedido'/.test(pdv) && !/cancv|cancp/.test(adm), 'submódulos no PDV');
+    t.ok(/if\(ativo\('vendas'\)\) out\.push\('cancv'\);/.test(s) && /if\(ativo\('os'\)\) out\.push\('cancp'\);/.test(s) && /\['pdv','reserva','os','orc','cancv','cancp'\]/.test(s) && /cancelamento:\['pdvg','cancv'\]/.test(s), 'permissão e atalho');
   } },
 ] };
