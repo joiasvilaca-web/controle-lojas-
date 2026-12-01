@@ -2,8 +2,8 @@
 module.exports = { casos: [
   { nome: 'Análises: produtos por quantidade de vias, ranking de vendedoras, pizza de gastos 9+demais', bug: 'curva ABC por valor; gastos só em barras', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
-    t.ok(/function rankingProdutosCategoria\(\)/.test(d) && /mapa\[k\]\.vias\+\+/.test(d) && /itens\.slice\(0,5\)/.test(d), 'produtos por vias, 5 por categoria');
-    t.ok(/function rankingVendedoras\(\)/.test(d) && /pctLoja/.test(d) && /pctGrupo/.test(d) && /% da loja/.test(d) && /% do grupo/.test(d), 'ranking com % da loja e do grupo');
+    t.ok(/function rankingProdutos\(\)/.test(d) && /mapa\[k\]\.vias\+\+/.test(d) && /\.slice\(0,10\)/.test(d), 'produtos por vias, só os 10 primeiros em ordem decrescente');
+    t.ok(/function rankingVendedoras\(\)/.test(d) && /pctLoja/.test(d) && /pctGrupo/.test(d) && /rankVend\.slice\(0,10\)/.test(d), 'ranking: 10 melhores, com % da loja e do grupo');
     t.ok(!/function curvaAbcProdutos|function curvaAbcVendedoras/.test(d), 'curvas ABC por valor removidas');
     t.ok(/gLista\.slice\(0,9\)/.test(d) && /Demais gastos/.test(d) && /\$\{pzGastos\}/.test(d), 'gastos: 9 maiores + demais em pizza (aba Gráficos)');
   } },

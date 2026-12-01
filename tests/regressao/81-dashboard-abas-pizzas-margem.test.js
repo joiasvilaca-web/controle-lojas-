@@ -2,9 +2,9 @@
 module.exports = { casos: [
   { nome: 'Abas Recebimentos, Vendas, Transferências e Farol saíram; Ordens só para a oficina', bug: 'abas redundantes no Dashboard', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
-    t.ok(!/\["recebimentos"|\["vendas"|\["transf"|\["farol"/.test(d), 'abas removidas');
+    t.ok(!/\["recebimentos"|\["vendas"|\["transf"|\["farol"|\["analises"|\["formas"|\["margem"/.test(d), 'abas removidas');
     t.ok(/if\(!mostraFinanceiro\) abas\.push\(\["ordens"/.test(d), 'Ordens só na oficina');
-    t.ok(/\["geral","Visão geral"\], \["graficos","Gráficos"\], \["analises","Análises"\], \["formas","Formas de pagamento"\]/.test(d), 'abas que ficam');
+    t.ok(/\["geral","Visão geral"\], \["graficos","Gráficos"\]/.test(d), 'abas que ficam');
   } },
   { nome: 'Visão geral: pizza de formas de pagamento (9+demais), pizza de O.S. (cobrado/cortesias/garantia) e Farol no topo', bug: 'dados em abas separadas', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
@@ -12,17 +12,18 @@ module.exports = { casos: [
     t.ok(/Total cobrado/.test(d) && /Total cortesias/.test(d) && /Total garantia/.test(d) && /\$\{pzOS\}/.test(d), 'pizza de O.S.');
     t.ok(/id="vgFarol"/.test(d) && /Devo comprar ouro agora\?/.test(d) && /renderFarolTopo\(false\)/.test(d), 'Farol no topo');
   } },
-  { nome: 'Custo e margem: formato 1 (vendido − todos os gastos) e formato 2 (margem do cadastro − custos sem insumos/fornecedores)', bug: 'só um formato de resultado', rodar: async ({ t, ler }) => {
+  { nome: 'R-066: Análises, Formas de pagamento e Custo e margem viraram parte da Visão geral/Gráficos', bug: 'abas demais', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
-    t.ok(/Formato 1 · Total vendido − todos os gastos/.test(d) && /liquido1 = vendidoLiq - gastoTodos/.test(d), 'formato 1');
-    t.ok(/Formato 2 · Margem do cadastro/.test(d) && /Insumos\/industrialização/.test(d), 'formato 2');
+    t.ok(!/id="secFormasPag"|id="secMargem"|painel-analises/.test(d), 'painéis antigos fora');
+    t.ok(/<div class="section" id="secVisaoGeral"><\/div>\s*<div class="section" id="secInteligencia"><\/div>/.test(d), 'metas, produtos, ranking, orçamentos e dados incompletos dentro da Visão geral');
+    t.ok(/Total, aprovados, recusados, em aberto e taxa de conversão/.test(d), 'orçamentos enxutos');
+    t.ok(/class="vg-grid iguais"/.test(d), 'Gráficos alinhados em grade igual');
   } },
-  { nome: 'R-065: todas as pizzas na aba Gráficos; Formas de pagamento tem a sua; Visão geral sem pizzas', bug: 'pizzas espalhadas', rodar: async ({ t, ler }) => {
+  { nome: 'R-065: todas as pizzas na aba Gráficos; Visão geral sem pizzas', bug: 'pizzas espalhadas', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
     t.ok(/id="secGraficos"/.test(d) && /getElementById\("secGraficos"\)/.test(d), 'aba Gráficos');
     const v = d.slice(d.indexOf('box.innerHTML = `'), d.indexOf('/** Colunas empilhadas'));
     t.ok(!/\$\{pz(Mov|Loja|Cat|Grupos|Forma|OS)\}/.test(v), 'Visão geral sem pizzas');
     t.ok(/\$\{pzMov\}/.test(d) && /\$\{pzLoja\}/.test(d) && /\$\{pzCat\}/.test(d) && /\$\{pzGrupos\}/.test(d), 'pizzas no Gráficos');
-    t.ok(/\$\{pizzaDash\(fpFat, "Formas de pagamento"\)\}/.test(d), 'pizza na aba Formas de pagamento');
   } },
 ] };
