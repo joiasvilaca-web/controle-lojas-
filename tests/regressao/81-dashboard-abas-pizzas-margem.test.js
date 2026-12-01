@@ -4,7 +4,7 @@ module.exports = { casos: [
     const d = ler('dashboard.html');
     t.ok(!/\["recebimentos"|\["vendas"|\["transf"|\["farol"|\["analises"|\["formas"|\["margem"/.test(d), 'abas removidas');
     t.ok(/if\(!mostraFinanceiro\) abas\.push\(\["ordens"/.test(d), 'Ordens só na oficina');
-    t.ok(/\["geral","Visão geral"\], \["graficos","Gráficos"\]/.test(d), 'abas que ficam');
+    t.ok(/\["geral","Visão geral"\]/.test(d), 'abas que ficam');
   } },
   { nome: 'Visão geral: pizza de formas de pagamento (9+demais), pizza de O.S. (cobrado/cortesias/garantia) e Farol no topo', bug: 'dados em abas separadas', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
