@@ -3,7 +3,7 @@ module.exports = { casos: [
   { nome: 'Dashboard: sem abas; gráficos entre orçamentos e dados incompletos; metas das 3 lojas; rolagem', bug: 'abas e listas longas', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
     t.ok(!/\["graficos"|\["analises"/.test(d) && !/data-painel="graficos"/.test(d), 'sem aba Gráficos');
-    t.ok(/id="secInteligencia"><\/div>\s*<div class="section" id="secGraficos"><\/div>\s*<div class="section" id="secDados"><\/div>/.test(d), 'ordem: análises, gráficos, dados incompletos');
+    t.ok(/id="secInteligencia"><\/div>\s*<div class="section" id="secGraficos"><\/div>\s*<\/div>/.test(d) && !/id="secDados"><\/div>\s*<\/div>` : ""/.test(d), 'ordem: análises, gráficos (01/12 R-077: dados incompletos foi para a Agenda)');
     t.ok(/METAS_LOJAS = \[\["loja_mc","Vilaça MC"\],\["loja_jb","JV"\],\["loja_jn","Shopping"\]\]/.test(d) && /class="metas-grid"/.test(d), 'metas só das 3 lojas');
     t.ok((d.match(/tabela-wrap rolagem/g) || []).length >= 3 && /\.rolagem\{ max-height:360px; overflow-y:auto/.test(d), 'rolagem em produtos, ranking e dados incompletos');
   } },

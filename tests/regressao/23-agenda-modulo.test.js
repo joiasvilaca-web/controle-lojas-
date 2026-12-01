@@ -10,7 +10,7 @@ module.exports = { casos: [
   } },
   { nome: 'A tela da Agenda tem Tarefas, Calendário, Minhas vias (Vias na Oficina para a Oficina) e marca "Na Oficina"', bug: 'oficina não via as vias dela na agenda', rodar: async ({ t, ler }) => {
     const h = ler('agenda.html');
-    t.ok(/AG_ABAS = \[\['quadro','Tarefas'\],\['calendario','Calendário'\],\['vias','Minhas vias'\]\]/.test(h), 'abas');
+    t.ok(/AG_ABAS = \[\['quadro','Tarefas'\],\['calendario','Calendário'\],\['vias','Minhas vias'\],\['dados','Dados incompletos'\]\]/.test(h), 'abas (01/12 R-077: + Dados incompletos)');
     t.ok(/Vias na Oficina/.test(h) && /Na Oficina/.test(h) && /viasOficina/.test(h), 'visão da Oficina e selo Na Oficina');
     t.ok(/modulo:'agenda'/.test(h), 'abrir via pelo shell');
     t.ok(/irParaModulo/.test(ler('atendimento.html')) && /alvo:'agenda'/.test(ler('atendimento.html')), 'CHAT › Agenda abre o módulo');
