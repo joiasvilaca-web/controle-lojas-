@@ -1413,6 +1413,20 @@
     const acum = (m, sinal)=>{ const k = (m.reg && m.reg.emissaoNota === "sim") ? "com" : "sem"; nota[k] += sinal*m.valor; mov[m.ehOS ? "o" : "v"] += sinal*m.valor; };
     mvP.entradas.forEach(m=> acum(m, 1));
     mvP.saidas.filter(ehDevol).forEach(m=> acum(m, -1));
+    /* 30/11 (Felipe, R-059): pizza por TIPO DE ITEM. Cada movimento (entrada − devolução) é repartido entre os itens da via pelo valor de cada item, então o total fecha com o líquido.
+       Relógio (nome com RELÓGIO) · Aliança (nome com ALIANÇA) · Serviço (item de serviço) · Fabricação (começa com 8, sem aliança) · Itens 9 (começa com 9). */
+    const semAc = t=> String(t||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toUpperCase().trim();
+    const catItem = it=>{ const n = semAc(it && it.produto);
+      if(/RELOGIO/.test(n)) return "relogio"; if(/ALIANCA/.test(n)) return "alianca"; if(it && it.tipoItem === "servico") return "servico";
+      if(n.startsWith("8")) return "fabricacao"; if(n.startsWith("9")) return "itens9"; return "outros"; };
+    const catTot = { servico:0, relogio:0, alianca:0, fabricacao:0, itens9:0, outros:0 };
+    const rateia = (m, sinal)=>{
+      const itens = (m.reg && m.reg.itens) || [], vals = itens.map(it=> Math.max(0, (Number(it.quantidade)||0) * (Number(it.valorUnitario)||0))), soma = vals.reduce((t,x)=> t+x, 0);
+      if(!itens.length || soma <= 0){ catTot.outros += sinal*m.valor; return; }
+      itens.forEach((it,i)=>{ catTot[catItem(it)] += sinal*m.valor*vals[i]/soma; });
+    };
+    mvP.entradas.forEach(m=> rateia(m, 1));
+    mvP.saidas.filter(ehDevol).forEach(m=> rateia(m, -1));
     const ehDir = !!(currentUser && currentUser.nivel === "diretoria");
     const viasV = vendasP.filter(v=> !vgEhCanc(v) && !v.tipo), viasO = ordensP.filter(o=> !vgEhCanc(o) && o.status !== "abandonada");
     const somaV = l=> l.reduce((t,r)=> t + (Number(r.valorTotal)||0), 0);
@@ -1433,6 +1447,7 @@
       return `<div class="vg-pz"><svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="${escapeHtml(rotuloTotal)}">${fatiasSvg}</svg><div class="vg-pz-leg">${leg}</div></div>`;
     };
     const pzMov = pizza([{ nome:"Vendas (PDV)", valor:mov.v, cor:"#7a1f3d" }, { nome:"O.S. (Pedidos)", valor:mov.o, cor:"#c9a24a" }], "Movimento vendas x O.S.");
+    const pzCat = pizza([{ nome:"Serviço", valor:catTot.servico, cor:"#D7263D" }, { nome:"Relógio", valor:catTot.relogio, cor:"#2f6f8f" }, { nome:"Aliança", valor:catTot.alianca, cor:"#E0A100" }, { nome:"Fabricação (início 8)", valor:catTot.fabricacao, cor:"#0B63D6" }, { nome:"Itens início 9", valor:catTot.itens9, cor:"#4f8f5a" }, { nome:"Outros / sem item", valor:catTot.outros, cor:"#8a8f98" }], "Total por tipo de item");
     const pzLoja = pizza(recLojas.map(r=> ({ nome:r.nome, valor:r.liq })), "Total líquido por loja");
 
     box.innerHTML = `
@@ -1475,6 +1490,11 @@
           <p class="vg-sub">Recebido − cancelamentos de cada loja, no período</p>
           ${pzLoja}
         </div>
+      </div>
+      <div class="vg-card" style="margin-top:12px;">
+        <h3>Total por tipo de item</h3>
+        <p class="vg-sub">Serviço, relógio, aliança, fabricação (itens que começam com 8, sem aliança) e itens que começam com 9 — dentro do total líquido</p>
+        ${pzCat}
       </div>
       <div class="vg-fonte">Líquido = o que entrou no período (pela data do pagamento) menos cancelamentos. A receber (fiado e pagar na entrega) não entra no líquido. Nota = a nota marcada em cada via de venda/pedido.</div>
     `;
