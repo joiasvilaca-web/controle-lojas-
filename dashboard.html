@@ -1539,10 +1539,12 @@
 
     /* 30/11 (Felipe, R-059): Visão geral enxuta. Líquido = recebido − cancelamentos (o "a receber" fica fora); com nota + sem nota = líquido (nota da VIA, não a nota do ouro). */
     const ehDevol = m=> m.tipo === "Devolução (cancelamento)";
+    /* 01/12 (R-135): para a VENDEDORA os gráficos (movimento, tipo de item, dois conjuntos, formas de pagamento, O.S.) usam só as vias dela; gerente/diretoria seguem por loja. */
+    const mvC = ehVendDash() ? { entradas: mvP.entradas.filter(m=> m.reg && ehMeuReg(m.reg)), saidas: mvP.saidas.filter(m=> m.reg && ehMeuReg(m.reg)) } : mvP;
     const nota = { com:0, sem:0 }, mov = { v:0, o:0 };
     const acum = (m, sinal)=>{ const k = (m.reg && m.reg.emissaoNota === "sim") ? "com" : "sem"; nota[k] += sinal*m.valor; mov[m.ehOS ? "o" : "v"] += sinal*m.valor; };
-    mvP.entradas.forEach(m=> acum(m, 1));
-    mvP.saidas.filter(ehDevol).forEach(m=> acum(m, -1));
+    mvC.entradas.forEach(m=> acum(m, 1));
+    mvC.saidas.filter(ehDevol).forEach(m=> acum(m, -1));
     /* 30/11 (Felipe, R-059): pizza por TIPO DE ITEM. Cada movimento (entrada − devolução) é repartido entre os itens da via pelo valor de cada item, então o total fecha com o líquido.
        Relógio (nome com RELÓGIO) · Aliança (nome com ALIANÇA) · Serviço (item de serviço) · Fabricação (começa com 8, sem aliança) · Itens 9 (começa com 9). */
     const semAc = t=> String(t||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toUpperCase().trim();
@@ -1555,8 +1557,8 @@
       if(!itens.length || soma <= 0){ catTot.outros += sinal*m.valor; return; }
       itens.forEach((it,i)=>{ catTot[catItem(it)] += sinal*m.valor*vals[i]/soma; });
     };
-    mvP.entradas.forEach(m=> rateia(m, 1));
-    mvP.saidas.filter(ehDevol).forEach(m=> rateia(m, -1));
+    mvC.entradas.forEach(m=> rateia(m, 1));
+    mvC.saidas.filter(ehDevol).forEach(m=> rateia(m, -1));
     const ehDir = !!(currentUser && currentUser.nivel === "diretoria");
     const viasV = vendasP.filter(v=> !vgEhCanc(v) && !v.tipo), viasO = ordensP.filter(o=> !vgEhCanc(o) && o.status !== "abandonada");
     const somaV = l=> l.reduce((t,r)=> t + (Number(r.valorTotal)||0), 0);
@@ -1583,11 +1585,11 @@
     }
     const pzLoja = pizza(fatiasLoja, "Total líquido por loja");
     /* 30/11 (Felipe, R-064): pizza das formas de pagamento (entradas do período; 9 maiores + Demais) e pizza das O.S. (cobrado × cortesias × garantia). */
-    const fpMap = {}; mvP.entradas.forEach(m=>{ const k = m.forma || "Outros"; fpMap[k] = (fpMap[k]||0) + m.valor; });
+    const fpMap = {}; mvC.entradas.forEach(m=>{ const k = m.forma || "Outros"; fpMap[k] = (fpMap[k]||0) + m.valor; });
     const fpLista = Object.entries(fpMap).map(([nome,valor])=>({ nome, valor })).filter(x=> x.valor > 0).sort((a,b)=> b.valor - a.valor);
     const fpFatias = fpLista.slice(0,9); const fpResto = fpLista.slice(9).reduce((t,x)=> t + x.valor, 0); if(fpResto > 0) fpFatias.push({ nome:"Demais", valor:fpResto });
     const pzForma = pizza(fpFatias, "Formas de pagamento");
-    const osVivas = ordensP.filter(o=> !vgEhCanc(o) && o.status !== "abandonada");
+    const osVivas = ordensP.filter(o=> !vgEhCanc(o) && o.status !== "abandonada" && (!ehVendDash() || ehMeuReg(o)));
     let osCortesia = 0, osGarantia = 0;
     osVivas.forEach(o=> (o.itens||[]).forEach(it=>{ const v = (Number(it.valorCheio)||0) * (Number(it.quantidade)||1); if(it.semCobranca === "cortesia") osCortesia += v; else if(it.semCobranca === "garantia") osGarantia += v; }));
     const osCobrado = somaV(osVivas);
@@ -1610,7 +1612,7 @@
         .vg-pz-it span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .vg-pz-it em{ font-style:normal; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
 </style>
-      <div class="dash-sec-t"><h3>Gráficos</h3><span>${ini === fim ? fmtDate(fim) : `${fmtDate(ini)} a ${fmtDate(fim)}`} · ${escapeHtml(rotuloLojasSel())}</span></div>
+      <div class="dash-sec-t"><h3>Gráficos</h3><span>${ini === fim ? fmtDate(fim) : `${fmtDate(ini)} a ${fmtDate(fim)}`} · ${ehVendDash() ? "só as suas vendas (o gráfico por loja mostra todas as lojas)" : escapeHtml(rotuloLojasSel())}</span></div>
       <div class="vg-grid iguais">
         <div class="vg-card">
           <h3>Movimento: vendas × O.S.</h3>
