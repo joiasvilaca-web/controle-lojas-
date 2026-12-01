@@ -1407,61 +1407,44 @@
     /* 30/11 (Felipe): A receber = MESMO valor e MESMO período do "Lançado p/ pagamento futuro" (fiado + pagar na entrega). */
     const aReceber = futuro;
 
-    // Com nota × sem nota (vendas + O.S. do período)
-    const temNota = r=> r.emissaoNota === "sim";
-    const nota = { com:{ valor:0, qtd:0 }, sem:{ valor:0, qtd:0 } };
-    vendasP.concat(ordensP).forEach(r=>{ const k = temNota(r) ? "com" : "sem"; nota[k].valor += Number(r.valorTotal)||0; nota[k].qtd++; });
-    const pctNota = k=> total > 0 ? Math.round(nota[k].valor / total * 100) : 0;
-
-    // Série do gráfico (vendas + O.S. empilhadas): por dia, ou por mês na visão "Ano"
-    const MESES = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
-    const dias = [];
-    if(vgPeriodo === "ano"){
-      for(let m=0;m<=fimD.getMonth();m++) dias.push({ data:`${hoje.getFullYear()}-${String(m+1).padStart(2,"0")}`, rotulo:MESES[m], v:0, o:0 });
-    } else {
-      const nDias = vgDias;
-      for(let i=0;i<nDias;i++){ const d = new Date(iniD); d.setDate(d.getDate()+i); dias.push({ data:vgDataStr(d), v:0, o:0 }); }
-    }
-    const chaveSerie = d=> vgPeriodo === "ano" ? String(d||"").slice(0,7) : d;
-    const idx = {}; dias.forEach((d,i)=> idx[d.data] = i);
-    vendasP.forEach(v=>{ const k = chaveSerie(v.data); if(idx[k]!==undefined) dias[idx[k]].v += Number(v.valorTotal)||0; });
-    ordensP.forEach(o=>{ const k = chaveSerie(diaOS(o)); if(idx[k]!==undefined) dias[idx[k]].o += Number(o.valorTotal)||0; });
-    devV.forEach(v=>{ const k = chaveSerie(vgDataCanc(v)); if(idx[k]!==undefined) dias[idx[k]].v -= Number(v.valorTotal)||0; });
-    devO.forEach(o=>{ const k = chaveSerie(vgDataCanc(o)); if(idx[k]!==undefined) dias[idx[k]].o -= Number(o.valorTotal)||0; });
-
-    // Por loja
-    const porLoja = {};
-    const somaLoja = (reg, valor)=>{
-      const l = vgLojaDe(reg);
-      const chave = l ? l.id : (reg.loja || reg.lojaId || "Sem loja");
-      if(!porLoja[chave]) porLoja[chave] = { nome: l ? l.nome : chave, cor: (l && l.cor) || "var(--accent)", valor:0 };
-      porLoja[chave].valor += valor;
+    /* 30/11 (Felipe, R-059): Visão geral enxuta. Líquido = recebido − cancelamentos (o "a receber" fica fora); com nota + sem nota = líquido (nota da VIA, não a nota do ouro). */
+    const ehDevol = m=> m.tipo === "Devolução (cancelamento)";
+    const nota = { com:0, sem:0 }, mov = { v:0, o:0 };
+    const acum = (m, sinal)=>{ const k = (m.reg && m.reg.emissaoNota === "sim") ? "com" : "sem"; nota[k] += sinal*m.valor; mov[m.ehOS ? "o" : "v"] += sinal*m.valor; };
+    mvP.entradas.forEach(m=> acum(m, 1));
+    mvP.saidas.filter(ehDevol).forEach(m=> acum(m, -1));
+    const ehDir = !!(currentUser && currentUser.nivel === "diretoria");
+    const viasV = vendasP.filter(v=> !vgEhCanc(v) && !v.tipo), viasO = ordensP.filter(o=> !vgEhCanc(o) && o.status !== "abandonada");
+    const somaV = l=> l.reduce((t,r)=> t + (Number(r.valorTotal)||0), 0);
+    const tkV = viasV.length ? somaV(viasV)/viasV.length : 0, tkO = viasO.length ? somaV(viasO)/viasO.length : 0;
+    const PALETA = ["#7a1f3d","#c9a24a","#2f6f8f","#4f8f5a","#8a5a9e","#c4673a","#5a6b7a","#a33b3b"];
+    const pizza = (fatias, rotuloTotal)=>{
+      const lista = fatias.filter(f=> f.valor > 0.004);
+      const tot = lista.reduce((t,f)=> t + f.valor, 0);
+      if(tot <= 0) return `<div class="vg-vazio">Nada neste período. Use as setas ◀ ▶ para outro período.</div>`;
+      const R = 70, C = 80; let ang = -Math.PI/2, fatiasSvg = "";
+      lista.forEach((f,i)=>{
+        const cor = f.cor || PALETA[i % PALETA.length], frac = f.valor/tot;
+        if(lista.length === 1) fatiasSvg += `<circle cx="${C}" cy="${C}" r="${R}" fill="${cor}"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (100%)</title></circle>`;
+        else { const a2 = ang + frac*2*Math.PI, x1 = C+R*Math.cos(ang), y1 = C+R*Math.sin(ang), x2 = C+R*Math.cos(a2), y2 = C+R*Math.sin(a2);
+          fatiasSvg += `<path d="M${C},${C} L${x1.toFixed(2)},${y1.toFixed(2)} A${R},${R} 0 ${frac>0.5?1:0} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${cor}" stroke="var(--surface)" stroke-width="1.5"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (${(frac*100).toFixed(1)}%)</title></path>`; ang = a2; }
+      });
+      const leg = lista.map((f,i)=>`<div class="vg-pz-it"><i style="background:${f.cor || PALETA[i % PALETA.length]}"></i><span title="${escapeHtml(f.nome)}">${escapeHtml(f.nome)}</span><b>${(f.valor/tot*100).toFixed(1).replace(".",",")}%</b><em>${fmtMoeda(f.valor)}</em></div>`).join("");
+      return `<div class="vg-pz"><svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="${escapeHtml(rotuloTotal)}">${fatiasSvg}</svg><div class="vg-pz-leg">${leg}</div></div>`;
     };
-    vendasP.forEach(v=> somaLoja(v, Number(v.valorTotal)||0));
-    ordensP.forEach(o=> somaLoja(o, Number(o.valorTotal)||0));
-    devV.forEach(v=> somaLoja(v, -(Number(v.valorTotal)||0)));
-    devO.forEach(o=> somaLoja(o, -(Number(o.valorTotal)||0)));
-    const lojasLista = Object.values(porLoja).filter(x=> x.valor>0).sort((a,b)=> b.valor-a.valor);
-
-    // Produtos mais vendidos (valor) no período
-    const prod = {};
-    vendasP.forEach(v=> (v.itens||[]).forEach(it=>{
-      if(!it.produto) return;
-      prod[it.produto] = (prod[it.produto]||0) + (Number(it.quantidade)||0) * (Number(it.valorUnitario)||0);
-    }));
-    const prodLista = Object.entries(prod).map(([nome,valor])=>({nome,valor})).filter(x=>x.valor>0).sort((a,b)=> b.valor-a.valor).slice(0,5);
-
-    const barras = (lista, comLoja)=>{
-      if(!lista.length) return `<div class="vg-vazio">Nada lançado neste período. Use as setas ◀ ▶ para outro período.</div>`;
-      const max = Math.max(...lista.map(x=>x.valor), 1);
-      return lista.map(x=>`
-        <div class="vg-barra">
-          <div class="rot"><span title="${escapeHtml(x.nome)}">${comLoja ? `<span class="loja-dot" style="--c:${escapeHtml(x.cor||"var(--accent)")}"></span>` : ""}${escapeHtml(x.nome)}</span><b>${fmtMoeda(x.valor)}</b></div>
-          <div class="fundo"><div style="width:${Math.max(x.valor/max*100,2).toFixed(1)}%;"></div></div>
-        </div>`).join("");
-    };
+    const pzMov = pizza([{ nome:"Vendas (PDV)", valor:mov.v, cor:"#7a1f3d" }, { nome:"O.S. (Pedidos)", valor:mov.o, cor:"#c9a24a" }], "Movimento vendas x O.S.");
+    const pzLoja = pizza(recLojas.map(r=> ({ nome:r.nome, valor:r.liq })), "Total líquido por loja");
 
     box.innerHTML = `
+      <style>
+        .vg-pz{ display:flex; align-items:center; gap:18px; flex-wrap:wrap; margin-top:10px; }
+        .vg-pz svg{ flex:0 0 auto; }
+        .vg-pz-leg{ flex:1 1 200px; min-width:0; display:flex; flex-direction:column; gap:6px; }
+        .vg-pz-it{ display:grid; grid-template-columns:12px minmax(0,1fr) auto auto; gap:8px; align-items:center; font-size:13px; }
+        .vg-pz-it i{ width:12px; height:12px; border-radius:3px; }
+        .vg-pz-it span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .vg-pz-it em{ font-style:normal; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
+      </style>
       <div class="vg-head">
         <div>
           <h2 class="section-title">Visão geral</h2>
@@ -1469,42 +1452,32 @@
         </div>
       </div>
       <div class="vg-kpis">
-        <div class="vg-kpi"><div class="lbl">Recebido no período (líquido)</div><div class="num" title="${escapeHtml(fmtMoeda(recLiq))}">${fmtMoeda(recLiq)}</div><div class="det">Entrou ${fmtMoeda(recBruto)}${recDevol>0?` · cancelamentos −${fmtMoeda(recDevol)}`:''}</div></div>
-        <div class="vg-kpi"><div class="lbl">Lançado p/ pagamento futuro</div><div class="num" title="${escapeHtml(fmtMoeda(futuro))}">${fmtMoeda(futuro)}</div><div class="det">Fiado ${fmtMoeda(futFiado)} · na entrega ${fmtMoeda(futEntrega)}</div></div>
-        <div class="vg-kpi"><div class="lbl">Vendas no PDV</div><div class="num">${fmtNum(vendasP.length)}</div><div class="det">Ticket médio ${fmtMoeda(ticket)}</div></div>
-        <div class="vg-kpi${osAbertas?" alerta":""}"><div class="lbl">O.S. em aberto${osAbertas?` <span class="badge wait">Acompanhar</span>`:""}</div><div class="num">${fmtNum(osAbertas)}</div><div class="det">Ainda não entregues (todas as datas)</div></div>
-        <div class="vg-kpi${aReceber>0?" alerta":""}"><div class="lbl">A receber${aReceber>0?` <span class="badge wait">Em aberto</span>`:""}</div><div class="num" title="${escapeHtml(fmtMoeda(aReceber))}">${fmtMoeda(aReceber)}</div><div class="det">Igual ao lançado p/ pagamento futuro · período filtrado</div></div>
+        <div class="vg-kpi"><div class="lbl">Total líquido vendido</div><div class="num" title="${escapeHtml(fmtMoeda(recLiq))}">${fmtMoeda(recLiq)}</div><div class="det">Recebido ${fmtMoeda(recBruto)} − cancelamentos ${fmtMoeda(recDevol)}</div></div>
+        <div class="vg-kpi${aReceber>0?" alerta":""}"><div class="lbl">Total a receber</div><div class="num" title="${escapeHtml(fmtMoeda(aReceber))}">${fmtMoeda(aReceber)}</div><div class="det">Fiado ${fmtMoeda(futFiado)} · na entrega ${fmtMoeda(futEntrega)}</div></div>
+        <div class="vg-kpi"><div class="lbl">Total cancelamento</div><div class="num" title="${escapeHtml(fmtMoeda(recDevol))}">${fmtMoeda(recDevol)}</div><div class="det">Devolvido em crédito/caixa no período</div></div>
       </div>
-      ${!(currentUser && currentUser.nivel === "diretoria") ? "" : `<div class="vg-card" style="margin-bottom:12px;">   <!-- 29/11 (R-014): somatório com/sem nota só para a diretoria -->
-        <h3>Total com nota × sem nota</h3>
-        <p class="vg-sub">Vendas + O.S. no período, separadas pela emissão de nota fiscal</p>
-        <div class="vg-kpis" style="margin:8px 0 0;">
-          <div class="vg-kpi"><div class="lbl">Total com nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.com.valor))}">${fmtMoeda(nota.com.valor)}</div><div class="det">${fmtNum(nota.com.qtd)} lançamento(s) · ${pctNota("com")}% do total</div></div>
-          <div class="vg-kpi${nota.sem.valor>0?" alerta":""}"><div class="lbl">Total sem nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.sem.valor))}">${fmtMoeda(nota.sem.valor)}</div><div class="det">${fmtNum(nota.sem.qtd)} lançamento(s) · ${pctNota("sem")}% do total</div></div>
-        </div>
+      <div class="vg-kpis">
+        <div class="vg-kpi"><div class="lbl">Vias de vendas</div><div class="num">${fmtNum(viasV.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkV)}</div></div>
+        <div class="vg-kpi"><div class="lbl">Vias de pedidos</div><div class="num">${fmtNum(viasO.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkO)}</div></div>
+      </div>
+      ${!ehDir ? "" : `<div class="vg-kpis">   <!-- 29/11 (R-014): somatório com/sem nota só para a diretoria -->
+        <div class="vg-kpi"><div class="lbl">Total com nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.com))}">${fmtMoeda(nota.com)}</div><div class="det">${recLiq>0 ? Math.round(nota.com/recLiq*100) : 0}% do líquido</div></div>
+        <div class="vg-kpi"><div class="lbl">Total sem nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.sem))}">${fmtMoeda(nota.sem)}</div><div class="det">${recLiq>0 ? Math.round(nota.sem/recLiq*100) : 0}% do líquido · com + sem = total líquido</div></div>
       </div>`}
       <div class="vg-grid">
         <div class="vg-card">
-          <h3>${vgPeriodo === "ano" ? "Movimento por mês" : "Movimento por dia"}</h3>
-          <p class="vg-sub">${vgPeriodo === "ano" ? "Valor lançado em cada mês do ano." : "Valor lançado em cada dia."} Passe o mouse numa coluna para ver os valores.</p>
-          <div class="vg-legenda"><span><i class="cor-accent"></i>Vendas</span><span><i class="cor-wait"></i>O.S.</span></div>
-          <div id="vgGraficoBox"></div>
+          <h3>Movimento: vendas × O.S.</h3>
+          <p class="vg-sub">Parte de cada um no total líquido do período</p>
+          ${pzMov}
         </div>
         <div class="vg-card">
-          <h3>Por loja</h3>
-          <p class="vg-sub">Recebido no período (pela data do pagamento): vendas + pedidos − cancelamentos = líquido</p>
-          ${tabelaRecLoja}
+          <h3>Total líquido por loja</h3>
+          <p class="vg-sub">Recebido − cancelamentos de cada loja, no período</p>
+          ${pzLoja}
         </div>
       </div>
-      <div class="vg-card" style="margin-top:12px;">
-        <h3>Produtos que mais venderam</h3>
-        <p class="vg-sub">Os 5 maiores por valor no PDV, no período</p>
-        ${barras(prodLista, false)}
-      </div>
-      <div class="vg-fonte">Fonte: Vendas (PDV) e Ordens de Serviço. Venda ou O.S. cancelada fica no dia em que foi feita e sai (devolução) no dia do cancelamento. Rascunho não entra.</div>
+      <div class="vg-fonte">Líquido = o que entrou no período (pela data do pagamento) menos cancelamentos. A receber (fiado e pagar na entrega) não entra no líquido. Nota = a nota marcada em cada via de venda/pedido.</div>
     `;
-    const grafBox = document.getElementById("vgGraficoBox");
-    grafBox.innerHTML = vgGraficoDiario(dias, grafBox.clientWidth);
   }
   /** Colunas empilhadas (vendas embaixo, O.S. em cima) em SVG puro, com escala única.
    *  largura = largura real do cartão em px (1 unidade do SVG = 1 px: o texto fica sempre legível). */
