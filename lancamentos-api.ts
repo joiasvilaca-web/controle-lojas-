@@ -13,6 +13,7 @@
 // v28 (23/11): VENDEDORA só vê os próprios lançamentos (nada de outras vendedoras, lojas, histórico alheio) e não grava; gerente/diretoria veem tudo; oficina e outros níveis: 403.
 // v29 (30/11, Felipe — REGRAS.md R-049): CRÉDITO DO CLIENTE conta como venda quando é USADO (qualquer crédito, não só o de ouro);
 //   cancelamento e devolução/troca que viram crédito DESCONTAM no dia (pelo valor recebido); recarga de crédito não conta (conta no uso).
+// v30 (30/11): vendas e pedidos lidos em páginas de 1000 (passou de 1000 vendas e as do dia sumiam dos lançamentos).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -99,12 +100,24 @@ function mesesAuto(): string[] {
   return out;
 }
 
+/** v30 (30/11): lê a tabela INTEIRA em páginas de 1000 (o servidor devolve no máximo 1000 linhas por consulta;
+ *  com 1046 vendas, as mais novas ficavam de fora e as vendas do dia não entravam nos lançamentos). */
+async function todas(tabela: string): Promise<{ data: any[] }> {
+  const out: any[] = [];
+  for (let de = 0; de < 200000; de += 1000) {
+    const { data, error } = await admin.from(tabela).select("id, payload").order("id").range(de, de + 999);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return { data: out };
+}
 async function carregarBaseAuto() {
   const [cfg, dp, vp, os] = await Promise.all([
     admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(),
     admin.from("dp_funcionarios").select("payload"),
-    admin.from("vendas_pdv").select("payload"),
-    admin.from("ordens_servico").select("payload"),
+    todas("vendas_pdv"),
+    todas("ordens_servico"),
   ]);
   const users = (cfg.data?.payload && cfg.data.payload.users) || [];
   const idParaChave: Record<string, string> = {};
