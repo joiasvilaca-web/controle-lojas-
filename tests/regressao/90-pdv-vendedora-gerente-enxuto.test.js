@@ -18,4 +18,9 @@ module.exports = { casos: [
     const d = ler('index.html');
     t.ok(/class="tord-cab"/.test(d) && /Prazo de entrega \(dias\)<\/span><span style="width:210px/.test(d) && /tord-col-vagas/.test(d), 'cabeçalho Tipos de ordem (R-142)');
   } },
+  { nome: 'Tipos de ordem: vagas individuais, sem soma do grupo', bug: 'vagas divididas por grupo', rodar: async ({ t, ler }) => {
+    const d = ler('index.html'), p = ler('painel-ordens.html');
+    t.ok(!/soma do grupo/.test(d) && !/id="tord_grupo"/.test(d) && !/data-grmax/.test(d), 'sem soma do grupo na tela de Tipos de ordem (R-143)');
+    t.ok(/function idsDoMesmoGrupo\(serviceTypeId\)\{ return \[serviceTypeId\]; \}/.test(p) && /const chave = o\.serviceTypeId;/.test(p), 'agenda e lançamento contam as vagas de cada tipo (R-143)');
+  } },
 ] };
