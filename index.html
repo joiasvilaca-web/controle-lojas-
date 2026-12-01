@@ -8160,7 +8160,7 @@ function garantirConfigTiposOrdem(){
   config.gruposTipoOrdem.forEach(g=>{
     if(g.prazoMinimoDias==null || isNaN(Number(g.prazoMinimoDias))) g.prazoMinimoDias = 0;
     if(g.maxPorDia==null || isNaN(Number(g.maxPorDia))) g.maxPorDia = 1;
-    /* 01/12 (R-143): grupos não dividem mais vagas — cada tipo guarda o seu próprio prazo e máximo por dia (não copia mais do grupo). */
+    config.tiposServico.filter(t=>t.grupoId===g.id).forEach(t=>{ if(!g.prazoIndividual) t.prazoMinimoDias = Number(g.prazoMinimoDias); t.maxPorDia = Number(g.maxPorDia); });
   });
   config.tiposServico.forEach(t=>{
     if(t.prazoMinimoDias==null || isNaN(Number(t.prazoMinimoDias))) t.prazoMinimoDias = 1;
@@ -8189,11 +8189,36 @@ function renderTiposOrdemTab(main){
           <label>Máximo por dia</label>
           <input id="tord_max" type="number" min="1" step="1" placeholder="Ex: 5">
         </div>
+        ${(config.gruposTipoOrdem||[]).length ? `<div class="field" style="flex:1; min-width:170px;">
+          <label>Grupo (compartilha as vagas)</label>
+          <select id="tord_grupo"><option value="">Nenhum</option>${config.gruposTipoOrdem.map(g=>`<option value="${escapeHtml(g.id)}">${escapeHtml(g.nome)}</option>`).join('')}</select>
+        </div>` : ''}
         <button class="btn btn-accent" id="btnAddTord">${cadIco('mais')} Adicionar</button>
       </div>
     </div>
   `;
-  function renderGrupos(){ const box = document.getElementById('tordGrupos'); if(box) box.innerHTML = ''; }   // 01/12 (R-143): sem caixa de grupo
+  function renderGrupos(){
+    const box = document.getElementById('tordGrupos');
+    box.innerHTML = (config.gruposTipoOrdem||[]).map((g,gi)=>{
+      const n = config.tiposServico.filter(t=>t.grupoId===g.id).length;
+      return `<div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px;background:var(--surface-2);">
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
+          <div style="flex:2;min-width:220px;"><b>${escapeHtml(g.nome)}</b><div class="muted" style="font-size:12px;">${config.tiposServico.filter(t=>t.grupoId===g.id).map(t=>escapeHtml(t.nome)).join(' + ')} — ${g.prazoIndividual ? 'dividem as mesmas vagas do dia (cada tipo tem o seu prazo). Ex.: com 2 vagas, cabem 1 de cada ou 2 de um só tipo.' : 'dividem as mesmas vagas e o mesmo prazo na agenda.'}</div></div>
+          ${g.prazoIndividual ? '' : `<div class="field" style="margin:0;"><label style="font-size:11px;">Prazo p/ entrega (dias)</label><input data-grprazo="${gi}" type="number" min="0" step="1" value="${Number(g.prazoMinimoDias)||0}" style="width:110px;"></div>`}
+          <div class="field" style="margin:0;"><label style="font-size:11px;">Vagas por dia do grupo</label><input data-grmax="${gi}" type="number" min="1" step="1" value="${Number(g.maxPorDia)||1}" style="width:130px;"></div>
+        </div></div>`;
+    }).join('');
+    box.querySelectorAll('[data-grprazo],[data-grmax]').forEach(inp=> inp.addEventListener('change', async ()=>{
+      const gi = Number(inp.dataset.grprazo!==undefined ? inp.dataset.grprazo : inp.dataset.grmax);
+      const g = config.gruposTipoOrdem[gi];
+      if(inp.dataset.grprazo!==undefined) g.prazoMinimoDias = Math.max(0, parseInt(inp.value,10)||0);
+      else g.maxPorDia = Math.max(1, parseInt(inp.value,10)||1);
+      garantirConfigTiposOrdem();
+      inp.value = inp.dataset.grprazo!==undefined ? g.prazoMinimoDias : g.maxPorDia;
+      const ok = await configSave();
+      if(ok){ showToast('Grupo atualizado — vale para todos os tipos dele.'); renderRows(); }
+    }));
+  }
   function renderRows(){
     renderGrupos();
     const wrap = document.getElementById('tordRows');
@@ -8206,6 +8231,12 @@ function renderTiposOrdemTab(main){
           ${controlesPosicaoHtml(i, config.tiposServico.length)}
           <input data-tordnome="${i}" value="${escapeHtml(t.nome)}" placeholder="Nome"
             style="flex:2; min-width:140px; padding:6px 9px; border:1px solid var(--line); border-radius:7px;">
+          ${t.grupoId && (config.gruposTipoOrdem||[]).some(g=>g.id===t.grupoId && g.prazoIndividual) ? `
+          <div class="tord-col-prazo"><input data-tordprazo="${i}" type="number" min="0" step="1" value="${Number(t.prazoMinimoDias)||0}"
+            title="Prazo para entrega (dias) — próprio deste tipo"
+            style="width:90px; padding:6px 9px; border:1px solid var(--line); border-radius:7px;">
+          <span class="muted" style="font-size:11px;">dias</span></div>
+          <div class="tord-col-vagas"><span class="chip" title="As vagas vêm do grupo (acima)">Vagas do grupo ${escapeHtml(((config.gruposTipoOrdem||[]).find(g=>g.id===t.grupoId)||{}).nome||'')}: ${Number(t.maxPorDia)||1}/dia</span></div>` : t.grupoId ? `<div class="tord-col-prazo"><span class="muted" style="font-size:11px;">do grupo</span></div><div class="tord-col-vagas"><span class="chip" title="Prazo e vagas vêm do grupo (acima)">Grupo · ${Number(t.prazoMinimoDias)||0}d · ${Number(t.maxPorDia)||1} vagas/dia</span></div>` : `
           <div class="tord-col-prazo"><input data-tordprazo="${i}" type="number" min="0" step="1" value="${Number(t.prazoMinimoDias)||0}"
             title="Prazo para entrega (dias)"
             style="width:90px; padding:6px 9px; border:1px solid var(--line); border-radius:7px;">
@@ -8213,7 +8244,7 @@ function renderTiposOrdemTab(main){
           <div class="tord-col-vagas"><input data-tordmax="${i}" type="number" min="1" step="1" value="${Number(t.maxPorDia)||1}"
             title="Quantidade máxima por dia"
             style="width:80px; padding:6px 9px; border:1px solid var(--line); border-radius:7px;">
-          <span class="muted" style="font-size:11px;">máx/dia</span></div>
+          <span class="muted" style="font-size:11px;">máx/dia</span></div>`}
           ${cadBtnIcone('lixeira','Remover',`data-deltord="${i}"`,true)}
         </div>
       `).join('');
@@ -8254,7 +8285,9 @@ function renderTiposOrdemTab(main){
     const prazo = Math.max(0, parseInt(document.getElementById('tord_prazo').value,10)||0);
     const max = Math.max(1, parseInt(document.getElementById('tord_max').value,10)||1);
     if(!nome){ showToast('Informe o nome do tipo de ordem.'); return; }
-    config.tiposServico.push({ id: uid('tord'), nome, prazoMinimoDias: prazo, maxPorDia: max });
+    const grupoSel = (document.getElementById('tord_grupo')||{}).value || '';
+    const grupo = grupoSel ? (config.gruposTipoOrdem||[]).find(g=>g.id===grupoSel) : null;
+    config.tiposServico.push(grupo ? { id: uid('tord'), nome, grupoId: grupo.id, prazoMinimoDias: grupo.prazoIndividual ? prazo : (Number(grupo.prazoMinimoDias)||0), maxPorDia: Number(grupo.maxPorDia)||1 } : { id: uid('tord'), nome, prazoMinimoDias: prazo, maxPorDia: max });
     await configSave();
     document.getElementById('tord_nome').value='';
     document.getElementById('tord_prazo').value='';

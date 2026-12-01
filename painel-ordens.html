@@ -3873,8 +3873,12 @@ function renderView(){
 /* ============================================================
    REGRAS DE VAGA / PRAZO
    ============================================================ */
-/* 01/12 (R-143): cada tipo conta as próprias vagas (não há mais soma por grupo). */
-function idsDoMesmoGrupo(serviceTypeId){ return [serviceTypeId]; }
+/* Tipos do mesmo grupo (t.grupoId) dividem vagas e prazo: a contagem do dia soma todos. */
+function idsDoMesmoGrupo(serviceTypeId){
+  const st = (config.serviceTypes||[]).find(s=>s.id===serviceTypeId);
+  if(!st || !st.grupoId) return [serviceTypeId];
+  return config.serviceTypes.filter(s=>s.grupoId===st.grupoId).map(s=>s.id);
+}
 /** Quantas vagas a via ocupa: 1 por item de SERVIÇO lançado (mínimo 1). */
 function qtdServicosVia(itens){
   const n = (itens||[]).filter(it=> it._modo==='ok' && it.tipoItem==='servico').reduce((a,it)=> a + (itemEhGravacaoDisparo(it) ? 1 : Math.max(1, Number(it.quantidade)||1)), 0);
@@ -7431,8 +7435,8 @@ function renderAgenda(main){
       const byService = {};
       dayOrders.forEach(o=>{
         const stO = config.serviceTypes.find(s=>s.id===o.serviceTypeId);
-        const chave = o.serviceTypeId; // 01/12 (R-143): um chip por tipo, vagas de cada um
-        if(!byService[chave]) byService[chave] = { aguardando:0, total:0, nome:o.serviceTypeName, grupoId:null, tipoId:o.serviceTypeId };
+        const chave = stO && stO.grupoId ? 'g:'+stO.grupoId : o.serviceTypeId; // grupo = um chip só (vagas somadas)
+        if(!byService[chave]) byService[chave] = { aguardando:0, total:0, nome:o.serviceTypeName, grupoId: stO && stO.grupoId, tipoId:o.serviceTypeId };
         byService[chave].total += (Number(o.vagas)||1);
         if(STATUS_OCUPA_VAGA.includes(o.status)) byService[chave].aguardando += (Number(o.vagas)||1);
       });
