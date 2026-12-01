@@ -1065,10 +1065,10 @@
     aplicarSelecaoLojas();
 
     const abas = [];
-    if(mostraFinanceiro) abas.push(["geral","Visão geral"], ["analises","Análises"], ["recebimentos","Recebimentos"], ["formas","Formas de pagamento"]);
-    abas.push(["ordens","Ordens de serviço"]);
-    if(mostraTransf) abas.push(["vendas","Vendas"], ["transf","Transferências"]);
-    if(ehDiretoriaDash) abas.push(["farol","Farol do ouro"], ["margem","Custo e margem"]);
+    /* 30/11 (Felipe, R-064): abas Recebimentos, Vendas, Transferências e Farol saíram; Ordens de serviço virou pizza na Visão geral (a aba fica só para a oficina). */
+    if(mostraFinanceiro) abas.push(["geral","Visão geral"], ["analises","Análises"], ["formas","Formas de pagamento"]);
+    if(!mostraFinanceiro) abas.push(["ordens","Ordens de serviço"]);
+    if(ehDiretoriaDash) abas.push(["margem","Custo e margem"]);
 
     main.innerHTML = `
       <div class="dash-head">
@@ -1092,12 +1092,8 @@
         <div class="section" id="secVisaoGeral"></div>
       </div>
       <div class="dash-painel" data-painel="analises" id="painel-analises" role="tabpanel"><div class="section" id="secInteligencia"></div></div>
-      <div class="dash-painel" data-painel="recebimentos" id="painel-recebimentos" role="tabpanel"><div class="section" id="secPagamentos"></div></div>
       <div class="dash-painel" data-painel="formas" id="painel-formas" role="tabpanel"><div class="section" id="secFormasPag"></div></div>` : ""}
-      <div class="dash-painel" data-painel="ordens" id="painel-ordens" role="tabpanel"><div class="section" id="secOrdens"></div></div>
-      ${mostraTransf ? `<div class="dash-painel" data-painel="vendas" id="painel-vendas" role="tabpanel"><div class="section" id="secVendas"></div></div>` : ""}
-      ${mostraTransf ? `<div class="dash-painel" data-painel="transf" id="painel-transf" role="tabpanel"><div class="section" id="secTransf"></div></div>` : ""}
-      ${ehDiretoriaDash ? `<div class="dash-painel" data-painel="farol" id="painel-farol" role="tabpanel"><div class="section" id="secFarol"></div></div>` : ""}
+      ${!mostraFinanceiro ? `<div class="dash-painel" data-painel="ordens" id="painel-ordens" role="tabpanel"><div class="section" id="secOrdens"></div></div>` : ""}
       ${ehDiretoriaDash ? `<div class="dash-painel" data-painel="margem" id="painel-margem" role="tabpanel"><div class="section" id="secMargem"></div></div>` : ""}
     `;
 
@@ -1118,12 +1114,9 @@
     if(mostraFinanceiro) renderContasHoje();
     if(ehGestaoDash) renderAlertasRH();
     if(mostraFinanceiro) renderSecaoInteligencia();
-    if(mostraFinanceiro) renderSecaoPagamentos();
     if(mostraFinanceiro) renderSecaoFormasPag();
-    renderSecaoOrdens(mostraFinanceiro);
-    if(mostraTransf) renderSecaoVendas(mostraFinanceiro);
-    if(mostraTransf) renderSecaoTransf();
-    if(ehDiretoriaDash){ renderSecaoMargem(); renderSecaoFarol(false); }
+    if(!mostraFinanceiro) renderSecaoOrdens(mostraFinanceiro);
+    if(ehDiretoriaDash) renderSecaoMargem();
     // abre a aba lembrada (ou a primeira); se for Visão geral, ela já desenha o gráfico com a largura certa
     selecionarAbaDash(abaDashAtual || (abas[0] && abas[0][0]));
     if(mostraFinanceiro && abaDashAtual !== "geral") renderVisaoGeral();
@@ -1302,11 +1295,8 @@
     sincronizarPeriodoG();
     const bp = document.getElementById("barraPeriodoG"); if(bp) bp.outerHTML = barraPeriodoHtml(), ligarBarraPeriodoG();
     if(document.getElementById("secInteligencia")) renderSecaoInteligencia();
-    if(document.getElementById("secPagamentos")) renderSecaoPagamentos();
     if(document.getElementById("secFormasPag")) renderSecaoFormasPag();
-    if(document.getElementById("secOrdens")) renderSecaoOrdens(!!document.getElementById("secPagamentos"));
-    if(document.getElementById("secVendas")) renderSecaoVendas(!!document.getElementById("secPagamentos"));
-    if(document.getElementById("secTransf")) renderSecaoTransf();
+    if(document.getElementById("secOrdens")) renderSecaoOrdens(false);
     if(document.getElementById("secMargem")) renderSecaoMargem();
     if(document.getElementById("secVisaoGeral")) renderVisaoGeral();
   }
@@ -1467,6 +1457,16 @@
     const grA = catTot.relogio + catTot.itens9 + catTot.outros, grB = catTot.alianca + catTot.servico + catTot.fabricacao;
     const pzGrupos = pizza([{ nome:"Relógio + Itens 9 + Outros", valor:grA, cor:"#2f6f8f" }, { nome:"Aliança + Serviço + Fabricação", valor:grB, cor:"#E0A100" }], "Dois conjuntos somados");
     const pzLoja = pizza(recLojas.map(r=> ({ nome:r.nome, valor:r.liq })), "Total líquido por loja");
+    /* 30/11 (Felipe, R-064): pizza das formas de pagamento (entradas do período; 9 maiores + Demais) e pizza das O.S. (cobrado × cortesias × garantia). */
+    const fpMap = {}; mvP.entradas.forEach(m=>{ const k = m.forma || "Outros"; fpMap[k] = (fpMap[k]||0) + m.valor; });
+    const fpLista = Object.entries(fpMap).map(([nome,valor])=>({ nome, valor })).filter(x=> x.valor > 0).sort((a,b)=> b.valor - a.valor);
+    const fpFatias = fpLista.slice(0,9); const fpResto = fpLista.slice(9).reduce((t,x)=> t + x.valor, 0); if(fpResto > 0) fpFatias.push({ nome:"Demais", valor:fpResto });
+    const pzForma = pizza(fpFatias, "Formas de pagamento");
+    const osVivas = ordensP.filter(o=> !vgEhCanc(o) && o.status !== "abandonada");
+    let osCortesia = 0, osGarantia = 0;
+    osVivas.forEach(o=> (o.itens||[]).forEach(it=>{ const v = (Number(it.valorCheio)||0) * (Number(it.quantidade)||1); if(it.semCobranca === "cortesia") osCortesia += v; else if(it.semCobranca === "garantia") osGarantia += v; }));
+    const osCobrado = somaV(osVivas);
+    const pzOS = pizza([{ nome:"Total cobrado", valor:osCobrado, cor:"#7a1f3d" }, { nome:"Total cortesias", valor:osCortesia, cor:"#c9a24a" }, { nome:"Total garantia", valor:osGarantia, cor:"#2f6f8f" }], "Ordens de serviço");
 
     box.innerHTML = `
       <style>
@@ -1478,6 +1478,11 @@
         .vg-pz-it span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .vg-pz-it em{ font-style:normal; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
       </style>
+      <style>
+        .vg-farol{ display:flex; align-items:center; gap:28px; flex-wrap:wrap; border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:14px; background:var(--surface); }
+        .vg-farol-preco{ font-size:22px; font-weight:800; font-variant-numeric:tabular-nums; }
+      </style>
+      ${ehDir ? `<div id="vgFarol"></div>` : ""}
       <div class="vg-head">
         <div>
           <h2 class="section-title">Visão geral</h2>
@@ -1519,8 +1524,21 @@
         <p class="vg-sub">De um lado relógio + itens início 9 + outros/sem item; do outro aliança + serviço + fabricação (início 8, sem aliança)</p>
         ${pzGrupos}
       </div>
+      <div class="vg-grid" style="margin-top:12px;">
+        <div class="vg-card">
+          <h3>Formas de pagamento</h3>
+          <p class="vg-sub">Tudo o que foi recebido no período, por forma (9 maiores + demais)</p>
+          ${pzForma}
+        </div>
+        <div class="vg-card">
+          <h3>Ordens de serviço</h3>
+          <p class="vg-sub">Total cobrado × cortesias × garantia (valor cheio do que saiu sem cobrança)</p>
+          ${pzOS}
+        </div>
+      </div>
       <div class="vg-fonte">Líquido = o que entrou no período (pela data do pagamento) menos cancelamentos. A receber (fiado e pagar na entrega) não entra no líquido. Nota = a nota marcada em cada via de venda/pedido.</div>
     `;
+    if(ehDir) renderFarolTopo(false);
   }
   /** Colunas empilhadas (vendas embaixo, O.S. em cima) em SVG puro, com escala única.
    *  largura = largura real do cartão em px (1 unidade do SVG = 1 px: o texto fica sempre legível). */
@@ -2355,44 +2373,24 @@
     const cc = Number(p.custoCompra); if(Number.isFinite(cc) && cc > 0) return cc;
     return null;
   }
-  async function renderSecaoFarol(forcar){
-    const el = document.getElementById("secFarol"); if(!el) return;
-    el.innerHTML = `<div class="empty"><b>Buscando o mercado…</b>Preço do ouro, dólar e cenário.</div>`;
-    let r; try{ r = await fetch(SUPABASE_URL + "/functions/v1/mercado-ouro", { method:"POST", headers:{ "Content-Type":"application/json", "apikey":SUPABASE_ANON_KEY, "Authorization":"Bearer "+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __gatewaySenha, op:"farol", forcar: !!forcar }) }).then(x=>x.json()); }catch(e){ r = { ok:false, error:"Sem conexão." }; }
-    if(!r || r.ok === false || r.error){ el.innerHTML = `<div class="empty"><b>Não consegui o farol agora</b>${escapeHtml((r && r.error) || "")}<br><button type="button" class="btn btn-ghost btn-sm" id="farolRetry">Tentar de novo</button></div>`; const b = document.getElementById("farolRetry"); if(b) b.onclick = ()=>renderSecaoFarol(true); return; }
-    const pr = r.precos || {}, m = r.metricas || null, ia = r.analise || null, f = r.farol || "NEUTRO";
-    const dt = r.atualizadoEm ? new Date(r.atualizadoEm) : null;
-    const vb = p => p == null ? "" : `${p>0.1?"▲":(p<-0.1?"▼":"■")} ${p>0?"+":""}${Number(p).toFixed(1)}%`;
-    const L = r.linha || null;
-    const sinal = (x)=>{ const t = String(x||"LATERAL"); const cls = (t==="ALTA"||t==="SOBE") ? "up" : (t==="QUEDA"||t==="CAI") ? "down" : "flat"; return `<span class="farol-sinal ${cls}">${(cls==="up"?"▲ ":cls==="down"?"▼ ":"■ ")+escapeHtml(t)}</span>`; };
-    let h = `<div class="farol-head"><div><div class="dash-sub">Devo comprar ouro agora?</div><span class="farol-badge farol-${escapeHtml(f)}">${escapeHtml(f)}</span></div><span class="dash-sub">${ia&&ia.confianca?"confiança "+escapeHtml(ia.confianca)+" · ":""}atualizado ${dt?dt.toLocaleString("pt-BR"):"—"}${r.semIA?" · só leitura técnica":""} <button type="button" class="btn btn-ghost btn-sm" id="farolAtualizar">Atualizar</button></span></div>`;
-    if(ia && ia.resumo) h += `<p class="farol-txt">${escapeHtml(ia.resumo)}</p>`;
-    if(L){
-      const fu = L.futuro || {};
-      h += `<div class="farol-tempo">
-        <div class="farol-t"><div class="farol-t-h"><b>Passado</b>${sinal(L.passado.sinal)}</div><p>${escapeHtml(L.passado.texto)}</p>${L.passado.texto2?`<p class="farol-t2">${escapeHtml(L.passado.texto2)}</p>`:""}</div>
-        <div class="farol-t"><div class="farol-t-h"><b>Presente</b>${sinal(L.presente.sinal)}</div><p>${escapeHtml(L.presente.texto)}</p>${L.presente.texto2?`<p class="farol-t2">${escapeHtml(L.presente.texto2)}</p>`:""}</div>
-        <div class="farol-t"><div class="farol-t-h"><b>Futuro</b>${sinal(fu.sinal)}</div><p>${escapeHtml(fu.texto||"")}</p><p class="farol-t2">Semanas: ${escapeHtml(fu.sinal||"—")} · meses: ${escapeHtml(fu.medio||"—")}<br>Pode cair mais? <b>${escapeHtml(fu.podeCairMais||"—")}</b> · Pode subir mais? <b>${escapeHtml(fu.podeSubirMais||"—")}</b></p></div>
-      </div>`;
-    } else if(r.semHistorico){
-      h += `<div class="farol-box"><b>Sem histórico de preços agora</b>Não consegui o histórico para calcular passado e tendência. Tente Atualizar em alguns minutos.</div>`;
+  /* 30/11 (Felipe, R-064): Farol do ouro no topo da Visão geral — só o preço atual e a resposta de "Devo comprar ouro agora?". Resultado guardado 10 min para não buscar a cada clique. */
+  let farolTopoCache = null;
+  async function renderFarolTopo(forcar){
+    const el = document.getElementById("vgFarol"); if(!el) return;
+    const agora = Date.now();
+    let r = (!forcar && farolTopoCache && agora - farolTopoCache.t < 600000) ? farolTopoCache.r : null;
+    if(!r){
+      el.innerHTML = `<div class="vg-farol"><span class="dash-sub">Buscando o preço do ouro…</span></div>`;
+      try{ r = await fetch(SUPABASE_URL + "/functions/v1/mercado-ouro", { method:"POST", headers:{ "Content-Type":"application/json", "apikey":SUPABASE_ANON_KEY, "Authorization":"Bearer "+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __gatewaySenha, op:"farol", forcar: !!forcar }) }).then(x=>x.json()); }catch(e){ r = { ok:false, error:"Sem conexão." }; }
+      if(r && r.ok !== false && !r.error) farolTopoCache = { t: agora, r };
     }
-    h += `<div class="kpis" style="margin-top:12px">
-      <div class="kpi"><div class="lbl">Ouro agora</div><div class="num menor">${pr.ouroBRLg!=null?fmtMoeda(pr.ouroBRLg)+"/g":"—"}</div>${m?`<div class="det">${vb(m.varDia)} dia · ${vb(m.var30)} mês</div>`:""}</div>
-      <div class="kpi"><div class="lbl">Dólar</div><div class="num menor">${pr.dolar!=null?"R$ "+Number(pr.dolar).toFixed(2).replace(".",","):"—"}</div></div>
-      <div class="kpi"><div class="lbl">Tendência</div><div class="num menor">${m?escapeHtml(m.tendencia):"—"}</div>${m?`<div class="det">curto prazo: ${escapeHtml(m.tendenciaCurta||"—")} · faixa do ano ${escapeHtml(m.posicaoFaixa)}%</div>`:""}</div>
-      ${r.macro&&r.macro.dxy?`<div class="kpi"><div class="lbl">Índice do dólar (DXY)</div><div class="num menor">${escapeHtml(r.macro.dxy.atual)}</div><div class="det">${vb(r.macro.dxy.varDia)} dia · ${vb(r.macro.dxy.var7)} semana</div></div>`:""}
-      ${r.macro&&r.macro.juros10?`<div class="kpi"><div class="lbl">Juros EUA 10 anos</div><div class="num menor">${escapeHtml(String(r.macro.juros10.atual).replace(".",","))}%</div><div class="det">${r.macro.juros10.difDia>0?"+":""}${escapeHtml(String(r.macro.juros10.difDia).replace(".",","))} pt dia · ${r.macro.juros10.dif7>0?"+":""}${escapeHtml(String(r.macro.juros10.dif7).replace(".",","))} pt semana</div></div>`:""}
-      ${m?`<div class="kpi"><div class="lbl">Faixa 12 meses</div><div class="det">máx ${fmtMoeda(m.max52)}<br>mín ${fmtMoeda(m.min52)}</div></div>`:""}</div>`;
-    if(r.macro && r.macro.leitura) h += `<div class="farol-box"><b>Dólar e juros dos EUA</b>Hoje isso ${escapeHtml(r.macro.leitura)}.</div>`;
-    if(ia){
-      if(Array.isArray(ia.cenario) && ia.cenario.length) h += `<div class="farol-box"><b>O que move o ouro agora</b>${ia.cenario.map(c=>`<div class="farol-li"><span>•</span><span>${escapeHtml(c)}</span></div>`).join("")}</div>`;
-      if(Array.isArray(ia.riscos) && ia.riscos.length) h += `<div class="farol-box"><b>Riscos a vigiar</b>${ia.riscos.map(x=>escapeHtml(x)).join(" · ")}</div>`;
-      if(ia.acaoRecomendada) h += `<div class="farol-acao"><b>Ação sugerida:</b> ${escapeHtml(ia.acaoRecomendada)}</div>`;
-    }
-    h += `<p class="dash-sub" style="margin-top:12px">Apoio à decisão de compra, não recomendação de investimento.</p>`;
-    el.innerHTML = h;
-    const ba = document.getElementById("farolAtualizar"); if(ba) ba.onclick = ()=>renderSecaoFarol(true);
+    const el2 = document.getElementById("vgFarol"); if(!el2) return;
+    if(!r || r.ok === false || r.error){ el2.innerHTML = `<div class="vg-farol"><span class="dash-sub">Farol do ouro indisponível agora.</span> <button type="button" class="btn btn-ghost btn-sm" id="farolRetry">Tentar de novo</button></div>`; const b = document.getElementById("farolRetry"); if(b) b.onclick = ()=>renderFarolTopo(true); return; }
+    const pr = r.precos || {}, f = r.farol || "NEUTRO";
+    el2.innerHTML = `<div class="vg-farol">
+      <div><div class="dash-sub">Ouro agora</div><div class="vg-farol-preco">${pr.ouroBRLg!=null ? fmtMoeda(pr.ouroBRLg)+"/g" : "—"}</div></div>
+      <div><div class="dash-sub">Devo comprar ouro agora?</div><span class="farol-badge farol-${escapeHtml(f)}">${escapeHtml(f)}</span></div>
+    </div>`;
   }
   function renderSecaoMargem(){
     const el = document.getElementById("secMargem"); if(!el) return;
@@ -2476,7 +2474,7 @@
        A escolha fica salva neste navegador. */
     function catsMercadoria(){
       try{ const v = JSON.parse(localStorage.getItem("mgCatsMercadoria")||"null"); if(Array.isArray(v)) return v; }catch(e){}
-      return ["Fornecedores","Compra de ouro"];   // 27/11: ouro comprado no balcão é estoque (vira custo quando a joia for vendida), não gasto do período
+      return ["Fornecedores","Compra de ouro","Insumos/industrialização"];   // 27/11: ouro comprado no balcão é estoque (vira custo quando a joia for vendida), não gasto do período
     }
     function renderResultadoLiquido(lucroBruto, vendidoSemCusto){
       const box = document.getElementById("resultadoMargem"); if(!box) return;
@@ -2497,14 +2495,30 @@
       const despesas = cats.filter(([c])=> !fora.has(c)).reduce((a,[,v])=> a+v, 0);
       const mercadoria = cats.filter(([c])=> fora.has(c)).reduce((a,[,v])=> a+v, 0);
       const liquido = lucroBruto - despesas;
+      /* 30/11 (Felipe, R-064): FORMATO 1 = total vendido (líquido recebido, mesma conta da Visão geral) − TODOS os gastos do período. */
+      let vendidoLiq = 0;
+      try{
+        const mvM = CaixaCalc.movimentos(dadosCaixaDash(), filtrosMargem.dataIni, filtrosMargem.dataFim, lj ? lj.id : "");
+        vendidoLiq = mvM.totEntradas - mvM.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").reduce((t,m)=> t + m.valor, 0);
+      }catch(e){}
+      const gastoTodos = cats.reduce((a,[,v])=> a+v, 0);
+      const liquido1 = vendidoLiq - gastoTodos;
+      const corR = x=> x >= 0 ? "var(--ok, #1a7f37)" : "var(--danger, #c62828)";
       const linha = (rot, val, forte, cor)=> `<tr><td>${rot}</td><td class="r" style="${forte?"font-weight:700;":""}${cor?"color:"+cor+";":""}">${val}</td></tr>`;
       box.innerHTML = `
-        <h3 style="margin:4px 0 4px;font-size:15px;">Resultado líquido do período</h3>
-        <p class="muted" style="margin:0 0 10px;font-size:13px;">Lucro das peças − Gastos com vencimento no período (pagos e a pagar, sem os cancelados).${filtrosMargem.loja ? " Com loja escolhida, os gastos lançados como “Geral” não entram." : ""}</p>
+        <h3 style="margin:4px 0 4px;font-size:15px;">Formato 1 · Total vendido − todos os gastos</h3>
+        <p class="muted" style="margin:0 0 10px;font-size:13px;">Total líquido vendido no período (recebido − cancelamentos) menos todos os gastos com vencimento no período, de qualquer categoria.</p>
+        <div class="tabela-wrap"><table class="tbl"><tbody>
+          ${linha("Total líquido vendido", fmtMoeda(vendidoLiq))}
+          ${linha("(−) Todos os gastos do período", fmtMoeda(gastoTodos))}
+          ${linha("<b>= Resultado</b>", fmtMoeda(liquido1), true, corR(liquido1))}
+        </tbody></table></div>
+        <h3 style="margin:18px 0 4px;font-size:15px;">Formato 2 · Margem do cadastro − custos (sem insumos e fornecedores)</h3>
+        <p class="muted" style="margin:0 0 10px;font-size:13px;">Lucro das peças vendidas (valor vendido − custo cadastrado no produto) menos os gastos do período, exceto Insumos e Fornecedores (e compra de ouro), que já estão no custo do produto.${filtrosMargem.loja ? " Com loja escolhida, os gastos lançados como “Geral” não entram." : ""}</p>
         <div class="tabela-wrap"><table class="tbl"><tbody>
           ${linha("Lucro das peças (itens com custo)", fmtMoeda(lucroBruto))}
           ${linha("(−) Gastos do período", fmtMoeda(despesas))}
-          ${linha("<b>= Resultado líquido</b>", fmtMoeda(liquido), true, liquido >= 0 ? "var(--ok, #1a7f37)" : "var(--danger, #c62828)")}
+          ${linha("<b>= Resultado líquido</b>", fmtMoeda(liquido), true, corR(liquido))}
         </tbody></table></div>
         ${vendidoSemCusto > 0.005 ? `<p class="muted" style="margin:8px 0 0;font-size:13px;">Atenção: ${fmtMoeda(vendidoSemCusto)} vendidos em peças sem custo cadastrado ficaram fora do lucro — o resultado real muda quando o custo delas for preenchido.</p>` : ""}
         <h4 style="margin:14px 0 6px;font-size:14px;">Gastos por categoria <span class="muted" style="font-weight:400;font-size:13px;">— marque as que são compra de mercadoria (recompra): o custo já está no produto, então não descontam de novo</span></h4>
