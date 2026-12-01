@@ -257,7 +257,8 @@
   .vg-kpi .det{ font-size:12px; color:var(--ink-soft); margin-top:4px; }
   .vg-kpi.alerta .num{ color:var(--wait); }
   .vg-grid{ display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:12px; }
-  @media(max-width:900px){ .vg-grid{ grid-template-columns:minmax(0,1fr); } }
+  .vg-grid.iguais{ grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
+  @media(max-width:900px){ .vg-grid, .vg-grid.iguais{ grid-template-columns:minmax(0,1fr); } }
   .vg-card{ background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px 18px; min-width:0; box-shadow:var(--t-shadow-sm); }
   .vg-card h3{ margin:0 0 2px; font-size:14px; font-weight:700; }
   .vg-card .vg-sub{ margin:0 0 12px; font-size:12px; color:var(--ink-faint); }
@@ -1066,9 +1067,8 @@
 
     const abas = [];
     /* 30/11 (Felipe, R-064): abas Recebimentos, Vendas, Transferências e Farol saíram; Ordens de serviço virou pizza na Visão geral (a aba fica só para a oficina). */
-    if(mostraFinanceiro) abas.push(["geral","Visão geral"], ["graficos","Gráficos"], ["analises","Análises"], ["formas","Formas de pagamento"]);
+    if(mostraFinanceiro) abas.push(["geral","Visão geral"], ["graficos","Gráficos"]);
     if(!mostraFinanceiro) abas.push(["ordens","Ordens de serviço"]);
-    if(ehDiretoriaDash) abas.push(["margem","Custo e margem"]);
 
     main.innerHTML = `
       <div class="dash-head">
@@ -1090,12 +1090,10 @@
       ${mostraFinanceiro ? `<div class="dash-painel" data-painel="geral" id="painel-geral" role="tabpanel">
         <div id="secAlertasRH"></div>
         <div class="section" id="secVisaoGeral"></div>
+        <div class="section" id="secInteligencia"></div>
       </div>
-      <div class="dash-painel" data-painel="graficos" id="painel-graficos" role="tabpanel"><div class="section" id="secGraficos"></div></div>
-      <div class="dash-painel" data-painel="analises" id="painel-analises" role="tabpanel"><div class="section" id="secInteligencia"></div></div>
-      <div class="dash-painel" data-painel="formas" id="painel-formas" role="tabpanel"><div class="section" id="secFormasPag"></div></div>` : ""}
+      <div class="dash-painel" data-painel="graficos" id="painel-graficos" role="tabpanel"><div class="section" id="secGraficos"></div></div>` : ""}
       ${!mostraFinanceiro ? `<div class="dash-painel" data-painel="ordens" id="painel-ordens" role="tabpanel"><div class="section" id="secOrdens"></div></div>` : ""}
-      ${ehDiretoriaDash ? `<div class="dash-painel" data-painel="margem" id="painel-margem" role="tabpanel"><div class="section" id="secMargem"></div></div>` : ""}
     `;
 
     document.getElementById("btnAtualizarDash").addEventListener("click", atualizarDadosDash);
@@ -1115,9 +1113,7 @@
     if(mostraFinanceiro) renderContasHoje();
     if(ehGestaoDash) renderAlertasRH();
     if(mostraFinanceiro) renderSecaoInteligencia();
-    if(mostraFinanceiro) renderSecaoFormasPag();
     if(!mostraFinanceiro) renderSecaoOrdens(mostraFinanceiro);
-    if(ehDiretoriaDash) renderSecaoMargem();
     // abre a aba lembrada (ou a primeira); se for Visão geral, ela já desenha o gráfico com a largura certa
     selecionarAbaDash(abaDashAtual || (abas[0] && abas[0][0]));
     if(mostraFinanceiro && abaDashAtual !== "geral") renderVisaoGeral();
@@ -1162,21 +1158,15 @@
     return map;
   }
   /* 30/11 (Felipe, R-063): produtos mais vendidos por QUANTIDADE (vias de pedidos + vendas em que o produto aparece), 5 por categoria. */
-  function rankingProdutosCategoria(){
-    const semAc = t=> String(t||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toUpperCase().trim();
-    const cats = ((configCompleto && configCompleto.categoriasProdutos) || []).map(c=> ({ nome:c.nome, chave:semAc(c.nome) })).filter(c=> c.chave && !/INSUMO|COMPRA BALCAO|PEDRA/.test(c.chave));
-    const catDe = it=>{
-      const n = semAc(it.produto);
-      const hit = cats.find(c=> new RegExp("(^|[^A-Z])" + c.chave.replace(/[.*+?^${}()|[\]\\]/g,"\\$&") + "S?([^A-Z]|$)").test(n));
-      return hit ? hit.nome : (it.tipoItem === "servico" ? "SERVIÇO" : "OUTROS");
-    };
+  /* 30/11 (Felipe, R-066): produtos mais vendidos = os 10 primeiros, em ordem decrescente de quantidade de vias (pedidos + vendas em que o produto aparece). */
+  function rankingProdutos(){
     const mapa = {};
     const conta = (reg, origem)=>{
       const vistos = {};
       (reg.itens||[]).forEach(it=>{
         if(!it || !String(it.produto||"").trim()) return;
         const k = String(it.produto).trim();
-        if(!mapa[k]) mapa[k] = { produto:k, cat:catDe(it), vias:0, vendas:0, pedidos:0, unid:0 };
+        if(!mapa[k]) mapa[k] = { produto:k, vias:0, vendas:0, pedidos:0, unid:0 };
         mapa[k].unid += Number(it.quantidade) || 1;
         if(!vistos[k]){ vistos[k] = 1; mapa[k].vias++; mapa[k][origem]++; }
       });
@@ -1184,13 +1174,7 @@
     const diaOS = o=> (window.CaixaCalc && CaixaCalc.diaLancamento(o)) || o.data;
     (vendas||[]).filter(v=> !vgEhCanc(v) && !v.tipo && noPeriodoG(v.data)).forEach(v=> conta(v, "vendas"));
     ordensVisiveis().filter(o=> !vgEhCanc(o) && o.status !== "rascunho" && o.status !== "abandonada" && noPeriodoG(diaOS(o))).forEach(o=> conta(o, "pedidos"));
-    const todos = Object.values(mapa).sort((a,b)=> b.vias - a.vias || b.unid - a.unid);
-    const soma = todos.reduce((t,x)=> t + x.vias, 0);
-    let ac = 0;
-    todos.forEach(x=>{ ac += x.vias; const pc = soma > 0 ? ac/soma : 0; x.classe = pc <= 0.8 ? "A" : pc <= 0.95 ? "B" : "C"; });
-    const porCat = {};
-    todos.forEach(x=>{ (porCat[x.cat] = porCat[x.cat] || { cat:x.cat, vias:0, itens:[] }); porCat[x.cat].vias += x.vias; porCat[x.cat].itens.push(x); });
-    return Object.values(porCat).sort((a,b)=> b.vias - a.vias).map(c=> ({ cat:c.cat, vias:c.vias, itens:c.itens.slice(0,5) }));
+    return Object.values(mapa).sort((a,b)=> b.vias - a.vias || b.unid - a.unid).slice(0,10);
   }
 
   /* 30/11 (Felipe, R-063): ranking de vendedoras pelo LÍQUIDO (recebido − cancelamentos), com % da loja e % do grupo. */
@@ -1296,9 +1280,7 @@
     sincronizarPeriodoG();
     const bp = document.getElementById("barraPeriodoG"); if(bp) bp.outerHTML = barraPeriodoHtml(), ligarBarraPeriodoG();
     if(document.getElementById("secInteligencia")) renderSecaoInteligencia();
-    if(document.getElementById("secFormasPag")) renderSecaoFormasPag();
     if(document.getElementById("secOrdens")) renderSecaoOrdens(false);
-    if(document.getElementById("secMargem")) renderSecaoMargem();
     if(document.getElementById("secVisaoGeral")) renderVisaoGeral();
   }
   function ligarBarraPeriodoG(){
@@ -1487,7 +1469,7 @@
         .vg-pz-it em{ font-style:normal; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
 </style>
       <div class="vg-head"><div><h2 class="section-title">Gráficos</h2><p class="section-sub">${ini === fim ? fmtDate(fim) : `${fmtDate(ini)} a ${fmtDate(fim)}`} · ${escapeHtml(rotuloLojasSel())}</p></div></div>
-      <div class="vg-grid">
+      <div class="vg-grid iguais">
         <div class="vg-card">
           <h3>Movimento: vendas × O.S.</h3>
           <p class="vg-sub">Parte de cada um no total líquido do período</p>
@@ -1498,18 +1480,16 @@
           <p class="vg-sub">Recebido − cancelamentos de cada loja, no período</p>
           ${pzLoja}
         </div>
-      </div>
-      <div class="vg-card" style="margin-top:12px;">
-        <h3>Total por tipo de item</h3>
-        <p class="vg-sub">Serviço, relógio, aliança, fabricação (itens que começam com 8, sem aliança) e itens que começam com 9 — dentro do total líquido</p>
-        ${pzCat}
-      </div>
-      <div class="vg-card" style="margin-top:12px;">
-        <h3>Dois conjuntos somados</h3>
-        <p class="vg-sub">De um lado relógio + itens início 9 + outros/sem item; do outro aliança + serviço + fabricação (início 8, sem aliança)</p>
-        ${pzGrupos}
-      </div>
-      <div class="vg-grid" style="margin-top:12px;">
+        <div class="vg-card">
+          <h3>Total por tipo de item</h3>
+          <p class="vg-sub">Serviço, relógio, aliança, fabricação (início 8, sem aliança) e itens início 9</p>
+          ${pzCat}
+        </div>
+        <div class="vg-card">
+          <h3>Dois conjuntos somados</h3>
+          <p class="vg-sub">Relógio + itens 9 + outros, contra aliança + serviço + fabricação</p>
+          ${pzGrupos}
+        </div>
         <div class="vg-card">
           <h3>Formas de pagamento</h3>
           <p class="vg-sub">Tudo o que foi recebido no período, por forma (9 maiores + demais)</p>
@@ -1520,11 +1500,11 @@
           <p class="vg-sub">Total cobrado × cortesias × garantia (valor cheio do que saiu sem cobrança)</p>
           ${pzOS}
         </div>
-      </div>
-      <div class="vg-card" style="margin-top:12px;">
-        <h3>Gastos por categoria</h3>
-        <p class="vg-sub">Os 9 maiores gastos do período + demais (até 10 fatias)</p>
-        ${pzGastos}
+        <div class="vg-card">
+          <h3>Gastos por categoria</h3>
+          <p class="vg-sub">Os 9 maiores gastos do período + demais (até 10 fatias)</p>
+          ${pzGastos}
+        </div>
       </div>
     `;
     box.innerHTML = `
@@ -1612,7 +1592,7 @@
 
   function renderSecaoInteligencia(){
     const el = document.getElementById("secInteligencia");
-    const rankProd = rankingProdutosCategoria();
+    const rankProd = rankingProdutos();
     const rankVend = rankingVendedoras();
     const avisos = avisosDadosIncompletos();
     // Metas ficam na chave própria `metasMensais` (gravada só por ela, sem tocar no resto da config).
@@ -1625,16 +1605,7 @@
     const diaDoMes = mesDeHoje ? new Date().getDate() : diasNoMes;
     const fracaoDoMes = diaDoMes / diasNoMes;
 
-    const selABC = c=> `<span class="badge ${c==='A'?'ok':c==='B'?'wait':'erro'}" title="Classe ${c}">${c}</span>`;
-
     el.innerHTML = `
-      <div class="sec-head">
-        <div>
-          <h2 class="section-title">Análises</h2>
-          <p class="section-sub">Metas do mês, produtos mais vendidos, ranking de vendedoras, conversão de orçamentos, gastos e dados para corrigir. Pergunte à IA o que quiser sobre estes números.</p>
-        </div>
-      </div>
-
       <div class="grade-2">
         <div class="card pad">
           <div class="card-head">
@@ -1643,30 +1614,25 @@
           </div>
           <div id="metasLista"></div>
         </div>
-
       </div>
 
       <div class="grade-2">
         <div class="card">
           <div class="card-head" style="padding:16px 18px 0;">
-            <div><span class="card-title">Produtos mais vendidos por categoria</span><span class="card-sub">Por quantidade de vias (pedidos + vendas) · 5 por categoria · classe ABC pela quantidade</span></div>
-            <button class="btn btn-ghost btn-sm btn-grafico" id="btnGraficoAbcProdutos">${ico("grafico")} Ver gráfico</button>
+            <div><span class="card-title">Produtos mais vendidos</span><span class="card-sub">Os 10 primeiros, por quantidade de vias (pedidos + vendas), do maior para o menor</span></div>
           </div>
           <div class="tabela-wrap">
           <table class="tbl">
-            <thead><tr><th>Produto</th><th class="r">Vias</th><th class="r">Vendas</th><th class="r">Pedidos</th><th class="c">Classe</th></tr></thead>
+            <thead><tr><th class="c">#</th><th>Produto</th><th class="r">Vias</th><th class="r">Vendas</th><th class="r">Pedidos</th></tr></thead>
             <tbody>
-              ${rankProd.length===0 ? `<tr><td colspan="5">${vazioHtml("Sem vendas ou pedidos neste período.", "Aparece quando houver vias lançadas.")}</td></tr>` : rankProd.map(c=>`
-                <tr><td colspan="5" class="forte" style="background:var(--surface-2,transparent);">${escapeHtml(c.cat)} · ${fmtNum(c.vias)} ${c.vias===1?"via":"vias"}</td></tr>
-                ${c.itens.map(item=>`
+              ${rankProd.length===0 ? `<tr><td colspan="5">${vazioHtml("Sem vendas ou pedidos neste período.", "Aparece quando houver vias lançadas.")}</td></tr>` : rankProd.map((item,i)=>`
                 <tr>
+                  <td class="c" data-label="Posição"><span class="rank${i===0?' r1':''}">${i+1}º</span></td>
                   <td class="td-princ">${escapeHtml(item.produto)}</td>
                   <td class="r" data-label="Vias"><b>${fmtNum(item.vias)}</b></td>
                   <td class="r" data-label="Vendas">${fmtNum(item.vendas)}</td>
                   <td class="r" data-label="Pedidos">${fmtNum(item.pedidos)}</td>
-                  <td class="c" data-label="Classe">${selABC(item.classe)}</td>
                 </tr>`).join("")}
-              `).join("")}
             </tbody>
           </table>
           </div>
@@ -1674,14 +1640,13 @@
 
         <div class="card">
           <div class="card-head" style="padding:16px 18px 0;">
-            <div><span class="card-title">Ranking de vendedoras</span><span class="card-sub">Líquido do período (recebido − cancelamentos), com % da loja e % do grupo</span></div>
-            <button class="btn btn-ghost btn-sm btn-grafico" id="btnGraficoAbcVendedoras">${ico("grafico")} Ver gráfico</button>
+            <div><span class="card-title">Ranking de vendedoras</span><span class="card-sub">As 10 melhores, de quem mais vendeu para quem menos vendeu · líquido do período (recebido − cancelamentos)</span></div>
           </div>
           <div class="tabela-wrap">
           <table class="tbl">
             <thead><tr><th class="c">#</th><th>Vendedora</th><th>Loja</th><th class="r">Líquido</th><th class="r">% da loja</th><th class="r">% do grupo</th></tr></thead>
             <tbody>
-              ${rankVend.length===0 ? `<tr><td colspan="6">${vazioHtml("Sem dados neste período.", "Aparece quando houver vendas ou pedidos recebidos com vendedora.")}</td></tr>` : rankVend.map((item,i)=>`
+              ${rankVend.length===0 ? `<tr><td colspan="6">${vazioHtml("Sem dados neste período.", "Aparece quando houver vendas ou pedidos recebidos com vendedora.")}</td></tr>` : rankVend.slice(0,10).map((item,i)=>`
                 <tr>
                   <td class="c" data-label="Posição"><span class="rank${i===0?' r1':''}">${i+1}º</span></td>
                   <td class="td-princ">${escapeHtml(item.vendedora)}</td>
@@ -1699,8 +1664,7 @@
 
       <div class="card pad" style="margin-bottom:12px;">
         <div class="card-head">
-          <div><span class="card-title">Orçamentos: conversão</span><span class="card-sub">Quantos orçamentos viraram venda, no total e por vendedora</span></div>
-          <button class="btn btn-ghost btn-sm btn-grafico" id="btnGraficoOrcamentos">${ico("grafico")} Ver gráfico</button>
+          <div><span class="card-title">Orçamentos: conversão</span><span class="card-sub">Total, aprovados, recusados, em aberto e taxa de conversão</span></div>
         </div>
         <div>
           ${(()=>{
@@ -1731,10 +1695,6 @@
                 ${kpiHtml("Recusados", fmtNum(recusados.length), "danger")}
                 ${kpiHtml("Em aberto", fmtNum(abertos.length), "wait")}
                 ${kpiHtml("Conversão", window.Fmt ? Fmt.pct(taxaConversao, 0) : taxaConversao.toFixed(0)+"%", "accent")}
-                ${kpiHtml("Valor aprovado", fmtMoeda(valorAprovado), "", "", "menor")}
-                ${kpiHtml("Em aberto (R$)", fmtMoeda(valorAberto), "wait", "", "menor")}
-                ${kpiHtml("Ticket médio", fmtMoeda(ticketMedio), "", "", "menor")}
-                ${kpiHtml("Tempo médio", tempoMedioFechamento===null ? "—" : (window.Fmt ? Fmt.num(tempoMedioFechamento,1) : tempoMedioFechamento.toFixed(1)) + " dias", "", "", "menor")}
               </div>`;
 
             // Distribuição por status (barra visual)
@@ -1794,28 +1754,9 @@
                 </div>
               </div>`;
 
-            return kpiHtmlOrc + distHtml + rankHtml;
+            return kpiHtmlOrc;
           })()}
         </div>
-      </div>
-
-      <div class="card pad" style="margin-bottom:12px;">
-        <div class="card-head">
-          <div><span class="card-title">Gastos</span><span class="card-sub">Por categoria, com filtro de mês, loja e situação</span></div>
-          <button class="btn btn-ghost btn-sm btn-grafico" id="btnGraficoGastos">${ico("grafico")} Ver gráfico</button>
-        </div>
-        <div class="filters leves">
-          <label class="f"><span>Situação</span>
-            <select id="gdMetrica">
-              <option value="pagos">Pagos</option>
-              <option value="apagar">A pagar</option>
-              <option value="todos">Todos</option>
-            </select></label>
-          <label class="f"><span>Mês</span><input type="month" id="gdMes" title="Filtrar por mês"></label>
-          <label class="f"><span>Loja</span><select id="gdLoja"><option value="">Todas as lojas</option></select></label>
-          <label class="f"><span>Categoria</span><select id="gdCat"><option value="">Todas as categorias</option></select></label>
-        </div>
-        <div id="gdConteudo"></div>
       </div>
 
       <div class="card" style="margin-bottom:12px;">
@@ -1912,76 +1853,6 @@
         return false;
       }
     }
-
-    document.getElementById("btnGraficoAbcProdutos").addEventListener("click", ()=>{
-      const itens = rankProd.flatMap(c=> c.itens.map(x=>({ nome:`${x.produto} (${c.cat})`, valor:x.vias })));
-      abrirGraficoBarras("Produtos mais vendidos por categoria", "Quantidade de vias (pedidos + vendas) · 5 por categoria", itens, fmtNum);
-    });
-    document.getElementById("btnGraficoAbcVendedoras").addEventListener("click", ()=>{
-      const itens = rankVend.map(item=>({ nome:`${item.vendedora} · ${item.loja}`, valor:item.valor }));
-      abrirGraficoBarras("Ranking de vendedoras", "Líquido do período (recebido − cancelamentos)", itens, fmtMoeda);
-    });
-    /* ===== Card de Gastos com filtros de métricas ===== */
-    function statusGastoPago(g){
-      const gcStatus = (configCompleto && configCompleto.gastosConfig && configCompleto.gastosConfig.status) || [];
-      const st = gcStatus.find(s=>s.id===g.status);
-      if(st) return !!st.tipoPago;
-      return !!g.pago;
-    }
-    function renderCardGastos(){
-      const met = document.getElementById("gdMetrica").value;
-      const mes = perG === "ano" ? pIni().slice(0,4) : pIni().slice(0,7);
-      const loja = document.getElementById("gdLoja").value;
-      const cat = document.getElementById("gdCat").value;
-      let lista = [...gastosDash];
-      if(mes) lista = lista.filter(g=>(g.vencimento||g.criadoEm||"").startsWith(mes));
-      if(loja) lista = lista.filter(g=>g.lojaId===loja);
-      if(cat) lista = lista.filter(g=>g.categoria===cat);
-      const cancelId = "cancelado";
-      if(met==="pagos") lista = lista.filter(g=>statusGastoPago(g));
-      else if(met==="apagar") lista = lista.filter(g=>!statusGastoPago(g) && g.status!==cancelId);
-      const el = document.getElementById("gdConteudo");
-      if(lista.length===0){ el.innerHTML = vazioHtml("Nenhum gasto com esses filtros.", "Troque o mês, a loja ou a situação acima."); return; }
-      const total = lista.reduce((a,g)=>a+Number(g.valor||0),0);
-      const porCat = {};
-      lista.forEach(g=>{ const c=g.categoria||"Outros"; porCat[c]=(porCat[c]||0)+Number(g.valor||0); });
-      const cats = Object.entries(porCat).sort((a,b)=>b[1]-a[1]);
-      const rotulo = met==="pagos"?"Total pago":met==="apagar"?"Total a pagar":"Total geral";
-      el.innerHTML = `
-        <div class="kpis compactos" style="margin-top:4px;">
-          ${kpiHtml(rotulo, fmtMoeda(total), met==="apagar"?"wait":"danger")}
-          ${kpiHtml("Lançamentos", fmtNum(lista.length))}
-          ${kpiHtml("Maior categoria", cats.length>0?escapeHtml(cats[0][0]):"—", "", "", "menor")}
-        </div>
-        <p class="muted" style="margin:8px 0 0;font-size:13px;">A pizza de gastos por categoria está na aba Gráficos.</p>`;
-    }
-    (function initCardGastos(){
-      const selLoja = document.getElementById("gdLoja");
-      ((configCompleto&&configCompleto.lojas)||[]).forEach(l=>{ const o=document.createElement("option");o.value=l.id;o.textContent=l.nome;selLoja.appendChild(o); });
-      const catsUnicas = [...new Set(gastosDash.map(g=>g.categoria).filter(Boolean))].sort();
-      const selCat = document.getElementById("gdCat");
-      catsUnicas.forEach(c=>{ const o=document.createElement("option");o.value=c;o.textContent=c;selCat.appendChild(o); });
-      ["gdMetrica","gdMes","gdLoja","gdCat"].forEach(id=>document.getElementById(id).addEventListener("change",renderCardGastos));
-      renderCardGastos();
-    })();
-    document.getElementById("btnGraficoGastos").addEventListener("click", ()=>{
-      const met = document.getElementById("gdMetrica").value;
-      let lista = [...gastosDash];
-      if(met==="pagos") lista = lista.filter(g=>statusGastoPago(g));
-      else if(met==="apagar") lista = lista.filter(g=>!statusGastoPago(g) && g.status!=="cancelado");
-      const porCat = {};
-      lista.forEach(g=>{ const c=g.categoria||'Outros'; porCat[c]=(porCat[c]||0)+Number(g.valor||0); });
-      const itens = Object.entries(porCat).map(([nome,valor])=>({nome,valor})).sort((a,b)=>b.valor-a.valor);
-      abrirGraficoBarras("Gastos por categoria", `${lista.length} ${lista.length===1?"lançamento":"lançamentos"} · ${met==="pagos"?"pagos":met==="apagar"?"a pagar":"todos"}`, itens, fmtMoeda);
-    });
-    document.getElementById("btnGraficoOrcamentos").addEventListener("click", ()=>{
-      const met = metricasOrcamentosPorVendedora();
-      const itens = Object.entries(met).map(([nome,m])=>({
-        nome: nome + ` (${m.total>0?(m.aprovados/m.total*100).toFixed(0):0}%)`,
-        valor: m.aprovados
-      })).sort((a,b)=>b.valor-a.valor);
-      abrirGraficoBarras("Ranking de conversão por vendedora", "Quantidade de orçamentos aprovados por cada vendedora", itens);
-    });
 
     verificarAlertaDeMetas(metas, totaisMes, fracaoDoMes);
   }
