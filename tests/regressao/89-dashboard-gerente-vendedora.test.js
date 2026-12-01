@@ -35,5 +35,6 @@ module.exports = { casos: [
     t.ok(/const cardsGfx = \(mvX, osX(, cru)?\)=>/.test(d) && /data-cmp="\$\{i\}"|data-cmp=/.test(d) && /abrirCmp/.test(d) && /data-cmp-fechar/.test(d) && !/gfxModo/.test(d), 'diretoria: gráficos gerais; clique no card abre comparativo com Fechar (R-138)');
     t.ok(/Comparativo lojas/.test(d) && /Comparativo vendedoras/.test(d) && /ehSoVendedora/.test(d) && /!\/gerent\|diret\|admin\|oficina\/\.test\(c\)/.test(d), 'comparativo lojas/vendedoras; só vendedoras entram (R-138)');
     t.ok(/\.grade-2 > \.card \.rolagem\{ height:360px/.test(d) && /align-items:stretch/.test(d), 'cards produtos × ranking alinhados (R-139)');
+    t.ok(/g\.dataPagamento : \(g\.vencimento/.test(d), 'gastos por categoria usam data de pagamento quando pago (R-140)');
   } },
 ] };
