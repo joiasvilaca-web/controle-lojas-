@@ -822,10 +822,29 @@
   function ehMeuReg(r){ return !!r && ((currentUser && currentUser.funcionarioId && r.vendedoraId === currentUser.funcionarioId) || ehEuDash(r.vendedora)); }
   /** Nº de vendedoras ATIVAS da loja (cadastro do DP); se o DP não responder, usa quem vendeu no mês + a própria. */
   function qtdVendedorasLoja(l, vendMes){
-    const dp = (dpFuncionariosCache || []).filter(f=> f && f.status !== "desligado" && /vendedor/i.test(String(f.cargo||"")) && String(f.loja||"").trim().toLowerCase() === String(l.nome||"").trim().toLowerCase());
-    if(dp.length) return dp.length;
-    const nomes = Object.keys(vendMes||{}); if(ehVendDash() && !nomes.some(ehEuDash)) nomes.push("__eu__");
-    return nomes.length || 1;
+    /* 01/12 (R-079): gerente/diretoria leem o cadastro do DP; a vendedora não pode ler o DP dos colegas, então usa quem VENDEU na loja nos últimos 90 dias (só cargo vendedora) + ela mesma. */
+    if(currentUser && (currentUser.nivel === "diretoria" || currentUser.nivel === "gerente")){
+      const dp = (dpFuncionariosCache || []).filter(f=> f && f.status !== "desligado" && /vendedor/i.test(String(f.cargo||"")) && String(f.loja||"").trim().toLowerCase() === String(l.nome||"").trim().toLowerCase());
+      if(dp.length) return dp.length;
+    }
+    const fun = (configCompleto && configCompleto.funcionarios) || [], low = x=> String(x||"").trim().toLowerCase();
+    const ehVend = f=> /vendedor/i.test(JSON.stringify((f && (f.cargos || f.cargo)) || ""));
+    const chaveDe = r=>{ const f = fun.find(x=> r.vendedoraId && x.id === r.vendedoraId) || fun.find(x=> r.vendedora && [x.nome, x.apelido].some(n=> low(n) && low(n) === low(r.vendedora)));
+      return f ? (ehVend(f) ? "f:"+f.id : null) : (r.vendedora ? "n:"+low(nomeVendedoraNormalizado(r.vendedora)) : null); };
+    const fim = vgDataStr(new Date()), ini = vgDataStr(new Date(Date.now() - 90*86400000)), set = new Set();
+    const base = baseGrupo || { vendas: vendas, orders: orders };
+    (base.vendas||[]).concat(base.orders||[]).forEach(r=>{
+      if(!r || r.lojaId !== l.id || vgEhCanc(r) || r.status === "rascunho") return;
+      const d = String(r.data || (window.CaixaCalc && CaixaCalc.diaLancamento && CaixaCalc.diaLancamento(r)) || "").slice(0,10);
+      if(d < ini || d > fim) return;
+      const k = chaveDe(r); if(k) set.add(k);
+    });
+    if(ehVendDash()){
+      const eu = currentUser.funcionarioId ? "f:"+currentUser.funcionarioId : "n:"+low(currentUser.nome);
+      const jaTem = Array.from(set).some(k=> k === eu || (k.startsWith("n:") && meusNomesDash().has(k.slice(2))));
+      if(!jaTem) set.add(eu);
+    }
+    return set.size || 1;
   }
   function ehVendDash(){ return !!(currentUser && currentUser.nivel === "vendedora"); }
   async function loadAllDataBruto(){
@@ -1446,9 +1465,10 @@
         const cor = f.cor || PALETA_DASH[i % PALETA_DASH.length], frac = f.valor/tot;
         if(lista.length === 1) fatiasSvg += `<circle cx="${C}" cy="${C}" r="${R}" fill="${cor}"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (100%)</title></circle>`;
         else { const a2 = ang + frac*2*Math.PI, x1 = C+R*Math.cos(ang), y1 = C+R*Math.sin(ang), x2 = C+R*Math.cos(a2), y2 = C+R*Math.sin(a2);
-          fatiasSvg += `<path d="M${C},${C} L${x1.toFixed(2)},${y1.toFixed(2)} A${R},${R} 0 ${frac>0.5?1:0} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${cor}" stroke="var(--surface)" stroke-width="1.5"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (${(frac*100).toFixed(1)}%)</title></path>`; ang = a2; }
+          const am = (ang + a2)/2, dx = f.destaque ? 6*Math.cos(am) : 0, dy = f.destaque ? 6*Math.sin(am) : 0;   // 01/12 (R-079): fatia da loja da pessoa fica "puxada" para fora, com contorno dourado
+          fatiasSvg += `<path${f.destaque ? ` transform="translate(${dx.toFixed(2)} ${dy.toFixed(2)})"` : ""} d="M${C},${C} L${x1.toFixed(2)},${y1.toFixed(2)} A${R},${R} 0 ${frac>0.5?1:0} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${cor}" stroke="${f.destaque ? "#c9a24a" : "var(--surface)"}" stroke-width="${f.destaque ? 3 : 1.5}"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (${(frac*100).toFixed(1)}%)</title></path>`; ang = a2; }
       });
-      const leg = lista.map((f,i)=>`<div class="vg-pz-it"><i style="background:${f.cor || PALETA_DASH[i % PALETA_DASH.length]}"></i><span title="${escapeHtml(f.nome)}">${escapeHtml(f.nome)}</span><b>${(f.valor/tot*100).toFixed(1).replace(".",",")}%</b><em>${fmtMoeda(f.valor)}</em></div>`).join("");
+      const leg = lista.map((f,i)=>`<div class="vg-pz-it"><i style="background:${f.cor || PALETA_DASH[i % PALETA_DASH.length]}"></i><span title="${escapeHtml(f.nome)}"${f.destaque ? ' style="font-weight:800;"' : ""}>${f.destaque ? "★ " : ""}${escapeHtml(f.nome)}${f.destaque ? " (sua loja)" : ""}</span><b>${(f.valor/tot*100).toFixed(1).replace(".",",")}%</b><em>${fmtMoeda(f.valor)}</em></div>`).join("");
       return `<div class="vg-pz"><svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="${escapeHtml(rotuloTotal)}">${fatiasSvg}</svg><div class="vg-pz-leg">${leg}</div></div>`;
   }
   const vgEhCanc = r=> r && (r.status === "cancelada" || r.status === "cancelado");
@@ -1533,13 +1553,15 @@
     const grA = catTot.relogio + catTot.itens9 + catTot.outros, grB = catTot.alianca + catTot.servico + catTot.fabricacao;
     const pzGrupos = pizza([{ nome:"Relógio + Itens 9 + Outros", valor:grA, cor:"#2f6f8f" }, { nome:"Aliança + Serviço + Fabricação", valor:grB, cor:"#E0A100" }], "Dois conjuntos somados");
     /* 01/12 (R-078): a pizza "Total líquido por loja" mostra TODAS as lojas do grupo (dado bruto), mesmo para gerente/vendedora e mesmo com o seletor de lojas. */
-    let fatiasLoja = recLojas.map(r=> ({ nome:r.nome, valor:r.liq }));
+    let fatiasLoja = recLojas.map(r=> ({ nome:r.nome, valor:r.liq })), grupoLiq = recLiq;
     if(baseGrupo){
       const mvTodas = CaixaCalc.movimentosVenda({ vendas: baseGrupo.vendas, ordens: baseGrupo.orders, formas: (configCompleto && configCompleto.formasPagamento) || [], lojas: [] }, ini, fim, "");
       const porL = {}, nomeL = id=> { const l = (todasLojasDash||[]).find(x=> x.id === id); return l ? l.nome : (nomeLojaDash(id) || "Sem loja"); };
       mvTodas.entradas.forEach(m=>{ const k = nomeL(m.lojaId); porL[k] = (porL[k]||0) + m.valor; });
       mvTodas.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").forEach(m=>{ const k = nomeL(m.lojaId); porL[k] = (porL[k]||0) - m.valor; });
-      fatiasLoja = Object.entries(porL).map(([nome,valor])=>({ nome, valor })).filter(x=> x.valor > 0).sort((a,b)=> b.valor - a.valor);
+      grupoLiq = Object.values(porL).reduce((t,v)=> t + v, 0);
+      const minhasNomes = (currentUser && currentUser.nivel !== "diretoria" && Array.isArray(currentUser.lojas)) ? new Set(currentUser.lojas.map(id=> { const l = (todasLojasDash||[]).find(x=> x.id === id); return l && l.nome; }).filter(Boolean)) : new Set();
+      fatiasLoja = Object.entries(porL).map(([nome,valor])=>({ nome, valor, destaque: minhasNomes.has(nome) })).filter(x=> x.valor > 0).sort((a,b)=> b.valor - a.valor);
     }
     const pzLoja = pizza(fatiasLoja, "Total líquido por loja");
     /* 30/11 (Felipe, R-064): pizza das formas de pagamento (entradas do período; 9 maiores + Demais) e pizza das O.S. (cobrado × cortesias × garantia). */
@@ -1647,19 +1669,32 @@
         const meuMv = x=> x.reg && ehMeuReg(x.reg);
         const mBruto = mvP.entradas.filter(meuMv).reduce((t,m)=> t + m.valor, 0);
         const mDev = mvP.saidas.filter(m=> m.tipo === "Devolução (cancelamento)" && meuMv(m)).reduce((t,m)=> t + m.valor, 0);
+        const mLiq = mBruto - mDev;
         const mViasV = viasV.filter(ehMeuReg), mViasO = viasO.filter(ehMeuReg);
         const mTkV = mViasV.length ? somaV(mViasV)/mViasV.length : 0, mTkO = mViasO.length ? somaV(mViasO)/mViasO.length : 0;
-        return `<div class="vg-head" style="margin-top:14px;"><div><h2 class="section-title">Totais da loja</h2><p class="section-sub">Todas as vendedoras da sua loja no período</p></div></div>
+        let mFiado = 0, mEntrega = 0;
+        vendasP.concat(ordensP).forEach(r=>{
+          if(!ehMeuReg(r) || vgEhCanc(r) || r.status === "abandonada") return;
+          const pg = r.pagamentos || [];
+          mFiado += pg.filter(p=> p.formaId === "__fiado").reduce((t,p)=> t + (Number(p.valor)||0), 0);
+          if(r.momentoPagamento === "na_volta" && r.status !== "entregue") mEntrega += Math.max(0, (Number(r.valorTotal)||0) - pg.reduce((t,p)=> t + (Number(p.valor)||0), 0));
+        });
+        const mAReceber = mFiado + mEntrega;
+        const fp = v=> v.toFixed(1).replace(".",",") + "%";
+        const pLoja = recLiq > 0 ? mLiq / recLiq * 100 : 0, pGrupo = grupoLiq > 0 ? mLiq / grupoLiq * 100 : 0;
+        return `<div class="vg-head" style="margin-top:14px;"><div><h2 class="section-title">Minhas vendas</h2><p class="section-sub">Mesmos campos da Visão geral, só com o que foi lançado por você</p></div></div>
         <div class="vg-kpis">
-          <div class="vg-kpi destaque"><div class="lbl">Total líquido da loja</div><div class="num">${fmtMoeda(recLiq)}</div><div class="det">Recebido ${fmtMoeda(recBruto)} − cancelamentos ${fmtMoeda(recDevol)}</div></div>
-          <div class="vg-kpi"><div class="lbl">Vias de vendas</div><div class="num">${fmtNum(viasV.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkV)}</div></div>
-          <div class="vg-kpi"><div class="lbl">Vias de pedidos</div><div class="num">${fmtNum(viasO.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkO)}</div></div>
+          <div class="vg-kpi destaque"><div class="lbl">Meu total líquido vendido</div><div class="num">${fmtMoeda(mLiq)}</div><div class="det">Recebido ${fmtMoeda(mBruto)} − cancelamentos ${fmtMoeda(mDev)}</div></div>
+          <div class="vg-kpi${mAReceber>0?" alerta":""}"><div class="lbl">Meu total a receber</div><div class="num">${fmtMoeda(mAReceber)}</div><div class="det">Fiado ${fmtMoeda(mFiado)} · na entrega ${fmtMoeda(mEntrega)}</div></div>
+          <div class="vg-kpi"><div class="lbl">Meu total cancelamento</div><div class="num">${fmtMoeda(mDev)}</div><div class="det">Devolvido em crédito/caixa no período</div></div>
         </div>
-        <div class="vg-head" style="margin-top:14px;"><div><h2 class="section-title">Meus totais</h2><p class="section-sub">Só o que foi lançado por você no período</p></div></div>
         <div class="vg-kpis">
-          <div class="vg-kpi destaque"><div class="lbl">Meu total líquido</div><div class="num">${fmtMoeda(mBruto - mDev)}</div><div class="det">Recebido ${fmtMoeda(mBruto)} − cancelamentos ${fmtMoeda(mDev)}</div></div>
           <div class="vg-kpi"><div class="lbl">Minhas vias de vendas</div><div class="num">${fmtNum(mViasV.length)}</div><div class="det">Ticket médio ${fmtMoeda(mTkV)}</div></div>
           <div class="vg-kpi"><div class="lbl">Minhas vias de pedidos</div><div class="num">${fmtNum(mViasO.length)}</div><div class="det">Ticket médio ${fmtMoeda(mTkO)}</div></div>
+        </div>
+        <div class="vg-kpis">
+          <div class="vg-kpi"><div class="lbl">% da minha loja</div><div class="num">${fp(pLoja)}</div><div class="det">Meu líquido ÷ líquido da loja (${fmtMoeda(recLiq)})</div></div>
+          <div class="vg-kpi"><div class="lbl">% do grupo (todas as lojas)</div><div class="num">${fp(pGrupo)}</div><div class="det">Meu líquido ÷ líquido de todas as lojas (${fmtMoeda(grupoLiq)})</div></div>
         </div>`;
       })() : ""}
       <div class="vg-fonte">Líquido = o que entrou no período (pela data do pagamento) menos cancelamentos. A receber (fiado e pagar na entrega) não entra no líquido. Nota = a nota marcada em cada via de venda/pedido.</div>
@@ -1726,21 +1761,7 @@
     const mesDeHoje = hoje.getFullYear()===new Date().getFullYear() && hoje.getMonth()===new Date().getMonth();
     const diaDoMes = mesDeHoje ? new Date().getDate() : diasNoMes;
     const fracaoDoMes = diaDoMes / diasNoMes;
-    let minhasVendasHtml = "";
-    if(ehVendD){
-      const meus = rankVend.filter(x=> ehEuDash(x.vendedora));
-      const tot = meus.reduce((t,x)=> t + x.valor, 0);
-      const tt = rankingVendedoras.totais || { lojaTot:{}, grupoTot:0 };
-      const idsMinhas = (Array.isArray(currentUser.lojas) && currentUser.lojas.length) ? currentUser.lojas : Object.keys(tt.lojaTot);
-      const lojaTotal = idsMinhas.reduce((t,id)=> t + (tt.lojaTot[id]||0), 0), grupoTotal = tt.grupoTot || 0;
-      const pL = lojaTotal > 0 ? tot / lojaTotal * 100 : 0, pG = grupoTotal > 0 ? tot / grupoTotal * 100 : 0;
-      const fp = v=> v.toFixed(1).replace(".",",") + "%";
-      minhasVendasHtml = `<div class="dash-sec-t"><h3>Minhas vendas</h3><span>Seu líquido no período (recebido − cancelamentos)</span></div>
-        <div class="kpis compactos" style="margin-bottom:14px;">${kpiHtml("Total líquido vendido", fmtMoeda(tot), "accent")}${kpiHtml("% da loja", fp(pL))}${kpiHtml("% do grupo (todas as lojas)", fp(pG))}</div>`;
-    }
-
     el.innerHTML = `
-      ${ehVendD ? minhasVendasHtml : ""}
       <div class="dash-sec-t"><h3>Metas do mês</h3><span>Recebido no mês (vendas + O.S.) contra a meta de cada loja
         ${ehDirD ? `<button class="btn btn-ghost btn-sm" id="btnEditarMetas" style="margin-left:10px;">${ico("lapis")} Editar metas</button>` : ""}</span></div>
       <div id="metasLista"></div>
@@ -1799,7 +1820,7 @@ ${ehVendD ? "" : `        <div class="card">
       <div>
         <div>
           ${(()=>{
-            const todos = orcamentos.filter(o=>{ const d = o.data || (o.criadoEm ? vgDataStr(new Date(isNaN(Number(o.criadoEm)) ? o.criadoEm : Number(o.criadoEm))) : ""); return noPeriodoG(d); });
+            const todos = orcamentos.slice();   // 01/12 (R-079): orçamentos = soma de TODOS os tempos (não zera com o período)
             const total = todos.length;
             if(total===0) return vazioHtml("Nenhum orçamento registrado ainda.", "Os números aparecem quando a loja lançar orçamentos.");
 
