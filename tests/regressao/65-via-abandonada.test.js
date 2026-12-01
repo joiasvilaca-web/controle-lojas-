@@ -28,7 +28,7 @@ module.exports = { casos: [
     t.ok(/gerente:STATUS_LOJA\.concat\('abandonada'\), vendedora:STATUS_LOJA/.test(s), 'vendedora não lança');
     t.ok(/TAXA_PERDA_ABANDONO = 0\.20/.test(s) && /tipo:'abandono'/.test(s) && /order\.caixaSaidaCancelamento = 0;/.test(s), 'crédito 80% no cadastro, sem saída de caixa');
     t.ok(/creditoOuro: r2\(creditoOuroDe\(order\)\)/.test(s) && /Math\.max\(0, \(Number\(p\.valor\)\|\|0\) - \(Number\(p\.creditoOuro\)\|\|0\)\)/.test(s), 'crédito de ouro não volta');
-    t.ok(/\/\^cancel\|\^abandon\//.test(ler('dp.html')) && /const saiu = recebido\(o\);   \/\/ v29: abandonada ou cancelada/.test(ler('lancamentos-api.ts'))   /* 30/11 (R-049): cancelada ou abandonada descontam o recebido */ && /o\.status==="abandonada" && o\.abandono/.test(ler('dashboard.html')), 'sai da comissão e da meta no mês da baixa');
+    t.ok(/\/\^cancel\|\^abandon\//.test(ler('dp.html')) && /const saiu = recebido\(o\);   \/\/ v29: abandonada ou cancelada/.test(ler('lancamentos-api.ts'))   /* 30/11 (R-049): cancelada ou abandonada descontam o recebido */ && /\^cancel\|\^abandon/.test(ler('caixa-calc.js'))   /* 01/12 (R-076): o Dashboard usa a mesma conta (movimentosVenda) */, 'sai da comissão e da meta no mês da baixa');
     t.ok(/devolucao_diretoria/.test(ler('index.html')), 'devolução em dinheiro pela diretoria, fora do caixa');
   } },
   { nome: 'Histórico da via e termo no cartão', bug: 'avisos e ações sem registro na via', rodar: async ({ t, ler }) => {
