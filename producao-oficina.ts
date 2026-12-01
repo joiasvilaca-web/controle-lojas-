@@ -1,7 +1,7 @@
 // producao-oficina v1 (01/12, R-144) — a ORDEM DE PRODUÇÃO vista pela Oficina como uma via (tipo REPOSIÇÃO LOJAS).
 // A tela da Oficina (insumos.html) chama esta função quando a via é uma ordem de produção (id op_… ou código OP-001):
 //   vias (lista/busca), via (por id ou código), atualizar (status / peso de saída / observação — passa pela producao-api, que acerta o peso no saldo de insumo),
-//   baixa (material usado: CONSUMO na Oficina da loja de origem do metal, igual à baixa de uma via).
+//   baixa (material usado: CONSUMO na Oficina da loja que recebe as peças, igual à baixa de uma via).
 // Sessão (sess_…) validada contra gestao_config; permissão = a do módulo Oficina (insumos: vias / baixaVia), como no insumos-api.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 
@@ -64,7 +64,7 @@ Deno.serve(async (req: Request) => {
       const itens = itensRaw.map((i: any, idx: number) => ({ id: String(i.id || ""), idx, descricao: String(i.descricao || ""), qtd: Object.values(i.qtdPorLoja || {}).reduce((t: number, q: any) => t + Number(q || 0), 0),
         metal: "", obs: String(i.obs || ""), pesoEntrada: null, pesoSaida: pesoNum(i.pesoSaida) || null, pesoMetal: METAL_DO_INSUMO[String(i.insumoId || "")] || "", fotos: urlsDe(i.fotos) }));
       const obs = Array.isArray(o.observacoes) ? o.observacoes : [];
-      const v: any = { id: r.id, codigoVia: o.codigo || "", via: o.codigo || "", numero: "", cliente: o.titulo || "REPOSIÇÃO LOJAS", telefone: "", lojaId: o.lojaOrigemId || "", serviceTypeId: "", serviceTypeName: "REPOSIÇÃO LOJAS",
+      const v: any = { id: r.id, codigoVia: o.codigo || "", via: o.codigo || "", numero: "", cliente: o.titulo || "REPOSIÇÃO LOJAS", telefone: "", lojaId: Object.keys(porLoja)[0] || "", serviceTypeId: "", serviceTypeName: "REPOSIÇÃO LOJAS",
         data: o.dataPrevista || "", status: OP_PARA_VIA[o.status] || o.status || "", descricao: [o.observacao || "", lojasTxt ? "LOJAS: " + lojasTxt : ""].filter(Boolean).join("\n"), infoInterna: "", localAtual: "fabrica",
         criadoEm: o.criadoEm || null, vendedora: o.criadoPor || "", encaixe: false, finalidade: "fabricacao", itens, fotos: urlsDe(o.anexos), ordemProducao: true,
         observacoes: obs.map((x: any) => ({ id: x.id, nome: x.nome, descricao: x.descricao, criadoEm: x.criadoEm, ciente: true, cienteNome: null, avisaLoja: false, origem: x.origem || "" })),
@@ -92,10 +92,10 @@ Deno.serve(async (req: Request) => {
       const status = (Array.isArray(p.status) ? p.status : []).flatMap((x: string) => VIA_PARA_OP[x] || []);
       let q = admin.from("ordens_producao").select("id,payload").order("updated_at", { ascending: false }).limit(200);
       if (status.length) q = q.in("payload->>status", [...new Set(status)]);
-      if (p.lojaId) q = q.eq("payload->>lojaOrigemId", texto(p.lojaId, 60));
       const { data, error } = await q;
       if (error) throw error;
       let lista = (data || []).map(resumoOP);
+      if (p.lojaId) lista = lista.filter((v: any) => (data || []).some((r: any) => r.id === v.id && (r.payload.itens || []).some((i: any) => Number((i.qtdPorLoja || {})[texto(p.lojaId, 60)]) > 0)));
       const busca = texto(p.busca, 60).toUpperCase();
       if (busca) lista = lista.filter((v: any) => String(v.busca || "").toUpperCase().includes(busca));
       return json({ ok: true, vias: lista });
@@ -151,8 +151,11 @@ Deno.serve(async (req: Request) => {
       const row = await carregarOP({ id: p.osId });
       if (!row) return json({ error: "Ordem de produção não encontrada." }, 404);
       const o = row.payload || {};
-      const lojaId = String(o.lojaOrigemId || "");
-      if (!lojaValida(lojaId)) return json({ error: "A ordem de produção não tem a loja de origem do metal — peça à diretoria para escolher. O material sai do estoque dessa loja." }, 400);
+      const lojasOP = new Set<string>();
+      for (const i of (o.itens || [])) for (const [lj, qq] of Object.entries(i.qtdPorLoja || {})) if (Number(qq) > 0) lojasOP.add(lj);
+      const pedida = texto(p.lojaId, 60);
+      const lojaId = lojasOP.has(pedida) ? pedida : [...lojasOP][0] || "";
+      if (!lojaValida(lojaId)) return json({ error: "A ordem de produção não tem lojas com quantidade." }, 400);
       const itens = Array.isArray(p.itens) ? p.itens.slice(0, 30) : [];
       if (!itens.length) return json({ error: "Informe ao menos um insumo." }, 400);
       const rows: any[] = [];
@@ -178,7 +181,7 @@ Deno.serve(async (req: Request) => {
         rows.push({ insumo_id: ins.id, loja_id: lojaId, local: "oficina", tipo: "CONSUMO", quantidade: -q, valor_unit: custoMedio, os_id: row.id, codigo_via: o.codigo || "", finalidade: "fabricacao",
           payload: { por: quem, obs: texto(it.obs, 300), tipoOrdem: "REPOSIÇÃO LOJAS", ordemProducao: true } });
       }
-      if (faltas.length && p.forcar !== true) return json({ error: "Saldo insuficiente na Oficina para a loja de origem.", faltas }, 409);
+      if (faltas.length && p.forcar !== true) return json({ error: "Saldo insuficiente na Oficina da loja.", faltas }, 409);
       const { data, error } = await admin.from("insumos_movimentos").insert(rows).select("id");
       if (error) throw error;
       return json({ ok: true, ids: (data || []).map((x: any) => x.id) });

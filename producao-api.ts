@@ -1,6 +1,6 @@
 // producao-api v1 (01/12) — ORDEM DE PRODUÇÃO (fábrica): reposição de joias para as lojas. Não tem valor e não entra em caixa, gráficos, descontos nem rankings.
 // Tabela ordens_producao (id, payload). Código OP-001… (sequência). Itens = só descrição (+ fotos/arquivos) e quantidade por loja; peso de saída por item.
-// O peso de saída BAIXA o insumo (metal) em poder da Oficina da loja de origem: lançamento PECA_SAIDA (os_id = id da OP), igual ao peso das vias.
+// O peso de saída BAIXA o insumo (metal) em poder da Oficina de cada loja (peso do item ÷ peças × peças da loja): lançamento PECA_SAIDA (os_id = id da OP), igual ao peso das vias.
 // Status: aprovado → enviado_fabrica → em_producao ⇄ pendencia → liberado_fabrica → distribuido. Distribuído exige a conferência de cada loja.
 // Sessão (sess_…) validada contra gestao_config, igual ao insumos-api. Quem vê: diretoria, gerente, oficina (ou módulo "producao" ligado no acesso).
 // Ops: init, listar, obter, buscar, salvar, status, conferir, obs, excluir
@@ -70,13 +70,22 @@ Deno.serve(async (req: Request) => {
     /** Acerta o saldo de insumo (PECA_SAIDA na Oficina da loja de origem) pelo peso de saída gravado na OP. Só lança a diferença. */
     const reconciliarPeso = async (row: any) => {
       const o = row.payload || {};
-      const lojaOrigem = String(o.lojaOrigemId || "");
       const quer: Record<string, number> = {};
-      if (lojaOk(lojaOrigem) && STATUS_COM_PESO.includes(o.status)) {
+      /* 01/12 (Felipe): o metal sai conforme o item; o peso de saída do item é dividido pela quantidade de peças e cada loja
+         baixa de seu próprio estoque (Oficina da loja) a parte das peças que recebeu. A última loja leva a sobra do arredondamento. */
+      if (STATUS_COM_PESO.includes(o.status)) {
         for (const it of (o.itens || [])) {
           const ins = String(it.insumoId || ""); const g = r4(Number(it.pesoSaida) || 0);
           if (!ins || !(g > 0)) continue;
-          const k = `${ins}|${lojaOrigem}`; quer[k] = r4((quer[k] || 0) - g);
+          const partes = Object.entries(it.qtdPorLoja || {}).map(([lj, q]) => [lj, Number(q) || 0] as [string, number]).filter(([lj, q]) => q > 0 && lojaOk(lj));
+          const totalQ = partes.reduce((t, [, q]) => t + q, 0);
+          if (!totalQ) continue;
+          let resto = g;
+          partes.forEach(([lj, q], n) => {
+            const parte = n === partes.length - 1 ? resto : r4((g * q) / totalQ);
+            resto = r4(resto - parte);
+            const k = `${ins}|${lj}`; quer[k] = r4((quer[k] || 0) - parte);
+          });
         }
       }
       const { data: ex } = await admin.from("insumos").select("id").in("id", [...new Set(Object.keys(quer).map((k) => k.split("|")[0]))].concat(["-"]));
@@ -170,8 +179,7 @@ Deno.serve(async (req: Request) => {
       if (!itens.length) throw nega("Informe ao menos um item com descrição.", 400);
       if (itens.some((i: any) => !Object.keys(i.qtdPorLoja).length)) throw nega("Cada item precisa de quantidade em pelo menos uma loja.", 400);
       if (itens.some((i: any) => i.pesoSaida && !i.insumoId)) throw nega("Escolha o metal (insumo) dos itens com peso de saída — é dele que o peso é baixado.", 400);
-      const lojaOrigemId = texto(d.lojaOrigemId, 60);
-      if (lojaOrigemId && !lojaOk(lojaOrigemId)) throw nega("Loja de origem do metal inválida.", 400);
+      const lojaOrigemId = "";
       const dataPrevista = /^\d{4}-\d{2}-\d{2}$/.test(String(d.dataPrevista || "")) ? String(d.dataPrevista) : "";
       const agora = Date.now();
       let row: any;

@@ -20,7 +20,7 @@ function cenario(){
   const ch = (senha, op, params) => f.chamar({ op, params, senha });
   return { T, ch };
 }
-const dados = (extra) => Object.assign({ titulo: 'Natal', lojaOrigemId: 'loja_a', dataPrevista: '2026-12-20', itens: [
+const dados = (extra) => Object.assign({ titulo: 'Natal', dataPrevista: '2026-12-20', itens: [
   { descricao: 'Brinco argola ouro, 2 cm', qtdPorLoja: { loja_a: 3, loja_b: 2 }, insumoId: 'ins_ouro750', pesoSaida: 12.5 },
   { descricao: 'Pingente coração', qtdPorLoja: { loja_b: 4 } }] }, extra || {});
 
@@ -43,7 +43,9 @@ module.exports = { casos: [
     t.igual(r.status, 200, 'envia para a fábrica');
     const soma = () => Math.round(T.insumos_movimentos.filter(m => m.tipo === 'PECA_SAIDA' && m.os_id === id).reduce((s, m) => s + Number(m.quantidade), 0) * 10000) / 10000;
     t.igual(soma(), -12.5, 'baixou 12,5 g de ouro');
-    t.ok(T.insumos_movimentos.every(m => m.local === 'oficina' && m.loja_id === 'loja_a' && m.insumo_id === 'ins_ouro750'), 'sai da Oficina da loja de origem');
+    const porLoja = l => Math.round(T.insumos_movimentos.filter(m => m.tipo === 'PECA_SAIDA' && m.os_id === id && m.loja_id === l).reduce((s, m) => s + Number(m.quantidade), 0) * 10000) / 10000;
+    t.igual(porLoja('loja_a'), -7.5, 'loja A (3 de 5 peças) baixa 7,5 g'); t.igual(porLoja('loja_b'), -5, 'loja B (2 de 5 peças) baixa 5 g');
+    t.ok(T.insumos_movimentos.every(m => m.local === 'oficina' && m.insumo_id === 'ins_ouro750'), 'sai da Oficina de cada loja');
     const ordem = (await ch('sess_dir', 'obter', { id })).corpo.ordem;
     ordem.itens[0].pesoSaida = 10;
     t.igual((await ch('sess_dir', 'salvar', { id, dados: Object.assign(dados(), { itens: ordem.itens }) })).status, 200, 'edita o peso');
