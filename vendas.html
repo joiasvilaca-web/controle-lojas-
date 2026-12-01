@@ -709,7 +709,8 @@ let vendas = [];
 let currentUser = null;
 const MODO_RESERVA = new URLSearchParams(location.search).get('modo')==='reserva';   // card Reservar
 const MODO_CANCEL = new URLSearchParams(location.search).get('modo')==='cancelamento';   // card Cancelamento
-const MOD_SHELL = MODO_RESERVA ? 'reserva' : (MODO_CANCEL ? 'cancelamento' : 'vendas');
+const TIPO_CANC = (()=>{ const t = new URLSearchParams(location.search).get('tipo'); return t==='venda' || t==='pedido' ? t : null; })();   // 01/12 (R-074): botão Cancelar da Venda / do Pedido
+const MOD_SHELL = MODO_RESERVA ? 'reserva' : (MODO_CANCEL ? (TIPO_CANC==='pedido' ? 'cancelamento_pedido' : 'cancelamento_venda') : 'vendas');
 let reservas = []; let __reservaEditando = null; let __conversaoReserva = null; let __reservaPrazoDias = 7;
 let currentTab = 'vendas';
 let modoNovaVenda = false;
@@ -2958,7 +2959,7 @@ function cancTodas(){
   const daLoja = r => !loja || r.lojaId===loja;
   const vs = (vendas||[]).filter(v=> v && v.tipo!=='recargaCredito' && v.tipo!=='recebimentoFiado' && daLoja(v)).map(v=>({ tipo:'venda', reg:v, via:v.codigoVia||'', data:v.data, cliente:v.cliente||'', vendedora:vendedoraCurta(v), valor:Number(v.valorTotal)||0, cancelada:v.status==='cancelada', lojaId:v.lojaId }));
   const os = (__canc.ordens||[]).filter(daLoja).map(o=>({ tipo:'pedido', reg:o, via:o.via||'', data:o.data, cliente:o.cliente||'', vendedora:vendedoraCurta(o), valor:Number(o.valorTotal)||0, cancelada:o.status==='cancelado', lojaId:o.lojaId }));
-  return vs.concat(os);
+  return (TIPO_CANC==='venda' ? vs : TIPO_CANC==='pedido' ? os : vs.concat(os));   // 01/12 (R-074): cada botão Cancelar mostra só a sua via
 }
 /** Interpreta a busca: data, código de via ou cliente. */
 function cancInterpretar(q){
@@ -3053,7 +3054,7 @@ function cancBotoesHtml(r, compacto){
     + ` <button class="btn btn-ghost${sm}" data-citem="${k}" ${n?'':'disabled title="Nenhum item disponível para cancelar"'}>${ic('devolver',14)} Cancelar item</button>`;
 }
 async function renderCancelBusca(main){
-  main.innerHTML = `<div class="page-head"><div><h1 class="page-title">Cancelamento</h1><p class="page-sub">Busque a via pelo <b>cliente</b> (nome, telefone ou CPF), pelo <b>código da via</b> ou pela <b>data</b> (ex.: 15/10/2026). A via cancelada fica no dia em que foi feita e entra como <b>devolução</b> no dia do cancelamento — sai do faturamento e da comissão desse dia.</p></div></div>
+  main.innerHTML = `<div class="page-head"><div><h1 class="page-title">${TIPO_CANC==='pedido' ? 'Cancelar pedido' : TIPO_CANC==='venda' ? 'Cancelar venda' : 'Cancelamento'}</h1><p class="page-sub">Busque a via pelo <b>cliente</b> (nome, telefone ou CPF), pelo <b>código da via</b> ou pela <b>data</b> (ex.: 15/10/2026). A via cancelada fica no dia em que foi feita e entra como <b>devolução</b> no dia do cancelamento — sai do faturamento e da comissão desse dia.</p></div></div>
     <div class="card"><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
       ${cancLojaSelectHtml()}
       <div class="field" style="flex:1 1 280px;"><label for="cancBusca">Cliente, código da via ou data</label><input id="cancBusca" value="${escapeHtml(__canc.busca)}" placeholder="Ex.: MARIA SILVA · JN123V · 15/10/2026" autocomplete="off"></div>
@@ -4337,7 +4338,7 @@ function podeCancelarVenda(venda){
 }
 async function abrirCancelarVenda(venda){
   if(!venda || venda.status==='cancelada') return;
-  if(CancRegras.soPeloCard(venda, MODO_CANCEL, showToast, EMBEDDED)) return;   // 30/11 R-046
+  if(CancRegras.soPeloCard(venda, MODO_CANCEL, showToast, EMBEDDED, 'venda')) return;   // 30/11 R-046
   if(await CancRegras.bloqueioDiretoria(venda, currentUser, 'cancelar', caixaFechadoEm, alert)) return;   // 30/11 R-045
   if(!podeCancelarVenda(venda) && !__vendasLiberadas.has(venda.id)){ const a = await autorizarGerencia('cancelar_venda', 'Cancelar a venda '+(venda.codigoVia||'')+' de '+(venda.cliente||''), venda.id, venda.lojaId); if(!a) return; __vendasLiberadas.add(venda.id); }
   if(await bloqueadoPorCaixaFechado(venda.lojaId)) return;
@@ -4824,7 +4825,7 @@ async function devolverEstoqueDoItem(venda, item, lojaEstoque){
 }
 async function abrirDevolucaoItem(venda){
   if(!venda || venda.status==='cancelada') return;
-  if(CancRegras.soPeloCard(venda, MODO_CANCEL, showToast, EMBEDDED)) return;   // 30/11 R-046
+  if(CancRegras.soPeloCard(venda, MODO_CANCEL, showToast, EMBEDDED, 'venda')) return;   // 30/11 R-046
   if(await CancRegras.bloqueioDiretoria(venda, currentUser, 'devolver o item', caixaFechadoEm, alert)) return;   // 30/11 R-045
   const soCredito = CancRegras.viaPaga(venda);   // 30/11 R-047: via paga → o valor do item vira crédito do cliente
   if(!podeDevolverItem()){ showToast('A oficina não registra devolução.'); return; }
@@ -5223,6 +5224,7 @@ function renderVendas(main){
       </div>
       <div class="page-acoes">
         <span class="atalhos" aria-hidden="true"><kbd>F2</kbd></span>
+        <button class="btn btn-danger btn-lg" id="btnCancelarVendaLista" title="Cancelar venda: uma venda inteira ou um item">${ic('cancelar',18)} Cancelar</button>
         <button class="btn btn-accent btn-lg" id="btnNovaVendaLista" title="Nova venda (F2)">${ic('mais',18)} Nova venda</button>
       </div>
     </div>
@@ -5246,6 +5248,7 @@ function renderVendas(main){
   const fSemPagamento = document.getElementById('filtroSemPagamento');
   fData.value = hoje();   // ao abrir: lista as vendas de hoje (Limpar filtros mostra todas)
   document.getElementById('btnNovaVendaLista').addEventListener('click', ()=>{ modoNovaVenda = true; renderView(); });
+  document.getElementById('btnCancelarVendaLista').addEventListener('click', ()=>{ if(EMBEDDED) parent.postMessage({ type:'irParaModulo', alvo:'cancelamento_venda' }, '*'); else showToast('Abra pelo sistema (PDV › Venda) para cancelar.'); });   // 01/12 (R-074)
   BuscaVias.secao(document.getElementById('bvSecaoVendas'), { tipo:'venda', titulo:'Buscar venda', abrirVia:(x, editar)=>{ const v = vendas.find(r=>r.id===x.id) || x.p; if(editar) abrirEditarVenda(v); else abrirDetalheVenda(v); } });
   desenharPosVenda();
 

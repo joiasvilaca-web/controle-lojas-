@@ -1525,7 +1525,8 @@ const PDV_SUBMODULOS = {
   orc:    { label:'Orçamento', icon:'📝', src:'orcamentos.html', permModulo:'orcamentos' },
   resumo: { label:'Resumo do caixa', icon:'💰', src:'caixa.html', permModulo:'caixa' },
   reserva:{ label:'Reservar', icon:'🔖', src:'vendas.html?modo=reserva', permModulo:'reserva' },
-  cancel: { label:'Cancelamento', icon:'↩️', src:'vendas.html?modo=cancelamento', permModulo:'cancelamento' },   // 30/11 (Felipe): veio do ADM para o PDV — buscar e cancelar vias (venda/pedido) e itens + devoluções
+  cancv:  { label:'Cancelar venda', icon:'↩️', src:'vendas.html?modo=cancelamento&tipo=venda', permModulo:'cancelamento_venda' },   // 01/12 (R-074): botão Cancelar da Venda (sem cartão) — buscar e cancelar vendas e itens + devoluções
+  cancp:  { label:'Cancelar pedido', icon:'↩️', src:'vendas.html?modo=cancelamento&tipo=pedido', permModulo:'cancelamento_pedido' },   // 01/12 (R-074): botão Cancelar do Pedido (sem cartão)
   reforma:{ label:'Reforma', icon:'💍', src:'reforma-admin.html', permModulo:'reforma' },   // 01/12 (R-073): veio do ADM para o PDV
   preco:  { label:'Consulta de preço', icon:'🏷️', src:'consulta-preco.html', permModulo:'precos' },   // sem cartão: abre pela barra BUSCAR VIA quando o código não é de uma via
 };
@@ -1548,7 +1549,8 @@ let caixaSubAtual = null; // null = tela de cartões; senão, a sub-tela aberta
 function subVendasPermitidos(){
   const out = [];
   if(currentPermissoes['vendas'] && currentPermissoes['vendas'].ativo){ out.push('pdv'); out.push('reserva'); }
-  if((currentPermissoes['vendas'] && currentPermissoes['vendas'].ativo) || (currentPermissoes['os'] && currentPermissoes['os'].ativo)) out.push('cancel');
+  if(currentPermissoes['vendas'] && currentPermissoes['vendas'].ativo) out.push('cancv');
+  if(currentPermissoes['os'] && currentPermissoes['os'].ativo) out.push('cancp');
   if(currentPermissoes['os'] && currentPermissoes['os'].ativo) out.push('os');
   if(currentPermissoes['orcamentos'] && currentPermissoes['orcamentos'].ativo) out.push('orc');
   if(currentPermissoes['transferencias'] && currentPermissoes['transferencias'].ativo) out.push('transf');
@@ -1566,13 +1568,14 @@ function subPdvPermitidos(){
   if(ativo('orcamentos')) out.push('orc');
   if(ativo('caixa')) out.push('resumo');
   if(ativo('vendas')) out.push('reserva');
-  if(ativo('vendas') || ativo('os')) out.push('cancel');   // 30/11: CANCELAMENTO no PDV
+  if(ativo('vendas')) out.push('cancv');   // 01/12 (R-074): botão Cancelar venda (sem cartão)
+  if(ativo('os')) out.push('cancp');   // botão Cancelar pedido (sem cartão)
   if(ativo('reforma')) out.push('reforma');   // 01/12 (R-073): REFORMA no PDV
   if(['vendas','os','orcamentos','caixa'].some(ativo)) out.push('preco');   // sem cartão (ver mostrarGrupoHome)
   return out;
 }
 function subCaixaPermitidos(){
-  const out = subVendasPermitidos().filter(x=>!['pdv','reserva','os','orc','cancel'].includes(x));   // 30/11: cancel foi para o PDV
+  const out = subVendasPermitidos().filter(x=>!['pdv','reserva','os','orc','cancv','cancp'].includes(x));   // 30/11: cancel foi para o PDV
   if(currentPermissoes['gastos'] && currentPermissoes['gastos'].ativo) out.push('gastos');
   if(currentPermissoes['conciliacao'] && currentPermissoes['conciliacao'].ativo) out.push('conciliacao');
   if(currentPermissoes['insumos'] && currentPermissoes['insumos'].ativo) out.push('insumos');
@@ -2433,7 +2436,7 @@ const ICONE_MODULO = { dashboard:'chart', pdvg:'cart', vendas:'cart', atendiment
 
 /* Cartões da tela inicial de cada grupo (um por sub-tela liberada pra pessoa). */
 const GRUPO_CARDS = {
-  pdvg: { titulo:'PDV', sub:'Balcão: venda, pedido, orçamento, resumo do caixa, reserva, reforma, cancelamento e busca de via.', itens:{
+  pdvg: { titulo:'PDV', sub:'Balcão: venda, pedido, orçamento, resumo do caixa, reserva, reforma e busca de via. Os botões Cancelar ficam dentro de Venda e de Pedido.', itens:{
     pdv:   { icone:'cart',      titulo:'VENDA',          desc:'Registrar e consultar vendas' },
     os:    { icone:'clipboard', titulo:'PEDIDO',         desc:'Abrir e acompanhar ordens de serviço' },
     orc:   { icone:'file',      titulo:'ORÇAMENTO',      desc:'Montar orçamentos e acompanhar os atrasados' },
@@ -2441,7 +2444,8 @@ const GRUPO_CARDS = {
     preco: { icone:'tag',       titulo:'CONSULTA DE PREÇO', desc:'Preço e estoque de uma peça' },   // sem cartão: vem da barra BUSCAR VIA
     reserva:{ icone:'bookmark', titulo:'RESERVAR',       desc:'Reservar joias (código 9) por um prazo, sem caixa; depois vira venda' },
     reforma:{ icone:'gem',      titulo:'REFORMA',         desc:'Pedidos de reforma: orçamento, custódia e O.S.' },   // 01/12 (R-073): veio do ADM para o PDV
-    cancel:{ icone:'undo',      titulo:'CANCELAMENTO',   desc:'Cancelar a via inteira ou um item · o valor pago vira crédito do cliente · devoluções' },
+    cancv: { icone:'undo',      titulo:'CANCELAR VENDA',  desc:'Cancelar a venda inteira ou um item · o valor pago vira crédito do cliente · devoluções' },   // sem cartão: abre pelo botão da Venda
+    cancp: { icone:'undo',      titulo:'CANCELAR PEDIDO', desc:'Cancelar o pedido inteiro ou um item · o valor pago vira crédito do cliente · devoluções' },   // sem cartão: abre pelo botão do Pedido
   }},
   caixa: { titulo:'ADM', sub:'Transferências, gravações, gastos, conciliação, oficina, marketing e demais rotinas da administração.', itens:{
     transf:{ icone:'repeat',    titulo:'TRANSFERÊNCIAS', desc:'Transferências e reposições entre lojas' },
@@ -2605,7 +2609,7 @@ function buildSidebar(){
 // sessão salva antes da fusão, ou do leitor de código. Sem essa tradução, o shell
 // escondia todos os iframes e quebrava ao não achar o módulo — tela em branco.
 const MODULOS_ABSORVIDOS = {
-  vendas:['pdvg','pdv'], pdv:['pdvg','pdv'], os:['pdvg','os'], orcamentos:['pdvg','orc'], cancelamento:['pdvg','cancel'],
+  vendas:['pdvg','pdv'], pdv:['pdvg','pdv'], os:['pdvg','os'], orcamentos:['pdvg','orc'], cancelamento:['pdvg','cancv'], cancelamento_venda:['pdvg','cancv'], cancelamento_pedido:['pdvg','cancp'],
   transferencias:['caixa','transf'], gravacoes:['caixa','grav'],
   gastos:['caixa','gastos'], conciliacao:['caixa','conciliacao'],
   reforma:['pdvg','reforma'], marketing:['caixa','aniv'], insumos:['caixa','insumos'], horas:['caixa','horas'],
@@ -2778,7 +2782,7 @@ function mostrarGrupoHome(grupo){
     const it = subs.indexOf('transf'), ir = subs.indexOf('resumo');
     if(it>=0 && ir>=0){ subs[it] = 'resumo'; subs[ir] = 'transf'; }
   }
-  if(grupo==='pdvg') subs = subs.filter(x=>x!=='preco');   // a consulta de preço é a mesma barra BUSCAR VIA
+  if(grupo==='pdvg') subs = subs.filter(x=>x!=='preco' && x!=='cancv' && x!=='cancp');   // a consulta de preço é a mesma barra BUSCAR VIA
   subs = ordenarCartoes(subs, grupo);
   const wrap = document.getElementById('vendasHomeBotoes');
   wrap.innerHTML = subs.map(s=>{
@@ -3448,7 +3452,8 @@ window.addEventListener('message', (ev)=>{
     if(mod==='meusdados' && iframesCriados['config_meusdados']) return iframesCriados['config_meusdados'];
     if((mod==='vendas'||mod==='pdv') && iframesCriados['caixa_pdv']) return iframesCriados['caixa_pdv'];
     if(mod==='reserva' && iframesCriados['caixa_reserva']) return iframesCriados['caixa_reserva'];
-    if(mod==='cancelamento' && iframesCriados['caixa_cancel']) return iframesCriados['caixa_cancel'];
+    if((mod==='cancelamento' || mod==='cancelamento_venda') && iframesCriados['caixa_cancv']) return iframesCriados['caixa_cancv'];
+    if(mod==='cancelamento_pedido' && iframesCriados['caixa_cancp']) return iframesCriados['caixa_cancp'];
     if(mod==='orcamentos' && iframesCriados['caixa_orc']) return iframesCriados['caixa_orc'];
     if(mod==='transferencias' && iframesCriados['caixa_transf']) return iframesCriados['caixa_transf'];
     if(mod==='gravacoes' && iframesCriados['caixa_grav']) return iframesCriados['caixa_grav'];

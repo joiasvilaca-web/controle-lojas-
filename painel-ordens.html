@@ -1817,7 +1817,7 @@ const refazerOuroDaVia = v=> OuroVia.refazer(v);
 
 /** Retorna false se a pessoa voltou atrás na escolha do destino (nada foi alterado). */
 async function aplicarCancelamentoOrdem(order, motivo){
-  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED)) return false;   // 30/11 R-046
+  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED, 'pedido')) return false;   // 30/11 R-046
   if(await CancRegras.bloqueioDiretoria(order, currentUser, 'cancelar', caixaFechadoEm, alert)) return false;   // 30/11 R-045
   if(await bloqueadoPorCaixaFechado(order.lojaId)) return false;
   const recebido = valorRecebidoDe(order);
@@ -1859,7 +1859,7 @@ async function abrirCancelarOrdem(order){
   if(!order || order.status==='cancelado') return;
   /* 23/11: pedido que já teve devolução de item não pode ser cancelado direto — o cancelamento
      devolveria ao estoque também a peça que já voltou, e tiraria do caixa um valor já devolvido. */
-  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED)) return;   // 30/11 R-046
+  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED, 'pedido')) return;   // 30/11 R-046
   if(await CancRegras.bloqueioDiretoria(order, currentUser, 'cancelar', caixaFechadoEm, alert)) return;   // 30/11 R-045
   if((order.trocas||[]).length>0){ showToast('Este pedido já teve item devolvido. Para encerrar o resto, devolva os itens que sobraram um a um em vez de cancelar o pedido inteiro.'); return; }
   if(!podeCancelarOrdem(order)){ const a = await autorizarGerencia('cancelar_pedido', 'Cancelar o pedido '+(viaTxt(order)||'')+' de '+(order.cliente||''), order.id, order.lojaId); if(!a) return; }
@@ -4646,7 +4646,7 @@ async function abrirDevolverItemOrdem(order){
   if(!order) return;
   if(order.status==='cancelado' || order.status==='rascunho'){ showToast('Pedido cancelado ou rascunho não tem devolução.'); return; }
   if(!podeDevolverItemOrdem()){ showToast('A oficina não registra devolução.'); return; }
-  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED)) return;   // 30/11 R-046
+  if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED, 'pedido')) return;   // 30/11 R-046
   if(await CancRegras.bloqueioDiretoria(order, currentUser, 'devolver o item', caixaFechadoEm, alert)) return;   // 30/11 R-045
   if(await bloqueadoPorCaixaFechado(order.lojaId)) return;
   const soCredito = CancRegras.viaPaga(order);   // 30/11 R-047
@@ -6740,7 +6740,7 @@ function renderPainel(main){
           <button type="button" data-modo-os="quadro" class="${modoListaOS()==='quadro'?'ativo':''}">${ico('grade',15)} Quadro</button>
         </div>
       </div>
-      ${currentUser.nivel!=='oficina' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost" id="btnEnviarFabrica">${ico('ferramenta')} ENVIAR PARA FÁBRICA</button>${podeColocarStatus('pronto') ? `<button class="btn btn-ghost" id="btnReceberFabrica">${ico('pacote')} RECEBER DA FÁBRICA</button>` : ''}<button class="btn btn-accent" id="btnNovoPedidoPainel">${ico('mais')} Novo pedido</button></div>` : ''}
+      ${currentUser.nivel!=='oficina' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost" id="btnEnviarFabrica">${ico('ferramenta')} ENVIAR PARA FÁBRICA</button>${podeColocarStatus('pronto') ? `<button class="btn btn-ghost" id="btnReceberFabrica">${ico('pacote')} RECEBER DA FÁBRICA</button>` : ''}<button class="btn btn-danger" id="btnCancelarPedidoPainel" title="Cancelar pedido: um pedido inteiro ou um item">${ico('cancelar')} Cancelar</button><button class="btn btn-accent" id="btnNovoPedidoPainel">${ico('mais')} Novo pedido</button></div>` : ''}
     </div>
     <div id="prontosCard"></div>
     <div id="bvSecaoPedidos"></div>
@@ -7222,6 +7222,8 @@ function renderPainel(main){
   BuscaVias.secao(document.getElementById('bvSecaoPedidos'), { tipo:'pedido', titulo:'Buscar pedido', abrirVia:(x, editar)=> openEditModal(x.id, !editar) });
   const btnNovoPedido = document.getElementById('btnNovoPedidoPainel');
   if(btnNovoPedido) btnNovoPedido.addEventListener('click', ()=>{ modoNovaOrdem = true; renderView(); });
+  const btnCancPed = document.getElementById('btnCancelarPedidoPainel');   // 01/12 (R-074)
+  if(btnCancPed) btnCancPed.addEventListener('click', ()=>{ if(EMBEDDED) parent.postMessage({ type:'irParaModulo', alvo:'cancelamento_pedido' }, '*'); else showToast('Abra pelo sistema (PDV › Pedido) para cancelar.'); });
 
   const restringirPorLojaAtiva = currentUser && (currentUser.nivel==='vendedora' || currentUser.nivel==='oficina');
   if(restringirPorLojaAtiva && window.__lojaAtual && window.__lojaAtual.id){

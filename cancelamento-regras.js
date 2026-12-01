@@ -43,10 +43,10 @@
     return true;
   }
   /** R-046: true = tem de ir para o card Cancelamento (e já avisou/abriu). */
-  function soPeloCard(r, noCard, avisar, embedded){
+  function soPeloCard(r, noCard, avisar, embedded, tipo){
     if(noCard || !viaPaga(r)) return false;
-    (avisar || window.alert)('Via já paga: o cancelamento (da via inteira ou de um item) é feito só no card CANCELAMENTO, no PDV. O valor pago vira crédito do cliente.');
-    if(embedded){ try{ window.parent.postMessage({ type:'irParaModulo', alvo:'cancelamento' }, '*'); }catch(e){} }
+    (avisar || window.alert)('Via já paga: o cancelamento (da via inteira ou de um item) é feito só pelo botão CANCELAR ' + (tipo === 'pedido' ? 'PEDIDO' : 'VENDA') + ', no PDV. O valor pago vira crédito do cliente.');
+    if(embedded){ try{ window.parent.postMessage({ type:'irParaModulo', alvo: tipo === 'pedido' ? 'cancelamento_pedido' : 'cancelamento_venda' }, '*'); }catch(e){} }
     return true;
   }
   window.CancRegras = { viaPaga: viaPaga, diasDaVia: diasDaVia, caixaFechadoDaVia: caixaFechadoDaVia, bloqueioDiretoria: bloqueioDiretoria, soPeloCard: soPeloCard };
