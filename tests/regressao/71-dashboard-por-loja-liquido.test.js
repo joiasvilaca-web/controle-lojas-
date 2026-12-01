@@ -5,6 +5,6 @@ module.exports = { casos: [
     t.ok(/mvP\.entradas\.forEach\(m=>\{ const r = recL\(m\.lojaId\); if\(m\.ehOS\) r\.pedidos \+= m\.valor; else r\.vendas \+= m\.valor; \}\)/.test(d), 'entradas separadas em vendas e pedidos');
     t.ok(/tipo === "Devolução \(cancelamento\)"\)\.forEach\(m=>\{ recL\(m\.lojaId\)\.canc \+= m\.valor; \}\)/.test(d), 'cancelamento por loja');
     t.ok(/liq: r\.vendas \+ r\.pedidos - r\.canc/.test(d) , 'líquido e total');
-    t.ok(/const pzLoja = pizza\(recLojas\.map\(r=> \(\{ nome:r\.nome, valor:r\.liq \}\)\)/.test(d) && /\$\{pzLoja\}/.test(d), 'pizza do líquido por loja (R-059 substituiu a tabela)');
+    t.ok(/let fatiasLoja = recLojas\.map\(r=> \(\{ nome:r\.nome, valor:r\.liq \}\)\)/.test(d) && /const pzLoja = pizza\(fatiasLoja, "Total líquido por loja"\)/.test(d) && /\$\{pzLoja\}/.test(d), 'pizza do líquido por loja (R-059 substituiu a tabela)');
   } },
 ] };
