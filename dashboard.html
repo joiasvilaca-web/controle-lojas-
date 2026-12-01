@@ -1167,69 +1167,79 @@
     });
     return map;
   }
-  function curvaAbcProdutos(){
-    const totais = {};
-    vendas.forEach(v=>{
-      if(!noPeriodoG(v.data)) return;
-      (v.itens||[]).forEach(it=>{
-        if(!it.produto) return;
-        const valor = (Number(it.quantidade)||0) * (Number(it.valorUnitario)||0);
-        totais[it.produto] = (totais[it.produto]||0) + valor;
+  /* 30/11 (Felipe, R-063): produtos mais vendidos por QUANTIDADE (vias de pedidos + vendas em que o produto aparece), 5 por categoria. */
+  function rankingProdutosCategoria(){
+    const semAc = t=> String(t||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toUpperCase().trim();
+    const cats = ((configCompleto && configCompleto.categoriasProdutos) || []).map(c=> ({ nome:c.nome, chave:semAc(c.nome) })).filter(c=> c.chave && !/INSUMO|COMPRA BALCAO|PEDRA/.test(c.chave));
+    const catDe = it=>{
+      const n = semAc(it.produto);
+      const hit = cats.find(c=> new RegExp("(^|[^A-Z])" + c.chave.replace(/[.*+?^${}()|[\]\\]/g,"\\$&") + "S?([^A-Z]|$)").test(n));
+      return hit ? hit.nome : (it.tipoItem === "servico" ? "SERVIÇO" : "OUTROS");
+    };
+    const mapa = {};
+    const conta = (reg, origem)=>{
+      const vistos = {};
+      (reg.itens||[]).forEach(it=>{
+        if(!it || !String(it.produto||"").trim()) return;
+        const k = String(it.produto).trim();
+        if(!mapa[k]) mapa[k] = { produto:k, cat:catDe(it), vias:0, vendas:0, pedidos:0, unid:0 };
+        mapa[k].unid += Number(it.quantidade) || 1;
+        if(!vistos[k]){ vistos[k] = 1; mapa[k].vias++; mapa[k][origem]++; }
       });
-    });
-    const lista = Object.entries(totais).map(([produto,total])=>({produto,total})).sort((a,b)=>b.total-a.total);
-    const somaGeral = lista.reduce((acc,x)=>acc+x.total,0);
-    let acumulado = 0;
-    return lista.map(item=>{
-      acumulado += item.total;
-      const pctAcumulado = somaGeral>0 ? acumulado/somaGeral : 0;
-      const classe = pctAcumulado<=0.8 ? "A" : pctAcumulado<=0.95 ? "B" : "C";
-      return { ...item, classe, pctAcumulado };
-    });
+    };
+    const diaOS = o=> (window.CaixaCalc && CaixaCalc.diaLancamento(o)) || o.data;
+    (vendas||[]).filter(v=> !vgEhCanc(v) && !v.tipo && noPeriodoG(v.data)).forEach(v=> conta(v, "vendas"));
+    ordensVisiveis().filter(o=> !vgEhCanc(o) && o.status !== "rascunho" && o.status !== "abandonada" && noPeriodoG(diaOS(o))).forEach(o=> conta(o, "pedidos"));
+    const todos = Object.values(mapa).sort((a,b)=> b.vias - a.vias || b.unid - a.unid);
+    const soma = todos.reduce((t,x)=> t + x.vias, 0);
+    let ac = 0;
+    todos.forEach(x=>{ ac += x.vias; const pc = soma > 0 ? ac/soma : 0; x.classe = pc <= 0.8 ? "A" : pc <= 0.95 ? "B" : "C"; });
+    const porCat = {};
+    todos.forEach(x=>{ (porCat[x.cat] = porCat[x.cat] || { cat:x.cat, vias:0, itens:[] }); porCat[x.cat].vias += x.vias; porCat[x.cat].itens.push(x); });
+    return Object.values(porCat).sort((a,b)=> b.vias - a.vias).map(c=> ({ cat:c.cat, vias:c.vias, itens:c.itens.slice(0,5) }));
   }
 
-  function curvaAbcVendedoras(){
-    const totais = {};
-    vendas.forEach(v=>{
-      if(!v.vendedora || vgEhCanc(v) || !noPeriodoG(v.data)) return;   // vendida (+) e devolvida (−) no total geral = zero
-      const nv = nomeVendedoraNormalizado(v.vendedora);
-      totais[nv] = (totais[nv]||0) + (Number(v.valorTotal)||0);
-    });
-    orders.forEach(o=>{
-      if(!o.vendedora || vgEhCanc(o) || o.status==="rascunho" || !noPeriodoG(o.data)) return;
-      const no = nomeVendedoraNormalizado(o.vendedora);
-      totais[no] = (totais[no]||0) + (Number(o.valorTotal)||0);
-    });
-    const lista = Object.entries(totais).map(([vendedora,total])=>({vendedora,total})).sort((a,b)=>b.total-a.total);
-    const somaGeral = lista.reduce((acc,x)=>acc+x.total,0);
-    let acumulado = 0;
-    return lista.map(item=>{
-      acumulado += item.total;
-      const pctAcumulado = somaGeral>0 ? acumulado/somaGeral : 0;
-      const classe = pctAcumulado<=0.8 ? "A" : pctAcumulado<=0.95 ? "B" : "C";
-      return { ...item, classe, pctAcumulado };
-    });
+  /* 30/11 (Felipe, R-063): ranking de vendedoras pelo LÍQUIDO (recebido − cancelamentos), com % da loja e % do grupo. */
+  function rankingVendedoras(){
+    const mv = CaixaCalc.movimentos(dadosCaixaDash(), pIni(), pFim(), "");
+    const acc = {}, porLoja = {}; let grupo = 0;
+    const add = (m, sinal)=>{
+      const r = m.reg || {}; if(!r.vendedora) return;
+      if(m.tipo !== "Venda" && m.tipo !== "Pedido" && m.tipo !== "Devolução (cancelamento)") return;
+      const nome = nomeVendedoraNormalizado(r.vendedora), loja = m.lojaId || "", k = nome + "|" + loja;
+      if(!acc[k]) acc[k] = { vendedora:nome, lojaId:loja, loja:nomeLojaDash(loja) || "Sem loja", valor:0 };
+      acc[k].valor += sinal * m.valor; porLoja[loja] = (porLoja[loja]||0) + sinal * m.valor; grupo += sinal * m.valor;
+    };
+    mv.entradas.forEach(m=> add(m, 1));
+    mv.saidas.forEach(m=> add(m, -1));
+    return Object.values(acc).sort((a,b)=> b.valor - a.valor).map(x=> Object.assign(x, { pctLoja: (porLoja[x.lojaId] > 0) ? x.valor / porLoja[x.lojaId] * 100 : 0, pctGrupo: grupo > 0 ? x.valor / grupo * 100 : 0 }));
   }
 
+  /* 30/11 (Felipe, R-063): só cobra dado de via ATIVA (cancelada/abandonada/rascunho não); nota só é cobrada depois que há pagamento; Pix PF não cobra número (R-026);
+     empresa de saída/pagamento vazia vale a loja da via (mesma regra do formulário), então via regularizada no Caixa não aparece mais. */
   function avisosDadosIncompletos(){
     const avisos = [];
+    const formaNome = id=>{ const f = ((configCompleto && configCompleto.formasPagamento) || []).find(x=> x.id === id); return String((f && f.nome) || id || ""); };
+    const soPixPF = r=>{ const v = (r.pagamentos||[]).filter(p=> (Number(p.valor)||0) > 0); return v.length > 0 && v.every(p=> /pix/i.test(formaNome(p.formaId)) && p.pessoa === "PF"); };
+    const ativa = r=> r && !vgEhCanc(r) && r.status !== "abandonada" && r.status !== "rascunho";
+    const pagou = r=> (r.pagamentos||[]).some(p=> Number(p.valor) > 0);
+    const checaNota = (r, add)=>{
+      if(r.emissaoNota !== "sim" || !pagou(r)) return;
+      if(!String(r.numeroNota||"").trim() && !soPixPF(r)) add("Marcou nota mas não tem número");
+      const pagto = r.lojaPagamentoId || r.lojaId;
+      if(!r.lojaNotaId) add("Nota sem a empresa da nota");
+      else if(pagto && pagto !== r.lojaNotaId) add("Empresa do pagamento diferente da empresa da nota");
+    };
     orders.forEach(o=>{
-      if(o.status==="rascunho" || o.status==="cancelado") { /* rascunho/cancelado não cobram dado */ }
+      if(!ativa(o)) return;
       const ref = o.codigoVia||o.id, add = p=> avisos.push({ tipo:"O.S.", ref, id:o.id, alvo:"os", problema:p });
       if(!o.telefone) add("Sem telefone do cliente");
-      if(o.emissaoNota==="sim"){
-        if(!o.numeroNota) add("Marcou nota mas não tem número");
-        if(!o.lojaSaidaId || !o.lojaPagamentoId || !o.lojaNotaId) add("Nota sem as 3 empresas preenchidas");
-        else if(o.lojaPagamentoId !== o.lojaNotaId) add("Empresa do pagamento diferente da empresa da nota");
-      }
+      checaNota(o, add);
     });
     vendas.forEach(v=>{
+      if(!ativa(v)) return;
       const ref = v.codigoVia||v.id, add = p=> avisos.push({ tipo:"Venda", ref, id:v.id, alvo:"vendas", problema:p });
-      if(v.emissaoNota==="sim"){
-        if(!v.numeroNota) add("Marcou nota mas não tem número");
-        if(!v.lojaSaidaId || !v.lojaPagamentoId || !v.lojaNotaId) add("Nota sem as 3 empresas preenchidas");
-        else if(v.lojaPagamentoId !== v.lojaNotaId) add("Empresa do pagamento diferente da empresa da nota");
-      }
+      checaNota(v, add);
     });
     return avisos;
   }
@@ -1352,6 +1362,29 @@
   }
   /* Cancelamento: a via continua no dia em que foi feita; o valor sai (devolução) no dia do cancelamento. */
   function vgDataCanc(r){ const t = r && r.canceladoEm; if(!t) return ""; const d = new Date(typeof t === "number" ? t : (isNaN(Number(t)) ? t : Number(t))); return isNaN(d) ? String(t).slice(0,10) : vgDataStr(d); }
+  /* 30/11 (Felipe, R-059/R-063): pizza reutilizável (Visão geral e Análises). */
+  function garantirCssPizza(){
+    if(document.getElementById("cssPizzaDash")) return;
+    const st = document.createElement("style"); st.id = "cssPizzaDash";
+    st.textContent = ".vg-pz{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-top:10px}.vg-pz svg{flex:0 0 auto}.vg-pz-leg{flex:1 1 200px;min-width:0;display:flex;flex-direction:column;gap:6px}.vg-pz-it{display:grid;grid-template-columns:12px minmax(0,1fr) auto auto;gap:8px;align-items:center;font-size:13px}.vg-pz-it i{width:12px;height:12px;border-radius:3px}.vg-pz-it span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vg-pz-it em{font-style:normal;color:var(--ink-soft);font-variant-numeric:tabular-nums}";
+    document.head.appendChild(st);
+  }
+  const PALETA_DASH = ["#7a1f3d","#c9a24a","#2f6f8f","#4f8f5a","#8a5a9e","#c4673a","#5a6b7a","#a33b3b","#1b8f9e","#8a8f98"];
+  function pizzaDash(fatias, rotuloTotal){
+      garantirCssPizza();
+      const lista = fatias.filter(f=> f.valor > 0.004);
+      const tot = lista.reduce((t,f)=> t + f.valor, 0);
+      if(tot <= 0) return `<div class="vg-vazio">Nada neste período. Use as setas ◀ ▶ para outro período.</div>`;
+      const R = 70, C = 80; let ang = -Math.PI/2, fatiasSvg = "";
+      lista.forEach((f,i)=>{
+        const cor = f.cor || PALETA_DASH[i % PALETA_DASH.length], frac = f.valor/tot;
+        if(lista.length === 1) fatiasSvg += `<circle cx="${C}" cy="${C}" r="${R}" fill="${cor}"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (100%)</title></circle>`;
+        else { const a2 = ang + frac*2*Math.PI, x1 = C+R*Math.cos(ang), y1 = C+R*Math.sin(ang), x2 = C+R*Math.cos(a2), y2 = C+R*Math.sin(a2);
+          fatiasSvg += `<path d="M${C},${C} L${x1.toFixed(2)},${y1.toFixed(2)} A${R},${R} 0 ${frac>0.5?1:0} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${cor}" stroke="var(--surface)" stroke-width="1.5"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (${(frac*100).toFixed(1)}%)</title></path>`; ang = a2; }
+      });
+      const leg = lista.map((f,i)=>`<div class="vg-pz-it"><i style="background:${f.cor || PALETA_DASH[i % PALETA_DASH.length]}"></i><span title="${escapeHtml(f.nome)}">${escapeHtml(f.nome)}</span><b>${(f.valor/tot*100).toFixed(1).replace(".",",")}%</b><em>${fmtMoeda(f.valor)}</em></div>`).join("");
+      return `<div class="vg-pz"><svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="${escapeHtml(rotuloTotal)}">${fatiasSvg}</svg><div class="vg-pz-leg">${leg}</div></div>`;
+  }
   const vgEhCanc = r=> r && (r.status === "cancelada" || r.status === "cancelado");
   function renderVisaoGeral(){
     const box = document.getElementById("secVisaoGeral");
@@ -1428,21 +1461,7 @@
     const viasV = vendasP.filter(v=> !vgEhCanc(v) && !v.tipo), viasO = ordensP.filter(o=> !vgEhCanc(o) && o.status !== "abandonada");
     const somaV = l=> l.reduce((t,r)=> t + (Number(r.valorTotal)||0), 0);
     const tkV = viasV.length ? somaV(viasV)/viasV.length : 0, tkO = viasO.length ? somaV(viasO)/viasO.length : 0;
-    const PALETA = ["#7a1f3d","#c9a24a","#2f6f8f","#4f8f5a","#8a5a9e","#c4673a","#5a6b7a","#a33b3b"];
-    const pizza = (fatias, rotuloTotal)=>{
-      const lista = fatias.filter(f=> f.valor > 0.004);
-      const tot = lista.reduce((t,f)=> t + f.valor, 0);
-      if(tot <= 0) return `<div class="vg-vazio">Nada neste período. Use as setas ◀ ▶ para outro período.</div>`;
-      const R = 70, C = 80; let ang = -Math.PI/2, fatiasSvg = "";
-      lista.forEach((f,i)=>{
-        const cor = f.cor || PALETA[i % PALETA.length], frac = f.valor/tot;
-        if(lista.length === 1) fatiasSvg += `<circle cx="${C}" cy="${C}" r="${R}" fill="${cor}"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (100%)</title></circle>`;
-        else { const a2 = ang + frac*2*Math.PI, x1 = C+R*Math.cos(ang), y1 = C+R*Math.sin(ang), x2 = C+R*Math.cos(a2), y2 = C+R*Math.sin(a2);
-          fatiasSvg += `<path d="M${C},${C} L${x1.toFixed(2)},${y1.toFixed(2)} A${R},${R} 0 ${frac>0.5?1:0} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${cor}" stroke="var(--surface)" stroke-width="1.5"><title>${escapeHtml(f.nome)}: ${escapeHtml(fmtMoeda(f.valor))} (${(frac*100).toFixed(1)}%)</title></path>`; ang = a2; }
-      });
-      const leg = lista.map((f,i)=>`<div class="vg-pz-it"><i style="background:${f.cor || PALETA[i % PALETA.length]}"></i><span title="${escapeHtml(f.nome)}">${escapeHtml(f.nome)}</span><b>${(f.valor/tot*100).toFixed(1).replace(".",",")}%</b><em>${fmtMoeda(f.valor)}</em></div>`).join("");
-      return `<div class="vg-pz"><svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="${escapeHtml(rotuloTotal)}">${fatiasSvg}</svg><div class="vg-pz-leg">${leg}</div></div>`;
-    };
+    const pizza = pizzaDash;
     const pzMov = pizza([{ nome:"Vendas (PDV)", valor:mov.v, cor:"#7a1f3d" }, { nome:"O.S. (Pedidos)", valor:mov.o, cor:"#c9a24a" }], "Movimento vendas x O.S.");
     const pzCat = pizza([{ nome:"Serviço", valor:catTot.servico, cor:"#D7263D" }, { nome:"Relógio", valor:catTot.relogio, cor:"#2f6f8f" }, { nome:"Aliança", valor:catTot.alianca, cor:"#E0A100" }, { nome:"Fabricação (início 8)", valor:catTot.fabricacao, cor:"#0B63D6" }, { nome:"Itens início 9", valor:catTot.itens9, cor:"#4f8f5a" }, { nome:"Outros / sem item", valor:catTot.outros, cor:"#8a8f98" }], "Total por tipo de item");
     const grA = catTot.relogio + catTot.itens9 + catTot.outros, grB = catTot.alianca + catTot.servico + catTot.fabricacao;
@@ -1550,8 +1569,8 @@
 
   function renderSecaoInteligencia(){
     const el = document.getElementById("secInteligencia");
-    const abc = curvaAbcProdutos();
-    const abcVend = curvaAbcVendedoras();
+    const rankProd = rankingProdutosCategoria();
+    const rankVend = rankingVendedoras();
     const avisos = avisosDadosIncompletos();
     // Metas ficam na chave própria `metasMensais` (gravada só por ela, sem tocar no resto da config).
     // `metas.mensal` é o lugar antigo, lido só como reserva.
@@ -1569,7 +1588,7 @@
       <div class="sec-head">
         <div>
           <h2 class="section-title">Análises</h2>
-          <p class="section-sub">Metas do mês, curva ABC, conversão de orçamentos, gastos e dados para corrigir. Pergunte à IA o que quiser sobre estes números.</p>
+          <p class="section-sub">Metas do mês, produtos mais vendidos, ranking de vendedoras, conversão de orçamentos, gastos e dados para corrigir. Pergunte à IA o que quiser sobre estes números.</p>
         </div>
       </div>
 
@@ -1587,20 +1606,23 @@
       <div class="grade-2">
         <div class="card">
           <div class="card-head" style="padding:16px 18px 0;">
-            <div><span class="card-title">Curva ABC de produtos</span><span class="card-sub">Por faturamento nas vendas do PDV · 15 maiores</span></div>
+            <div><span class="card-title">Produtos mais vendidos por categoria</span><span class="card-sub">Por quantidade de vias (pedidos + vendas) · 5 por categoria · classe ABC pela quantidade</span></div>
             <button class="btn btn-ghost btn-sm btn-grafico" id="btnGraficoAbcProdutos">${ico("grafico")} Ver gráfico</button>
           </div>
           <div class="tabela-wrap">
           <table class="tbl">
-            <thead><tr><th>Produto</th><th class="r">Faturamento</th><th class="r">% acumulado</th><th class="c">Classe</th></tr></thead>
+            <thead><tr><th>Produto</th><th class="r">Vias</th><th class="r">Vendas</th><th class="r">Pedidos</th><th class="c">Classe</th></tr></thead>
             <tbody>
-              ${abc.length===0 ? `<tr><td colspan="4">${vazioHtml("Sem vendas suficientes ainda.", "A curva aparece quando houver vendas lançadas no PDV.")}</td></tr>` : abc.slice(0,15).map(item=>`
+              ${rankProd.length===0 ? `<tr><td colspan="5">${vazioHtml("Sem vendas ou pedidos neste período.", "Aparece quando houver vias lançadas.")}</td></tr>` : rankProd.map(c=>`
+                <tr><td colspan="5" class="forte" style="background:var(--surface-2,transparent);">${escapeHtml(c.cat)} · ${fmtNum(c.vias)} ${c.vias===1?"via":"vias"}</td></tr>
+                ${c.itens.map(item=>`
                 <tr>
                   <td class="td-princ">${escapeHtml(item.produto)}</td>
-                  <td class="r" data-label="Faturamento">${fmtMoeda(item.total)}</td>
-                  <td class="r" data-label="% acumulado">${window.Fmt ? Fmt.pct(item.pctAcumulado*100) : (item.pctAcumulado*100).toFixed(1)+"%"}</td>
+                  <td class="r" data-label="Vias"><b>${fmtNum(item.vias)}</b></td>
+                  <td class="r" data-label="Vendas">${fmtNum(item.vendas)}</td>
+                  <td class="r" data-label="Pedidos">${fmtNum(item.pedidos)}</td>
                   <td class="c" data-label="Classe">${selABC(item.classe)}</td>
-                </tr>
+                </tr>`).join("")}
               `).join("")}
             </tbody>
           </table>
@@ -1609,19 +1631,21 @@
 
         <div class="card">
           <div class="card-head" style="padding:16px 18px 0;">
-            <div><span class="card-title">Curva ABC de vendedoras</span><span class="card-sub">Por faturamento em vendas + O.S.</span></div>
+            <div><span class="card-title">Ranking de vendedoras</span><span class="card-sub">Líquido do período (recebido − cancelamentos), com % da loja e % do grupo</span></div>
             <button class="btn btn-ghost btn-sm btn-grafico" id="btnGraficoAbcVendedoras">${ico("grafico")} Ver gráfico</button>
           </div>
           <div class="tabela-wrap">
           <table class="tbl">
-            <thead><tr><th>Vendedora</th><th class="r">Faturamento</th><th class="r">% acumulado</th><th class="c">Classe</th></tr></thead>
+            <thead><tr><th class="c">#</th><th>Vendedora</th><th>Loja</th><th class="r">Líquido</th><th class="r">% da loja</th><th class="r">% do grupo</th></tr></thead>
             <tbody>
-              ${abcVend.length===0 ? `<tr><td colspan="4">${vazioHtml("Sem dados suficientes ainda.", "Aparece quando houver vendas ou O.S. com vendedora.")}</td></tr>` : abcVend.map(item=>`
+              ${rankVend.length===0 ? `<tr><td colspan="6">${vazioHtml("Sem dados neste período.", "Aparece quando houver vendas ou pedidos recebidos com vendedora.")}</td></tr>` : rankVend.map((item,i)=>`
                 <tr>
+                  <td class="c" data-label="Posição"><span class="rank${i===0?' r1':''}">${i+1}º</span></td>
                   <td class="td-princ">${escapeHtml(item.vendedora)}</td>
-                  <td class="r" data-label="Faturamento">${fmtMoeda(item.total)}</td>
-                  <td class="r" data-label="% acumulado">${window.Fmt ? Fmt.pct(item.pctAcumulado*100) : (item.pctAcumulado*100).toFixed(1)+"%"}</td>
-                  <td class="c" data-label="Classe">${selABC(item.classe)}</td>
+                  <td data-label="Loja">${escapeHtml(item.loja)}</td>
+                  <td class="r" data-label="Líquido">${fmtMoeda(item.valor)}</td>
+                  <td class="r" data-label="% da loja">${item.pctLoja.toFixed(1).replace(".",",")}%</td>
+                  <td class="r" data-label="% do grupo">${item.pctGrupo.toFixed(1).replace(".",",")}%</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -1847,12 +1871,12 @@
     }
 
     document.getElementById("btnGraficoAbcProdutos").addEventListener("click", ()=>{
-      const itens = abc.slice(0,15).map(item=>({ nome:item.produto, valor:item.total }));
-      abrirGraficoBarras("Curva ABC de produtos", "Por faturamento nas vendas do PDV · 15 maiores", itens, fmtMoeda);
+      const itens = rankProd.flatMap(c=> c.itens.map(x=>({ nome:`${x.produto} (${c.cat})`, valor:x.vias })));
+      abrirGraficoBarras("Produtos mais vendidos por categoria", "Quantidade de vias (pedidos + vendas) · 5 por categoria", itens, fmtNum);
     });
     document.getElementById("btnGraficoAbcVendedoras").addEventListener("click", ()=>{
-      const itens = abcVend.map(item=>({ nome:item.vendedora, valor:item.total }));
-      abrirGraficoBarras("Curva ABC de vendedoras", "Por faturamento em Vendas + O.S.", itens, fmtMoeda);
+      const itens = rankVend.map(item=>({ nome:`${item.vendedora} · ${item.loja}`, valor:item.valor }));
+      abrirGraficoBarras("Ranking de vendedoras", "Líquido do período (recebido − cancelamentos)", itens, fmtMoeda);
     });
     /* ===== Card de Gastos com filtros de métricas ===== */
     function statusGastoPago(g){
@@ -1880,24 +1904,16 @@
       lista.forEach(g=>{ const c=g.categoria||"Outros"; porCat[c]=(porCat[c]||0)+Number(g.valor||0); });
       const cats = Object.entries(porCat).sort((a,b)=>b[1]-a[1]);
       const rotulo = met==="pagos"?"Total pago":met==="apagar"?"Total a pagar":"Total geral";
+      const fatiasGastos = cats.slice(0,9).map(([nome,valor])=>({ nome, valor }));
+      if(cats.length > 9) fatiasGastos.push({ nome:`Demais gastos (${cats.length-9})`, valor: cats.slice(9).reduce((t,c)=> t + c[1], 0), cor:"#8a8f98" });
       el.innerHTML = `
         <div class="kpis compactos" style="margin-top:4px;">
           ${kpiHtml(rotulo, fmtMoeda(total), met==="apagar"?"wait":"danger")}
           ${kpiHtml("Lançamentos", fmtNum(lista.length))}
           ${kpiHtml("Maior categoria", cats.length>0?escapeHtml(cats[0][0]):"—", "", "", "menor")}
         </div>
-        <p class="sub-titulo" style="margin-top:8px;">Por categoria</p>
-        <div class="barras-dist">
-          ${cats.slice(0,8).map(([nome,val])=>{
-            const pct = total>0?(val/total*100):0;
-            return `<div class="dist-linha">
-              <div class="nome" title="${escapeHtml(nome)}">${escapeHtml(nome)}</div>
-              <div class="trilho"><div class="cor-danger" style="width:${pct.toFixed(1)}%;"></div></div>
-              <div class="qtd">${fmtMoeda(val)}</div>
-            </div>`;
-          }).join("")}
-          ${cats.length>8?`<div class="sub-titulo" style="margin:4px 0 0;">e mais ${cats.length-8} ${cats.length-8===1?"categoria":"categorias"}</div>`:""}
-        </div>`;
+        <p class="sub-titulo" style="margin-top:8px;">Os 9 maiores gastos por categoria + demais (até 10 fatias)</p>
+        ${pizzaDash(fatiasGastos, "Gastos por categoria")}`;
     }
     (function initCardGastos(){
       const selLoja = document.getElementById("gdLoja");
