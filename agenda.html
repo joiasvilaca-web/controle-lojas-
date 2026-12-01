@@ -703,6 +703,7 @@ html,body{height:auto;overflow:auto;}
     </div>
     <div class="ag-resumo" id="agResumo"></div>
     <div id="agCorpo"><p class="muted" id="agAviso">Carregando a agenda…</p></div>
+    <div id="agDadosWrap" style="display:none;"></div>
   </div>
 </main>
 <div class="modal-bg" id="modalBg"><div class="modal" id="modalBox" role="dialog" aria-modal="true"></div></div>
@@ -789,6 +790,8 @@ async function agCarregarAvisos(){
     if(!__cfgAg.statusOrcamento && !__cfgAg.funcionarios){ const r = await gatewayAg({ op:'getConfig' }); if(r && r.data) __cfgAg = r.data; }
     estado.ag.avisos = await AvisosCore.calcular({ gatewayCall: gatewayAg, config: __cfgAg, user: currentUser });
   }catch(e){ estado.ag.avisos = []; }
+  // 01/12 (R-077): o Avisos saiu do Painel e vive na Agenda — a bolinha do menu agora vem daqui
+  try{ if(EMBEDDED) parent.postMessage({ type:'avisosTotal', modulo:'agenda', total:(estado.ag.avisos||[]).length }, '*'); }catch(e){}
 }
 function agAbrirAviso(a){ if(a && a.abrir && EMBEDDED) parent.postMessage({ type:'irParaModulo', modulo:'agenda', ...a.abrir }, '*'); }
 /** "Virar tarefa": abre o formulário já preenchido (título, detalhes, data e classificação); a tarefa é privada por padrão. */
@@ -1364,7 +1367,7 @@ function agRenderVias(c){
 
 
 /* ================= MÓDULO ================= */
-const AG_ABAS = [['quadro','Tarefas'],['calendario','Calendário'],['vias','Minhas vias']];
+const AG_ABAS = [['quadro','Tarefas'],['calendario','Calendário'],['vias','Minhas vias'],['dados','Dados incompletos']];   // 01/12 (R-077): Dados incompletos veio do Dashboard
 function agRenderAbas(){
   const box = document.getElementById('agAbas');
   const rotulo = id => id==='vias' && estado.ag.viasOficina ? 'Vias na Oficina' : (AG_ABAS.find(x=>x[0]===id)||[])[1];
@@ -1382,7 +1385,23 @@ function agRenderResumo(){
     + (f.vias ? `<span class="ag-res oficina" title="${f.viasOficina?'Pedidos em poder da Oficina':'Suas vias que estão com a Oficina agora'}">Na Oficina <b>${nOf}</b></span>` : '');
 }
 const agRenderOrig = agRender;
-agRender = function(){ agRenderResumo(); agRenderAbas(); agRenderOrig(); };
+/* 01/12 (R-077): aba DADOS INCOMPLETOS = o Dashboard aberto com ?modo=dados num quadro (todos os perfis); esta página repassa a sessão e os atalhos para o app. */
+let agDadosFrame = null, agAuthMsg = null;
+function agMostrarDados(){
+  const wrap = document.getElementById('agDadosWrap'), corpo = document.getElementById('agCorpo');
+  corpo.style.display = 'none'; wrap.style.display = 'block';
+  if(!agDadosFrame){
+    agDadosFrame = document.createElement('iframe'); agDadosFrame.title = 'Dados incompletos'; agDadosFrame.src = 'dashboard.html?modo=dados';
+    agDadosFrame.style.cssText = 'width:100%;height:calc(100vh - 190px);min-height:420px;border:0;background:transparent;';
+    wrap.appendChild(agDadosFrame);
+  }
+}
+agRender = function(){
+  agRenderResumo(); agRenderAbas();
+  if(estado.ag.aba === 'dados'){ agMostrarDados(); return; }
+  document.getElementById('agDadosWrap').style.display = 'none'; document.getElementById('agCorpo').style.display = '';
+  agRenderOrig();
+};
 async function iniciarAgenda(){
   document.getElementById('agNova').innerHTML = icn('mais',{tam:15})+'Nova tarefa';
   document.getElementById('agAtualizar').innerHTML = icn('atualizar',{tam:16});
@@ -1395,7 +1414,13 @@ async function iniciarAgenda(){
 window.addEventListener('message', async ev=>{
   if(!mensagemConfiavel(ev)) return;
   const d = ev.data || {};
+  if(agDadosFrame && ev.source === agDadosFrame.contentWindow){   // 01/12 (R-077): mensagens do quadro Dados incompletos
+    if(d.type === 'ready'){ if(agAuthMsg) agDadosFrame.contentWindow.postMessage(agAuthMsg, '*'); }
+    else if(d.type === 'irParaModulo' || d.type === 'atividade'){ if(EMBEDDED) parent.postMessage(d, '*'); }
+    return;
+  }
   if(d.type==='auth'){
+    agAuthMsg = d;
     currentUser = d.user; __gatewaySenha = currentUser ? currentUser.senha : null; __cfgAg = d.configCache || {};
     if(EMBEDDED) parent.postMessage({ type:'tabs', modulo:'agenda', tabs:[], active:null }, '*');
     if(!currentUser){ document.getElementById('agAviso').textContent = 'Entre no app para usar a agenda.'; return; }

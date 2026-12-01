@@ -26,7 +26,8 @@ window.AJUDA_MODULOS = [
   { grupo:'CHAT', ico:'mensagem', nome:'Chat', oque:'WhatsApp dos clientes e conversas da equipe.', onde:'CHAT', quem:'Quem atende' },
   { grupo:'AGENDA', ico:'estrela', nome:'Vilacinha (gerente-auxiliar)', oque:'Meta do dia, quem chamar hoje, dicas, aulas de pedras e ouro, quiz e conversa sobre vendas.', onde:'Carinha no canto da tela', quem:'Vendedoras, gerência e diretoria' },
   { grupo:'AGENDA', ico:'calendario', nome:'Agenda', oque:'Tarefas, calendário, suas vias e os avisos do sistema.', onde:'AGENDA', quem:'Todos' },
-  { grupo:'PAINEL', ico:'sino', nome:'Avisos', oque:'O que precisa da sua atenção hoje.', onde:'PAINEL → AVISOS', quem:'Todos' },
+  { grupo:'PAINEL', ico:'sino', nome:'Avisos', oque:'O que precisa da sua atenção hoje.', onde:'AGENDA → Tarefas (painel Avisos do sistema)', quem:'Todos' },
+  { grupo:'AGENDA', ico:'sino', nome:'Dados incompletos', oque:'Vias com telefone ou nota fiscal faltando, para corrigir.', onde:'AGENDA → Dados incompletos', quem:'Todos' },
   { grupo:'PAINEL', ico:'grafico', nome:'Dashboard', oque:'Vendas, metas e desempenho.', onde:'PAINEL → DASHBOARD', quem:'Gerência e diretoria' },
   { grupo:'PAINEL', ico:'estrela', nome:'IA', oque:'Perguntas sobre o negócio.', onde:'PAINEL → IA', quem:'Gerência e diretoria' },
   { grupo:'CONFIGURAÇÕES', ico:'lista', nome:'Cadastro', oque:'Clientes, produtos, lojas e tabelas.', onde:'CONFIGURAÇÕES → CADASTRO', quem:'Gerência e diretoria' },
@@ -80,8 +81,8 @@ window.AJUDA_TOPICOS = [
   cat:'Começando', ico:'sino', tit:'A tela de Avisos',
   chave:'avisos pendencia inicial notificacao badge painel dashboard',
   body:`
-    <p>É a primeira tela quando você entra, dentro do módulo <b>PAINEL</b>. Ela mostra <b>o que está te esperando</b>: pedido pronto pra entregar, orçamento vencendo, conta pra pagar…</p>
-    <p>A bolinha vermelha no item PAINEL do menu mostra quantas coisas estão pendentes. Clicou no aviso, ele te leva direto pro lugar certo.</p>
+    <p>Ficam na <b>AGENDA</b> (a primeira tela quando você entra), no painel <b>Avisos do sistema</b>. Mostra <b>o que está te esperando</b>: pedido pronto pra entregar, orçamento vencendo, conta pra pagar…</p>
+    <p>A bolinha vermelha no item AGENDA do menu mostra quantas coisas estão pendentes. Clicou no aviso, ele te leva direto pro lugar certo.</p>
     <p>Quem tem acesso vê também as abas <b>Dashboard</b> (indicadores, gráficos e relatórios) e <b>IA</b> no topo do PAINEL.</p>
   `
 },

@@ -793,12 +793,21 @@
   }
   async function loadAllData(){
     await loadAllDataBruto();
+    baseGrupo = { vendas: vendas.slice(), orders: orders.slice() };   // 01/12 (R-077): total do GRUPO (todas as lojas) para o "% do grupo", antes de filtrar pelas lojas da pessoa
     if(lojasDashIds){
       orders = orders.filter(regDaMinhaLoja); vendas = vendas.filter(regDaMinhaLoja); orcamentos = orcamentos.filter(regDaMinhaLoja);
       gastosDash = gastosDash.filter(regDaMinhaLoja); transferencias = transferencias.filter(regDaMinhaLoja); reposicoes = reposicoes.filter(regDaMinhaLoja);
     }
+    if(currentUser && currentUser.nivel === "vendedora") orcamentos = orcamentos.filter(o=> ehEuDash(o.vendedora));   // 01/12 (R-077): vendedora só vê os orçamentos dela
     baseDash = { orders, vendas, orcamentos, gastosDash, transferencias, reposicoes };
     aplicarSelecaoLojas();
+  }
+  let baseGrupo = null;
+  /** A vendedora logada é esta pessoa? (compara nome e apelido já normalizados pelo cadastro) */
+  function ehEuDash(nomeGravado){
+    const norm = x=> String(nomeVendedoraNormalizado(x)||"").trim().toLowerCase();
+    const a = norm(nomeGravado); if(!a || !currentUser) return false;
+    return [currentUser.nome, currentUser.apelido].filter(Boolean).some(x=> norm(x) === a);
   }
   async function loadAllDataBruto(){
     falhasCargaDash = [];
@@ -1074,7 +1083,36 @@
     renderDashboard();
   }
 
+
+  /* 01/12 (R-077): "Dados incompletos" na AGENDA — esta página aberta com ?modo=dados mostra só essa lista (para todos os perfis). */
+  const MODO_DADOS = new URLSearchParams(location.search).get("modo") === "dados";
+  function renderModoDados(){
+    const main = document.getElementById("mainContent");
+    main.innerHTML = `<div class="section" id="secDados"></div>`;
+    const avisos = avisosDadosIncompletos();
+    const elD = document.getElementById("secDados");
+    if(elD){ elD.innerHTML = `<div class="dash-sec-t"><h3>Dados incompletos</h3><span>Lançamentos que precisam ser corrigidos</span></div>
+      <div class="card">
+        <div class="card-head" style="padding:16px 18px 0;">
+          <div><span class="card-title">Dados incompletos</span><span class="card-sub">Lançamentos que precisam ser corrigidos (telefone, nota fiscal)</span></div>
+          ${avisos.length ? `<span class="badge wait">${avisos.length} ${avisos.length===1?"aviso":"avisos"}</span>` : ""}
+        </div>
+        ${avisos.length===0 ? `<div class="empty" style="color:var(--ok);"><b style="color:var(--ok);">Tudo certo.</b>Nenhum lançamento com dado faltando.</div>` : `
+          <div class="tabela-wrap rolagem">
+          <table class="tbl">
+            <thead><tr><th>Tipo</th><th>Via</th><th>O que falta</th><th></th></tr></thead>
+            <tbody>${avisos.slice(0,200).map(a=>`<tr><td data-label="Tipo">${escapeHtml(a.tipo)}</td><td class="forte" data-label="Referência">${escapeHtml(String(a.ref))}</td><td data-label="O que falta" style="white-space:normal;color:var(--danger,#c0392b);font-weight:600;">${escapeHtml(a.problema)}</td><td data-label="" class="num"><button type="button" class="btn btn-sm" data-verviaaviso="${escapeHtml(a.id||"")}" data-alvoaviso="${escapeHtml(a.alvo||"os")}">Ver via</button></td></tr>`).join("")}</tbody>
+          </table>
+          </div>
+          ${avisos.length>200?`<div class="tbl-nota">Mostrando 200 de ${avisos.length} avisos.</div>`:""}
+        `}
+      </div>`; }
+    elD.querySelectorAll("[data-verviaaviso]").forEach(b=> b.addEventListener("click", ()=> abrirViaDoAviso(b.dataset.alvoaviso, b.dataset.verviaaviso)));
+    try{ parent.postMessage({ type:"dadosIncompletosTotal", total: avisos.length }, "*"); }catch(e){}
+  }
+
   function renderDashboard(){
+    if(MODO_DADOS){ renderModoDados(); return; }
     const main = document.getElementById("mainContent");
     const mostraFinanceiro = currentUser.nivel === "diretoria" || currentUser.nivel === "gerente" || currentUser.nivel === "vendedora";   // vendedora vê tudo, só das lojas dela (pedido do Felipe, 03/11)
     const ehGestaoDash = currentUser.nivel === "diretoria" || currentUser.nivel === "gerente";
@@ -1110,7 +1148,6 @@
         <div class="section" id="secVisaoGeral"></div>
         <div class="section" id="secInteligencia"></div>
         <div class="section" id="secGraficos"></div>
-        <div class="section" id="secDados"></div>
       </div>` : ""}
       ${!mostraFinanceiro ? `<div class="dash-painel" data-painel="ordens" id="painel-ordens" role="tabpanel"><div class="section" id="secOrdens"></div></div>` : ""}
     `;
@@ -1209,7 +1246,15 @@
     };
     mv.entradas.forEach(m=> add(m, 1));
     mv.saidas.forEach(m=> add(m, -1));
-    return Object.values(acc).sort((a,b)=> b.valor - a.valor).map(x=> Object.assign(x, { pctLoja: (porLoja[x.lojaId] > 0) ? x.valor / porLoja[x.lojaId] * 100 : 0, pctGrupo: grupo > 0 ? x.valor / grupo * 100 : 0 }));
+    /* 01/12 (R-077): "% do grupo" = todas as lojas juntas, mesmo para gerente/vendedora (que só enxergam as lojas delas); "% da loja" = total da loja inteira. */
+    let grupoTot = grupo, lojaTot = porLoja;
+    if(baseGrupo){
+      const mvG = CaixaCalc.movimentosVenda({ vendas: baseGrupo.vendas, ordens: baseGrupo.orders, formas: (configCompleto && configCompleto.formasPagamento) || [], lojas: [] }, pIni(), pFim(), "");
+      grupoTot = 0; lojaTot = {};
+      const somaG = (m, sinal)=>{ const r = m.reg || {}; if(!r.vendedora) return; if(m.tipo !== "Venda" && m.tipo !== "Pedido" && m.tipo !== "Devolução (cancelamento)") return; grupoTot += sinal*m.valor; lojaTot[m.lojaId || ""] = (lojaTot[m.lojaId || ""]||0) + sinal*m.valor; };
+      mvG.entradas.forEach(m=> somaG(m, 1)); mvG.saidas.forEach(m=> somaG(m, -1));
+    }
+    return Object.values(acc).sort((a,b)=> b.valor - a.valor).map(x=> Object.assign(x, { pctLoja: (lojaTot[x.lojaId] > 0) ? x.valor / lojaTot[x.lojaId] * 100 : 0, pctGrupo: grupoTot > 0 ? x.valor / grupoTot * 100 : 0, lojaTotal: lojaTot[x.lojaId]||0, grupoTotal: grupoTot }));
   }
 
   /* 30/11 (Felipe, R-063): só cobra dado de via ATIVA (cancelada/abandonada/rascunho não); nota só é cobrada depois que há pagamento; Pix PF não cobra número (R-026);
@@ -1245,6 +1290,16 @@
 
   /* 06/11: "recebido no mês" = o que ENTROU no mês pela data do pagamento (regra única do caixa-calc.js), menos as devoluções de cancelamento. */
   function dadosCaixaDash(){ return { vendas, ordens: orders, gastos: [], formas: (configCompleto && configCompleto.formasPagamento) || [], lojas: (configCompleto && configCompleto.lojas) || [] }; }
+  /** 01/12 (R-077): líquido do mês de cada vendedora em cada loja (mesma conta do total da loja), para o ritmo da vendedora. { nomeLoja: { vendedora: valor } } */
+  function mesPorVendedoraLoja(){
+    const hoje = new Date(refG);
+    const ini = vgDataStr(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), fim0 = vgDataStr(new Date(hoje.getFullYear(), hoje.getMonth()+1, 0)), fim = fim0 > vgDataStr(new Date()) ? vgDataStr(new Date()) : fim0;
+    const mv = CaixaCalc.movimentosVenda(dadosCaixaDash(), ini, fim, "");
+    const out = {};
+    const somar = (m, sinal)=>{ const r = m.reg || {}; if(!r.vendedora) return; const ln = nomeLojaDash(m.lojaId) || "—", v = nomeVendedoraNormalizado(r.vendedora); (out[ln] = out[ln] || {})[v] = ((out[ln]||{})[v]||0) + sinal*m.valor; };
+    mv.entradas.forEach(m=> somar(m, 1)); mv.saidas.forEach(m=> somar(m, -1));
+    return out;
+  }
   function totalDoMesPorLoja(){
     const hoje = new Date(refG);   // metas são mensais: usa o mês do período escolhido, até hoje
     const ini = vgDataStr(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), fim0 = vgDataStr(new Date(hoje.getFullYear(), hoje.getMonth()+1, 0)), fim = fim0 > vgDataStr(new Date()) ? vgDataStr(new Date()) : fim0;
@@ -1518,11 +1573,11 @@
           <p class="vg-sub">Total cobrado × cortesias × garantia (valor cheio do que saiu sem cobrança)</p>
           ${pzOS}
         </div>
-        <div class="vg-card">
+        ${ehDir ? `<div class="vg-card">
           <h3>Gastos por categoria</h3>
           <p class="vg-sub">Os 9 maiores gastos do período + demais (até 10 fatias)</p>
           ${pzGastos}
-        </div>
+        </div>` : ""}
       </div>
     `;
     box.innerHTML = `
@@ -1610,7 +1665,8 @@
 
   function renderSecaoInteligencia(){
     const el = document.getElementById("secInteligencia");
-    const rankProd = rankingProdutos();
+    const nivelD = currentUser && currentUser.nivel, ehDirD = nivelD === "diretoria", ehGerD = nivelD === "gerente", ehVendD = nivelD === "vendedora";
+    const rankProd = ehDirD ? rankingProdutos() : [];   // 01/12 (R-077): produtos mais vendidos só para a diretoria
     const rankVend = rankingVendedoras();
     const avisos = avisosDadosIncompletos();
     // Metas ficam na chave própria `metasMensais` (gravada só por ela, sem tocar no resto da config).
@@ -1625,13 +1681,13 @@
 
     el.innerHTML = `
       <div class="dash-sec-t"><h3>Metas do mês</h3><span>Recebido no mês (vendas + O.S.) contra a meta de cada loja
-        ${(currentUser.nivel==="diretoria"||currentUser.nivel==="gerente"||currentUser.nivel==="vendedora") ? `<button class="btn btn-ghost btn-sm" id="btnEditarMetas" style="margin-left:10px;">${ico("lapis")} Editar metas</button>` : ""}</span></div>
+        ${ehDirD ? `<button class="btn btn-ghost btn-sm" id="btnEditarMetas" style="margin-left:10px;">${ico("lapis")} Editar metas</button>` : ""}</span></div>
       <div id="metasLista"></div>
 
-      <div class="dash-sec-t"><h3>Produtos e vendedoras</h3><span>Listas com barra de rolagem</span></div>
+      <div class="dash-sec-t"><h3>${ehDirD ? "Produtos e vendedoras" : (ehVendD ? "Minhas vendas" : "Vendedoras")}</h3><span>${ehDirD ? "Listas com barra de rolagem" : (ehVendD ? "Seu líquido no período" : "Ranking das vendedoras das suas lojas")}</span></div>
 
       <div class="grade-2">
-        <div class="card">
+${ehDirD ? `        <div class="card">
           <div class="card-head" style="padding:16px 18px 0;">
             <div><span class="card-title">Produtos mais vendidos</span><span class="card-sub">Os 10 primeiros, por quantidade de vias (pedidos + vendas), do maior para o menor</span></div>
           </div>
@@ -1652,7 +1708,21 @@
           </div>
         </div>
 
-        <div class="card">
+` : ""}
+${ehVendD ? `        <div class="card">
+          <div class="card-head" style="padding:16px 18px 0;">
+            <div><span class="card-title">Minhas vendas</span><span class="card-sub">Líquido do período (recebido − cancelamentos)</span></div>
+          </div>
+          ${(()=>{
+            const meus = rankVend.filter(x=> ehEuDash(x.vendedora));
+            const tot = meus.reduce((t,x)=> t + x.valor, 0);
+            const lojaTotal = meus.reduce((t,x)=> t + (x.lojaTotal||0), 0), grupoTotal = meus.length ? meus[0].grupoTotal : 0;
+            const pL = lojaTotal > 0 ? tot / lojaTotal * 100 : 0, pG = grupoTotal > 0 ? tot / grupoTotal * 100 : 0;
+            const fp = v=> v.toFixed(1).replace(".",",") + "%";
+            return `<div class="kpis compactos" style="padding:14px 18px 18px;">${kpiHtml("Total líquido vendido", fmtMoeda(tot), "accent")}${kpiHtml("% da loja", fp(pL))}${kpiHtml("% do grupo (todas as lojas)", fp(pG))}</div>`;
+          })()}
+        </div>
+` : `        <div class="card">
           <div class="card-head" style="padding:16px 18px 0;">
             <div><span class="card-title">Ranking de vendedoras</span><span class="card-sub">As 10 melhores, de quem mais vendeu para quem menos vendeu · líquido do período (recebido − cancelamentos)</span></div>
           </div>
@@ -1674,6 +1744,7 @@
           </table>
           </div>
         </div>
+`}
       </div>
 
       <div class="dash-sec-t"><h3>Orçamentos</h3><span>Total, aprovados, recusados, em aberto e taxa de conversão</span></div>
@@ -1772,23 +1843,8 @@
       </div>
 
     `;
-    const elD = document.getElementById("secDados");
-    if(elD){ elD.innerHTML = `<div class="dash-sec-t"><h3>Dados incompletos</h3><span>Lançamentos que precisam ser corrigidos</span></div>
-      <div class="card">
-        <div class="card-head" style="padding:16px 18px 0;">
-          <div><span class="card-title">Dados incompletos</span><span class="card-sub">Lançamentos que precisam ser corrigidos (telefone, nota fiscal)</span></div>
-          ${avisos.length ? `<span class="badge wait">${avisos.length} ${avisos.length===1?"aviso":"avisos"}</span>` : ""}
-        </div>
-        ${avisos.length===0 ? `<div class="empty" style="color:var(--ok);"><b style="color:var(--ok);">Tudo certo.</b>Nenhum lançamento com dado faltando.</div>` : `
-          <div class="tabela-wrap rolagem">
-          <table class="tbl">
-            <thead><tr><th>Tipo</th><th>Via</th><th>O que falta</th><th></th></tr></thead>
-            <tbody>${avisos.slice(0,200).map(a=>`<tr><td data-label="Tipo">${escapeHtml(a.tipo)}</td><td class="forte" data-label="Referência">${escapeHtml(String(a.ref))}</td><td data-label="O que falta" style="white-space:normal;color:var(--danger,#c0392b);font-weight:600;">${escapeHtml(a.problema)}</td><td data-label="" class="num"><button type="button" class="btn btn-sm" data-verviaaviso="${escapeHtml(a.id||"")}" data-alvoaviso="${escapeHtml(a.alvo||"os")}">Ver via</button></td></tr>`).join("")}</tbody>
-          </table>
-          </div>
-          ${avisos.length>200?`<div class="tbl-nota">Mostrando 200 de ${avisos.length} avisos.</div>`:""}
-        `}
-      </div>`; }
+    /* 01/12 (R-077): "Dados incompletos" saiu do Dashboard e vive na AGENDA (aba Dados incompletos, que abre este mesmo arquivo com ?modo=dados). */
+    const elD = null;
     [el, elD].forEach(r=> r && r.querySelectorAll("[data-verviaaviso]").forEach(b=> b.addEventListener("click", ()=> abrirViaDoAviso(b.dataset.alvoaviso, b.dataset.verviaaviso))));
 
     /* 30/11 (Felipe, R-067): metas só das 3 lojas de venda — Vilaça MC, JV e Shopping. */
@@ -1811,7 +1867,32 @@
           <div class="meta-valores"><b>${fmtMoeda(atual)}</b>${meta>0 ? ` de ${fmtMoeda(meta)}` : " recebido no mês"}</div>
           ${meta>0 ? `<div class="meta-trilho" title="A linha marca onde a loja deveria estar hoje"><div class="prog ${corProg}" style="width:${Math.min(pctAtual*100,100).toFixed(1)}%;"></div><span class="ritmo" style="left:calc(${(fracaoDoMes*100).toFixed(1)}%);"></span></div>` : `<div class="meta-trilho"></div>`}
         </div>`;
-      }).join("") + `</div><div class="meta-legenda"><i></i>Linha = onde a loja deveria estar hoje (dia ${diaDoMes} de ${diasNoMes})</div>`;
+      }).join("") + `</div><div class="meta-legenda"><i></i>Linha = onde a loja deveria estar hoje (dia ${diaDoMes} de ${diasNoMes})</div>` + (ehDirD ? "" : ritmoVendedorasHtml(lojas));
+    }
+    /* 01/12 (R-077): RITMO DA VENDEDORA — a meta da loja dividida pelo nº de vendedoras da loja (as que venderam no mês + a própria), com a mesma linha de ritmo da loja.
+       Vendedora vê só o cartão dela; gerente vê a tabela das vendedoras das lojas dela. */
+    function ritmoVendedorasHtml(lojas){
+      const mes = mesPorVendedoraLoja();
+      const blocos = lojas.map(l=>{
+        const meta = Number(metas[l.nome])||0; if(!(meta>0)) return "";
+        const vend = Object.assign({}, mes[l.nome] || {});
+        if(ehVendD){ const eu = nomeVendedoraNormalizado(currentUser.nome); if(!Object.keys(vend).some(ehEuDash)) vend[eu] = 0; }
+        const nomes = Object.keys(vend); const n = nomes.length || 1, parte = meta / n;
+        const linha = (nome, valor)=>{ const pct = parte > 0 ? valor / parte : 0, noRitmo = pct >= fracaoDoMes;
+          return { nome, valor, pct, noRitmo, corProg: noRitmo ? "cor-ok" : "cor-danger" }; };
+        if(ehVendD){
+          const nome = nomes.find(ehEuDash); const x = linha(nome, vend[nome]||0);
+          return `<div class="meta-card"><div class="meta-topo"><span class="nome">Você · ${escapeHtml(l.rotulo)}</span><span class="badge ${x.noRitmo?"ok":"erro"}">${x.noRitmo?"No ritmo":"Atrás do ritmo"}</span></div>
+            <div class="meta-pct">${(x.pct*100).toFixed(0)}%</div>
+            <div class="meta-valores"><b>${fmtMoeda(x.valor)}</b> de ${fmtMoeda(parte)} <span class="muted">(meta da loja ÷ ${n} vendedora${n>1?"s":""})</span></div>
+            <div class="meta-trilho" title="A linha marca onde você deveria estar hoje"><div class="prog ${x.corProg}" style="width:${Math.min(x.pct*100,100).toFixed(1)}%;"></div><span class="ritmo" style="left:calc(${(fracaoDoMes*100).toFixed(1)}%);"></span></div></div>`;
+        }
+        const linhas = nomes.map(nm=> linha(nm, vend[nm]||0)).sort((a,b)=> b.valor - a.valor);
+        return `<div class="card" style="margin-top:12px;"><div class="card-head" style="padding:16px 18px 0;"><div><span class="card-title">Ritmo das vendedoras · ${escapeHtml(l.rotulo)}</span><span class="card-sub">Meta da loja ${fmtMoeda(meta)} ÷ ${n} vendedora${n>1?"s":""} = ${fmtMoeda(parte)} cada · hoje ${(fracaoDoMes*100).toFixed(0)}% do mês</span></div></div>
+          <div class="tabela-wrap"><table class="tbl"><thead><tr><th>Vendedora</th><th class="r">Vendeu</th><th class="r">% da meta dela</th><th>Ritmo</th></tr></thead><tbody>${linhas.map(x=>`<tr><td class="td-princ">${escapeHtml(x.nome)}</td><td class="r" data-label="Vendeu">${fmtMoeda(x.valor)}</td><td class="r" data-label="% da meta dela">${(x.pct*100).toFixed(0)}%</td><td data-label="Ritmo"><span class="badge ${x.noRitmo?"ok":"erro"}">${x.noRitmo?"No ritmo":"Atrás do ritmo"}</span></td></tr>`).join("")}</tbody></table></div></div>`;
+      }).join("");
+      if(!blocos) return "";
+      return ehVendD ? `<div class="dash-sec-t" style="margin-top:14px;"><h3>Seu ritmo</h3><span>Sua parte da meta da loja</span></div><div class="metas-grid">${blocos}</div>` : `<div class="dash-sec-t" style="margin-top:14px;"><h3>Ritmo das vendedoras</h3><span>Meta da loja dividida pelas vendedoras</span></div>${blocos}`;
     }
     renderMetasLista();
 
