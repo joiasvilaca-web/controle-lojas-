@@ -116,13 +116,17 @@
     var linhas = [['Tipo', ROT[x.tipo]], ['Via', x.cod || '—'], ['Cliente', x.cliente || '—'], ['Telefone', p.telefone || ''], ['Data', dataBR(p.data)],
       ['Loja', lojaSigla(p.lojaId)], ['Vendedora', p.vendedora || ''], ['Situação', STATUS[p.status] || p.status || ''], ['Itens', itens.join(' · ')],
       ['Valor', (!nivelOficina && p.valorTotal != null) ? moeda(p.valorTotal) : '']].filter(function(l){ return l[1]; });
+    var extras = (typeof opts.acoesExtra === 'function' ? opts.acoesExtra(x) : null) || [];   // 01/12 (R-141): ações extras na ficha (Imprimir, Mudar status…)
     var fundo = document.createElement('div'); fundo.className = 'bv-fundo';
     fundo.innerHTML = '<div class="bv-caixa" role="dialog" aria-modal="true"><div class="bv-topo"><h3>' + esc(ROT[x.tipo]) + ' ' + esc(x.cod || '') + '</h3></div>'
       + '<div class="bv-ficha"><table>' + linhas.map(function(l){ return '<tr><td>' + esc(l[0]) + '</td><td>' + esc(l[1]) + '</td></tr>'; }).join('') + '</table></div>'
-      + '<div class="bv-acoes"><button type="button" class="bv-b" data-bv-x>Fechar</button><button type="button" class="bv-b" data-bv-abrir>Abrir a via</button><button type="button" class="bv-b pri" data-bv-editar>Editar</button></div></div>';
+      + '<div class="bv-acoes"><button type="button" class="bv-b" data-bv-x>Fechar</button>'
+      + extras.map(function(e, i){ return '<button type="button" class="bv-b" data-bv-extra="' + i + '">' + esc(e.rotulo) + '</button>'; }).join('')
+      + '<button type="button" class="bv-b" data-bv-abrir>' + esc(opts.rotuloVer || 'Abrir a via') + '</button><button type="button" class="bv-b pri" data-bv-editar>Editar</button></div></div>';
     document.body.appendChild(fundo);
     function fechar(){ fundo.remove(); }
     fundo.querySelector('[data-bv-x]').addEventListener('click', fechar);
+    fundo.querySelectorAll('[data-bv-extra]').forEach(function(b){ b.addEventListener('click', function(){ var e = extras[+b.dataset.bvExtra]; fechar(); if (e && e.fn) e.fn(x); }); });
     fundo.querySelector('[data-bv-abrir]').addEventListener('click', function(){ fechar(); opts.abrirVia(x, false); });
     fundo.querySelector('[data-bv-editar]').addEventListener('click', async function(){
       var entregue = x.tipo === 'pedido' && String(p.status) === 'entregue';

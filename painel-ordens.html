@@ -3820,7 +3820,7 @@ function tabsForLevel(){
   const t = [];
   if(SO_CODIGO) return t;
   t.push({ id:'painel', label:'Lançados', icon:'lista' });
-  t.push({ id:'agenda', label:'Agenda', icon:'calendario' });
+  if(currentUser.nivel!=='vendedora' && currentUser.nivel!=='gerente') t.push({ id:'agenda', label:'Agenda', icon:'calendario' });   // 01/12 (R-141): vendedora/gerente abre a Agenda por botão em Lançados
   // 23/11: Oficina também libera — qualquer pessoa da Oficina abre a aba, vê as solicitações e libera.
   if(currentUser.nivel==='diretoria' || currentUser.nivel==='oficina'){
     t.push({ id:'codigo', label: __pendAutCount ? `Código · ${__pendAutCount}` : 'Código', icon:'cadeado' });
@@ -6730,6 +6730,7 @@ function openEditModalCompleto(order, opts){
    ============================================================ */
 function renderPainel(main){
   const st = tiposServicoOrdenados();
+  const ehVG = currentUser.nivel==='vendedora' || currentUser.nivel==='gerente';   // 01/12 (R-141)
   main.innerHTML = `
     <div class="page-head">
       <div>
@@ -6740,12 +6741,12 @@ function renderPainel(main){
           <button type="button" data-modo-os="quadro" class="${modoListaOS()==='quadro'?'ativo':''}">${ico('grade',15)} Quadro</button>
         </div>
       </div>
-      ${currentUser.nivel!=='oficina' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost" id="btnEnviarFabrica">${ico('ferramenta')} ENVIAR PARA FÁBRICA</button>${podeColocarStatus('pronto') ? `<button class="btn btn-ghost" id="btnReceberFabrica">${ico('pacote')} RECEBER DA FÁBRICA</button>` : ''}<button class="btn btn-danger" id="btnCancelarPedidoPainel" title="Cancelar pedido: um pedido inteiro ou um item">${ico('cancelar')} Cancelar</button><button class="btn btn-accent" id="btnNovoPedidoPainel">${ico('mais')} Novo pedido</button></div>` : ''}
+      ${currentUser.nivel!=='oficina' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost" id="btnEnviarFabrica">${ico('ferramenta')} ENVIAR PARA FÁBRICA</button>${podeColocarStatus('pronto') ? `<button class="btn btn-ghost" id="btnReceberFabrica">${ico('pacote')} RECEBER DA FÁBRICA</button>` : ''}${ehVG ? `<button class="btn btn-ghost" id="btnAgendaPainel">${ico('calendario')} Agenda</button>` : ''}<button class="btn btn-danger" id="btnCancelarPedidoPainel" title="Cancelar pedido: um pedido inteiro ou um item">${ico('cancelar')} Cancelar</button><button class="btn btn-accent" id="btnNovoPedidoPainel">${ico('mais')} Novo pedido</button></div>` : ''}
     </div>
     <div id="prontosCard"></div>
     <div id="bvSecaoPedidos"></div>
     <div class="filtros-os" role="search">
-      <div class="busca">${ico('busca')}<input type="text" id="filtroBusca" placeholder="Filtrar esta lista por cliente, via ou telefone" aria-label="Filtrar esta lista"></div>
+      <div class="busca" ${ehVG ? 'style="display:none;"' : ''}>${ico('busca')}<input type="text" id="filtroBusca" placeholder="Filtrar esta lista por cliente, via ou telefone" aria-label="Filtrar esta lista"></div>
       <button type="button" class="btn btn-ghost btn-filtros" onclick="this.parentElement.classList.toggle('aberto')" aria-label="Mostrar ou esconder filtros">${ico('filtro')} Filtros</button>
       <select id="filtroStatus" aria-label="Status">
         <option value="">Status: em andamento</option>
@@ -6770,7 +6771,7 @@ function renderPainel(main){
         <option value="cliente">CL — Cliente</option>
       </select>
       <input type="date" id="filtroData" aria-label="Data agendada" title="Data agendada">
-      <label class="chk"><input type="checkbox" id="filtroSemPagamento"> Só sem pagamento</label>
+      <label class="chk" ${ehVG ? 'style="display:none;"' : ''}><input type="checkbox" id="filtroSemPagamento"> Só sem pagamento</label>
       <label class="chk"><input type="checkbox" id="filtroHoje" checked> Só gerados hoje</label>
       <button class="btn btn-ghost btn-sm" id="btnLimparFiltro">${ico('x',14)} Limpar filtros</button>
     </div>
@@ -6778,7 +6779,7 @@ function renderPainel(main){
     <div class="card tabela-card">
       <div id="tabelaWrap" class="tabela-scroll"></div>
     </div>
-    <div id="acompanhamentoOS" class="secao-acomp"></div>
+    ${ehVG ? '' : '<div id="acompanhamentoOS" class="secao-acomp"></div>'}
   `;
 
   let mostrarAvisados = false;
@@ -7219,7 +7220,24 @@ function renderPainel(main){
   if(btnEnvFab) btnEnvFab.addEventListener('click', ()=> abrirEnviarParaFabrica(()=>renderTable()));
   const btnRecFab = document.getElementById('btnReceberFabrica');
   if(btnRecFab) btnRecFab.addEventListener('click', ()=> abrirReceberDaFabrica(()=>renderTable()));
-  BuscaVias.secao(document.getElementById('bvSecaoPedidos'), { tipo:'pedido', titulo:'Buscar pedido', abrirVia:(x, editar)=> openEditModal(x.id, !editar) });
+  /* 01/12 (R-141): vendedora/gerente — Buscar + filtros numa seção só; a ficha da via traz Editar, Ver, Imprimir e Mudar status (a troca passa por trocarStatusOrdem: as obrigações de cada status continuam). */
+  const mudarStatusViaBusca = x=>{
+    const ord = orders.find(o=> o.id===x.id);
+    if(!ord){ showToast('Via não carregada nesta tela. Recarregue a página.'); return; }
+    if(!(podeEditarRegistro(ord) || __pedidosLiberados.has(ord.id))){ showToast('Você não pode mudar o status desta via.'); return; }
+    openModal(`<h3>Mudar status</h3><p class="modal-sub">Via ${escapeHtml(viaTxt(ord)||'—')} · ${escapeHtml(ord.cliente||'')} · hoje: ${escapeHtml(statusLabel(ord.status))}</p>
+      <div class="field"><label for="msbStatus">Novo status</label><select id="msbStatus">${statusOptionsHtml(ord.status, ord.status==='rascunho', ord)}</select></div>
+      <div class="modal-actions"><button class="btn btn-ghost" id="msbX">Cancelar</button><button class="btn btn-accent" id="msbOk">${ico('check')} Confirmar</button></div>`);
+    document.getElementById('msbX').addEventListener('click', closeModal);
+    document.getElementById('msbOk').addEventListener('click', async ()=>{ const novo = document.getElementById('msbStatus').value; closeModal(); await trocarStatusOrdem(ord, novo, ()=>{}); });
+  };
+  BuscaVias.secao(document.getElementById('bvSecaoPedidos'), { tipo:'pedido', titulo:'Buscar pedido', rotuloVer: ehVG ? 'Ver' : '', abrirVia:(x, editar)=> openEditModal(x.id, !editar),
+    acoesExtra: ehVG ? (x=>[{ rotulo:'Imprimir', fn:()=>{ const o = orders.find(r=> r.id===x.id); if(o) escolherViaEImprimir(o); else showToast('Via não carregada nesta tela.'); } }, { rotulo:'Mudar status', fn: mudarStatusViaBusca }]) : null });
+  if(ehVG){
+    const secBv = document.querySelector('#bvSecaoPedidos .bv-secao'), flt = document.querySelector('.filtros-os');
+    if(secBv && flt) secBv.insertBefore(flt, secBv.querySelector('.bv-lista'));
+    const btnAg = document.getElementById('btnAgendaPainel'); if(btnAg) btnAg.addEventListener('click', ()=>{ currentTab = 'agenda'; renderTabs(); renderView(); });
+  }
   const btnNovoPedido = document.getElementById('btnNovoPedidoPainel');
   if(btnNovoPedido) btnNovoPedido.addEventListener('click', ()=>{ modoNovaOrdem = true; renderView(); });
   const btnCancPed = document.getElementById('btnCancelarPedidoPainel');   // 01/12 (R-074)
@@ -7348,6 +7366,7 @@ function renderAgenda(main){
   main.innerHTML = `
     <div class="page-head">
       <div>
+        ${(currentUser.nivel==='vendedora' || currentUser.nivel==='gerente') ? `<button type="button" class="btn btn-ghost btn-sm" id="btnVoltarLancados" style="margin-bottom:8px;">${ico('esquerda',14)} Lançados</button>` : ''}
         <h1 class="page-title">Agenda da oficina</h1>
         <p class="page-sub">Pedidos agendados em cada dia e as vagas livres por tipo de serviço. Clique em um dia para ver os pedidos.</p>
       </div>
@@ -7384,6 +7403,8 @@ function renderAgenda(main){
     document.querySelectorAll('#agFiltroTipo .ag-fv-btn').forEach(b=>b.classList.toggle('ativo', b===btn));
     drawCalendar();
   });
+  const btnVoltarLanc = document.getElementById('btnVoltarLancados');
+  if(btnVoltarLanc) btnVoltarLanc.addEventListener('click', ()=>{ currentTab = 'painel'; renderTabs(); renderView(); });
   document.getElementById('agPrev').addEventListener('click', ()=>{
     agendaMonth--; if(agendaMonth<0){agendaMonth=11; agendaYear--;} drawCalendar();
   });

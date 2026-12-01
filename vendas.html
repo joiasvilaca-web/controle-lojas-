@@ -3133,7 +3133,8 @@ function tabsForLevel(){
     { id:'vendas', label:'Lançadas', icon:'📋' },
   ];
   // Relatório fiscal: diretoria, gerente e vendedora (04/11: vendedora = gerente; o servidor só manda as lojas dela)
-  if(currentUser && (currentUser.nivel==='diretoria' || currentUser.nivel==='gerente' || currentUser.nivel==='vendedora')){
+  // 01/12 (R-141): vendedora e gerente não veem mais Sem nota / Com nota / Entre lojas (só a diretoria)
+  if(currentUser && currentUser.nivel==='diretoria'){
     t.push({ id:'semnota', label:'Sem nota', icon:'⚠️' });
     t.push({ id:'comnota', label:'Com nota', icon:'🧾' });
     t.push({ id:'interloja', label:'Entre lojas', icon:'🔄' });
@@ -5216,6 +5217,7 @@ function abrirConfigPosVenda(){
   });
 }
 function renderVendas(main){
+  const ehVG = !!(currentUser && (currentUser.nivel==='vendedora' || currentUser.nivel==='gerente'));   // 01/12 (R-141)
   main.innerHTML = `
     <div class="page-head">
       <div>
@@ -5230,17 +5232,17 @@ function renderVendas(main){
     </div>
     <div id="bvSecaoVendas"></div>
     <div class="filters" role="search">
-      <div class="campo-busca">${ic('busca')}<input type="text" id="filtroBusca" placeholder="Filtrar esta lista por cliente ou vendedora" aria-label="Filtrar esta lista por cliente ou vendedora"></div>
+      <div class="campo-busca" ${ehVG ? 'style="display:none;"' : ''}>${ic('busca')}<input type="text" id="filtroBusca" placeholder="Filtrar esta lista por cliente ou vendedora" aria-label="Filtrar esta lista por cliente ou vendedora"></div>
       <select id="filtroLoja" aria-label="Loja"><option value="">Todas as lojas</option>${lojaOptionsHtml('')}</select>
       <input type="date" id="filtroData" aria-label="Data da venda" title="Data da venda">
-      <label class="chk-chip"><input type="checkbox" id="filtroSemPagamento"> Só sem pagamento</label>
+      <label class="chk-chip" ${ehVG ? 'style="display:none;"' : ''}><input type="checkbox" id="filtroSemPagamento"> Só sem pagamento</label>
       <button class="btn btn-ghost btn-sm" id="btnLimparFiltroVendas" style="min-height:40px">Limpar filtros</button>
     </div>
     <div id="resumoValoresVendas" class="resumo-kpis" aria-live="polite"></div>
     <div class="card card-tabela">
       <div id="tabelaVendasWrap"></div>
     </div>
-    <div id="posVendaBox" class="secao-acomp"></div>
+    ${ehVG ? '' : '<div id="posVendaBox" class="secao-acomp"></div>'}
   `;
   const fLoja = document.getElementById('filtroLoja');
   const fData = document.getElementById('filtroData');
@@ -5250,6 +5252,8 @@ function renderVendas(main){
   document.getElementById('btnNovaVendaLista').addEventListener('click', ()=>{ modoNovaVenda = true; renderView(); });
   document.getElementById('btnCancelarVendaLista').addEventListener('click', ()=>{ if(EMBEDDED) parent.postMessage({ type:'irParaModulo', alvo:'cancelamento_venda' }, '*'); else showToast('Abra pelo sistema (PDV › Venda) para cancelar.'); });   // 01/12 (R-074)
   BuscaVias.secao(document.getElementById('bvSecaoVendas'), { tipo:'venda', titulo:'Buscar venda', abrirVia:(x, editar)=>{ const v = vendas.find(r=>r.id===x.id) || x.p; if(editar) abrirEditarVenda(v); else abrirDetalheVenda(v); } });
+  /* 01/12 (R-141): vendedora/gerente — Buscar venda e filtros numa seção só */
+  if(ehVG){ const secBv = document.querySelector('#bvSecaoVendas .bv-secao'), flt = document.querySelector('.filters[role="search"]'); if(secBv && flt) secBv.insertBefore(flt, secBv.querySelector('.bv-lista')); }
   desenharPosVenda();
 
   function abrevLojaDe(v){
