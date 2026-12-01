@@ -28,5 +28,6 @@ module.exports = { casos: [
     t.ok(/const todos = orcamentos\.slice\(\);/.test(d) && !/return noPeriodoG\(d\); \}\);\s*const total = todos\.length/.test(d), 'orçamentos sem filtro de período');
     t.ok(/function qtdVendedorasLoja\(l, vendMes\)/.test(d) && /nivel === "diretoria" \|\| currentUser\.nivel === "gerente"/.test(d) && /90\*86400000/.test(d), 'nº de vendedoras: DP para gerente/diretoria; vendas dos últimos 90 dias para a vendedora');
     t.ok(/f\.destaque \? 6\*Math\.cos/.test(d) && /\(sua loja\)/.test(d) && /destaque: minhasNomes\.has\(nome\)/.test(d), 'pizza por loja destaca a loja da pessoa');
+    t.ok(/const metaGrupo = \["loja_mc","loja_jb","loja_jn"\]/.test(d) && /meuMes \/ metaGrupo/.test(d), '% do grupo = vendas do mês ÷ meta somada JV+JN+MC (R-132)');
   } },
 ] };
