@@ -32,6 +32,7 @@ module.exports = { casos: [
     t.ok(/QTD_VEND_FIXA = \{ loja_mc: 3, loja_jb: 3, loja_jn: 4 \}/.test(d), 'ritmo da vendedora: Marechal 3, JV 3, Shopping 4 vendedoras (R-133)');
     t.ok(/dashboard-grupo/.test(d) && /totaisGrupoCache\[ini\+"\|"\+fim\]/.test(d), 'pizza por loja: totais das outras lojas vêm do servidor para gerente/vendedora (R-134)');
     t.ok(/const mvC = ehVendDash\(\) \? \{ entradas: mvP\.entradas\.filter\(m=> m\.reg && ehMeuReg/.test(d) && /mvC\.entradas\.forEach\(m=> rateia/.test(d) && /fpMap = \{\}; mvC\.entradas/.test(d) && /\(!ehVendDash\(\) \|\| ehMeuReg\(o\)\)/.test(d), 'gráficos da vendedora só com as vias dela (R-135)');
-    t.ok(/let gfxModo = 0/.test(d) && /const cardsGfx = \(mvX, osX\)=>/.test(d) && /data-gfx="ini"/.test(d) && /gfxModo === 1/.test(d) && /gfxModo === 2/.test(d), 'diretoria: gráficos Geral / Por loja / Por vendedora com botão voltar ao início (R-136)');
+    t.ok(/let gfxModo = 0/.test(d) && /const cardsGfx = \(mvX, osX(, cru)?\)=>/.test(d) && /data-gfx="ini"/.test(d) && /gfxModo === 1/.test(d) && /gfxModo === 2/.test(d), 'diretoria: gráficos Geral / Por loja / Por vendedora com botão voltar ao início (R-136)');
+    t.ok(/const cmpGfx = grupos=>/.test(d) && /cmp-row/.test(d) && /ehSoVendedora/.test(d) && /!\/gerent\|diret\|admin\|oficina\/\.test\(c\)/.test(d), 'comparação lado a lado por loja/vendedora; só vendedoras entram (R-137)');
   } },
 ] };
