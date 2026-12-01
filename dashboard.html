@@ -7,6 +7,7 @@
 <script src="caixa-calc.js"></script>
 <script src="icones.js"></script>
 <script src="formato.js"></script>
+<script src="condicoes-pagamento.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Dashboard — Gestão e Controle</title>
@@ -567,8 +568,11 @@
   function statusOsLabel(st){ return STATUS_OS_LABEL[st] || (st ? String(st) : "—"); }
   const STATUS_TRANSF_LABEL = { OK:"OK", ERRO:"Pendência", JUST:"Justificado", PEND:"Em aberto" };
   function vazioHtml(titulo, dica){ return `<div class="empty"><b>${escapeHtml(titulo)}</b>${dica?escapeHtml(dica):""}</div>`; }
-  function valorRecebidoDe(o){ return (o.pagamentos||[]).reduce((acc,p)=> acc + (Number(p.valor)||0), 0); }
-  function valorAReceberDe(o){ return Math.max(0, (Number(o.valorTotal)||0) - valorRecebidoDe(o)); }
+  /* 30/11 (Felipe): "A receber" igual a Vendas e Pedidos: fiado, "pagar depois", crédito e cashback NÃO são recebido; cartão quita pela base; sobra de ouro é recebido. */
+  const NAO_RECEBIDO_DASH = p=> p && (p.formaId==="__fiado"||p.formaId==="__credito"||p.formaId==="__cashback");
+  function creditoOuroDash(o){ return (o.pagamentos||[]).reduce((a,p)=>{ if(!p||p.formaId!=="__credito") return a; const c=Number(p.creditoOuro); return (isFinite(c)&&c>0) ? a+Math.min(c, Number(p.valor)||0) : a; },0); }
+  function valorRecebidoDe(o){ return (o.pagamentos||[]).reduce((acc,p)=> acc + (NAO_RECEBIDO_DASH(p) ? 0 : (Number(p.valor)||0)), 0); }
+  function valorAReceberDe(o){ const pg=(o.pagamentos||[]).filter(p=>!NAO_RECEBIDO_DASH(p)); const pago = window.CondPag ? CondPag.somaBase(pg, configCompleto||{}) : pg.reduce((a,p)=>a+(Number(p.valor)||0),0); return Math.max(0, (Number(o.valorTotal)||0) - creditoOuroDash(o) - pago); }
   function semPagamentoLancado(o){ if((o.itens||[]).length && o.itens.every(it=>it.semCobranca)) return false; return !o.valorTotal && (!o.pagamentos || o.pagamentos.length===0); }
 
   /* ================= MODAL DE GRÁFICO (reutilizável em qualquer seção) ================= */
@@ -1469,7 +1473,7 @@
         <div class="vg-kpi"><div class="lbl">Lançado p/ pagamento futuro</div><div class="num" title="${escapeHtml(fmtMoeda(futuro))}">${fmtMoeda(futuro)}</div><div class="det">Fiado ${fmtMoeda(futFiado)} · na entrega ${fmtMoeda(futEntrega)}</div></div>
         <div class="vg-kpi"><div class="lbl">Vendas no PDV</div><div class="num">${fmtNum(vendasP.length)}</div><div class="det">Ticket médio ${fmtMoeda(ticket)}</div></div>
         <div class="vg-kpi${osAbertas?" alerta":""}"><div class="lbl">O.S. em aberto${osAbertas?` <span class="badge wait">Acompanhar</span>`:""}</div><div class="num">${fmtNum(osAbertas)}</div><div class="det">Ainda não entregues (todas as datas)</div></div>
-        <div class="vg-kpi${aReceber>0?" alerta":""}"><div class="lbl">A receber${aReceber>0?` <span class="badge wait">Em aberto</span>`:""}</div><div class="num" title="${escapeHtml(fmtMoeda(aReceber))}">${fmtMoeda(aReceber)}</div><div class="det">Saldo de O.S. e vendas (todas as datas)</div></div>
+        <div class="vg-kpi${aReceber>0?" alerta":""}"><div class="lbl">A receber${aReceber>0?` <span class="badge wait">Em aberto</span>`:""}</div><div class="num" title="${escapeHtml(fmtMoeda(aReceber))}">${fmtMoeda(aReceber)}</div><div class="det">Inclui fiado e pagar depois · todas as datas</div></div>
       </div>
       ${!(currentUser && currentUser.nivel === "diretoria") ? "" : `<div class="vg-card" style="margin-bottom:12px;">   <!-- 29/11 (R-014): somatório com/sem nota só para a diretoria -->
         <h3>Total com nota × sem nota</h3>
