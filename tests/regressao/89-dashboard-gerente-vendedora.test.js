@@ -31,5 +31,6 @@ module.exports = { casos: [
     t.ok(/const metaGrupo = \["loja_mc","loja_jb","loja_jn"\]/.test(d) && /meuMes \/ metaGrupo/.test(d), '% do grupo = vendas do mês ÷ meta somada JV+JN+MC (R-132)');
     t.ok(/QTD_VEND_FIXA = \{ loja_mc: 3, loja_jb: 3, loja_jn: 4 \}/.test(d), 'ritmo da vendedora: Marechal 3, JV 3, Shopping 4 vendedoras (R-133)');
     t.ok(/dashboard-grupo/.test(d) && /totaisGrupoCache\[ini\+"\|"\+fim\]/.test(d), 'pizza por loja: totais das outras lojas vêm do servidor para gerente/vendedora (R-134)');
+    t.ok(/const mvC = ehVendDash\(\) \? \{ entradas: mvP\.entradas\.filter\(m=> m\.reg && ehMeuReg/.test(d) && /mvC\.entradas\.forEach\(m=> rateia/.test(d) && /fpMap = \{\}; mvC\.entradas/.test(d) && /\(!ehVendDash\(\) \|\| ehMeuReg\(o\)\)/.test(d), 'gráficos da vendedora só com as vias dela (R-135)');
   } },
 ] };
