@@ -54,7 +54,7 @@ module.exports = { casos: [
     const d = ler('dashboard.html');
     t.ok(/function renderResultadoLiquido\(lucroBruto, vendidoSemCusto\)/.test(d) && /renderResultadoLiquido\(margem, receita - receitaComCusto\)/.test(d), 'bloco ligado ao cálculo da margem');
     // 27/11: "Compra de ouro" entrou no padrão — o ouro comprado no balcão é estoque, vira custo quando a joia é vendida.
-    t.ok(/return \["Fornecedores","Compra de ouro"\];/.test(d) && /cats\.filter\(\(\[c\]\)=> !fora\.has\(c\)\)/.test(d), 'Fornecedores e Compra de ouro fora por padrão; só as outras categorias descontam');
+    t.ok(/return \["Fornecedores","Compra de ouro","Insumos\/industrialização"\];/.test(d) && /cats\.filter\(\(\[c\]\)=> !fora\.has\(c\)\)/.test(d), 'Fornecedores, Compra de ouro e Insumos fora por padrão; só as outras categorias descontam');
   } },
   { nome: 'ficha-loja-api do repositório = a publicada (v2, com a ficha GERAL)', bug: 'arquivo antigo (v1) tinha voltado ao repositório', rodar: async ({ t, ler }) => {
     const a = ler('ficha-loja-api.ts');
