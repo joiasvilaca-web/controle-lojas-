@@ -1604,7 +1604,7 @@
     const gFatias = gLista.slice(0,9).map(([nome,valor])=>({ nome, valor })); if(gLista.length > 9) gFatias.push({ nome:`Demais gastos (${gLista.length-9})`, valor: gLista.slice(9).reduce((t,c)=> t + c[1], 0), cor:"#8a8f98" });
     const pzGastos = pizza(gFatias, "Gastos por categoria");
     /* 01/12 (R-136): os mesmos 5 gráficos para qualquer recorte (uma loja, uma vendedora): movimento, tipo de item, dois conjuntos, formas de pagamento e O.S. */
-    const cardsGfx = (mvX, osX)=>{
+    const cardsGfx = (mvX, osX, cru)=>{
       const m2 = { v:0, o:0 }, ct = { servico:0, relogio:0, alianca:0, fabricacao:0, itens9:0, outros:0 };
       const aplica = (m, sinal)=>{
         m2[m.ehOS ? "o" : "v"] += sinal*m.valor;
@@ -1620,13 +1620,23 @@
       let cort = 0, gar = 0;
       vivas.forEach(o=> (o.itens||[]).forEach(it=>{ const v = (Number(it.valorCheio)||0) * (Number(it.quantidade)||1); if(it.semCobranca === "cortesia") cort += v; else if(it.semCobranca === "garantia") gar += v; }));
       const gA = ct.relogio + ct.itens9 + ct.outros, gB = ct.alianca + ct.servico + ct.fabricacao;
-      return `<div class="vg-grid iguais">
-        <div class="vg-card"><h3>Movimento: vendas × O.S.</h3>${pizza([{ nome:"Vendas (PDV)", valor:m2.v, cor:"#7a1f3d" }, { nome:"O.S. (Pedidos)", valor:m2.o, cor:"#c9a24a" }], "Movimento vendas x O.S.")}</div>
-        <div class="vg-card"><h3>Total por tipo de item</h3>${pizza([{ nome:"Serviço", valor:ct.servico, cor:"#D7263D" }, { nome:"Relógio", valor:ct.relogio, cor:"#2f6f8f" }, { nome:"Aliança", valor:ct.alianca, cor:"#E0A100" }, { nome:"Fabricação (início 8)", valor:ct.fabricacao, cor:"#0B63D6" }, { nome:"Itens início 9", valor:ct.itens9, cor:"#4f8f5a" }, { nome:"Outros / sem item", valor:ct.outros, cor:"#8a8f98" }], "Total por tipo de item")}</div>
-        <div class="vg-card"><h3>Dois conjuntos somados</h3>${pizza([{ nome:"Relógio + Itens 9 + Outros", valor:gA, cor:"#2f6f8f" }, { nome:"Aliança + Serviço + Fabricação", valor:gB, cor:"#E0A100" }], "Dois conjuntos somados")}</div>
-        <div class="vg-card"><h3>Formas de pagamento</h3>${pizza(ff, "Formas de pagamento")}</div>
-        <div class="vg-card"><h3>Ordens de serviço</h3>${pizza([{ nome:"Total cobrado", valor:somaV(vivas), cor:"#7a1f3d" }, { nome:"Total cortesias", valor:cort, cor:"#c9a24a" }, { nome:"Total garantia", valor:gar, cor:"#2f6f8f" }], "Ordens de serviço")}</div>
-      </div>`;
+      const lista = [
+        { t:"Movimento: vendas × O.S.", h: pizza([{ nome:"Vendas (PDV)", valor:m2.v, cor:"#7a1f3d" }, { nome:"O.S. (Pedidos)", valor:m2.o, cor:"#c9a24a" }], "Movimento vendas x O.S.") },
+        { t:"Total por tipo de item", h: pizza([{ nome:"Serviço", valor:ct.servico, cor:"#D7263D" }, { nome:"Relógio", valor:ct.relogio, cor:"#2f6f8f" }, { nome:"Aliança", valor:ct.alianca, cor:"#E0A100" }, { nome:"Fabricação (início 8)", valor:ct.fabricacao, cor:"#0B63D6" }, { nome:"Itens início 9", valor:ct.itens9, cor:"#4f8f5a" }, { nome:"Outros / sem item", valor:ct.outros, cor:"#8a8f98" }], "Total por tipo de item") },
+        { t:"Dois conjuntos somados", h: pizza([{ nome:"Relógio + Itens 9 + Outros", valor:gA, cor:"#2f6f8f" }, { nome:"Aliança + Serviço + Fabricação", valor:gB, cor:"#E0A100" }], "Dois conjuntos somados") },
+        { t:"Formas de pagamento", h: pizza(ff, "Formas de pagamento") },
+        { t:"Ordens de serviço", h: pizza([{ nome:"Total cobrado", valor:somaV(vivas), cor:"#7a1f3d" }, { nome:"Total cortesias", valor:cort, cor:"#c9a24a" }, { nome:"Total garantia", valor:gar, cor:"#2f6f8f" }], "Ordens de serviço") },
+      ];
+      if(cru) return lista;
+      return `<div class="vg-grid iguais">${lista.map(x=> `<div class="vg-card"><h3>${x.t}</h3>${x.h}</div>`).join("")}</div>`;
+    };
+    /* 01/12 (R-137): comparação LADO A LADO — uma linha por tipo de gráfico, uma coluna por loja (ou por vendedora). */
+    const cmpGfx = grupos=>{
+      if(!grupos.length) return `<div class="vg-vazio">Nada neste período.</div>`;
+      const listas = grupos.map(g=> cardsGfx(g.mv, g.os, true));
+      return `<style>.cmp-row{ display:grid; grid-auto-flow:column; grid-auto-columns:minmax(230px,1fr); gap:14px; overflow-x:auto; padding-bottom:6px; }
+        .cmp-col .vg-pz{ flex-direction:column; align-items:flex-start; gap:8px; } .cmp-nome{ font-weight:800; font-size:14px; margin-top:6px; }</style>` +
+        listas[0].map((x,i)=> `<div class="vg-card" style="margin-top:14px;"><h3>${x.t}</h3><div class="cmp-row">${grupos.map((g,j)=> `<div class="cmp-col"><div class="cmp-nome">${escapeHtml(g.nome)}</div>${listas[j][i].h}</div>`).join("")}</div></div>`).join("");
     };
     const gfxNav = ehDir ? `<div class="gfx-nav" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 12px;">
         <button class="btn btn-ghost btn-sm" data-gfx="ant" ${gfxModo===0?"disabled":""}>◀ Anterior</button>
@@ -1638,18 +1648,18 @@
     if(ehDir && gfxModo === 1){
       const idsL = Array.from(new Set(mvP.entradas.concat(mvP.saidas).map(m=> m.lojaId || "")));
       const lojasB = idsL.map(id=>({ id, nome: nomeLojaDash(id) || "Sem loja" })).sort((a,b)=> a.nome.localeCompare(b.nome));
-      gfxOutros = lojasB.map(l=>{
-        const f = m=> (m.lojaId || "") === l.id;
-        return `<div class="dash-sec-t" style="margin-top:14px;"><h3>${escapeHtml(l.nome)}</h3><span>Gráficos só desta loja</span></div>` + cardsGfx({ entradas: mvP.entradas.filter(f), saidas: mvP.saidas.filter(f) }, ordensP.filter(o=> (o.lojaId || "") === l.id));
-      }).join("") || `<div class="vg-vazio">Nada neste período.</div>`;
+      gfxOutros = cmpGfx(lojasB.map(l=>{ const f = m=> (m.lojaId || "") === l.id;
+        return { nome:l.nome, mv:{ entradas: mvP.entradas.filter(f), saidas: mvP.saidas.filter(f) }, os: ordensP.filter(o=> (o.lojaId || "") === l.id) }; }));
     }
     if(ehDir && gfxModo === 2){
-      const nomeV = r=> r && r.vendedora ? nomeVendedoraNormalizado(r.vendedora) : "Sem vendedora";
-      const nomesV = Array.from(new Set(mvP.entradas.concat(mvP.saidas).map(m=> nomeV(m.reg)).concat(ordensP.map(nomeV)))).sort((a,b)=> a.localeCompare(b));
-      gfxOutros = nomesV.map(nv=>{
-        const f = m=> nomeV(m.reg) === nv;
-        return `<div class="dash-sec-t" style="margin-top:14px;"><h3>${escapeHtml(nv)}</h3><span>Gráficos só desta vendedora</span></div>` + cardsGfx({ entradas: mvP.entradas.filter(f), saidas: mvP.saidas.filter(f) }, ordensP.filter(o=> nomeV(o) === nv));
-      }).join("") || `<div class="vg-vazio">Nada neste período.</div>`;
+      /* só VENDEDORAS entram: gerente, diretor, administrativo e oficina ficam de fora */
+      const ehSoVendedora = nome=>{ const lista = (configCompleto && configCompleto.funcionarios) || [], n = String(nome||"").trim().toLowerCase();
+        const f = lista.find(x=> [x.nome, x.apelido].some(v=> v && String(v).trim().toLowerCase() === n)); if(!f) return false;
+        const c = JSON.stringify(f.cargos || f.cargo || "").toLowerCase(); return /vendedor/.test(c) && !/gerent|diret|admin|oficina/.test(c); };
+      const nomeV = r=> r && r.vendedora ? nomeVendedoraNormalizado(r.vendedora) : "";
+      const nomesV = Array.from(new Set(mvP.entradas.concat(mvP.saidas).map(m=> nomeV(m.reg)).concat(ordensP.map(nomeV)))).filter(n=> n && ehSoVendedora(n)).sort((a,b)=> a.localeCompare(b));
+      gfxOutros = cmpGfx(nomesV.map(nv=>{ const f = m=> nomeV(m.reg) === nv;
+        return { nome:nv, mv:{ entradas: mvP.entradas.filter(f), saidas: mvP.saidas.filter(f) }, os: ordensP.filter(o=> nomeV(o) === nv) }; }));
     }
     const boxG = document.getElementById("secGraficos");
     if(boxG) boxG.innerHTML = `<style>
