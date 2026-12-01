@@ -68,9 +68,19 @@
       + '@media(max-width:760px){.bv-campo,.bv-b{min-height:44px;}}';
     document.head.appendChild(s);
   }
+  /* 01/12 (R-144): no Pedido, a busca também acha ORDEM DE PRODUÇÃO (OP-001…) por código, descrição ou status. Só quem tem o módulo (diretoria, gerente, oficina); erro/403 = sem resultados. */
+  async function buscarOP(texto){
+    try {
+      if (typeof SUPABASE_URL === 'undefined' || !senhaSessao()) return [];
+      var res = await fetch(SUPABASE_URL + '/functions/v1/producao-api', { method: 'POST', headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY }, body: JSON.stringify({ op: 'buscar', params: { busca: texto }, senha: senhaSessao() }) });
+      var j = await res.json(); if (!res.ok || !j || j.error) return [];
+      return (j.ordens || []).map(function(o){ return { tipo: 'producao', op: o, id: o.id, cod: o.codigo, cliente: '', status: o.status, p: o }; });
+    } catch (e) { return []; }
+  }
   function pareceCodigo(t){ return /^[A-Za-z]{1,3}[-\s]?\d+[A-Za-z]?$/.test(String(t || '').trim()); }
   function semEspaco(t){ return String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 
+  function abrirOP(x){ try { window.parent.postMessage({ type: 'abrirOrdemProducao', codigo: x.cod }, '*'); } catch (e) {} }
   function secao(el, opts){
     if (!el || !opts || !TABELA[opts.tipo]) return;
     css();
@@ -90,19 +100,26 @@
       var todas = await carregar(tipo);
       if (meu !== seq) return;
       var achados = Busca.filtrar(todas, texto, function(x){ return x.alvo; }, { limite: 60, ordenar: true });
+      var ops = tipo === 'pedido' ? await buscarOP(texto) : [];
+      if (meu !== seq) return;
+      var opExato = ops.filter(function(x){ return semEspaco(x.cod) === semEspaco(texto); });
+      if (opExato.length === 1 && (viaLeitor || pareceCodigo(texto))) { mostrar(''); campo.value = ''; abrirOP(opExato[0]); return; }
       // leitor (ou código digitado) que bate com UMA via: abre direto, sem ação do usuário
       if (viaLeitor || pareceCodigo(texto)) {
         var exatos = achados.filter(function(x){ return semEspaco(x.cod) === semEspaco(texto); });
         if (exatos.length === 1 || (viaLeitor && achados.length === 1)) { var alvo = exatos[0] || achados[0]; mostrar(''); campo.value = ''; opts.abrirVia(alvo, false); return; }
       }
+      achados = ops.concat(achados);
       if (!achados.length) { mostrar('<div class="bv-vazio">Nada encontrado para “' + esc(texto) + '”.</div>'); return; }
       mostrar(achados.map(function(x, i){
         var p = x.p;
+        if (x.tipo === 'producao') return '<button type="button" class="bv-item" data-i="' + i + '"><div class="bv-l1">' + esc(x.cod) + ' — Ordem de produção' + (p.titulo ? ' · ' + esc(p.titulo) : '')
+          + '<span class="bv-tag">' + esc(p.statusRotulo || p.status) + '</span></div><div class="bv-l2">' + [(p.itens || []).length + ' item(ns)', (p.totalPecas || 0) + ' peça(s)', dataBR(p.dataPrevista)].filter(Boolean).map(esc).join(' · ') + '</div></button>';
         return '<button type="button" class="bv-item" data-i="' + i + '"><div class="bv-l1">' + esc(x.cod || '—') + ' — ' + esc(x.cliente || 'sem cliente')
           + '<span class="bv-tag">' + esc(STATUS[p.status] || p.status || ROT[tipo]) + '</span></div>'
           + '<div class="bv-l2">' + [dataBR(p.data), lojaSigla(p.lojaId), p.vendedora, p.telefone].filter(Boolean).map(esc).join(' · ') + '</div></button>';
       }).join(''));
-      lista.querySelectorAll('.bv-item').forEach(function(b){ b.addEventListener('click', function(){ ficha(achados[+b.dataset.i], opts); }); });
+      lista.querySelectorAll('.bv-item').forEach(function(b){ b.addEventListener('click', function(){ var x = achados[+b.dataset.i]; if (x.tipo === 'producao') abrirOP(x); else ficha(x, opts); }); });
     }
     el.querySelector('[data-bv-buscar]').addEventListener('click', function(){ buscar(campo.value, false); });
     campo.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); buscar(campo.value, false); } });

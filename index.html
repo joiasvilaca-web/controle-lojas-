@@ -1539,6 +1539,7 @@ const CAIXA_SUBMODULOS = {
   gastos: { label:'Gastos', icon:'💸', src:'gastos.html', permModulo:'gastos' },
   conciliacao: { label:'Conciliação', icon:'🔄', src:'conciliacao.html', permModulo:'conciliacao' },
   insumos:{ label:'Oficina', icon:'🛠️', src:'insumos.html', permModulo:'insumos' },
+  producao:{ label:'Ordem de produção', icon:'🏭', src:'producao.html', permModulo:'producao' },   // 01/12 (R-144): reposição de joias pela fábrica; sem valor, fora de caixa/gráficos
   horas:  { label:'Controle de horas', icon:'⏱️', src:'controle-horas.html', permModulo:'horas' },   // 08/11: registro de entrada/almoço/café/saída por celular da loja (GPS)
   aniv:   { label:'Marketing', icon:'📣', src:'marketing.html?secao=aniversario', permModulo:'marketing' },   // 06/11: era ANIVERSÁRIO (aniversário virou um grupo da Mala direta)
   codigo: { label:'Código', icon:'🔑', src:'painel-ordens.html?aba=codigo', permModulo:'oscodigo' },   // Oficina: gerador de código de autorização (era a aba Código do Pedido)
@@ -1579,13 +1580,14 @@ function subCaixaPermitidos(){
   if(currentPermissoes['gastos'] && currentPermissoes['gastos'].ativo) out.push('gastos');
   if(currentPermissoes['conciliacao'] && currentPermissoes['conciliacao'].ativo) out.push('conciliacao');
   if(currentPermissoes['insumos'] && currentPermissoes['insumos'].ativo) out.push('insumos');
+  if(currentPermissoes['producao'] && currentPermissoes['producao'].ativo) out.push('producao');
   if(currentPermissoes['horas'] && currentPermissoes['horas'].ativo) out.push('horas');
   if(currentPermissoes['transferencias'] && currentPermissoes['transferencias'].ativo) out.push('inventario');   // Inventário: mesma permissão de Transferências/reposições
   if(anivPermitido()) out.push('aniv');
   if(currentUser && (currentUser.nivel==='diretoria' || currentUser.nivel==='gerente')) out.push('ficha');   // Ficha da loja: só diretoria e gerência
   if(currentUser && currentUser.nivel==='oficina' && currentPermissoes['os'] && currentPermissoes['os'].ativo) out.push('codigo');
   // Perfil OFICINA: só Código, Oficina (e o Leitor, barra à parte) — sem Gravações, Consulta de preço, Cancelamento, Pedido etc.
-  if(currentUser && currentUser.nivel==='oficina') return out.filter(x=>x==='insumos' || x==='codigo' || x==='horas');
+  if(currentUser && currentUser.nivel==='oficina') return out.filter(x=>x==='insumos' || x==='producao' || x==='codigo' || x==='horas');
   if(out.length && currentUser && currentUser.nivel!=='oficina' && !trocaLojaLivre() && (config.lojas||[]).filter(l=>!l.interna).length>1) out.push('outraloja');   // cartão de ação: não abre tela
   return out;
 }
@@ -2451,6 +2453,7 @@ const GRUPO_CARDS = {
     gastos:     { icone:'receipt', titulo:'GASTOS',          desc:'Contas a pagar, vencimentos e despesas lançadas' },
     conciliacao:{ icone:'check',   titulo:'CONCILIAÇÃO',     desc:'Confere cartões e PIX recebidos com o que foi vendido' },
     horas:      { icone:'relogio', titulo:'CONTROLE DE HORAS', desc:'Registrar entrada, almoço e saída pelo celular da loja; pedir correção de horário' },
+    producao:   { icone:'gem', titulo:'ORDEM DE PRODUÇÃO', desc:'Reposição de joias feita pela fábrica: quantidade por loja, peso, fotos e status' },
     insumos:    { icone:'package', titulo:'OFICINA',         desc:'Vias de todas as lojas (leitor de código), status Oficina pronto, material usado e insumos' },
     inventario: { icone:'scan',    titulo:'INVENTÁRIO',      desc:'Relatório de estoque por loja e contagem das peças com leitor de código' },
     ficha:      { icone:'clipboard', titulo:'FICHA DA LOJA',  desc:'Memorial de cada loja: fotos, equipamentos, lâmpadas, internet, contatos, equipe, documentos e lista para loja nova' },
@@ -2609,7 +2612,7 @@ const MODULOS_ABSORVIDOS = {
   vendas:['pdvg','pdv'], pdv:['pdvg','pdv'], os:['pdvg','os'], orcamentos:['pdvg','orc'], cancelamento:['pdvg','cancv'], cancelamento_venda:['pdvg','cancv'], cancelamento_pedido:['pdvg','cancp'],
   transferencias:['caixa','transf'], gravacoes:['caixa','grav'],
   gastos:['caixa','gastos'], conciliacao:['caixa','conciliacao'],
-  reforma:['pdvg','reforma'], marketing:['caixa','aniv'], insumos:['caixa','insumos'], horas:['caixa','horas'],
+  reforma:['pdvg','reforma'], marketing:['caixa','aniv'], insumos:['caixa','insumos'], producao:['caixa','producao'], horas:['caixa','horas'],
   dp:['config','dp'],
 };
 /* Marca o módulo como "dentro do app" (classe embedded no <html>): o tema.css esconde
@@ -2915,8 +2918,17 @@ async function abrirViaPeloCodigoCliente(codigo){
   return true;
 }
 
+/* 01/12 (R-144): a ordem de produção (OP-001…) é achada pelo código nas buscas de via; abre a tela dela em ADM. */
+function abrirOrdemProducao(codigo){
+  const cod = String(codigo||'').toUpperCase().replace(/[^A-Z0-9-]/g,'');
+  if(!currentPermissoes || !currentPermissoes['producao'] || !currentPermissoes['producao'].ativo){ showToast('Seu acesso não tem a Ordem de produção.'); return; }
+  selecionarModulo('caixa', 'producao');
+  const enviar = ()=>{ const f = iframesCriados['caixa_producao']; if(f && f.contentWindow) f.contentWindow.postMessage({ type:'abrirOrdemProducao', codigo:cod }, '*'); };
+  setTimeout(enviar, 700); setTimeout(enviar, 1900);
+}
 async function navegarParaCodigoVia(codigo, opts){
   if(!codigo || !currentUser) return;
+  if(/^OP-?\d+$/i.test(String(codigo).trim())){ abrirOrdemProducao('OP-'+String(codigo).trim().replace(/\D/g,'').padStart(3,'0')); return; }
   if(await abrirViaPeloCodigoCliente(codigo)) return;
   // 04/11: a Oficina lê a via de QUALQUER loja direto no card OFICINA (antes a busca filtrava pela loja do usuário e JV/MC "não liam")
   if(currentUser.nivel==='oficina'){ abrirRegistroEncontrado('pedido', { codigoVia: codigo }); return; }
@@ -3454,6 +3466,7 @@ window.addEventListener('message', (ev)=>{
     if(mod==='gravacoes' && iframesCriados['caixa_grav']) return iframesCriados['caixa_grav'];
     if(mod==='reforma' && iframesCriados['caixa_reforma']) return iframesCriados['caixa_reforma'];
     if(mod==='insumos' && iframesCriados['caixa_insumos']) return iframesCriados['caixa_insumos'];
+    if(mod==='producao' && iframesCriados['caixa_producao']) return iframesCriados['caixa_producao'];
     if(mod==='horas' && iframesCriados['caixa_horas']) return iframesCriados['caixa_horas'];
     if(mod==='inventario' && iframesCriados['caixa_inventario']) return iframesCriados['caixa_inventario'];
     if(mod==='fichaloja' && iframesCriados['caixa_ficha']) return iframesCriados['caixa_ficha'];
@@ -3535,6 +3548,8 @@ window.addEventListener('message', (ev)=>{
       else if(pendingAbrirRegistro.tab) setTimeout(()=>{ try{ ev.source.postMessage({ type:'gotoTab', tabId: pendingAbrirRegistro && pendingAbrirRegistro.tab }, '*'); }catch(e){} pendingAbrirRegistro = null; }, 600);
       if(pendingAbrirRegistro && pendingAbrirRegistro.id) pendingAbrirRegistro = null;
     }
+  } else if(d.type === 'abrirOrdemProducao'){
+    abrirOrdemProducao(d.codigo);   // vindo da busca de vias do Pedido
   } else if(d.type === 'horasSair'){
     encerrarSessao('Registro salvo. Você saiu do sistema.');   // celular da loja é compartilhado: sai depois de registrar
   } else if(d.type === 'tabs'){
@@ -9172,6 +9187,7 @@ const MODULOS_APP = {
     { id:'cadastro', label:'Cadastro de insumos' },
     { id:'baixaVia', label:'Baixa de material na via (Pedido)' },
   ]},
+  producao: { nome:'ADM › Ordem de produção', abas:[] },
   lancamentos: { nome:'LANÇAMENTOS (temporário)', abas:[] },
   site: { nome:'SITE e marketplaces', abas:[] },
   dashboard: { nome:'PAINEL › Dashboard', abas:[] },
@@ -9209,6 +9225,7 @@ function permissoesPadrao(nivel){
       marketing:{ ativo:true, abas:todasAbas('marketing') },
       reforma:{ ativo:true },
       insumos:{ ativo:true, abas:todasAbas('insumos') },
+      producao:{ ativo: nivel!=='vendedora' },
       horas:{ ativo:true },
       lancamentos:{ ativo:true },
       site:{ ativo:true },
@@ -9232,6 +9249,7 @@ function permissoesPadrao(nivel){
       marketing:{ ativo:false, abas:{} },
       reforma:{ ativo:false },
       insumos:{ ativo:true, abas:{ vias:true, saldos:true, movimentos:false, cadastro:false, baixaVia:true } },
+      producao:{ ativo:true },
       horas:{ ativo:true },
       lancamentos:{ ativo:false },
       site:{ ativo:false },
@@ -9255,6 +9273,7 @@ function permissoesPadrao(nivel){
     marketing:{ ativo:true, abas:todasAbas('marketing') },
     reforma:{ ativo:true },
     insumos:{ ativo:false, abas:{} },
+    producao:{ ativo:false },
     horas:{ ativo:true },
     lancamentos:{ ativo:true },
     site:{ ativo:false },
