@@ -804,6 +804,17 @@
     aplicarSelecaoLojas();
   }
   let baseGrupo = null;
+  let totaisGrupoCache = {}, totaisGrupoBuscando = {};
+  async function buscarTotaisGrupo(de, ate){
+    const k = de+"|"+ate; if(totaisGrupoBuscando[k] || totaisGrupoCache[k]) return;
+    totaisGrupoBuscando[k] = true;
+    try{
+      const res = await fetch(SUPABASE_URL + "/functions/v1/dashboard-grupo", { method:"POST", headers:{ "Content-Type":"application/json", "apikey": SUPABASE_ANON_KEY, "Authorization":"Bearer "+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __gatewaySenha, de, ate }) });
+      const r = await res.json();
+      if(r && Array.isArray(r.lojas)){ totaisGrupoCache[k] = r.lojas; const [a,b] = periodoG(); if(a === de && b === ate) renderVisaoGeral(); }
+    }catch(e){ console.error("totais do grupo", e); }
+    finally{ delete totaisGrupoBuscando[k]; }
+  }
   /** A vendedora logada é esta pessoa? (compara nome e apelido já normalizados pelo cadastro) */
   function meusNomesDash(){
     const set = new Set(); if(!currentUser) return set;
@@ -1562,6 +1573,10 @@
       const porL = {}, nomeL = id=> { const l = (todasLojasDash||[]).find(x=> x.id === id); return l ? l.nome : (nomeLojaDash(id) || "Sem loja"); };
       mvTodas.entradas.forEach(m=>{ const k = nomeL(m.lojaId); porL[k] = (porL[k]||0) + m.valor; });
       mvTodas.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").forEach(m=>{ const k = nomeL(m.lojaId); porL[k] = (porL[k]||0) - m.valor; });
+      /* 01/12 (R-134): gerente/vendedora só leem as vendas da(s) loja(s) delas; os totais das OUTRAS lojas vêm prontos do servidor (função dashboard-grupo: só totais, nada de vias). */
+      const srv = totaisGrupoCache[ini+"|"+fim];
+      if(srv){ Object.keys(porL).forEach(k=> delete porL[k]); srv.forEach(x=>{ porL[x.nome] = (porL[x.nome]||0) + x.liq; }); }
+      else if(currentUser && currentUser.nivel !== "diretoria") buscarTotaisGrupo(ini, fim);
       grupoLiq = Object.values(porL).reduce((t,v)=> t + v, 0);
       const minhasNomes = (currentUser && currentUser.nivel !== "diretoria" && Array.isArray(currentUser.lojas)) ? new Set(currentUser.lojas.map(id=> { const l = (todasLojasDash||[]).find(x=> x.id === id); return l && l.nome; }).filter(Boolean)) : new Set();
       fatiasLoja = Object.entries(porL).map(([nome,valor])=>({ nome, valor, destaque: minhasNomes.has(nome) })).filter(x=> x.valor > 0).sort((a,b)=> b.valor - a.valor);
