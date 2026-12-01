@@ -4,7 +4,7 @@ module.exports = { casos: [
     const d = ler('dashboard.html');
     t.ok(/mvP\.entradas\.forEach\(m=>\{ const r = recL\(m\.lojaId\); if\(m\.ehOS\) r\.pedidos \+= m\.valor; else r\.vendas \+= m\.valor; \}\)/.test(d), 'entradas separadas em vendas e pedidos');
     t.ok(/tipo === "Devolução \(cancelamento\)"\)\.forEach\(m=>\{ recL\(m\.lojaId\)\.canc \+= m\.valor; \}\)/.test(d), 'cancelamento por loja');
-    t.ok(/liq: r\.vendas \+ r\.pedidos - r\.canc/.test(d) && /TOTAL DAS LOJAS/.test(d), 'líquido e total');
-    t.ok(/<th class="r">Vendas<\/th><th class="r">Pedidos<\/th><th class="r">Cancelamentos<\/th><th class="r">Líquido<\/th>/.test(d) && /\$\{tabelaRecLoja\}/.test(d), 'tabela no cartão Por loja');
+    t.ok(/liq: r\.vendas \+ r\.pedidos - r\.canc/.test(d) , 'líquido e total');
+    t.ok(/const pzLoja = pizza\(recLojas\.map\(r=> \(\{ nome:r\.nome, valor:r\.liq \}\)\)/.test(d) && /\$\{pzLoja\}/.test(d), 'pizza do líquido por loja (R-059 substituiu a tabela)');
   } },
 ] };

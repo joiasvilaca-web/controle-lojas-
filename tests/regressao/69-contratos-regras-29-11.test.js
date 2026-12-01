@@ -5,7 +5,7 @@ function ouro(){ const ctx = vm.createContext({ window:{}, Math, Number, String,
 module.exports = { casos: [
   { nome: 'R-051 Dashboard: recebido líquido separado do lançado para pagamento futuro; O.S. pelo dia lançado', bug: 'dia fechado mostrava venda', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
-    t.ok(/Recebido no período \(líquido\)/.test(d) && /Lançado p\/ pagamento futuro/.test(d), 'dois KPIs');
+    t.ok(/Total líquido vendido/.test(d) && /Total a receber/.test(d) && /const aReceber = futuro;/.test(d), 'líquido e a receber (a receber = lançado p/ futuro, R-059)');
     t.ok(/recLiq/.test(d) && /Devolução \(cancelamento\)/.test(d), 'líquido desconta cancelamento');
     t.ok(/CaixaCalc\.diaLancamento\(o\)/.test(d), 'O.S. pelo dia em que foi lançada');
   } },
