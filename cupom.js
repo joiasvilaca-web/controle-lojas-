@@ -23,15 +23,15 @@
       mensagemRodape: String(v('mensagemRodape', '') || ''),
       logo: v('logo', true) !== false,
       alturaMm: Math.max(0, num(c.alturaMm, 0)),
-      margemSupMm: Math.max(0, num(c.margemSupMm, 0)),
-      margemInfMm: Math.max(0, num(c.margemInfMm, 0)),
+      margemSupMm: 0,   // 01/12 (Felipe): sem sobra de papel em cima e embaixo — a margem salva na configuração (6 mm) não vale mais
+      margemInfMm: 0,
     };
   }
   /* Área que a cabeça térmica realmente imprime (bobina 80 mm → 72 mm; 58 mm → 48 mm).
    * Com a largura cheia da bobina o texto era cortado nas bordas (ex.: "liente:" em vez de "Cliente:"). */
   function areaImpressaoMm(larg){ larg = Number(larg)||80; return larg>=80 ? larg-8 : (larg>=58 ? larg-10 : Math.max(30, larg-4)); }
   var LOGO_IMP = 'data:image/png;base64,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';
-  function html(c, titulo, conteudoHtml, codigoVia){
+  function html(c, titulo, conteudoHtml, codigoVia, topoHtml){
     var px = ESCALA[c.escalaTexto] || ESCALA.media;
     var peso = c.negrito ? 700 : 400;
     var reforco = c.reforcoTraco ? 'text-shadow:0.3px 0 0 currentColor, -0.3px 0 0 currentColor;' : '';
@@ -50,9 +50,25 @@
       + 'html{ margin:0; padding:0; height:auto; background:#fff; } body > :first-child{ margin-top:0 !important; } body > :last-child{ margin-bottom:0 !important; }'
       + '@media print{ html{ height:auto !important; } }</style></head><body>'
       + (c.logo && !/^via (caixa|f[aá]brica)/i.test(String(titulo||'')) ? '<div style="text-align:center; margin:0 0 4px;"><img src="'+LOGO_IMP+'" alt="Vilaça App" style="width:'+Math.round(areaImpressaoMm(c.larguraBobina)*0.55)+'mm; height:auto;"></div>' : '')
-      + codigoHtml + conteudoHtml + (rodape ? '<div class="linha"></div><div class="rodape">'+esc(rodape)+'</div>' : '')
+      + (topoHtml || '') + codigoHtml + conteudoHtml + (rodape ? '<div class="linha"></div><div class="rodape">'+esc(rodape)+'</div>' : '')
       + (viaCliente ? '<div class="linha"></div><div class="rodape" style="margin-top:4px;"><b>Fale com a gente no WhatsApp</b><br>(32) 98830-7617<br>Mande um &quot;oi&quot; para receber novidades.</div>' : '')
       + '</body></html>';
+  }
+
+  /* 01/12 (Felipe): topo da VIA FÁBRICA — peso de entrada (já preenchido ao lançar a via), peso de saída (a mão, ao sair),
+   * quadro para esboço da peça e quadrado SOBRA. Fica acima do código de barras. */
+  function topoFabrica(pesoEntradaTxt){
+    var caixa = 'border:1.5px solid #000; border-radius:4px; box-sizing:border-box;';
+    var lab = 'font-weight:800; font-size:11px; letter-spacing:.02em; margin:0 0 2px;';
+    var pe = pesoEntradaTxt ? esc(pesoEntradaTxt) : '';
+    return '<div style="display:flex; gap:2mm; align-items:stretch; margin:0 0 2mm;">'
+      + '<div style="width:36%; display:flex; flex-direction:column; gap:1.5mm;">'
+      +   '<div><div style="'+lab+'">PESO ENTRADA:</div><div style="'+caixa+' height:9mm; display:flex; align-items:center; justify-content:flex-end; padding:0 2mm; font-weight:800;">'+pe+'&nbsp;g</div></div>'
+      +   '<div><div style="'+lab+'">PESO SAÍDA:</div><div style="'+caixa+' height:9mm; display:flex; align-items:center; justify-content:flex-end; padding:0 2mm; font-weight:800;">&nbsp;g</div></div>'
+      + '</div>'
+      + '<div style="flex:1; '+caixa+' min-height:25mm; padding:1mm 1.5mm;"><div style="'+lab+'">DESENHO / ESBOÇO DA PEÇA:</div></div>'
+      + '</div>'
+      + '<div style="display:flex; align-items:flex-end; gap:2mm; margin:0 0 1mm;"><div style="'+lab+' margin:0;">SOBRA:</div><div style="'+caixa+' width:16mm; height:16mm;"></div></div>';
   }
   function desenharCodigo(win, codigoVia, depois){
     if(!codigoVia){ setTimeout(depois, 150); return; }
@@ -67,7 +83,7 @@
   /* 27/11 (Felipe): imprime direto, sem abrir janela (iframe invisível): clicou, imprimiu. O corte usa a altura EXATA do conteúdo
    * (antes a janela de 700 px forçava ~185 mm de folha, sobrando branco em cima e embaixo). Para o navegador não tratar cupom curto
    * como paisagem (saía "virado"), a página nunca fica mais baixa que larga. Sem o diálogo: abrir o Chrome com --kiosk-printing. */
-  function imprimir(config, titulo, conteudoHtml, codigoVia, tipo){
+  function imprimir(config, titulo, conteudoHtml, codigoVia, tipo, topoHtml){
     var c = cfg(config, tipo || TIPO_POR_TITULO[titulo] || 'vendas');
     var f = document.createElement('iframe');
     f.setAttribute('aria-hidden','true'); f.tabIndex = -1;
@@ -75,13 +91,13 @@
     document.body.appendChild(f);
     var w = f.contentWindow;
     if(!w){ if(!imprimir.silencioso) alert('Não foi possível preparar a impressão.'); f.remove(); return false; }
-    w.document.open(); w.document.write(html(c, titulo, conteudoHtml, codigoVia)); w.document.close();
+    w.document.open(); w.document.write(html(c, titulo, conteudoHtml, codigoVia, topoHtml)); w.document.close();
     var limpar = function(){ setTimeout(function(){ try{ f.remove(); }catch(e){} }, 1000); };
     desenharCodigo(w, codigoVia, function(){
       try{
         var d = w.document;
         var h = Math.max(d.body.getBoundingClientRect().height, d.body.offsetHeight);
-        var mm = c.alturaMm > 0 ? c.alturaMm : Math.ceil(h * 25.4 / 96) + 1;
+        var mm = c.alturaMm > 0 ? c.alturaMm : Math.ceil(h * 25.4 / 96);
         var st = d.createElement('style'); st.textContent = '@page{ size:'+c.larguraBobina+'mm '+mm+'mm; margin:0; } html,body{ height:auto !important; min-height:0 !important; }'; d.head.appendChild(st);
         /* 27/11: o Chrome usa o @page do documento PRINCIPAL ao imprimir um iframe (por isso saía folha grande, com data e endereço no papel).
            Repete a regra aqui, só durante a impressão. */
@@ -151,5 +167,5 @@
       + '<div class="linha"></div><div class="sub">Confira: as duas bordas inteiras, nenhuma letra cortada e a última linha abaixo, antes do corte.</div>';
     imprimir(config, 'Teste de impressão', conteudo, '', tipo || 'vendas');
   }
-  window.Cupom = { cfg: cfg, html: html, imprimir: imprimir, previa: previa, exemplo: exemplo, padraoTermico: padraoTermico, teste: teste, TIPOS: TIPOS_CUPOM, TIPO_POR_TITULO: TIPO_POR_TITULO };
+  window.Cupom = { topoFabrica: topoFabrica, cfg: cfg, html: html, imprimir: imprimir, previa: previa, exemplo: exemplo, padraoTermico: padraoTermico, teste: teste, TIPOS: TIPOS_CUPOM, TIPO_POR_TITULO: TIPO_POR_TITULO };
 })();
