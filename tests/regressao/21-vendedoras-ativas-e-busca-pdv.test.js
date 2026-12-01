@@ -24,8 +24,8 @@ module.exports = { casos: [
   } },
   { nome: 'PDV: BUSCAR VIA e BUSCAR PREÇO com campo próprio e botões sem pontilhado', bug: 'busca única e moldura pontilhada', rodar: async ({ t, ler }) => {
     const ix = ler('index.html');
-    t.ok(/id="inpBuscaVia"/.test(ix) && /id="inpBuscaPreco"/.test(ix), 'um campo para cada');
-    t.ok(/navegarParaCodigoVia\(c[,)]/.test(ix) && /abrirConsultaPreco\(t\)/.test(ix), 'via abre via; preço abre consulta de preço');
+    t.ok(/id="inpBuscaVia"/.test(ix) && !/id="inpBuscaPreco"/.test(ix), 'campo único (R-069 substituiu os dois campos)');
+    t.ok(/navegarParaCodigoVia\(c[,)]/.test(ix) && /abrirConsultaPreco\(/.test(ix), 'via abre via; preço continua pela ficha do produto');
     const css = ix.slice(ix.indexOf('.vendas-home-leitor-bar{'), ix.indexOf('.vendas-home-chamar .gc-icon'));
     t.ok(!/dashed/.test(css), 'sem borda pontilhada nos botões do PDV');
   } },
