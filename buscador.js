@@ -40,15 +40,38 @@
     var res = await fetch(window.SUPABASE_URL + '/functions/v1/buscador-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + window.SUPABASE_ANON_KEY }, body: JSON.stringify(Object.assign({ senha: typeof __gatewaySenha !== 'undefined' ? __gatewaySenha : '' }, body)) });
     return res.json().catch(function(){ return { error:'Resposta inválida.' }; });
   }
-  async function buscar(termo, campo){
-    var nomeCampo = (CAMPOS.find(function(c){ return c[0] === campo; }) || CAMPOS[0])[1];
-    openModal('<h3 style="margin-bottom:4px;">Buscador</h3><p class="muted" style="margin:0 0 10px;">“' + esc(termo) + '” em <b>' + esc(nomeCampo) + '</b></p><div id="bdRes" class="bd-res"><div class="muted" style="padding:10px 2px;">Buscando…</div></div><div class="modal-actions"><button class="btn btn-ghost" id="bdFechar" type="button">Fechar</button></div>');
+  function campoSalvo(){ try{ var v = localStorage.getItem('vilaca_buscador_campo'); if(v && CAMPOS.some(function(c){ return c[0] === v; })) return v; }catch(e){} return 'tudo'; }
+  /* 01/12 (R-069): uma busca só. Abre a janela com o campo de busca (digita ou lê o código), "onde procurar" e a lista; opts.auto abre direto quando acha um só. */
+  var seqBusca = 0, timerBusca = null;
+  async function buscar(termo, campo, opts){
+    campo = campo || campoSalvo(); termo = String(termo || '');
+    openModal('<h3 style="margin:0 0 8px;">Buscar</h3>'
+      + '<div class="bp-linha" style="flex-wrap:wrap;margin-bottom:8px;"><input id="bdInp" type="search" autocomplete="off" placeholder="Código da via, cliente, telefone, peça, preço, qualquer palavra…" aria-label="Buscar" style="flex:2 1 220px;" value="' + esc(termo) + '">'
+      + '<select id="bdSel" aria-label="Onde procurar" style="flex:1 1 150px;min-height:40px;border:1px solid var(--line-strong,#C5D0DA);border-radius:10px;padding:0 8px;font:inherit;background:var(--surface);color:var(--ink);">'
+      + CAMPOS.map(function(c){ return '<option value="' + c[0] + '"' + (c[0] === campo ? ' selected' : '') + '>' + esc(c[1]) + '</option>'; }).join('') + '</select>'
+      + '<button type="button" class="bp-b pri" id="bdIr">Buscar</button></div>'
+      + '<div id="bdRes" class="bd-res"><div class="muted" style="padding:10px 2px;">Digite ou leia o código. Aparece a lista e, ao tocar, a informação completa.</div></div><div class="modal-actions"><button class="btn btn-ghost" id="bdFechar" type="button">Fechar</button></div>');
     document.getElementById('bdFechar').onclick = closeModal;
+    var inp = document.getElementById('bdInp'), sel = document.getElementById('bdSel');
+    var ir = function(o){ var t = inp.value.trim(); if(t.replace(/\s+/g, '').length < 2){ var bx = document.getElementById('bdRes'); if(bx) bx.innerHTML = '<div class="muted" style="padding:10px 2px;">Digite pelo menos 2 letras ou números.</div>'; return; } rodar(t, sel.value, o); };
+    document.getElementById('bdIr').onclick = function(){ ir(); };
+    sel.onchange = function(){ try{ localStorage.setItem('vilaca_buscador_campo', sel.value); }catch(e){} ir(); };
+    inp.addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); clearTimeout(timerBusca); ir({ auto:true }); } });
+    inp.addEventListener('input', function(){ clearTimeout(timerBusca); timerBusca = setTimeout(function(){ if(inp.value.trim().replace(/\s+/g, '').length >= 2) ir(); }, 400); });
+    if(window.Leitor) Leitor.ligar(inp, function(){ clearTimeout(timerBusca); ir({ auto:true }); }, { espera: 120 });
+    setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 40);
+    if(termo.replace(/\s+/g, '').length >= 2) rodar(termo, campo, opts);
+  }
+  async function rodar(termo, campo, opts){
+    var meu = ++seqBusca, box = document.getElementById('bdRes'); if(!box) return;
+    box.innerHTML = '<div class="muted" style="padding:10px 2px;">Buscando…</div>';
     var r = null; try{ r = await chamar({ termo: termo, campo: campo }); }catch(e){ r = { error:'Sem conexão. Confira a internet e tente de novo.' }; }
-    var box = document.getElementById('bdRes'); if(!box) return;
+    if(meu !== seqBusca) return;
+    box = document.getElementById('bdRes'); if(!box) return;
     if(!r || r.error){ box.innerHTML = '<div class="muted" style="padding:10px 2px;">' + esc((r && r.error) || 'Não consegui buscar agora.') + '</div>'; return; }
     var itens = r.itens || []; ultimo = { campo: campo, termo: termo, itens: itens };
     if(!itens.length){ box.innerHTML = '<div class="muted" style="padding:10px 2px;">' + esc(r.aviso || 'Nada encontrado. Tente outra palavra ou outro campo.') + '</div>'; return; }
+    if(opts && opts.auto && itens.length === 1){ abrirItem(itens[0]); return; }
     box.innerHTML = '<div class="muted" style="font-size:12.5px;margin-bottom:6px;">' + itens.length + ' resultado(s). Toque para abrir.</div>' + itens.map(function(it, i){
       var tag = it.tipo === 'via' ? (ROT_VIA[it.viaTipo] || 'Via') : (ROT_TIPO[it.tipo] || it.tipo);
       return '<button type="button" class="bd-item" data-bd="' + i + '"><span class="bd-tag bd-' + esc(it.tipo) + '">' + esc(tag) + '</span><span class="bd-txt"><b>' + marcar(it.titulo, termo) + '</b>'
@@ -101,5 +124,5 @@
     + '.bd-tag.bd-cliente{background:#E3F4EA;color:#1B7A43;}.bd-tag.bd-produto{background:#FBF5E2;color:#8A6D12;}.bd-tag.bd-tarefa{background:#EEE7F7;color:#5B3B8C;}'
     + '.bd-ficha{display:flex;flex-direction:column;gap:2px;}.bd-l{display:flex;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);}.bd-l span{flex:0 0 120px;color:var(--muted);font-size:13px;}.bd-l b{font-weight:600;min-width:0;word-break:break-word;}';
   function css(){ if(document.getElementById('bdCss')) return; var s = document.createElement('style'); s.id = 'bdCss'; s.textContent = CSS; document.head.appendChild(s); }
-  window.Buscador = { html: function(){ css(); return htmlCaixa(); }, ligar: ligar, buscar: buscar };
+  window.Buscador = { html: function(){ css(); return htmlCaixa(); }, ligar: ligar, buscar: function(t, c, o){ css(); return buscar(t, c, o); }, abrir: function(){ css(); return buscar('', null); } };
 })();

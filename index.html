@@ -2817,28 +2817,19 @@ function mostrarCadastroHome(){
 function renderLeitorBar(mostrar){
   const leitorWrap = document.getElementById('vendasHomeLeitorBar');
   const comChamar = !!mostrar && mostrar!=='semChamar' && anivPermitido();   // Chamar cliente: só no PDV, para quem tem o Marketing
-  const comPreco = !!mostrar && mostrar!=='semChamar' && subPdvPermitidos().includes('preco');
   const temCam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   leitorWrap.innerHTML = mostrar ? `<div class="leitor-linha">
-    <div class="busca-pdv" id="boxBuscaVia">
+    <div class="busca-pdv" id="boxBuscaVia" style="flex:1 1 100%;">
       <span class="gc-icon" style="background:#FBF5E2;color:#8A6D12;">${iconeSvg('scan')}</span>
       <div class="bp-corpo">
-        <span class="vh-label">BUSCAR VIA</span>
-        <div class="bp-linha"><input id="inpBuscaVia" type="text" autocomplete="off" placeholder="Código da via (MC1V, JV3P…), nome ou telefone do cliente" aria-label="Buscar via ou cliente"><button type="button" class="bp-b pri" id="btnBuscaVia">Buscar</button>${temCam ? '<button type="button" class="bp-b" id="btnCamVia" title="Ler com a câmera" aria-label="Ler com a câmera">Câmera</button>' : ''}</div>
+        <span class="vh-label">BUSCAR</span>
+        <div class="bp-linha"><input id="inpBuscaVia" type="text" autocomplete="off" placeholder="${mostrar==='semChamar' ? 'Código da via (MC1V, JV3P…)' : 'Digite ou leia o código: via, cliente, telefone, peça, preço…'}" aria-label="Buscar"><button type="button" class="bp-b pri" id="btnBuscaVia">Buscar</button>${temCam ? '<button type="button" class="bp-b" id="btnCamVia" title="Ler com a câmera" aria-label="Ler com a câmera">Câmera</button>' : ''}</div>
       </div>
     </div>
-    ${comPreco ? `<div class="busca-pdv" id="boxBuscaPreco">
-      <span class="gc-icon" style="background:#E3F4EA;color:#1B7A43;">${iconeSvg('scan')}</span>
-      <div class="bp-corpo">
-        <span class="vh-label">BUSCAR PREÇO</span>
-        <div class="bp-linha"><input id="inpBuscaPreco" type="text" autocomplete="off" placeholder="Código ou nome da peça" aria-label="Buscar preço"><button type="button" class="bp-b pri" id="btnBuscaPreco">Buscar</button></div>
-      </div>
-    </div>` : ''}
     ${comChamar ? `<button type="button" class="vendas-home-chamar" id="btnChamarClienteShell">
       <span class="gc-icon">${iconeSvg('chat')}</span>
       <span class="vh-label">Chamar cliente</span>
     </button>` : ''}
-    ${mostrar!=='semChamar' && window.Buscador ? Buscador.html() : ''}
   </div>` : '';
   // BUSCAR VIA: digitou e Enter/Buscar, ou leitor (lê sozinho) → abre a via
   const inpVia = document.getElementById('inpBuscaVia');
@@ -2848,6 +2839,7 @@ function renderLeitorBar(mostrar){
       if(c.length < 2){ showToast('Digite o código da via ou o nome/telefone do cliente.'); return; }
       inpVia.value = '';
       // 21/11: código de via (MC1V, JV3P…) ou código do cliente (6 dígitos) abre direto; nome ou telefone do cliente abre a busca com as vias dele
+      // 01/12 (R-069): uma busca só — código de via abre direto; qualquer outro dado abre a lista do Buscador (tudo: via, cliente, produto, tarefa…)
       if(ehCodigoDeVia(c)) navegarParaCodigoVia(c, { senaoBuscar: bruto }); else buscarClienteNaBarra(bruto);
     };
     document.getElementById('btnBuscaVia').addEventListener('click', irVia);
@@ -2855,22 +2847,14 @@ function renderLeitorBar(mostrar){
     if(window.Leitor) Leitor.ligar(inpVia, ()=> irVia(), { espera: 120 });
     const bc = document.getElementById('btnCamVia'); if(bc) bc.addEventListener('click', abrirLeitorCodigo);
   }
-  // BUSCAR PREÇO: código ou nome da peça → tela Consulta de preço
-  const inpPr = document.getElementById('inpBuscaPreco');
-  if(inpPr){
-    const irPreco = ()=>{ const t = inpPr.value.trim(); if(!t){ showToast('Digite o código ou o nome da peça.'); return; } inpPr.value = ''; abrirConsultaPreco(t); };
-    document.getElementById('btnBuscaPreco').addEventListener('click', irPreco);
-    inpPr.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); irPreco(); } });
-    if(window.Leitor) Leitor.ligar(inpPr, ()=> irPreco(), { espera: 120 });
-  }
   const btnCh = document.getElementById('btnChamarClienteShell');
   if(btnCh) btnCh.addEventListener('click', abrirChamarClienteShell);
-  if(window.Buscador) Buscador.ligar();   // 22/11: BUSCADOR (qualquer palavra + onde procurar)
 }
 
 /* 21/11: a barra BUSCAR VIA também acha CLIENTE: o que não parece código de via vai para a busca geral (vias + clientes) já preenchida. */
 function ehCodigoDeVia(t){ const c = String(t||'').replace(/\s+/g,'').toUpperCase(); return /^[A-Z]{1,4}-?\d{1,7}[A-Z]{0,2}$/.test(c) || /^\d{6}$/.test(c); }
 function buscarClienteNaBarra(termo){
+  if(window.Buscador && currentUser && currentUser.nivel!=='oficina'){ Buscador.buscar(termo, 'tudo', { auto:true }); return; }   // 01/12 (R-069)
   abrirBuscaGeral();
   const inp = document.getElementById('buscaInput'); if(!inp) return;
   inp.value = termo; executarBusca(termo);
@@ -2991,6 +2975,8 @@ let __buscaTimer = null, __buscaSeq = 0, __buscaItens = [], __buscaSel = -1;
 function buscaMoeda(v){ const n = Number(v); return Number.isFinite(n) && n ? 'R$ ' + n.toLocaleString('pt-BR',{minimumFractionDigits:2, maximumFractionDigits:2}) : ''; }
 function buscaData(s){ const m = String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; }
 function buscaNomeLoja(id){ const l = ((config && config.lojas) || []).find(x=>x.id===id); return l ? (l.abreviacao || l.nome || '') : ''; }
+/* 01/12 (R-069): botão da lupa e atalho "/" abrem a mesma busca única do PDV (Buscador); a oficina segue na busca antiga só de vias. */
+function abrirBuscaUnica(){ if(window.Buscador && currentUser && currentUser.nivel!=='oficina') Buscador.abrir(); else abrirBuscaGeral(); }
 function abrirBuscaGeral(){
   if(!currentUser) return;
   const ov = document.getElementById('buscaOverlay'), inp = document.getElementById('buscaInput');
@@ -3042,7 +3028,7 @@ async function executarBusca(termo){
 (function ligarBuscaGeral(){
   const btn = document.getElementById('btnBuscaGeral'), ov = document.getElementById('buscaOverlay'), inp = document.getElementById('buscaInput');
   if(!btn || !ov || !inp) return;
-  btn.addEventListener('click', abrirBuscaGeral);
+  btn.addEventListener('click', abrirBuscaUnica);
   document.getElementById('buscaFechar').addEventListener('click', fecharBuscaGeral);
   ov.addEventListener('click', e=>{ if(e.target === ov) fecharBuscaGeral(); });
   inp.addEventListener('input', ()=>{ clearTimeout(__buscaTimer); __buscaTimer = setTimeout(()=> executarBusca(inp.value), 300); });
@@ -3061,7 +3047,7 @@ async function executarBusca(termo){
     if(e.key!=='/' || !currentUser || ov.classList.contains('show')) return;
     const t = (e.target && e.target.tagName || '').toUpperCase();
     if(['INPUT','TEXTAREA','SELECT'].includes(t) && e.target.id!=='scannerInput') return;
-    e.preventDefault(); abrirBuscaGeral();
+    e.preventDefault(); abrirBuscaUnica();
   });
 })();
 
