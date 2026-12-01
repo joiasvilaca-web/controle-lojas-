@@ -1198,7 +1198,7 @@
 
   /* 30/11 (Felipe, R-063): ranking de vendedoras pelo LÍQUIDO (recebido − cancelamentos), com % da loja e % do grupo. */
   function rankingVendedoras(){
-    const mv = CaixaCalc.movimentos(dadosCaixaDash(), pIni(), pFim(), "");
+    const mv = CaixaCalc.movimentosVenda(dadosCaixaDash(), pIni(), pFim(), "");
     const acc = {}, porLoja = {}; let grupo = 0;
     const add = (m, sinal)=>{
       const r = m.reg || {}; if(!r.vendedora) return;
@@ -1248,12 +1248,11 @@
   function totalDoMesPorLoja(){
     const hoje = new Date(refG);   // metas são mensais: usa o mês do período escolhido, até hoje
     const ini = vgDataStr(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), fim0 = vgDataStr(new Date(hoje.getFullYear(), hoje.getMonth()+1, 0)), fim = fim0 > vgDataStr(new Date()) ? vgDataStr(new Date()) : fim0;
-    const mv = CaixaCalc.movimentos(dadosCaixaDash(), ini, fim, "");
+    const mv = CaixaCalc.movimentosVenda(dadosCaixaDash(), ini, fim, "");   // 01/12 (R-076): mesma conta de Lançamentos/DP
     const totais = {};
     mv.entradas.forEach(m=>{ const n = nomeLojaDash(m.lojaId) || "—"; totais[n] = (totais[n]||0) + m.valor; });
     mv.saidas.forEach(m=>{ const n = nomeLojaDash(m.lojaId) || "—"; totais[n] = (totais[n]||0) - m.valor; });
-    // 22/11: via ABANDONADA não passa pelo caixa, mas a loja perde a venda na meta do mês da baixa (valor integral recebido)
-    (orders||[]).forEach(o=>{ if(o && o.status==="abandonada" && o.abandono){ const d = vgDataStr(new Date(Number(o.abandono.em)||0)); if(d>=ini && d<=fim){ const n = nomeLojaDash(o.lojaId) || "—"; totais[n] = (totais[n]||0) - (Number(o.abandono.direto)||0); } } });
+    // 01/12 (R-076): via ABANDONADA/cancelada já sai pelo movimentosVenda (valor recebido, no dia da baixa)
     return totais;
   }
 
@@ -1403,7 +1402,7 @@
     const total = totVendas + totOrdens;
     /* 29/11 (Felipe): RECEBIDO = o que entrou no período (data do pagamento) menos devoluções de cancelamento; LANÇADO P/ FUTURO = fiado e pagamento na entrega lançados no período.
        O que vence hoje mas ainda não foi recebido NÃO entra. */
-    const mvP = CaixaCalc.movimentos(dadosCaixaDash(), ini, fim, "");
+    const mvP = CaixaCalc.movimentosVenda(dadosCaixaDash(), ini, fim, "");   // 01/12 (R-076): visão VENDA = mesma conta de Lançamentos/DP (crédito usado entra; cancelamento para crédito desconta; recarga fora)
     const recBruto = mvP.totEntradas;
     const recDevol = mvP.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").reduce((s,m)=> s + m.valor, 0);
     const recLiq = recBruto - recDevol;
@@ -2412,7 +2411,7 @@
       /* 30/11 (Felipe, R-064): FORMATO 1 = total vendido (líquido recebido, mesma conta da Visão geral) − TODOS os gastos do período. */
       let vendidoLiq = 0;
       try{
-        const mvM = CaixaCalc.movimentos(dadosCaixaDash(), filtrosMargem.dataIni, filtrosMargem.dataFim, lj ? lj.id : "");
+        const mvM = CaixaCalc.movimentosVenda(dadosCaixaDash(), filtrosMargem.dataIni, filtrosMargem.dataFim, lj ? lj.id : "");
         vendidoLiq = mvM.totEntradas - mvM.saidas.filter(m=> m.tipo === "Devolução (cancelamento)").reduce((t,m)=> t + m.valor, 0);
       }catch(e){}
       const gastoTodos = cats.reduce((a,[,v])=> a+v, 0);

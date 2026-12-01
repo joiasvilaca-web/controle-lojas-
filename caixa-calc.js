@@ -117,7 +117,72 @@
     return { entradas: entradas, saidas: saidas, naoDinheiro: naoDinheiro, creditosGerados: entradas.filter(function(m){ return m.creditoSobra > 0.004; }), totEntradas: soma(entradas), totSaidas: soma(saidas) };
   }
 
-  var api = { movimentos: movimentos, nomeForma: nomeForma, diaDeTs: diaDeTs, diaLancamento: diaLancamento, valorDe: valorDe, valorEntrada: valorEntrada, creditoSobra: creditoSobra, creditoOuroUsado: creditoOuroUsado, ehCanc: ehCanc, lojaIdDoGasto: lojaIdDoGasto, NAO_DINHEIRO: NAO_DINHEIRO };
+  /* ===== VISÃO "VENDA" (01/12, Felipe, REGRAS.md R-076): a MESMA conta do fechamento/comissão de Lançamentos e DP ===========================
+   * Regime de caixa de VENDA (não de dinheiro): entra o que foi pago (inclui crédito do cliente USADO como pagamento, no dia do uso); a recarga de
+   * crédito não conta; cancelamento/abandono desconta o que foi recebido (mesmo que tenha virado crédito do cliente), no dia do cancelamento;
+   * troca/devolução com diferença negativa desconta no dia; fiado e cashback/sem custo não entram até serem recebidos. O Caixa continua só dinheiro.
+   * Espelho de lancamentos-api.ts › calcularAutoCompleto (o teste 88 compara os dois com os mesmos dados). Devolve { entradas, saidas, totEntradas, totSaidas }
+   * no mesmo formato de movimentos() (tipo 'Venda' | 'Pedido' | 'Devolução (cancelamento)'), para o Dashboard trocar só a fonte. */
+  var NAO_RECEBIDAS_V = ['__fiado', '__sem_custo', '__cashback'];
+  function dataLocalV(v){
+    if(v == null || v === '') return '';
+    if(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    var n = typeof v === 'number' ? v : (/^\d+$/.test(String(v)) ? Number(v) : Date.parse(String(v)));
+    if(!isFinite(n)) return '';
+    return new Date(n - 3 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+  function movimentosVenda(dados, de, ate, lojaId){
+    var dentro = function(d){ return !!d && d >= de && d <= ate; };
+    var daLoja = function(id){ return !lojaId || id === lojaId; };
+    var entradas = [], saidas = [];
+    var conta = function(p){ return !!p && NAO_RECEBIDAS_V.indexOf(p.formaId) < 0; };
+    var recebido = function(r){ return (r.pagamentos || []).reduce(function(a, p){ return a + (conta(p) ? valorDe(p) : 0); }, 0); };
+    function ent(r, ehOS, dia, valor, tipo, forma){
+      if(!(valor > 0.004) || !dentro(dia) || !daLoja(r.lojaId)) return;
+      entradas.push({ dia: dia, lojaId: r.lojaId || '', tipo: tipo || (ehOS ? 'Pedido' : 'Venda'), via: r.codigoVia || r.via || '', cliente: r.cliente || '', forma: forma || '', formaId: '', valor: valor, usado: valor, creditoSobra: 0, reg: r, ehOS: !!ehOS, obs: '' });
+    }
+    function sai(r, ehOS, dia, valor, obs){
+      if(!(valor > 0.004) || !dentro(dia) || !daLoja(r.lojaId)) return;
+      saidas.push({ dia: dia, lojaId: r.lojaId || '', tipo: 'Devolução (cancelamento)', via: r.codigoVia || r.via || '', cliente: r.cliente || '', forma: 'DEVOLUÇÃO', valor: valor, reg: r, ehOS: !!ehOS, obs: obs || r.motivoCancelamento || '' });
+    }
+    var origemPorDebito = {}, osSet = [];
+    (dados.vendas || []).forEach(function(v){ if(v && v.tipo !== 'recebimentoFiado' && v.fiadoDebitoId) origemPorDebito[v.fiadoDebitoId] = v; });
+    (dados.ordens || []).forEach(function(o){ if(o && o.fiadoDebitoId){ origemPorDebito[o.fiadoDebitoId] = o; osSet.push(o); } });
+    (dados.vendas || []).forEach(function(v){
+      if(!v || v.tipo === 'recargaCredito') return;
+      if(v.tipo === 'recebimentoFiado'){
+        var ref = v.refFiado && v.refFiado.debitoId ? origemPorDebito[v.refFiado.debitoId] : null;
+        if(v.status !== 'cancelada') ent(v, ref ? osSet.indexOf(ref) >= 0 : false, dataLocalV(v.data), recebido(v), 'Fiado recebido', 'FIADO RECEBIDO');
+        return;
+      }
+      var dataVenda = dataLocalV(v.data);
+      (v.pagamentos || []).forEach(function(p){ if(conta(p) && valorDe(p) > 0) ent(v, false, dataLocalV(p.data) || dataVenda, valorDe(p), 'Venda', nomeForma(p, dados.formas || [])); });
+      if(v.status === 'cancelada') sai(v, false, dataLocalV(v.canceladoEm), recebido(v));
+      else (v.trocas || []).forEach(function(t){
+        var dif = Number(t.diferenca) || 0, dt = dataLocalV(t.data);
+        if(dif > 0 && NAO_RECEBIDAS_V.indexOf(t.formaDiferenca) < 0) ent(v, false, dt, dif, 'Venda', 'TROCA (DIFERENÇA)');
+        else if(dif < 0) sai(v, false, dt, Math.abs(dif), 'devolução/troca');
+      });
+    });
+    (dados.ordens || []).forEach(function(o){
+      if(!o || o.status === 'rascunho') return;
+      var cancelada = /^cancel|^abandon/.test(String(o.status || ''));
+      var naVolta = o.momentoPagamento === 'na_volta';
+      var dataEntrega = o.status === 'entregue' ? dataLocalV(o.recebidoEm) : '';
+      var dataCriacao = dataLocalV(o.criadoEm) || dataLocalV(o.data);
+      var houve = false;
+      (o.pagamentos || []).forEach(function(p){
+        if(!(conta(p) && valorDe(p) > 0)) return;
+        var dt = naVolta ? dataEntrega : (dataLocalV(p.data) || dataCriacao);
+        if(dt){ ent(o, true, dt, valorDe(p), 'Pedido', nomeForma(p, dados.formas || [])); houve = true; }
+      });
+      if(cancelada && houve) sai(o, true, dataLocalV(o.canceladoEm), recebido(o));
+    });
+    var soma = function(l){ return l.reduce(function(a, m){ return a + m.valor; }, 0); };
+    return { entradas: entradas, saidas: saidas, totEntradas: soma(entradas), totSaidas: soma(saidas) };
+  }
+
+  var api = { movimentos: movimentos, movimentosVenda: movimentosVenda, nomeForma: nomeForma, diaDeTs: diaDeTs, diaLancamento: diaLancamento, valorDe: valorDe, valorEntrada: valorEntrada, creditoSobra: creditoSobra, creditoOuroUsado: creditoOuroUsado, ehCanc: ehCanc, lojaIdDoGasto: lojaIdDoGasto, NAO_DINHEIRO: NAO_DINHEIRO };
   if(typeof window !== 'undefined') window.CaixaCalc = api;
   if(typeof module !== 'undefined') module.exports = api;
 })();
