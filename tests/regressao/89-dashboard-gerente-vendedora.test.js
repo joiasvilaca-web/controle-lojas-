@@ -30,5 +30,6 @@ module.exports = { casos: [
     t.ok(/f\.destaque \? 6\*Math\.cos/.test(d) && /\(sua loja\)/.test(d) && /destaque: minhasNomes\.has\(nome\)/.test(d), 'pizza por loja destaca a loja da pessoa');
     t.ok(/const metaGrupo = \["loja_mc","loja_jb","loja_jn"\]/.test(d) && /meuMes \/ metaGrupo/.test(d), '% do grupo = vendas do mês ÷ meta somada JV+JN+MC (R-132)');
     t.ok(/QTD_VEND_FIXA = \{ loja_mc: 3, loja_jb: 3, loja_jn: 4 \}/.test(d), 'ritmo da vendedora: Marechal 3, JV 3, Shopping 4 vendedoras (R-133)');
+    t.ok(/dashboard-grupo/.test(d) && /totaisGrupoCache\[ini\+"\|"\+fim\]/.test(d), 'pizza por loja: totais das outras lojas vêm do servidor para gerente/vendedora (R-134)');
   } },
 ] };
