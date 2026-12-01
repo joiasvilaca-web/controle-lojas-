@@ -34,7 +34,7 @@ Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Fel
 - **R-010** (12/11) Mudança que afeta dado gravado vale também para os registros ANTIGOS (com backup antes). **Teste:** —
 - **R-011** (14/09 + 01/11) Listas e relatórios não carregam sozinhos ao abrir (só ao apertar o botão). **Exceção (01/11):** cards Pedido, Venda e Orçamento já abrem mostrando o que foi gerado no dia. **Teste:** —
 - **R-012** (11/09) Texto livre salvo em MAIÚSCULAS; formas de pagamento e status sempre em MAIÚSCULAS. Telefone `(XX) XXXXX-XXXX`, DDD separado. **Teste:** —
-- **R-014** (29/11) Somatórios "total com nota" e "total sem nota" (valores em R$) só aparecem para a DIRETORIA, em todos os módulos: Dashboard (cartão Com nota × sem nota e Comparativo por loja), Caixa › Sem nota/Com nota e Vendas › Sem nota/Com nota. As listas e a contagem continuam para quem já via. **Onde:** dashboard.html, caixa.html, vendas.html. **Teste:** 72
+- **R-014** (29/11) Somatórios "total com nota" e "total sem nota" (valores em R$) só aparecem para a DIRETORIA, em todos os módulos: Dashboard (cartões Total com nota / Total sem nota), Caixa › Sem nota/Com nota e Vendas › Sem nota/Com nota. As listas e a contagem continuam para quem já via. **Onde:** dashboard.html, caixa.html, vendas.html. **Teste:** 72
 
 ## 2. Venda, Pedido e pagamento
 
