@@ -1066,7 +1066,7 @@
 
     const abas = [];
     /* 30/11 (Felipe, R-064): abas Recebimentos, Vendas, Transferências e Farol saíram; Ordens de serviço virou pizza na Visão geral (a aba fica só para a oficina). */
-    if(mostraFinanceiro) abas.push(["geral","Visão geral"], ["analises","Análises"], ["formas","Formas de pagamento"]);
+    if(mostraFinanceiro) abas.push(["geral","Visão geral"], ["graficos","Gráficos"], ["analises","Análises"], ["formas","Formas de pagamento"]);
     if(!mostraFinanceiro) abas.push(["ordens","Ordens de serviço"]);
     if(ehDiretoriaDash) abas.push(["margem","Custo e margem"]);
 
@@ -1091,6 +1091,7 @@
         <div id="secAlertasRH"></div>
         <div class="section" id="secVisaoGeral"></div>
       </div>
+      <div class="dash-painel" data-painel="graficos" id="painel-graficos" role="tabpanel"><div class="section" id="secGraficos"></div></div>
       <div class="dash-painel" data-painel="analises" id="painel-analises" role="tabpanel"><div class="section" id="secInteligencia"></div></div>
       <div class="dash-painel" data-painel="formas" id="painel-formas" role="tabpanel"><div class="section" id="secFormasPag"></div></div>` : ""}
       ${!mostraFinanceiro ? `<div class="dash-painel" data-painel="ordens" id="painel-ordens" role="tabpanel"><div class="section" id="secOrdens"></div></div>` : ""}
@@ -1468,8 +1469,15 @@
     const osCobrado = somaV(osVivas);
     const pzOS = pizza([{ nome:"Total cobrado", valor:osCobrado, cor:"#7a1f3d" }, { nome:"Total cortesias", valor:osCortesia, cor:"#c9a24a" }, { nome:"Total garantia", valor:osGarantia, cor:"#2f6f8f" }], "Ordens de serviço");
 
-    box.innerHTML = `
-      <style>
+    /* 30/11 (Felipe, R-065): pizza de gastos (9 maiores categorias + demais) também na aba Gráficos — período e lojas da barra do topo. */
+    const gcat = {};
+    (gastosDash||[]).forEach(g=>{ if(!g || g.status === "cancelado") return; const d = String(g.vencimento || g.criadoEm || "").slice(0,10); if(!noPeriodo(d)) return;
+      if(lojasSelG && !lojasSelG.has(g.lojaId)) return; const c = g.categoria || "Outros"; gcat[c] = (gcat[c]||0) + (Number(g.valor)||0); });
+    const gLista = Object.entries(gcat).sort((a,b)=> b[1]-a[1]);
+    const gFatias = gLista.slice(0,9).map(([nome,valor])=>({ nome, valor })); if(gLista.length > 9) gFatias.push({ nome:`Demais gastos (${gLista.length-9})`, valor: gLista.slice(9).reduce((t,c)=> t + c[1], 0), cor:"#8a8f98" });
+    const pzGastos = pizza(gFatias, "Gastos por categoria");
+    const boxG = document.getElementById("secGraficos");
+    if(boxG) boxG.innerHTML = `<style>
         .vg-pz{ display:flex; align-items:center; gap:18px; flex-wrap:wrap; margin-top:10px; }
         .vg-pz svg{ flex:0 0 auto; }
         .vg-pz-leg{ flex:1 1 200px; min-width:0; display:flex; flex-direction:column; gap:6px; }
@@ -1477,31 +1485,8 @@
         .vg-pz-it i{ width:12px; height:12px; border-radius:3px; }
         .vg-pz-it span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .vg-pz-it em{ font-style:normal; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
-      </style>
-      <style>
-        .vg-farol{ display:flex; align-items:center; gap:28px; flex-wrap:wrap; border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:14px; background:var(--surface); }
-        .vg-farol-preco{ font-size:22px; font-weight:800; font-variant-numeric:tabular-nums; }
-      </style>
-      ${ehDir ? `<div id="vgFarol"></div>` : ""}
-      <div class="vg-head">
-        <div>
-          <h2 class="section-title">Visão geral</h2>
-          <p class="section-sub">${ini === fim ? fmtDate(fim) : `${fmtDate(ini)} a ${fmtDate(fim)}`} · ${escapeHtml(rotuloLojasSel())}</p>
-        </div>
-      </div>
-      <div class="vg-kpis">
-        <div class="vg-kpi"><div class="lbl">Total líquido vendido</div><div class="num" title="${escapeHtml(fmtMoeda(recLiq))}">${fmtMoeda(recLiq)}</div><div class="det">Recebido ${fmtMoeda(recBruto)} − cancelamentos ${fmtMoeda(recDevol)}</div></div>
-        <div class="vg-kpi${aReceber>0?" alerta":""}"><div class="lbl">Total a receber</div><div class="num" title="${escapeHtml(fmtMoeda(aReceber))}">${fmtMoeda(aReceber)}</div><div class="det">Fiado ${fmtMoeda(futFiado)} · na entrega ${fmtMoeda(futEntrega)}</div></div>
-        <div class="vg-kpi"><div class="lbl">Total cancelamento</div><div class="num" title="${escapeHtml(fmtMoeda(recDevol))}">${fmtMoeda(recDevol)}</div><div class="det">Devolvido em crédito/caixa no período</div></div>
-      </div>
-      <div class="vg-kpis">
-        <div class="vg-kpi"><div class="lbl">Vias de vendas</div><div class="num">${fmtNum(viasV.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkV)}</div></div>
-        <div class="vg-kpi"><div class="lbl">Vias de pedidos</div><div class="num">${fmtNum(viasO.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkO)}</div></div>
-      </div>
-      ${!ehDir ? "" : `<div class="vg-kpis">   <!-- 29/11 (R-014): somatório com/sem nota só para a diretoria -->
-        <div class="vg-kpi"><div class="lbl">Total com nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.com))}">${fmtMoeda(nota.com)}</div><div class="det">${recLiq>0 ? Math.round(nota.com/recLiq*100) : 0}% do líquido</div></div>
-        <div class="vg-kpi"><div class="lbl">Total sem nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.sem))}">${fmtMoeda(nota.sem)}</div><div class="det">${recLiq>0 ? Math.round(nota.sem/recLiq*100) : 0}% do líquido · com + sem = total líquido</div></div>
-      </div>`}
+</style>
+      <div class="vg-head"><div><h2 class="section-title">Gráficos</h2><p class="section-sub">${ini === fim ? fmtDate(fim) : `${fmtDate(ini)} a ${fmtDate(fim)}`} · ${escapeHtml(rotuloLojasSel())}</p></div></div>
       <div class="vg-grid">
         <div class="vg-card">
           <h3>Movimento: vendas × O.S.</h3>
@@ -1536,6 +1521,46 @@
           ${pzOS}
         </div>
       </div>
+      <div class="vg-card" style="margin-top:12px;">
+        <h3>Gastos por categoria</h3>
+        <p class="vg-sub">Os 9 maiores gastos do período + demais (até 10 fatias)</p>
+        ${pzGastos}
+      </div>
+    `;
+    box.innerHTML = `
+      <style>
+        .vg-pz{ display:flex; align-items:center; gap:18px; flex-wrap:wrap; margin-top:10px; }
+        .vg-pz svg{ flex:0 0 auto; }
+        .vg-pz-leg{ flex:1 1 200px; min-width:0; display:flex; flex-direction:column; gap:6px; }
+        .vg-pz-it{ display:grid; grid-template-columns:12px minmax(0,1fr) auto auto; gap:8px; align-items:center; font-size:13px; }
+        .vg-pz-it i{ width:12px; height:12px; border-radius:3px; }
+        .vg-pz-it span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .vg-pz-it em{ font-style:normal; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
+      </style>
+      <style>
+        .vg-farol{ display:flex; align-items:center; gap:28px; flex-wrap:wrap; border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:14px; background:var(--surface); }
+        .vg-farol-preco{ font-size:22px; font-weight:800; font-variant-numeric:tabular-nums; }
+      </style>
+      ${ehDir ? `<div id="vgFarol"></div>` : ""}
+      <div class="vg-head">
+        <div>
+          <h2 class="section-title">Visão geral</h2>
+          <p class="section-sub">${ini === fim ? fmtDate(fim) : `${fmtDate(ini)} a ${fmtDate(fim)}`} · ${escapeHtml(rotuloLojasSel())}</p>
+        </div>
+      </div>
+      <div class="vg-kpis">
+        <div class="vg-kpi"><div class="lbl">Total líquido vendido</div><div class="num" title="${escapeHtml(fmtMoeda(recLiq))}">${fmtMoeda(recLiq)}</div><div class="det">Recebido ${fmtMoeda(recBruto)} − cancelamentos ${fmtMoeda(recDevol)}</div></div>
+        <div class="vg-kpi${aReceber>0?" alerta":""}"><div class="lbl">Total a receber</div><div class="num" title="${escapeHtml(fmtMoeda(aReceber))}">${fmtMoeda(aReceber)}</div><div class="det">Fiado ${fmtMoeda(futFiado)} · na entrega ${fmtMoeda(futEntrega)}</div></div>
+        <div class="vg-kpi"><div class="lbl">Total cancelamento</div><div class="num" title="${escapeHtml(fmtMoeda(recDevol))}">${fmtMoeda(recDevol)}</div><div class="det">Devolvido em crédito/caixa no período</div></div>
+      </div>
+      <div class="vg-kpis">
+        <div class="vg-kpi"><div class="lbl">Vias de vendas</div><div class="num">${fmtNum(viasV.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkV)}</div></div>
+        <div class="vg-kpi"><div class="lbl">Vias de pedidos</div><div class="num">${fmtNum(viasO.length)}</div><div class="det">Ticket médio ${fmtMoeda(tkO)}</div></div>
+      </div>
+      ${!ehDir ? "" : `<div class="vg-kpis">   <!-- 29/11 (R-014): somatório com/sem nota só para a diretoria -->
+        <div class="vg-kpi"><div class="lbl">Total com nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.com))}">${fmtMoeda(nota.com)}</div><div class="det">${recLiq>0 ? Math.round(nota.com/recLiq*100) : 0}% do líquido</div></div>
+        <div class="vg-kpi"><div class="lbl">Total sem nota</div><div class="num" title="${escapeHtml(fmtMoeda(nota.sem))}">${fmtMoeda(nota.sem)}</div><div class="det">${recLiq>0 ? Math.round(nota.sem/recLiq*100) : 0}% do líquido · com + sem = total líquido</div></div>
+      </div>`}
       <div class="vg-fonte">Líquido = o que entrou no período (pela data do pagamento) menos cancelamentos. A receber (fiado e pagar na entrega) não entra no líquido. Nota = a nota marcada em cada via de venda/pedido.</div>
     `;
     if(ehDir) renderFarolTopo(false);
@@ -1922,16 +1947,13 @@
       lista.forEach(g=>{ const c=g.categoria||"Outros"; porCat[c]=(porCat[c]||0)+Number(g.valor||0); });
       const cats = Object.entries(porCat).sort((a,b)=>b[1]-a[1]);
       const rotulo = met==="pagos"?"Total pago":met==="apagar"?"Total a pagar":"Total geral";
-      const fatiasGastos = cats.slice(0,9).map(([nome,valor])=>({ nome, valor }));
-      if(cats.length > 9) fatiasGastos.push({ nome:`Demais gastos (${cats.length-9})`, valor: cats.slice(9).reduce((t,c)=> t + c[1], 0), cor:"#8a8f98" });
       el.innerHTML = `
         <div class="kpis compactos" style="margin-top:4px;">
           ${kpiHtml(rotulo, fmtMoeda(total), met==="apagar"?"wait":"danger")}
           ${kpiHtml("Lançamentos", fmtNum(lista.length))}
           ${kpiHtml("Maior categoria", cats.length>0?escapeHtml(cats[0][0]):"—", "", "", "menor")}
         </div>
-        <p class="sub-titulo" style="margin-top:8px;">Os 9 maiores gastos por categoria + demais (até 10 fatias)</p>
-        ${pizzaDash(fatiasGastos, "Gastos por categoria")}`;
+        <p class="muted" style="margin:8px 0 0;font-size:13px;">A pizza de gastos por categoria está na aba Gráficos.</p>`;
     }
     (function initCardGastos(){
       const selLoja = document.getElementById("gdLoja");
@@ -2120,7 +2142,9 @@
       ${kpiHtml("Formas usadas", fmtNum(lista.length))}
     `;
     const naoDinLista = Object.entries(naoDin);
+    const fpFat = lista.slice(0,9).map(x=>({ nome:x.nome, valor:x.valor })); const fpRest = lista.slice(9).reduce((t,x)=> t + x.valor, 0); if(fpRest > 0) fpFat.push({ nome:"Demais", valor:fpRest });
     document.getElementById("listaFormasPag").innerHTML = (lista.length ? `
+      ${pizzaDash(fpFat, "Formas de pagamento")}
       ${barrasHtml(lista.map(x=>({ nome: `${x.nome} · ${x.qtd} ${x.qtd===1?"pagamento":"pagamentos"} · ${total ? Math.round(x.valor/total*100) : 0}%`, valor: x.valor })), fmtMoeda)}
     ` : vazioHtml("Nenhum pagamento recebido neste período.", "Troque o período ou a data de referência."))
     + (naoDinLista.length ? `<p class="section-sub" style="margin-top:14px;"><b>Não é dinheiro</b> (não entra no recebido): ${naoDinLista.map(([n,x])=>`${escapeHtml(n)} ${fmtMoeda(x.valor)} (${x.qtd})`).join(" · ")}</p>` : "");
