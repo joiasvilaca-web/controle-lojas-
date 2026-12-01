@@ -804,7 +804,6 @@
     aplicarSelecaoLojas();
   }
   let baseGrupo = null;
-  let gfxModo = 0;   // 01/12 (R-136): diretoria — 0 geral · 1 por loja · 2 por vendedora
   let totaisGrupoCache = {}, totaisGrupoBuscando = {};
   async function buscarTotaisGrupo(de, ate){
     const k = de+"|"+ate; if(totaisGrupoBuscando[k] || totaisGrupoCache[k]) return;
@@ -1630,37 +1629,37 @@
       if(cru) return lista;
       return `<div class="vg-grid iguais">${lista.map(x=> `<div class="vg-card"><h3>${x.t}</h3>${x.h}</div>`).join("")}</div>`;
     };
-    /* 01/12 (R-137): comparação LADO A LADO — uma linha por tipo de gráfico, uma coluna por loja (ou por vendedora). */
-    const cmpGfx = grupos=>{
-      if(!grupos.length) return `<div class="vg-vazio">Nada neste período.</div>`;
-      const listas = grupos.map(g=> cardsGfx(g.mv, g.os, true));
-      return `<style>.cmp-row{ display:grid; grid-auto-flow:column; grid-auto-columns:minmax(230px,1fr); gap:14px; overflow-x:auto; padding-bottom:6px; }
-        .cmp-col .vg-pz{ flex-direction:column; align-items:flex-start; gap:8px; } .cmp-nome{ font-weight:800; font-size:14px; margin-top:6px; }</style>` +
-        listas[0].map((x,i)=> `<div class="vg-card" style="margin-top:14px;"><h3>${x.t}</h3><div class="cmp-row">${grupos.map((g,j)=> `<div class="cmp-col"><div class="cmp-nome">${escapeHtml(g.nome)}</div>${listas[j][i].h}</div>`).join("")}</div></div>`).join("");
-    };
-    const gfxNav = ehDir ? `<div class="gfx-nav" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 12px;">
-        <button class="btn btn-ghost btn-sm" data-gfx="ant" ${gfxModo===0?"disabled":""}>◀ Anterior</button>
-        <span style="font-weight:700;">${["Geral","Por loja","Por vendedora"][gfxModo]}</span>
-        <button class="btn btn-ghost btn-sm" data-gfx="prox" ${gfxModo===2?"disabled":""}>Próximo ▶</button>
-        <button class="btn btn-sm" data-gfx="ini" ${gfxModo===0?"disabled":""} style="margin-left:auto;">Voltar ao início (geral)</button>
-      </div>` : "";
-    let gfxOutros = "";
-    if(ehDir && gfxModo === 1){
-      const idsL = Array.from(new Set(mvP.entradas.concat(mvP.saidas).map(m=> m.lojaId || "")));
-      const lojasB = idsL.map(id=>({ id, nome: nomeLojaDash(id) || "Sem loja" })).sort((a,b)=> a.nome.localeCompare(b.nome));
-      gfxOutros = cmpGfx(lojasB.map(l=>{ const f = m=> (m.lojaId || "") === l.id;
-        return { nome:l.nome, mv:{ entradas: mvP.entradas.filter(f), saidas: mvP.saidas.filter(f) }, os: ordensP.filter(o=> (o.lojaId || "") === l.id) }; }));
-    }
-    if(ehDir && gfxModo === 2){
+    /* 01/12 (R-138): diretoria — gráficos gerais na tela; clicar num card abre página de comparativo (lojas ou vendedoras) daquele gráfico, com botão Fechar. */
+    const gruposCmp = modo=>{
+      if(modo === "lojas"){
+        const idsL = Array.from(new Set(mvP.entradas.concat(mvP.saidas).map(m=> m.lojaId || "")));
+        return idsL.map(id=>({ id, nome: nomeLojaDash(id) || "Sem loja" })).sort((x,y)=> x.nome.localeCompare(y.nome)).map(l=>{ const f = m=> (m.lojaId || "") === l.id;
+          return { nome:l.nome, mv:{ entradas: mvP.entradas.filter(f), saidas: mvP.saidas.filter(f) }, os: ordensP.filter(o=> (o.lojaId || "") === l.id) }; });
+      }
       /* só VENDEDORAS entram: gerente, diretor, administrativo e oficina ficam de fora */
       const ehSoVendedora = nome=>{ const lista = (configCompleto && configCompleto.funcionarios) || [], n = String(nome||"").trim().toLowerCase();
         const f = lista.find(x=> [x.nome, x.apelido].some(v=> v && String(v).trim().toLowerCase() === n)); if(!f) return false;
         const c = JSON.stringify(f.cargos || f.cargo || "").toLowerCase(); return /vendedor/.test(c) && !/gerent|diret|admin|oficina/.test(c); };
       const nomeV = r=> r && r.vendedora ? nomeVendedoraNormalizado(r.vendedora) : "";
-      const nomesV = Array.from(new Set(mvP.entradas.concat(mvP.saidas).map(m=> nomeV(m.reg)).concat(ordensP.map(nomeV)))).filter(n=> n && ehSoVendedora(n)).sort((a,b)=> a.localeCompare(b));
-      gfxOutros = cmpGfx(nomesV.map(nv=>{ const f = m=> nomeV(m.reg) === nv;
-        return { nome:nv, mv:{ entradas: mvP.entradas.filter(f), saidas: mvP.saidas.filter(f) }, os: ordensP.filter(o=> nomeV(o) === nv) }; }));
-    }
+      const nomesV = Array.from(new Set(mvP.entradas.concat(mvP.saidas).map(m=> nomeV(m.reg)).concat(ordensP.map(nomeV)))).filter(n=> n && ehSoVendedora(n)).sort((x,y)=> x.localeCompare(y));
+      return nomesV.map(nv=>{ const f = m=> nomeV(m.reg) === nv;
+        return { nome:nv, mv:{ entradas: mvP.entradas.filter(f), saidas: mvP.saidas.filter(f) }, os: ordensP.filter(o=> nomeV(o) === nv) }; });
+    };
+    const abrirCmp = (idx, modo)=>{
+      const grupos = gruposCmp(modo), tit = cardsGfx({ entradas:[], saidas:[] }, [], true)[idx].t;
+      let ov = document.getElementById("cmpOverlay"); if(!ov){ ov = document.createElement("div"); ov.id = "cmpOverlay"; document.body.appendChild(ov); }
+      ov.style.cssText = "position:fixed;inset:0;z-index:90;background:var(--bg, #f6f3ee);overflow-y:auto;padding:18px 20px;";
+      ov.innerHTML = `<style>.cmp-grid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; margin-top:14px; } .cmp-nome{ font-weight:800; font-size:15px; } .cmp-grid .vg-pz{ flex-direction:column; align-items:flex-start; gap:8px; }</style>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <h2 style="margin:0;font-size:18px;">${tit}</h2>
+          <button class="btn btn-sm ${modo==="lojas"?"":"btn-ghost"}" data-cmp-modo="lojas" style="margin-left:12px;">Comparativo lojas</button>
+          <button class="btn btn-sm ${modo==="vendedoras"?"":"btn-ghost"}" data-cmp-modo="vendedoras">Comparativo vendedoras</button>
+          <button class="btn btn-sm" data-cmp-fechar="1" style="margin-left:auto;">Fechar</button>
+        </div>
+        <div class="cmp-grid">${grupos.length ? grupos.map(g=> `<div class="vg-card"><div class="cmp-nome">${escapeHtml(g.nome)}</div>${cardsGfx(g.mv, g.os, true)[idx].h}</div>`).join("") : `<div class="vg-vazio">Nada neste período.</div>`}</div>`;
+      ov.querySelectorAll("[data-cmp-modo]").forEach(b=> b.addEventListener("click", ()=> abrirCmp(idx, b.dataset.cmpModo)));
+      ov.querySelector("[data-cmp-fechar]").addEventListener("click", ()=> ov.remove());
+    };
     const boxG = document.getElementById("secGraficos");
     if(boxG) boxG.innerHTML = `<style>
         .vg-pz{ display:flex; align-items:center; gap:18px; flex-wrap:wrap; margin-top:10px; }
@@ -1672,10 +1671,10 @@
         .vg-pz-it em{ font-style:normal; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
 </style>
       <div class="dash-sec-t"><h3>Gráficos</h3><span>${ini === fim ? fmtDate(fim) : `${fmtDate(ini)} a ${fmtDate(fim)}`} · ${ehVendDash() ? "só as suas vendas (o gráfico por loja mostra todas as lojas)" : escapeHtml(rotuloLojasSel())}</span></div>
-      ${gfxNav}
-      <div id="gfxGeral" ${ehDir && gfxModo !== 0 ? 'style="display:none;"' : ""}>
+      ${ehDir ? `<p class="vg-sub" style="margin:4px 0 10px;">Toque num gráfico para comparar lojas ou vendedoras.</p>` : ""}
+      <div id="gfxGeral">
       <div class="vg-grid iguais">
-        <div class="vg-card">
+        <div class="vg-card" ${ehDir ? 'data-cmp="0" style="cursor:pointer;" title="Clique para comparar"' : ""}>
           <h3>Movimento: vendas × O.S.</h3>
           <p class="vg-sub">Parte de cada um no total líquido do período</p>
           ${pzMov}
@@ -1685,22 +1684,22 @@
           <p class="vg-sub">Recebido − cancelamentos de cada loja, no período</p>
           ${pzLoja}
         </div>
-        <div class="vg-card">
+        <div class="vg-card" ${ehDir ? 'data-cmp="1" style="cursor:pointer;" title="Clique para comparar"' : ""}>
           <h3>Total por tipo de item</h3>
           <p class="vg-sub">Serviço, relógio, aliança, fabricação (início 8, sem aliança) e itens início 9</p>
           ${pzCat}
         </div>
-        <div class="vg-card">
+        <div class="vg-card" ${ehDir ? 'data-cmp="2" style="cursor:pointer;" title="Clique para comparar"' : ""}>
           <h3>Dois conjuntos somados</h3>
           <p class="vg-sub">Relógio + itens 9 + outros, contra aliança + serviço + fabricação</p>
           ${pzGrupos}
         </div>
-        <div class="vg-card">
+        <div class="vg-card" ${ehDir ? 'data-cmp="3" style="cursor:pointer;" title="Clique para comparar"' : ""}>
           <h3>Formas de pagamento</h3>
           <p class="vg-sub">Tudo o que foi recebido no período, por forma (9 maiores + demais)</p>
           ${pzForma}
         </div>
-        <div class="vg-card">
+        <div class="vg-card" ${ehDir ? 'data-cmp="4" style="cursor:pointer;" title="Clique para comparar"' : ""}>
           <h3>Ordens de serviço</h3>
           <p class="vg-sub">Total cobrado × cortesias × garantia (valor cheio do que saiu sem cobrança)</p>
           ${pzOS}
@@ -1712,12 +1711,8 @@
         </div>` : ""}
       </div>
       </div>
-      ${gfxOutros}
     `;
-    if(boxG) boxG.querySelectorAll("[data-gfx]").forEach(b=> b.addEventListener("click", ()=>{
-      const a = b.dataset.gfx; gfxModo = a === "ini" ? 0 : Math.max(0, Math.min(2, gfxModo + (a === "prox" ? 1 : -1)));
-      renderVisaoGeral();
-    }));
+    if(boxG && ehDir) boxG.querySelectorAll("[data-cmp]").forEach(c=> c.addEventListener("click", ()=> abrirCmp(Number(c.dataset.cmp), "lojas")));
     box.innerHTML = `
       <style>
         .vg-pz{ display:flex; align-items:center; gap:18px; flex-wrap:wrap; margin-top:10px; }
