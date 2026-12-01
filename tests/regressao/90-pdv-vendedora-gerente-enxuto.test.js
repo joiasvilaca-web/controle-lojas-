@@ -14,4 +14,8 @@ module.exports = { casos: [
     t.ok(/id="btnAgendaPainel"/.test(p) && /id="btnVoltarLancados"/.test(p) && /nivel!=='vendedora' && currentUser\.nivel!=='gerente'\) t\.push\(\{ id:'agenda'/.test(p), 'Agenda vira botão em Lançados');
     t.ok(/opts\.acoesExtra/.test(b) && /opts\.rotuloVer/.test(b), 'busca-vias aceita ações extras');
   } },
+  { nome: 'Tipos de ordem tem cabeçalho de colunas', bug: 'lista sem títulos', rodar: async ({ t, ler }) => {
+    const d = ler('index.html');
+    t.ok(/class="tord-cab"/.test(d) && /Prazo de entrega \(dias\)<\/span><span style="width:210px/.test(d) && /tord-col-vagas/.test(d), 'cabeçalho Tipos de ordem (R-142)');
+  } },
 ] };
