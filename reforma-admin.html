@@ -200,6 +200,11 @@
   .est-previa{color:var(--ink);font-family:var(--font);}
 
   .hide{display:none!important;}
+  /* 01/12 (R-075): ?modo=fator — só a calculadora, usada pelo botão Calcular fator do Orçamento */
+  .so-fator{display:none;} body.modo-fator .so-fator{display:block;} body.modo-fator .so-normal, body.modo-fator #cNovo, body.modo-fator #cCard6{display:none!important;}
+  body.modo-fator .tab-content:not(#tab-calc){display:none!important;}
+  body.modo-fator #tab-calc{padding:12px 16px 24px;}
+  .fval{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:10px 0;} .fval > div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface-2,#f6f7f9);} .fval b{display:block;font-size:20px;font-variant-numeric:tabular-nums;} .fval span{font-size:12.5px;color:var(--muted);}
   @media (max-width:760px){
     .tab-content{padding-top:14px;}
     .page-acoes{width:100%;} .page-acoes .btn{flex:1 1 auto;}
@@ -262,10 +267,10 @@
 </div>
 
 <div class="tab-content" id="tab-calc">
-  <div class="page-head"><div><h1 class="page-title">Calculadora de peso</h1><p class="page-sub">Estimativa interna por foto ou vídeo, sempre em faixa. O peso que vale é o da balança.</p></div><div class="page-acoes"><button class="btn btn-ghost" id="cNovo"><i data-ic="atualizar"></i> Nova estimativa</button></div></div>
+  <div class="page-head"><div><h1 class="page-title" id="cTitulo">Calculadora de peso</h1><p class="page-sub" id="cSub">Estimativa interna por foto ou vídeo, sempre em faixa. O peso que vale é o da balança.</p></div><div class="page-acoes"><button class="btn btn-ghost" id="cNovo"><i data-ic="atualizar"></i> Nova estimativa</button></div></div>
   <div class="card">
     <div class="section-label"><span class="passo">1</span>Metal</div>
-    <div class="grid g3"><div><label class="f" for="cMetal">Metal</label><select class="inp" id="cMetal"></select></div><div><label class="f" for="cDens">Densidade (g/cm³)</label><input class="inp" id="cDens" readonly></div><div><label class="f" for="cCot">Cotação (R$/g)</label><input class="inp" id="cCot" inputmode="decimal" placeholder="ex.: 380,00"></div></div>
+    <div class="grid g3"><div><label class="f" for="cMetal">Metal</label><select class="inp" id="cMetal"></select></div><div class="so-normal"><label class="f" for="cDens">Densidade (g/cm³)</label><input class="inp" id="cDens" readonly></div><div><label class="f" for="cCot" id="cCotLabel">Cotação (R$/g)</label><input class="inp" id="cCot" inputmode="decimal" placeholder="ex.: 380,00"></div><div class="so-fator"><label class="f" for="cDesc">Desconto do dia (%)</label><input class="inp" id="cDesc" inputmode="decimal" placeholder="ex.: 10"></div></div>
   </div>
   <div class="card">
     <div class="section-label"><span class="passo">2</span>Fotos e vídeos da joia</div>
@@ -286,7 +291,7 @@
     <div class="acoes"><button class="btn btn-accent" id="cCalcular"><i data-ic="balanca"></i> Calcular peso e valor</button></div>
     <div id="cResultado"></div>
   </div>
-  <div class="card">
+  <div class="card" id="cCard6">
     <div class="section-label"><span class="passo">6</span>Observações, cliente e envio</div>
     <label class="f" for="cObs">Observações (vão no envio e na impressão)</label><textarea class="inp" id="cObs" placeholder="ex.: peça com desgaste no aro; valor final depende da pesagem na loja"></textarea>
     <div class="grid g3"><div><label class="f" for="cValorOrc">Valor do orçamento ao cliente (R$, opcional)</label><input class="inp" id="cValorOrc" inputmode="decimal" placeholder="ex.: 450,00"></div>
@@ -867,6 +872,8 @@ function calcNovo(){ calc = { imagens:[], imgSel:null, ia:null, tipo:null, model
 calcNovo();
 function metaisCalc(){ const m = INIT && INIT.config && Array.isArray(INIT.config.metais) && INIT.config.metais.length ? INIT.config.metais : METAIS_PADRAO; return m; }
 function aroConstante(){ const k = INIT && INIT.config && INIT.config.calculadora && Number(INIT.config.calculadora.aroConstante); return k>0 ? k : 40; }
+const MODO_FATOR = new URLSearchParams(location.search).get('modo')==='fator';   // 01/12 (R-075)
+const CHAVE_COT = MODO_FATOR ? 'fatorCalcCot_' : 'reformaCalcCot_';
 function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } } function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
 function renderCalc(){
   const sm = document.getElementById('cMetal'); const atual = sm.value;
@@ -874,9 +881,9 @@ function renderCalc(){
   atualizarMetal(); renderThumbs(); renderOpcoes(); renderCampos(); renderIABox(); renderResultado(); renderCliente(); renderEnvFotos(); renderEstStatus();
 }
 function metalAtual(){ return metaisCalc().find(m=>m.id===document.getElementById('cMetal').value) || metaisCalc()[0]; }
-function atualizarMetal(){ const m = metalAtual(); document.getElementById('cDens').value = String(m.densidade).replace('.',','); const c = lsGet('reformaCalcCot_'+m.id); document.getElementById('cCot').value = c || ''; }
+function atualizarMetal(){ const m = metalAtual(); document.getElementById('cDens').value = String(m.densidade).replace('.',','); const c = lsGet(CHAVE_COT+m.id); document.getElementById('cCot').value = c || ''; }
 document.getElementById('cMetal').addEventListener('change', ()=>{ atualizarMetal(); if(calc.resultado) calcular(true); });
-document.getElementById('cCot').addEventListener('input', e=>{ lsSet('reformaCalcCot_'+metalAtual().id, e.target.value); });
+document.getElementById('cCot').addEventListener('input', e=>{ lsSet(CHAVE_COT+metalAtual().id, e.target.value); if(MODO_FATOR) atualizarValoresFator(); });
 document.getElementById('cNovo').addEventListener('click', ()=>{ if(calc.imagens.length && !confirm('Começar uma nova estimativa? Os dados atuais serão descartados.')) return; calcNovo(); calcCliente = null; calcEnvFotos = null; ['cObs','cValorOrc'].forEach(id=>document.getElementById(id).value=''); renderCalc(); });
 
 /* ---- mídia ---- */
@@ -1075,6 +1082,7 @@ function calcular(silencioso){
 document.getElementById('cCalcular').addEventListener('click', ()=>calcular(false));
 function fmtG(v){ return v.toFixed(2).replace('.',',')+' g'; }
 function renderResultado(){
+  if(MODO_FATOR) return renderResultadoFator();
   const box = document.getElementById('cResultado'); const r = calc.resultado; if(!r){ box.innerHTML=''; return; }
   const val = r.cot>0 ? `<div style="margin-top:6px;font-size:15px;"><b>Valor do metal:</b> ${fmtMoney(r.min*r.cot)} a ${fmtMoney(r.max*r.cot)} <span class="muted">(central ${fmtMoney(r.central*r.cot)})</span></div>` : '<div class="muted" style="margin-top:6px;">Informe a cotação para ver o valor.</div>';
   const par = r.modelo==='brinco' ? `<div class="muted">Par: ${fmtG(r.min*2)} a ${fmtG(r.max*2)}</div>` : '';
@@ -1083,6 +1091,64 @@ function renderResultado(){
     <div class="acoes"><button class="btn btn-ghost btn-sm" id="cCopiar">${ic('copiar',14)} Copiar resumo</button></div>
     <div class="muted" style="font-size:12px;">Estimativa interna. Confirme sempre na balança no check-in.</div></div>`;
   document.getElementById('cCopiar').onclick = async ()=>{ const t = `Estimativa ${MODELOS_CALC.find(m=>m.id===r.modelo).nome} (${r.tipo}) — ${r.metal}: ${fmtG(r.min)} a ${fmtG(r.max)} (central ${fmtG(r.central)})${r.cot>0?` · valor do metal ${fmtMoney(r.min*r.cot)} a ${fmtMoney(r.max*r.cot)}`:''}`; try{ await navigator.clipboard.writeText(t); showToast('Resumo copiado.'); }catch(e){ prompt('Copie:', t); } };
+}
+
+
+/* ============================================================ MODO FATOR (R-075) ============================================================
+ * Aberto pelo botão "Calcular fator" do Orçamento. Mesma calculadora (metal, foto/vídeo, pré-cálculo com IA, tipo, modelo e medidas),
+ * mas o resultado é o FATOR aproximado (peso) e o valor da joia: fator × cotação do fator (digitada) − desconto do dia.
+ * Cartão = à vista + 20% (regra de condicoes-pagamento.js), em até 12x sem acréscimo. Preço sem centavos (R-027).
+ * "Transformar em orçamento" manda os dados para o Orçamento (item avulso com o nome no formato dos produtos "8 …"). */
+const NOME_MODELO_FATOR = { anel:'ANEL', brinco:'BRINCO', pingente:'PINGENTE', cordao:'CORDÃO', pulseira:'PULSEIRA' };
+let fatorEd = { nomeManual:false, fatorManual:false };
+function nomeMetalCurto(n){ return String(n||'').replace(/\s*\([^)]*\)\s*/g,' ').replace(/\s+/g,' ').trim().toUpperCase(); }
+function fatorTxt(v){ return (Math.round((Number(v)||0)*10)/10).toFixed(1).replace('.',','); }
+function nomeAutoFator(r, f){ return `8 ${NOME_MODELO_FATOR[r.modelo]||String(r.modelo||'').toUpperCase()} F${fatorTxt(f)} ${nomeMetalCurto(r.metal)}`; }
+function teto(v){ return Math.ceil(Math.round(v*100)/100 - 0.000001); }
+function valoresFator(){
+  const f = numBR((document.getElementById('fFator')||{}).value), cot = numBR(document.getElementById('cCot').value);
+  const d = Math.min(100, Math.max(0, numBR((document.getElementById('cDesc')||{}).value)));
+  const cheio = f>0 && cot>0 ? teto(f*cot) : 0, avista = cheio ? teto(cheio*(1-d/100)) : 0, cartao = avista ? teto(avista*1.2) : 0;
+  return { fator:f, cot, desc:d, cheio, avista, cartao, parcelas:12, parcela: cartao ? Math.round(cartao/12*100)/100 : 0 };
+}
+function atualizarValoresFator(){
+  const box = document.getElementById('fValores'); if(!box) return;
+  const r = calc.resultado, v = valoresFator();
+  if(r && !fatorEd.nomeManual){ const ni = document.getElementById('fNome'); if(ni && v.fator>0) ni.value = nomeAutoFator(r, v.fator); }
+  box.innerHTML = v.avista ? `<div class="fval"><div><span>Valor cheio (fator × cotação)</span><b>${fmtMoney(v.cheio)}</b></div><div><span>À vista (desconto ${String(v.desc).replace('.',',')}%)</span><b>${fmtMoney(v.avista)}</b></div><div><span>Parcelado no cartão (12x)</span><b>${fmtMoney(v.cartao)}</b><span>12x de ${fmtMoney(v.parcela)} sem juros</span></div></div>`
+    : '<div class="muted" style="margin:8px 0;">Informe a cotação do fator (R$ por fator) para ver o valor.</div>';
+}
+function renderResultadoFator(){
+  const box = document.getElementById('cResultado'); const r = calc.resultado; if(!r){ box.innerHTML=''; return; }
+  const central = Math.round(r.central*10)/10;
+  const f0 = fatorEd.fatorManual && document.getElementById('fFator') ? numBR(document.getElementById('fFator').value) : central;
+  box.innerHTML = `<div class="cres"><div class="muted">Fator (peso em gramas) aproximado — ${escapeHtml(r.metal)}</div><div class="big">F ${fatorTxt(f0)}</div>
+    <div class="muted">faixa ${fmtG(r.min)} a ${fmtG(r.max)} · margem ±${Math.round(r.margem*100)}%${r.modelo==='brinco'?' · brinco = 1 unidade (par: o dobro)':''}</div>
+    <div class="grid g3" style="margin-top:10px;"><div style="grid-column:span 2;"><label class="f" for="fNome">Nome do produto (editável)</label><input class="inp" id="fNome" value="${escapeHtml(nomeAutoFator(r, f0))}"></div>
+      <div><label class="f" for="fFator">Fator (editável)</label><input class="inp" id="fFator" inputmode="decimal" value="${fatorTxt(f0)}"></div></div>
+    <div id="fValores"></div>
+    <div class="acoes"><button class="btn btn-accent" id="fTransformar">Transformar em orçamento</button></div>
+    <div class="muted" style="font-size:12px;">Estimativa por foto: confirme o peso real na balança antes de fechar.</div></div>`;
+  document.getElementById('fNome').addEventListener('input', ()=>{ fatorEd.nomeManual = true; });
+  document.getElementById('fFator').addEventListener('input', ()=>{ fatorEd.fatorManual = true; atualizarValoresFator(); });
+  document.getElementById('fTransformar').addEventListener('click', transformarEmOrcamento);
+  atualizarValoresFator();
+}
+function transformarEmOrcamento(){
+  const r = calc.resultado, v = valoresFator(), nome = (document.getElementById('fNome').value||'').trim();
+  if(!r) return showToast('Calcule primeiro.');
+  if(!(v.fator>0)) return showToast('Informe o fator.');
+  if(!(v.cot>0)) return showToast('Informe a cotação do fator (R$ por fator).', 4000);
+  if(!nome) return showToast('Informe o nome do produto.');
+  parent.postMessage({ type:'fatorParaOrcamento', dados:{ nome, fator:v.fator, cotacao:v.cot, desconto:v.desc, cheio:v.cheio, avista:v.avista, cartao:v.cartao, parcelas:v.parcelas, parcela:v.parcela, metal:r.metal, modelo:r.modelo, tipo:r.tipo, faixaMin:Math.round(r.min*100)/100, faixaMax:Math.round(r.max*100)/100 } }, '*');
+}
+function iniciarModoFator(){
+  document.body.classList.add('modo-fator');
+  document.getElementById('cTitulo').textContent = 'Calcular fator';
+  document.getElementById('cSub').textContent = 'Foto ou vídeo da joia, pré-cálculo, e o fator aproximado com o valor à vista e parcelado. No fim, transforme em orçamento.';
+  document.getElementById('cCotLabel').textContent = 'Cotação do fator (R$ por fator)'; document.getElementById('cCot').placeholder = 'ex.: 2600';
+  const dsc = document.getElementById('cDesc'); dsc.value = lsGet('fatorCalcDesc') || ''; dsc.addEventListener('input', e=>{ lsSet('fatorCalcDesc', e.target.value); atualizarValoresFator(); });
+  setTab('calc');
 }
 
 /* ---- cliente, observações e envio da estimativa ---- */
@@ -1284,7 +1350,8 @@ window.addEventListener('message', async ev=>{
   const d = ev.data; if(!d) return;
   if(d.type==='auth'){
     currentUser = d.user; __senha = currentUser ? currentUser.senha : null;
-    try{ INIT = await api('init'); }catch(e){ document.getElementById('lista').innerHTML = erroHtml(e.message); return; }
+    try{ INIT = await api('init'); }catch(e){ if(MODO_FATOR) showToast(e.message, 5000); else document.getElementById('lista').innerHTML = erroHtml(e.message); return; }
+    if(MODO_FATOR){ iniciarModoFator(); return; }   // 01/12 (R-075): Calcular fator do Orçamento — só a calculadora
     preencherSelects(); renderChips();
     const tabs = [ { id:'fila', label:'Pedidos', icon:'' }, { id:'balcao', label:'Pedido no balcão', icon:'' }, { id:'calc', label:'Calculadora', icon:'' }, { id:'est', label:'Estimativas', icon:'' } ]; if(INIT.gestao) tabs.push({ id:'config', label:'Configurações', icon:'' });
     parent.postMessage({ type:'tabs', modulo:'reforma', tabs, active:'fila' }, '*');

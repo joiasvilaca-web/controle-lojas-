@@ -1632,6 +1632,29 @@ function balaoCancelarPreenchimento(main, aoCancelar){
   main.appendChild(b);
 }
 
+
+/* ============ Calcular fator (R-075) ============
+ * Abre a calculadora (reforma-admin.html?modo=fator) em tela cheia; "Transformar em orçamento" devolve os dados
+ * e abre o Novo orçamento já com o item avulso "8 TIPO Fx,x METAL" e a anotação interna. A vendedora completa o resto. */
+function abrirCalcFator(){
+  if(document.getElementById('calcFatorOv')) return;
+  const ov = document.createElement('div'); ov.id = 'calcFatorOv';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.45);display:flex;align-items:stretch;justify-content:center;';
+  ov.innerHTML = `<div style="background:var(--bg,#fff);width:min(920px,100%);display:flex;flex-direction:column;"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line,#ddd);"><b>Calcular fator</b><button type="button" class="btn" id="calcFatorFechar">Fechar</button></div><iframe id="calcFatorIf" src="reforma-admin.html?modo=fator" title="Calcular fator" style="flex:1;border:0;width:100%;"></iframe></div>`;
+  document.body.appendChild(ov);
+  document.getElementById('calcFatorFechar').addEventListener('click', fecharCalcFator);
+}
+function fecharCalcFator(){ const ov = document.getElementById('calcFatorOv'); if(ov) ov.remove(); }
+function fatorParaOrcamento(d){
+  const R = v=>'R$ '+Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const info = ['Calculado por foto (Calcular fator) — estimativa, confirmar peso na balança.',
+    `Fator aproximado: ${String(d.fator).replace('.',',')} (faixa ${String(d.faixaMin).replace('.',',')} a ${String(d.faixaMax).replace('.',',')} g)`,
+    `Cotação do fator: ${R(d.cotacao)} · desconto do dia: ${String(d.desconto).replace('.',',')}%`,
+    `Valor cheio ${R(d.cheio)} · à vista ${R(d.avista)} · cartão ${R(d.cartao)} (${d.parcelas}x de ${R(d.parcela)} sem acréscimo)`].join('\n');
+  window.__orcPre = { nome:String(d.nome||'').slice(0,120), avista:Number(d.avista)||0, info };
+  fecharCalcFator(); orcamentoEmEdicao = null; currentTab = 'novo'; renderTabs(); renderView();
+}
+
 function renderNovo(main){
   const editando = !!orcamentoEmEdicao;
   const orcamentoEditando = orcamentoEmEdicao;
@@ -1653,6 +1676,11 @@ function renderNovo(main){
          ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'',
          observacaoItem:'', _modo:'editar' }]
   };
+  // R-075: veio do "Calcular fator" → já entra com o item avulso (nome no formato "8 …") e a anotação interna
+  const __pre = (!editando && window.__orcPre) ? window.__orcPre : null; window.__orcPre = null;
+  if(__pre) orcItensHolder.itens = [{ id:uid('it'), produto:__pre.nome, metal:'', quantidade:1, valorUnitario:String(__pre.avista),
+         produtoEstoqueId:'', avulso:true, precoOriginal:'', ajusteTipo:'nenhum', ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'',
+         observacaoItem:'Valor estimado por foto (fator aproximado) — confirmar peso na balança.', deixouPeca:'nao', _modo:'ok' }];
 
   let ajusteTotal = editando
     ? (orcamentoEditando.ajusteTotal||{tipo:'nenhum',modo:'percentual',percVal:'',rVal:''})
@@ -1690,7 +1718,7 @@ function renderNovo(main){
     <div class="card"><div id="orcItensContainer"></div>
 <div class="info-interna-box" id="orcInfoInternaBox" style="display:${editando&&orcamentoEditando.infoInterna?'block':'none'};margin-top:10px;">
         <div class="info-interna-badge">${ic('cadeado',12)} Observação interna — só a equipe vê</div>
-        <textarea id="o_infoInterna" placeholder="Anotações internas (o cliente não vê)">${escapeHtml(editando?orcamentoEditando.infoInterna:'')}</textarea>
+        <textarea id="o_infoInterna" placeholder="Anotações internas (o cliente não vê)">${escapeHtml(editando?orcamentoEditando.infoInterna:(__pre?__pre.info:''))}</textarea>
       </div>
       <button type="button" class="btn btn-ghost btn-sm" id="btnToggleInfoInternaOrc" style="margin-top:4px;">${editando&&orcamentoEditando.infoInterna?ic('cadeado',14)+' Ocultar observação interna':ic('cadeado',14)+' Adicionar observação interna'}</button>${window.RetiradaTerceiro ? RetiradaTerceiro.checkboxHtml(false) : ''}</div>
     <div class="card">
@@ -2331,7 +2359,7 @@ function renderLista(main){
           <button type="button" data-modo-orc="quadro" class="${modoOrc()==='quadro'?'ativo':''}">${ic('grade',15)} Quadro</button>
         </div>
         ${ehGestaoLoja() ? `<button type="button" class="btn btn-ghost" id="btnConfigMsgAuto" title="Mensagens, prazos e envio automático das ações de acompanhamento">${ic('engrenagem')} Ações automáticas</button>` : ''}
-        ${podeCriarOrcamento() ? `<button type="button" class="btn btn-accent" id="btnNovoOrcamento">${ic('mais')} Novo orçamento</button>` : ''}
+        ${podeCriarOrcamento() ? `<button type="button" class="btn btn-accent" id="btnNovoOrcamento">${ic('mais')} Novo orçamento</button> <button type="button" class="btn" id="btnCalcFator" title="Estimar o fator (peso) e o valor de uma joia por foto ou vídeo">Calcular fator</button>` : ''}
       </div>
     </div>
     ${window.__orcErroCarregar ? `<div class="aviso aviso-perigo" role="alert">${ic('alerta',18)}<div class="aviso-corpo"><p class="aviso-titulo">Não foi possível carregar os orçamentos</p><p class="aviso-texto">Confira a internet e tente de novo. Se continuar, avise a diretoria.</p></div><button type="button" class="btn btn-ghost btn-sm" id="btnRecarregarOrc">${ic('atualizar',14)} Tentar de novo</button></div>` : ''}
@@ -2384,6 +2412,7 @@ function renderLista(main){
   if(btnNovo){
     btnNovo.addEventListener('click', ()=>{ orcamentoEmEdicao = null; currentTab = 'novo'; renderTabs(); renderView(); });
   }
+  { const bf = document.getElementById('btnCalcFator'); if(bf) bf.addEventListener('click', abrirCalcFator); }
   { const bc = document.getElementById('btnConfigMsgAuto'); if(bc) bc.addEventListener('click', abrirConfigAcoes); }
   { const bm = document.getElementById('btnRetornosClientes'); if(bm) bm.addEventListener('click', abrirRetornosClientes); }
   { const bi = document.getElementById('btnIrBlocos'); if(bi) bi.addEventListener('click', ()=> document.getElementById('blocosAcoes').scrollIntoView({ behavior:'smooth', block:'start' })); }
@@ -3135,7 +3164,19 @@ function podeCriarOrcamento(){
     window.addEventListener('message', async (ev)=>{
       if(!mensagemConfiavel(ev)) return;
       if(!ev.data || !ev.data.type) return;
+      if(ev.data.type === 'ready' || ev.data.type === 'tabs'){
+        // R-075: a calculadora (iframe do Calcular fator) pede a sessão — repassa o mesmo auth que o shell mandou
+        const cif = document.getElementById('calcFatorIf');
+        if(cif && ev.source === cif.contentWindow && window.__ultimoAuth) cif.contentWindow.postMessage(window.__ultimoAuth, '*');
+        return;
+      }
+      if(ev.data.type === 'fatorParaOrcamento'){
+        const cif = document.getElementById('calcFatorIf');
+        if(cif && ev.source === cif.contentWindow) fatorParaOrcamento(ev.data.dados||{});
+        return;
+      }
       if(ev.data.type === 'auth'){
+        window.__ultimoAuth = ev.data;
         currentUser = ev.data.user;
         __gatewaySenha = ev.data.user.senha;
         window.__permissoesAbasOverride = ev.data.abas || null;

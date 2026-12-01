@@ -15,7 +15,7 @@ window.AJUDA_MODULOS = [
   { grupo:'ADM', ico:'trocar', nome:'Transferências', oque:'Pedir peça de outra loja e reposição do escritório.', onde:'ADM → TRANSFERÊNCIAS', quem:'Lojas e escritório' },
   { grupo:'ADM', ico:'dinheiro', nome:'Gastos', oque:'Contas a pagar e despesas.', onde:'ADM → GASTOS', quem:'Gerência e diretoria' },
   { grupo:'ADM', ico:'check', nome:'Conciliação', oque:'Conferir cartão e PIX com o que foi vendido.', onde:'ADM → CONCILIAÇÃO', quem:'Gerência e diretoria' },
-  { grupo:'PDV', ico:'joia', nome:'Reforma', oque:'Pedidos da Reforma Joias: orçamento, custódia e O.S.', onde:'PDV → REFORMA', quem:'Equipe da Reforma' },
+  { grupo:'PDV', ico:'joia', nome:'Serviço on line', oque:'Pedidos de reforma feitos pelo cliente: orçamento, custódia e O.S.', onde:'PDV → SERVIÇO ON LINE', quem:'Equipe da Reforma' },
   { grupo:'ADM', ico:'ferramenta', nome:'Oficina', oque:'Vias de todas as lojas, pendência e material usado.', onde:'ADM → OFICINA', quem:'Oficina' },
   { grupo:'ADM', ico:'relogio', nome:'Controle de horas', oque:'Registrar entrada, almoço e saída pelo celular da loja.', onde:'ADM → CONTROLE DE HORAS', quem:'Todos' },
   { grupo:'ADM', ico:'leitor', nome:'Inventário', oque:'Estoque por loja e contagem das peças com leitor.', onde:'ADM → INVENTÁRIO', quem:'Lojas, gerência e diretoria' },
@@ -601,7 +601,7 @@ window.AJUDA_TOPICOS = [
   cat:'Mensagens ao cliente', ico:'joia', tit:'Reforma Joias: pedidos pelo link',
   chave:'reforma joias link cliente fotos orcamento custodia gerar os',
   body:`
-    <p>O cliente da Reforma manda as <b>fotos da peça</b> por um link. A equipe trabalha em <span class="btn-ref">PDV</span> → <span class="btn-ref">REFORMA</span>:</p>
+    <p>O cliente da Reforma manda as <b>fotos da peça</b> por um link. A equipe trabalha em <span class="btn-ref">PDV</span> → <span class="btn-ref">SERVIÇO ON LINE</span>:</p>
     <ol class="passos">
       <li>Veja o pedido novo e as fotos.</li>
       <li>Mande o <b>orçamento</b>. O cliente aceita pelo link.</li>
