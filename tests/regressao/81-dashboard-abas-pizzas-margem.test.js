@@ -4,7 +4,7 @@ module.exports = { casos: [
     const d = ler('dashboard.html');
     t.ok(!/\["recebimentos"|\["vendas"|\["transf"|\["farol"/.test(d), 'abas removidas');
     t.ok(/if\(!mostraFinanceiro\) abas\.push\(\["ordens"/.test(d), 'Ordens só na oficina');
-    t.ok(/\["geral","Visão geral"\], \["analises","Análises"\], \["formas","Formas de pagamento"\]/.test(d), 'abas que ficam');
+    t.ok(/\["geral","Visão geral"\], \["graficos","Gráficos"\], \["analises","Análises"\], \["formas","Formas de pagamento"\]/.test(d), 'abas que ficam');
   } },
   { nome: 'Visão geral: pizza de formas de pagamento (9+demais), pizza de O.S. (cobrado/cortesias/garantia) e Farol no topo', bug: 'dados em abas separadas', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
@@ -16,5 +16,13 @@ module.exports = { casos: [
     const d = ler('dashboard.html');
     t.ok(/Formato 1 · Total vendido − todos os gastos/.test(d) && /liquido1 = vendidoLiq - gastoTodos/.test(d), 'formato 1');
     t.ok(/Formato 2 · Margem do cadastro/.test(d) && /Insumos\/industrialização/.test(d), 'formato 2');
+  } },
+  { nome: 'R-065: todas as pizzas na aba Gráficos; Formas de pagamento tem a sua; Visão geral sem pizzas', bug: 'pizzas espalhadas', rodar: async ({ t, ler }) => {
+    const d = ler('dashboard.html');
+    t.ok(/id="secGraficos"/.test(d) && /getElementById\("secGraficos"\)/.test(d), 'aba Gráficos');
+    const v = d.slice(d.indexOf('box.innerHTML = `'), d.indexOf('/** Colunas empilhadas'));
+    t.ok(!/\$\{pz(Mov|Loja|Cat|Grupos|Forma|OS)\}/.test(v), 'Visão geral sem pizzas');
+    t.ok(/\$\{pzMov\}/.test(d) && /\$\{pzLoja\}/.test(d) && /\$\{pzCat\}/.test(d) && /\$\{pzGrupos\}/.test(d), 'pizzas no Gráficos');
+    t.ok(/\$\{pizzaDash\(fpFat, "Formas de pagamento"\)\}/.test(d), 'pizza na aba Formas de pagamento');
   } },
 ] };
