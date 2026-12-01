@@ -1215,12 +1215,33 @@
 
   /* ---------- mensagem pronta: a vendedora revisa e envia (clique) ---------- */
   /* 23/11: a mensagem automática saiu daqui. Quem chama a cliente é a vendedora, pelo telefone, com o roteiro na tela. */
+  /* 30/11 (R-067): decide para onde vai a pergunta do chat do Vilacinha. */
+  function rotaPergunta(t){
+    var x = String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+    var comoUsar = /\b(como (eu )?(faco|fazer|lanco|lancar|uso|usar|cadastro|cadastrar|emito|emitir|cancelo|cancelar|abro|abrir|imprimo|imprimir|altero|alterar)|onde (fica|encontro|clico|vejo)|passo a passo|tutorial|nao consigo|deu erro)\b/.test(x);
+    var financeiro = /\b(vend(eu|eram|as?|emos|i|ido)|faturamento|faturou|faturar|receita|lucro|margem|ticket|ganhou|ganhamos|total de vendas|quanto (a loja |nos |eu )?(vendeu|vendi|faturou|entrou))\b/.test(x);
+    if(ehOficina() && financeiro) return 'bloqueio-oficina';
+    var dados = /\b(quantos|quantas|quanto|estoque|clientes?|pedidos?|vias?|orcamentos?|metas?|ranking|gastos?|despesas?|funcionarios?|saldo|insumos?|produtos?|vendas?|faturamento|ordens?)\b/.test(x);
+    return (!comoUsar && dados) ? 'dados' : 'copiloto';
+  }
   async function perguntar(texto){
     texto = String(texto||'').trim(); if(!texto) return;
     var ta = document.getElementById('cpTexto'); if(ta) ta.value = '';
     S.hist.push({ de:'eu', texto:texto }); desenhar();
     var chat = document.getElementById('cpChat'); if(chat){ chat.insertAdjacentHTML('beforeend','<div class="cp-msg ia" id="cpPensa">Pensando…</div>'); chat.scrollIntoView({ block:'end' }); }
     var perg = ehAdm() ? comContextoAdm(texto) : texto;   // 23/11
+    /* 30/11 (R-067): uma inteligência só. Pergunta sobre os números do negócio vai para a base de dados da antiga aba IA (ia-chat, já filtrada pelo perfil);
+       o resto segue o caminho de sempre (Vilacinha / Ajuda). A oficina NUNCA recebe faturamento nem valores de vendas. */
+    var rota = rotaPergunta(texto);
+    if(rota === 'bloqueio-oficina'){
+      S.hist.push({ de:'ia', texto:'Sobre vendas e faturamento eu não posso responder por aqui. Posso ajudar com as vias, a produção e os prazos da oficina.' }); desenhar();
+      var cb = document.getElementById('cpChat'); if(cb) cb.scrollIntoView({ block:'end' }); return;
+    }
+    if(rota === 'dados'){
+      var rd = null;
+      try{ var xr = await fetch(URL_FN('ia-chat'), { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ senha:S.senha, mensagem:texto }) }); rd = await xr.json(); }catch(e){ rd = { error:'Sem conexão.' }; }
+      if(rd && rd.resposta){ S.hist.push({ de:'ia', texto:rd.resposta }); desenhar(); var cd = document.getElementById('cpChat'); if(cd) cd.scrollIntoView({ block:'end' }); return; }
+    }
     var r = ehOficina()
       ? await apiX({ op:'perguntar', pergunta:perg, historico:S.hist.slice(-7,-1) })
       : await apiS({ op:'perguntar', pergunta:perg, historico:S.hist.slice(-7,-1) });

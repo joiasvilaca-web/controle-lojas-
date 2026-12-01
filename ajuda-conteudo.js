@@ -615,7 +615,7 @@ window.AJUDA_TOPICOS = [
   chave:'dashboard painel metas vendas desempenho graficos ia inteligencia artificial perguntar',
   body:`
     <p><span class="btn-ref">PAINEL</span> → <span class="btn-ref">DASHBOARD</span>: vendas, metas e desempenho das lojas e vendedoras, com gráficos.</p>
-    <p><span class="btn-ref">PAINEL</span> → <span class="btn-ref">IA</span>: pergunte sobre o negócio em português ("quanto a loja MC vendeu esta semana?"). Cada perfil só recebe os dados que pode ver.</p>
+    <p>Toque no <b>Vilacinha</b> e pergunte sobre o negócio em português ("quanto a loja MC vendeu esta semana?"). Cada perfil só recebe os dados que pode ver; a <b>oficina não recebe faturamento nem valores de vendas</b>.</p>
     <div class="dica">Dúvida sobre <b>como usar o app</b>? Pergunte ao assistente aqui da <b>Ajuda</b>.</div>
   `
 },

@@ -1600,7 +1600,6 @@ function anivPermitido(){
 const DASHBOARD_SUBMODULOS = {
   avisos: { label:'Avisos', icon:'🔔', src:'avisos.html', permModulo:'avisos' },
   painel: { label:'Dashboard', icon:'📊', src:'dashboard.html', permModulo:'dashboard' },
-  ia:     { label:'IA', icon:'🤖', src:'ia.html', permModulo:'ia' },
 };
 let dashboardSubAtual = null;
 
@@ -1628,7 +1627,6 @@ function subDashboardPermitidos(){
   const out = [];
   if(currentPermissoes['dashboard'] && currentPermissoes['dashboard'].ativo) out.push('painel');   // Dashboard = aba principal
   out.push('avisos');
-  if(currentPermissoes['ia'] && currentPermissoes['ia'].ativo) out.push('ia');
   return out;
 }
 /* Aba em que o PAINEL abre: Dashboard para quem tem acesso; senão Avisos (todos têm). */
@@ -2461,7 +2459,6 @@ const GRUPO_CARDS = {
   dashboard: { titulo:'PAINEL', sub:'Avisos, indicadores e análises do negócio.', itens:{
     avisos: { icone:'bell',     titulo:'AVISOS', desc:'Pendências de cada módulo que precisam de atenção' },
     painel: { icone:'chart',    titulo:'DASHBOARD', desc:'Vendas, metas e desempenho das lojas e vendedoras' },
-    ia:     { icone:'sparkles', titulo:'IA',     desc:'Pergunte à inteligência artificial e veja os alertas do dia' },
   }},
   config: { titulo:'CONFIGURAÇÕES', sub:'Cadastros compartilhados e gestão de pessoas.', itens:{
     cadastro: { icone:'database', titulo:'CADASTRO',             desc:'Clientes, produtos, lojas, pagamentos e demais tabelas do sistema' },
@@ -2484,7 +2481,7 @@ const CFG_CARDS = {
   mensagensWa:    { icone:'megaphone', desc:'Resumo automático de vendas (12h/19h/22h) e mensagens ou lembretes programados pelo WhatsApp' },
   backup:         { icone:'package', desc:'Cópias de segurança dos dados do app' },
   termos:         { icone:'file',    desc:'Texto do Termo de Uso aceito no login' },
-  avisosPopup:    { icone:'tag',     desc:'Mensagens em vermelho que aparecem para os usuários ao entrar, por 2 dias' },
+  avisosPopup:    { icone:'tag',     desc:'Mensagens em vermelho ao entrar (2 dias) e recados pelo Vilacinha' },
 };
 const GRUPOS_COM_CARDS = ['pdvg','caixa','dashboard','config'];
 let cadastroAberto = false; // Administração › Cadastro: false = cartões dos cadastros; true = um cadastro aberto
@@ -2612,7 +2609,7 @@ const MODULOS_ABSORVIDOS = {
   transferencias:['caixa','transf'], gravacoes:['caixa','grav'],
   gastos:['caixa','gastos'], conciliacao:['caixa','conciliacao'],
   reforma:['caixa','reforma'], marketing:['caixa','aniv'], insumos:['caixa','insumos'], horas:['caixa','horas'],
-  ia:['dashboard','ia'], avisos:['dashboard','avisos'],
+  avisos:['dashboard','avisos'],
   dp:['config','dp'],
 };
 /* Marca o módulo como "dentro do app" (classe embedded no <html>): o tema.css esconde
@@ -3983,7 +3980,82 @@ function renderAvisosPopupCfgTab(main){
     config.avisosPopup.push({ id: uid('aviso'), texto: t, niveis: nv, criadoEm: Date.now(), editadoEm: Date.now(), disparadoEm: null });
     if(await configSave()){ showToast('Aviso salvo. Toque em Enviar quando quiser publicar.'); renderAvisosPopupCfgTab(main); }
   };
+  const boxRec = document.createElement('div'); main.appendChild(boxRec); renderRecadoVilacinhaCfg(boxRec);
 }
+/* 30/11 (Felipe, R-067): recado pelo Vilacinha mora aqui, junto com os avisos em vermelho (antes ficava na aba Avisos). Função: copiloto-extra. */
+let __pessoasRecadoCfg = null;
+async function apiRecadoCfg(body){
+  try{
+    const r = await fetch(SUPABASE_URL + '/functions/v1/copiloto-extra', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __gatewaySenha, ...body }) });
+    return await r.json();
+  }catch(e){ return { error:'Sem conexão.' }; }
+}
+const DESTINOS_RECADO = [['todos','Todo mundo'],['vendedoras','Só as vendedoras'],['gerentes','Gerentes e diretoria'],['oficina','Só a oficina'],['pessoas','Escolher quem recebe']];
+function rotDestinoRecado(d, ids){
+  const r = (DESTINOS_RECADO.find(x=>x[0]===d)||[])[1] || d;
+  return d==='pessoas' ? r + ' (' + ((ids||[]).length) + ')' : r;
+}
+async function renderRecadoVilacinhaCfg(cont){
+  cont.innerHTML = `
+    <div class="card" id="abaRecado" style="margin-top:14px;">
+      <div style="font-weight:700;margin-bottom:4px;">Mensagem pelo Vilacinha</div><div class="muted" style="margin-bottom:8px;">Escreva um recado: o Vilacinha mostra na tela de quem você escolher, até a pessoa dizer que entendeu.</div>
+      <div style="display:grid;gap:10px;padding:4px 0 10px;">
+        <label style="display:block;"><span style="font-size:12.5px;font-weight:600;">Título (opcional)</span>
+          <input id="recTitulo" maxlength="120" placeholder="Ex.: Reunião quinta às 9h" style="width:100%;border:1px solid var(--line-strong,#bcc);border-radius:8px;padding:9px 10px;font:inherit;background:var(--surface,#fff);color:inherit;"></label>
+        <label style="display:block;"><span style="font-size:12.5px;font-weight:600;">Recado</span>
+          <textarea id="recTexto" maxlength="1200" rows="4" placeholder="Escreva como você falaria com a equipe." style="width:100%;border:1px solid var(--line-strong,#bcc);border-radius:8px;padding:9px 10px;font:inherit;background:var(--surface,#fff);color:inherit;"></textarea></label>
+        <label style="display:block;"><span style="font-size:12.5px;font-weight:600;">Quem recebe</span>
+          <select id="recDestino" style="width:100%;max-width:320px;border:1px solid var(--line-strong,#bcc);border-radius:8px;padding:9px 10px;font:inherit;background:var(--surface,#fff);color:inherit;">
+            ${DESTINOS_RECADO.map(d=>`<option value="${d[0]}">${escapeHtml(d[1])}</option>`).join('')}
+          </select></label>
+        <div id="recPessoas" style="display:none;border:1px solid var(--line,#dde);border-radius:10px;padding:10px;max-height:260px;overflow:auto;"></div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
+          <label style="display:flex;gap:6px;align-items:center;font-size:13px;"><input type="checkbox" id="recUrgente"> Marcar como urgente (vermelho)</label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:13px;">Sai da tela depois de <input type="number" id="recDias" min="0" max="60" value="0" style="width:64px;border:1px solid var(--line-strong,#bcc);border-radius:8px;padding:6px 8px;font:inherit;background:var(--surface,#fff);color:inherit;"> dias (0 = fica até lerem)</label>
+        </div>
+        <div><button class="btn" id="recEnviar" type="button" style="background:var(--accent,#8a3560);border-color:var(--accent,#8a3560);color:#fff;">Mandar pelo Vilacinha</button></div>
+      </div>
+    </div>
+    <div class="card" id="abaRecadosEnviados" style="margin-top:14px;"><div style="font-weight:700;margin-bottom:6px;">Recados mandados pelo Vilacinha</div><div id="recLista"><div class="muted">Carregando…</div></div></div>`;
+
+  const sel = document.getElementById('recDestino'), box = document.getElementById('recPessoas');
+  sel.addEventListener('change', async ()=>{
+    if(sel.value !== 'pessoas'){ box.style.display = 'none'; return; }
+    box.style.display = 'block';
+    if(!__pessoasRecadoCfg){ box.innerHTML = 'Carregando…'; const r = await apiRecadoCfg({ op:'pessoas' }); __pessoasRecadoCfg = (r && r.ok && r.pessoas) || []; }
+    box.innerHTML = __pessoasRecadoCfg.length
+      ? __pessoasRecadoCfg.map(p=>`<label style="display:flex;gap:8px;align-items:center;padding:5px 0;font-size:13.5px;"><input type="checkbox" value="${escapeHtml(p.id)}"> ${escapeHtml(p.nome||'—')} <span style="color:var(--ink-faint);font-size:12px;">${escapeHtml(p.nivel||'')}</span></label>`).join('')
+      : '<span style="color:var(--ink-faint);">Ninguém encontrado.</span>';
+  });
+
+  document.getElementById('recEnviar').addEventListener('click', async (e)=>{
+    const b = e.currentTarget; b.disabled = true;
+    const destino = sel.value;
+    const userIds = destino==='pessoas' ? Array.from(box.querySelectorAll('input:checked')).map(x=>x.value) : [];
+    const r = await apiRecadoCfg({ op:'recadoEnviar', titulo: document.getElementById('recTitulo').value, texto: document.getElementById('recTexto').value,
+      destino, userIds, urgente: document.getElementById('recUrgente').checked, dias: Number(document.getElementById('recDias').value)||0 });
+    b.disabled = false;
+    if(r && r.ok){ document.getElementById('recTitulo').value = ''; document.getElementById('recTexto').value = ''; listarRecadosCfg(); alert('Recado mandado. Ele aparece no Vilacinha de quem você escolheu.'); }
+    else alert((r && r.error) || 'Não consegui mandar agora.');
+  });
+  listarRecadosCfg();
+}
+async function listarRecadosCfg(){
+  const box = document.getElementById('recLista'); if(!box) return;
+  const r = await apiRecadoCfg({ op:'recadoListar' });
+  const L = (r && r.ok && r.recados) || [];
+  if(!L.length){ box.innerHTML = '<div style="color:var(--ink-faint);padding:6px 0;">Nenhum recado mandado ainda.</div>'; return; }
+  box.innerHTML = L.map(x=>`
+    <div class="item" style="align-items:flex-start;">
+      <div class="txt"><b>${escapeHtml(x.titulo||'Recado')}</b>
+        <span class="sub" style="white-space:pre-wrap;">${escapeHtml(x.texto||'')}</span>
+        <span class="sub">${escapeHtml(rotDestinoRecado(x.destino, x.user_ids))} · ${new Date(x.criado_em).toLocaleDateString('pt-BR')} · lido por ${x.lidos}${x.quemLeu && x.quemLeu.length ? ' (' + escapeHtml(x.quemLeu.join(', ')) + ')' : ''}${x.ativo ? '' : ' · tirado da tela'}</span></div>
+      <span class="tag tag-${x.tipo==='urgente'?'danger':'info'}">${x.tipo==='urgente'?'Urgente':'Recado'}</span>
+      ${x.ativo ? `<button class="btn btn-sm" type="button" data-recoff="${escapeHtml(x.id)}">Tirar da tela</button>` : '<span></span>'}
+    </div>`).join('');
+  box.querySelectorAll('[data-recoff]').forEach(b=> b.addEventListener('click', async ()=>{ b.disabled = true; await apiRecadoCfg({ op:'recadoApagar', id:b.dataset.recoff }); listarRecadosCfg(); }));
+}
+
 async function renderTermosCfgTab(main){
   main.innerHTML = `<div class="cad-head"><div><h2>Termo de uso</h2><p>Todo usuário precisa aceitar no próximo acesso. Ao publicar uma nova versão, todos precisam aceitar de novo e cada aceite fica salvo com data, hora e versão.</p></div></div><div class="card"><div class="muted">Carregando…</div></div>`;
   const r = await termosCall({ op:'aceites' });
