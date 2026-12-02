@@ -1150,14 +1150,14 @@
     if(elD){ elD.innerHTML = `<div class="dash-sec-t"><h3>Dados incompletos</h3><span>Lançamentos que precisam ser corrigidos</span></div>
       <div class="card">
         <div class="card-head" style="padding:16px 18px 0;">
-          <div><span class="card-title">Dados incompletos</span><span class="card-sub">Lançamentos que precisam ser corrigidos (telefone, nota fiscal)</span></div>
+          <div><span class="card-title">Dados incompletos</span><span class="card-sub">Lançamentos que precisam ser corrigidos (nota fiscal)</span></div>
           ${avisos.length ? `<span class="badge wait">${avisos.length} ${avisos.length===1?"aviso":"avisos"}</span>` : ""}
         </div>
         ${avisos.length===0 ? `<div class="empty" style="color:var(--ok);"><b style="color:var(--ok);">Tudo certo.</b>Nenhum lançamento com dado faltando.</div>` : `
           <div class="tabela-wrap rolagem">
           <table class="tbl">
-            <thead><tr><th>Tipo</th><th>Via</th><th>O que falta</th><th></th></tr></thead>
-            <tbody>${avisos.slice(0,200).map(a=>`<tr><td data-label="Tipo">${escapeHtml(a.tipo)}</td><td class="forte" data-label="Referência">${escapeHtml(String(a.ref))}</td><td data-label="O que falta" style="white-space:normal;color:var(--danger,#c0392b);font-weight:600;">${escapeHtml(a.problema)}</td><td data-label="" class="num"><button type="button" class="btn btn-sm" data-verviaaviso="${escapeHtml(a.id||"")}" data-alvoaviso="${escapeHtml(a.alvo||"os")}">Ver via</button></td></tr>`).join("")}</tbody>
+            <thead><tr><th>Tipo</th><th>Via</th><th>Data</th><th>Vendedora</th><th>O que falta</th><th></th></tr></thead>
+            <tbody>${avisos.slice(0,200).map(a=>`<tr><td data-label="Tipo">${escapeHtml(a.tipo)}</td><td class="forte" data-label="Referência">${escapeHtml(String(a.ref))}</td><td data-label="Data">${escapeHtml(a.data||"—")}</td><td data-label="Vendedora">${escapeHtml(a.vendedora||"—")}</td><td data-label="O que falta" style="white-space:normal;color:var(--danger,#c0392b);font-weight:600;">${escapeHtml(a.problema)}</td><td data-label="" class="num"><button type="button" class="btn btn-sm" data-verviaaviso="${escapeHtml(a.id||"")}" data-alvoaviso="${escapeHtml(a.alvo||"os")}">Ver via</button></td></tr>`).join("")}</tbody>
           </table>
           </div>
           ${avisos.length>200?`<div class="tbl-nota">Mostrando 200 de ${avisos.length} avisos.</div>`:""}
@@ -1316,6 +1316,12 @@
 
   /* 30/11 (Felipe, R-063): só cobra dado de via ATIVA (cancelada/abandonada/rascunho não); nota só é cobrada depois que há pagamento; Pix PF não cobra número (R-026);
      empresa de saída/pagamento vazia vale a loja da via (mesma regra do formulário), então via regularizada no Caixa não aparece mais. */
+  /* 01/12 (Felipe): o aviso mostra a data em que a via foi lançada e a vendedora. */
+  function dataViaAviso(r){
+    const ms = Number(r && r.criadoEm); const dt = ms > 0 ? new Date(ms) : null;
+    if(dt && !isNaN(dt)) return String(dt.getDate()).padStart(2,"0") + "/" + String(dt.getMonth()+1).padStart(2,"0") + "/" + dt.getFullYear();
+    const m = String((r && r.data) || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3]+"/"+m[2]+"/"+m[1] : "";
+  }
   function avisosDadosIncompletos(){
     const avisos = [];
     const formaNome = id=>{ const f = ((configCompleto && configCompleto.formasPagamento) || []).find(x=> x.id === id); return String((f && f.nome) || id || ""); };
@@ -1331,13 +1337,12 @@
     };
     orders.forEach(o=>{
       if(!ativa(o)) return;
-      const ref = o.codigoVia||o.id, add = p=> avisos.push({ tipo:"O.S.", ref, id:o.id, alvo:"os", problema:p });
-      if(!o.telefone) add("Sem telefone do cliente");
+      const ref = o.codigoVia||o.id, add = p=> avisos.push({ tipo:"O.S.", ref, id:o.id, alvo:"os", problema:p, data:dataViaAviso(o), vendedora:o.vendedora||"" });
       checaNota(o, add);
     });
     vendas.forEach(v=>{
       if(!ativa(v)) return;
-      const ref = v.codigoVia||v.id, add = p=> avisos.push({ tipo:"Venda", ref, id:v.id, alvo:"vendas", problema:p });
+      const ref = v.codigoVia||v.id, add = p=> avisos.push({ tipo:"Venda", ref, id:v.id, alvo:"vendas", problema:p, data:dataViaAviso(v), vendedora:v.vendedora||"" });
       checaNota(v, add);
     });
     return avisos;
