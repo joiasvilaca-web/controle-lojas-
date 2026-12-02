@@ -23,7 +23,7 @@ module.exports = { casos: [
     const gw = async b=> ({ data: (dados[b.table]||[]).map(payload=>({ payload })) });
     const config = { formasPagamento:[{ id:'f1', nome:'DINHEIRO' }, { id:'pix', nome:'PIX' }], funcionarios:[] };
     const r = await AC.popupsEntrada({ gatewayCall: gw, config, user:{ nivel:'vendedora', nome:'PATY', funcionarioId:null } });
-    t.ok(r.notas.length === 1 && r.notas[0].codigoVia === 'MC1V', 'só a via MC1V (sem número, dela); com número, cancelada, Pix PF e de outra não');
+    t.ok(r.notas.length === 2 && r.notas.map(n=>n.codigoVia).sort().join() === 'MC1V,MC5V', 'MC1V e MC5V (sem número, dela; Pix PF com nota Sim também cobra — R-157); com número, cancelada e de outra não');
     t.ok(r.pendencias.length === 1 && r.pendencias[0].ordem.codigoVia === 'MC9P', 'só a pendência aberta dela (ciente ou recado enviado encerra)');
     const of = await AC.popupsEntrada({ gatewayCall: gw, config, user:{ nivel:'oficina', nome:'PATY' } });
     t.ok(of.notas.length === 0 && of.pendencias.length === 0, 'oficina não recebe');

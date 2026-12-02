@@ -11,7 +11,7 @@ module.exports = { casos: [
     const d = ler('dashboard.html');
     t.ok(/const ativa = r=> r && !vgEhCanc\(r\) && r\.status !== "abandonada" && r\.status !== "rascunho"/.test(d), 'só via ativa');
     t.ok(/if\(r\.emissaoNota !== "sim" \|\| !pagou\(r\)\) return;/.test(d), 'nota só depois de pagamento');
-    t.ok(/!soPixPF\(r\)/.test(d), 'Pix PF não cobra número');
+    t.ok(!/soPixPF/.test(d), 'R-157: Pix PF com nota Sim cobra número (com Não não gera aviso porque só avisa quando marcou Sim)');
     t.ok(!/Empresa do pagamento diferente/.test(d.replace(/\/\*[\s\S]*?\*\//g,'')), 'R-146: empresa diferente não é pendência');
   } },
 ] };
