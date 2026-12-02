@@ -188,13 +188,46 @@
     if(!String((c && c.email) || "").trim()) f.push("e-mail");
     return f;
   }
+  /* 02/12 (Felipe, R-154): via paga com ouro salva ANTES do termo existir (27/11) não pede o código ao ser
+   * editada, desde que o valor pago em ouro não mude. Fica marcada como dispensada por ser anterior ao termo. */
+  var TERMO_DESDE = "2026-11-27";
+  function ehLegado(holder, cfg){
+    var lg = holder && holder.ouroLegado;
+    if(!lg || !window.OuroItens) return false;
+    return Math.abs((Number(window.OuroItens.ouroPago(holder.pagamentos, cfg || dep.cfg())) || 0) - (Number(lg.ouroAntes) || 0)) < 0.005;
+  }
+  /** Dados para a tela de edição: só para via de antes do termo, ainda sem termo confirmado/dispensado. */
+  function legadoDe(via, cfg){
+    if(!via || !window.OuroItens) return null;
+    var d = String(via.data || "").slice(0, 10);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d) && Number(via.criadoEm) > 0) d = new Date(Number(via.criadoEm) - 3 * 3600 * 1000).toISOString().slice(0, 10);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d) || d >= TERMO_DESDE) return null;
+    var t = via.ouroTermo || {};
+    if(t.status === "confirmado" || t.dispensado) return null;
+    return { data: d, ouroAntes: Number(window.OuroItens.ouroPago(via.pagamentos || [], cfg || dep.cfg())) || 0 };
+  }
   /** Mensagem de impedimento para salvar a via por causa do termo; null quando pode salvar. */
   function erroTermo(holder, cfg){
     if(!window.OuroItens || !window.OuroPag) return null;
     if(!window.OuroPag.temOuro(holder.pagamentos, cfg || dep.cfg())) return null;
-    var t = holder.termo || {};
+    var t = holder.termo || (holder.termo = {});
     if(t.status === "confirmado" || t.dispensado) return null;
+    if(ehLegado(holder, cfg)){ t.dispensado = { motivo: "anterior ao termo", dataVia: holder.ouroLegado.data, em: new Date().toISOString() }; return null; }
     return "O termo de compra de ouro ainda não foi confirmado. Dispare o termo e digite o código do cliente.";
+  }
+  /* 02/12 (Felipe, R-154): liberar a via sem o código do cliente — SÓ com a senha da diretoria (gerente não libera).
+   * Fica no LOG (autorizar-gestor) e gravado na via (termo.dispensado). Exceção à R-101. */
+  async function liberarPelaDiretoria(holder, diz){
+    if(!window.Autorizacao){ diz("Recarregue a página (Ctrl+F5) para pedir a liberação.", true); return false; }
+    var t = holder.termo || (holder.termo = {});
+    var r = await window.Autorizacao.pedir({ sessao: dep.senha(), acao: "ouro_termo_liberado_diretoria", modulo: "Ouro", registroId: t.viaCodigo || holder.codigoViaReservado || "",
+      resumo: "Via " + (t.viaCodigo || holder.codigoViaReservado || "nova") + " paga com ouro liberada sem o código do cliente",
+      titulo: "Liberar sem o código do cliente", texto: "Só a senha da DIRETORIA libera esta via sem o termo confirmado pelo cliente. Fica registrado no LOG e na via." });
+    if(!r) return false;
+    if(r.nivel !== "diretoria"){ diz("Só a senha da diretoria libera sem o código. Senha de gerente não vale aqui.", true); return false; }
+    t.dispensado = { por: r.nome || "", nivel: "diretoria", em: new Date().toISOString() };
+    diz("Liberada pela diretoria (" + (r.nome || "") + ") sem o código do cliente. Fica registrado na via e no LOG.");
+    return true;
   }
   /* A tela (Venda ou Pedido) diz como chegar no cliente, na loja, no atendente e em como
      reservar o código da via — o resto do termo é igual nas duas. */
@@ -276,7 +309,7 @@
     var url = URL.createObjectURL(new Blob([u], { type: r.mime || (tipo === "foto" ? "image/jpeg" : "application/pdf") }));
     if(w) w.location.href = url; else window.open(url, "_blank");
   }
-  async function verTermo(viaId){
+  async function verTermo(viaId, local){
     viaId = String(viaId || "").trim();
     if(!viaId){ alert("Esta via ainda não tem termo de ouro."); return; }
     var ov = document.createElement("div");
@@ -292,12 +325,16 @@
     var r = await apiVer({ op:"ver", viaId: viaId });
     if(!r || r.error){ corpo.textContent = (r && r.error) || "Não consegui carregar o termo."; return; }
     var t = r.termo;
-    if(!t){ corpo.textContent = "Esta via não tem termo de ouro disparado."; return; }
+    var disp = local && local.dispensado;
+    var linhaDisp = !disp ? "" : '<div style="font-weight:800;color:#8a4b00;margin-bottom:8px;">' + escV(disp.nivel === "diretoria"
+      ? "Liberada sem o código do cliente pela diretoria (" + (disp.por || "") + ") em " + hora(disp.em)
+      : "Via anterior ao termo (" + (disp.dataVia || "") + "): editada sem termo, pagamento em ouro inalterado") + '</div>';
+    if(!t){ corpo.className = ""; corpo.innerHTML = linhaDisp + '<div class="muted">Esta via não tem termo de ouro disparado.</div>'; return; }
     var ac = t.aceite || {};
     var rotSt = { enviado:"Enviado, aguardando o aceite do cliente", aceito:"Aceito pelo cliente, falta conferir o código", confirmado:"Confirmado" }[t.status] || t.status;
     var lin = function(k, v){ return v ? '<div style="display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--line,#eee);font-size:13.5px;"><span style="min-width:150px;color:var(--muted,#666);">' + k + '</span><span style="flex:1;word-break:break-word;">' + escV(v) + '</span></div>' : ""; };
     corpo.className = "";
-    corpo.innerHTML = '<div style="font-weight:800;margin-bottom:8px;">' + escV(rotSt) + '</div>'
+    corpo.innerHTML = linhaDisp + '<div style="font-weight:800;margin-bottom:8px;">' + escV(rotSt) + '</div>'
       + lin("Via / termo nº", t.viaCodigo) + lin("Cliente", t.cliente)
       + lin("Enviado por", t.criadoPor) + lin("Enviado em", t.envioData ? (t.envioData + " às " + t.envioHora) : hora(t.criadoEm))
       + lin("Aceite do cliente em", ac.data ? (ac.data + " às " + ac.hora) : "") + lin("IP do aceite", ac.ip) + lin("Aparelho", ac.aparelho)
@@ -317,7 +354,8 @@
   }
   window.__ouroDispararTermo = dispararTermo;
   window.__ouroConferirTermo = conferirTermo;
-  window.OuroTermo = { ver: verTermo, api: apiTermo, faltaNoCadastro: faltaNoCadastro, erro: erroTermo, ligarTela: ligarTela, nota: notaNoTermo, descricaoPeca: descricaoPeca };
+  window.OuroTermo = { ver: verTermo, api: apiTermo, faltaNoCadastro: faltaNoCadastro, erro: erroTermo, ligarTela: ligarTela, nota: notaNoTermo, descricaoPeca: descricaoPeca,
+    legadoDe: legadoDe, ehLegado: ehLegado, liberarPelaDiretoria: liberarPelaDiretoria, TERMO_DESDE: TERMO_DESDE };
 
   window.OuroVia = { ligar: ligar, api: api, validar: validar, registrar: registrar, estornar: estornar, refazer: refazer };
 

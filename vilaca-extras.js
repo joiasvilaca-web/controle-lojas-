@@ -131,6 +131,10 @@
   /** Mensagem de impedimento para salvar a via; null quando está tudo certo. */
   function erroItensOuro(holder, config){
     if(!temOuro(holder.pagamentos, config)) return null;
+    /* 02/12 (R-154): via de antes do termo, ouro inalterado e sem peça lançada — edita sem exigir peças nem termo */
+    if(window.OuroTermo && window.OuroTermo.ehLegado && window.OuroTermo.ehLegado(holder, config) && !itensOk(holder).some(function(i){ return Number(i.gramas) > 0; })){
+      if(window.OuroTermo.erro) window.OuroTermo.erro(holder, config); return null;
+    }
     if(itensDe(holder).some(function(i){ return emEdicao(i) && (Number(i.gramas) > 0 || Number(i.valor) > 0); })) return 'Clique em Adicionar na peça do ouro que está sendo lançada.';
     var itens = itensOk(holder).filter(function(i){ return Number(i.gramas) > 0 && Number(i.valor) > 0; });
     if(!itens.length) return 'Lance as peças do ouro (teor, tipo e peso) antes de salvar.';
@@ -246,7 +250,7 @@
     var st = t.status || '';
     var linha = '';
     if(st === 'confirmado') linha = '<span class="oi-ok" style="color:#1f6b3d;font-weight:700;">Termo confirmado' + (t.em ? ' às ' + esc(t.em) : '') + '. PDF guardado no Drive.</span> <button type="button" class="btn btn-ghost btn-sm" data-oi-vertermo="' + esc(t.viaCodigo || '') + '">Ver termo e assinatura</button>';
-    else if(t.dispensado) linha = '<span class="oi-aj">Salvo sem termo, autorizado por ' + esc(t.dispensado.por || 'gerente') + '.</span>';
+    else if(t.dispensado) linha = '<span class="oi-aj">' + (t.dispensado.nivel === 'diretoria' ? 'Liberada sem o código do cliente pela diretoria (' + esc(t.dispensado.por || '') + ').' : 'Via anterior ao termo (' + esc(t.dispensado.dataVia || '') + '): sem termo, pagamento em ouro inalterado.') + '</span> <button type="button" class="btn btn-ghost btn-sm" data-oi-vertermo="' + esc(t.viaCodigo || '') + '">Ver registro</button>';
     else if(st === 'enviado') linha = '<span class="oi-aj">Termo enviado' + (t.em ? ' às ' + esc(t.em) : '') + '. Aguardando o aceite do cliente — peça o código a ele.</span> <button type="button" class="btn btn-ghost btn-sm" data-oi-vertermo="' + esc(t.viaCodigo || '') + '">Ver andamento</button>';
     else linha = pronto ? '<span class="oi-aj">Valores conferem. Dispare o termo para o cliente.</span>' : '<span class="oi-ok">Zere o contador acima para liberar o termo.</span>';
     var trava = (st === 'confirmado' || t.dispensado);
@@ -257,11 +261,12 @@
         + '<button type="button" class="btn btn-accent btn-sm" id="oiDisparar"' + (pronto ? '' : ' disabled') + '>' + (st === 'enviado' ? 'Disparar de novo' : 'Disparar termo') + '</button>'
         + '<input id="oiCodigo" inputmode="numeric" maxlength="6" placeholder="Código" ' + (st === 'enviado' ? '' : 'disabled') + '>'
         + '<button type="button" class="btn btn-ghost btn-sm" id="oiConfirmar"' + (st === 'enviado' ? '' : ' disabled') + '>Confirmar</button>'
-        + '</div>')
+        + '</div>'
+        + '<div style="margin-top:6px;"><button type="button" class="btn btn-ghost btn-sm" id="oiLiberarDir" title="Só a senha da diretoria libera; fica no LOG e na via">Liberar com senha da diretoria</button></div>')
       + '<div class="oi-aviso" id="oiTermoMsg" style="margin-top:8px;">' + (holder.__termoMsg ? '<span class="' + (holder.__termoMsg.ruim ? 'oi-ruim' : 'oi-aj') + '">' + esc(holder.__termoMsg.txt) + '</span>' : '') + '</div></div>';
   }
   function ligarTermo(el, holder, config, redesenhar){
-    el.querySelectorAll('[data-oi-vertermo]').forEach(function(b){ b.addEventListener('click', function(){ if(window.OuroTermo && window.OuroTermo.ver) window.OuroTermo.ver(b.dataset.oiVertermo); }); });
+    el.querySelectorAll('[data-oi-vertermo]').forEach(function(b){ b.addEventListener('click', function(){ if(window.OuroTermo && window.OuroTermo.ver) window.OuroTermo.ver(b.dataset.oiVertermo, holder.termo); }); });
     var bD = el.querySelector('#oiDisparar'), bC = el.querySelector('#oiConfirmar'), inp = el.querySelector('#oiCodigo');
     var msg = el.querySelector('#oiTermoMsg');
     /* 27/11: a mensagem fica guardada na via — o painel é redesenhado ao fim do clique e antes apagava o erro (ex.: cadastro incompleto), parecendo que nada acontecia. */
@@ -270,6 +275,13 @@
       if(msg) msg.innerHTML = '<span class="' + (ruim ? 'oi-ruim' : 'oi-aj') + '">' + esc(txt) + '</span>';
       if(ruim && typeof window.showToast === 'function') window.showToast(txt);
     };
+    var bL = el.querySelector('#oiLiberarDir');
+    if(bL) bL.addEventListener('click', async function(){
+      if(!window.OuroTermo || !window.OuroTermo.liberarPelaDiretoria){ diz('Recarregue a página (Ctrl+F5) para pedir a liberação.', true); return; }
+      bL.disabled = true;
+      try{ await window.OuroTermo.liberarPelaDiretoria(holder, diz); }
+      finally { bL.disabled = false; redesenhar(); }
+    });
     if(bD) bD.addEventListener('click', async function(){
       if(typeof window.__ouroDispararTermo !== 'function'){ diz('Recarregue a página (Ctrl+F5) para disparar o termo.', true); return; }
       bD.disabled = true; diz('Enviando o termo…');
