@@ -383,6 +383,7 @@ table.ger input.din,table.ger input.pct{width:100px;padding:5px 6px;font-size:12
           <button class="btn btn-ghost" id="copiarFolha" title="Copia a tabela para colar no Excel"><span data-ico="copiar"></span>Copiar tabela</button>
           <button class="btn btn-ghost" id="exportarFolha" title="Baixa a planilha .xlsx com os mesmos dados do Word (por loja)"><span data-ico="baixar"></span>Exportar folha</button>
           <button class="btn btn-ghost" id="exportarVR" title="Baixa a planilha só com o VR: nome, loja e valor"><span data-ico="baixar"></span>Exportar VR</button>
+          <button class="btn btn-ghost" id="exportarFolhaVR" title="Baixa a planilha: nome, total da folha, total do VR e a soma dos dois"><span data-ico="baixar"></span>Folha + VR</button>
           <button class="btn btn-ghost" id="exportarFolhaDoc" title="Baixa um arquivo do Word com a folha separada por loja"><span data-ico="baixar"></span>Exportar em Word</button>
           <button class="btn btn-accent" id="salvarFolha">Salvar folha</button>
         </div>
@@ -1399,6 +1400,32 @@ async function exportarVR(){
   }catch(e){ toast('Não consegui gerar o VR: '+(e&&e.message||e)); }
   btn.disabled = false;
 }
+/* 02/12 (Felipe, R-153): nome, total da folha (total bruto da exportação), total do VR e a soma dos dois */
+async function exportarFolhaVR(){
+  const btn = document.getElementById('exportarFolhaVR'); btn.disabled = true;
+  try{
+    await carregarLojasFuncionarios();
+    const m = modeloFolha();
+    if(!m.linhas.length){ toast('Ninguém na folha deste mês.'); return; }
+    const X = await carregarXLSX();
+    const mes = document.getElementById('mes').value; const [ano, mm] = mes.split('-');
+    const aoa = [[`GRUPO VILAÇA JOIAS — FOLHA + VR ${MESES[Number(mm)-1].toUpperCase()}/${ano}`], [], ['Nome','Total da folha (R$)','Total do VR (R$)','Folha + VR (R$)']];
+    let tf = 0, tv = 0;
+    m.linhas.forEach(l=>{
+      const folha = r2(FOLHA_DOC_COLS.slice(0, -1).reduce((a,c)=> a + (Number(valFolha(l, c[0]))||0), 0));
+      const vr = r2(Number(valFolha(l,'vr'))||0);
+      tf = r2(tf + folha); tv = r2(tv + vr);
+      aoa.push([l.nome, folha, vr, r2(folha + vr)]);
+    });
+    aoa.push(['TOTAL', tf, tv, r2(tf + tv)]);
+    const ws = X.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{wch:18},{wch:20},{wch:18},{wch:18}];
+    for(let i=3;i<aoa.length;i++) ['B','C','D'].forEach(c=>{ const x = ws[c+(i+1)]; if(x) x.z = '#,##0.00'; });
+    const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Folha + VR');
+    X.writeFile(wb, `Folha-VR-${ano}-${mm}.xlsx`);
+  }catch(e){ toast('Não consegui gerar: '+(e&&e.message||e)); }
+  btn.disabled = false;
+}
 async function exportarFolhaDoc(){
   await carregarLojasFuncionarios();
   const m = modeloFolha();
@@ -1707,6 +1734,7 @@ function iniciarUI(){
   document.getElementById('salvarFolha').addEventListener('click', salvarFolha);
   document.getElementById('copiarFolha').addEventListener('click', copiarFolha);
   document.getElementById('exportarFolha').addEventListener('click', exportarFolha);
+  document.getElementById('exportarFolhaVR').addEventListener('click', exportarFolhaVR);
   document.getElementById('exportarVR').addEventListener('click', exportarVR);
   document.getElementById('exportarFolhaDoc').addEventListener('click', exportarFolhaDoc);
   document.querySelectorAll('#tabs button').forEach(b=> b.addEventListener('click', ()=>{
