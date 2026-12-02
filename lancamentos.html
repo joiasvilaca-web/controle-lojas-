@@ -509,10 +509,10 @@ const VENDEDORAS = ["PATRICIA","GISLAYNE","CRISTINA","MARIANA","PAMELA","TANIA",
 /* loja a que cada vendedora pertence (define o fator dela). Quem não está aqui tem função própria — fator a definir */
 const LOJA_DA_VENDEDORA = {
   "PATRICIA":"MARECHAL", "GISLAYNE":"MARECHAL", "CRISTINA":"MARECHAL", "MARIANA":"MARECHAL",
-  "PAMELA":"JOAO BERALDO",
+  "PAMELA":"JOAO BERALDO", "TIRZA":"JOAO BERALDO",
   "TANIA":"JARDIM NORTE", "FLAVIA":"JARDIM NORTE", "EDILENE":"JARDIM NORTE", "MEIRIELI":"JARDIM NORTE",
 };
-const FUNCAO_ESPECIAL = { "CAMILA":"Gerente MC/JB", "LARISSA":"Gerente JN", "AMANDA":"Administrativo", "FELIPE":"Diretoria", "PHABRINNE":"Diretoria" };
+const FUNCAO_ESPECIAL = { "CAMILA":"Gerente MC/JB", "LARISSA":"Gerente JN", "AMANDA":"Administrativo", "CAROLINA":"Administrativo", "FELIPE":"Diretoria", "PHABRINNE":"Diretoria" };
 const FATOR_LOJAS = ["MARECHAL","JOAO BERALDO","JARDIM NORTE"];
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
 const CATEGORIAS = [
@@ -884,10 +884,14 @@ function renderComissao(){
 
 /* ---------- FOLHA DE PG ---------- */
 /* quem entra na folha: só nomes cadastrados no app (VICTORIA fica de fora até definir a loja) */
-const FOLHA_ORDEM = ["PATRICIA","GISLAYNE","CRISTINA","MARIANA","PAMELA","CAMILA","EDILENE","FLAVIA","TANIA","LARISSA","SILVANO","AMANDA","SAYMON","KAUA"];
+/* 02/12 (Felipe): inativos (desligados no DP) não aparecem; todos os demais aparecem. TIRZA = vendedora (loja JV); WLADISLAN = igual ao SILVANO; CAROLINA = igual à AMANDA. */
+const FOLHA_ORDEM_TODOS = ["PATRICIA","GISLAYNE","CRISTINA","MARIANA","PAMELA","TIRZA","CAMILA","EDILENE","FLAVIA","TANIA","MEIRIELI","LARISSA","SILVANO","WLADISLAN","AMANDA","CAROLINA","SAYMON","KAUA"];
+let FOLHA_INATIVOS = ["AMANDA"];   /* até carregar as fichas do DP; depois vale o status 'desligado' do DP */
+const folhaOrdem = () => FOLHA_ORDEM_TODOS.filter(n=> !FOLHA_INATIVOS.includes(n));
 const FOLHA_GERENTES = ["CAMILA","LARISSA"];
-const FOLHA_FIXOS = ["AMANDA","SAYMON","KAUA"];
-const FOLHA_CATEG = ["SILVANO"];                       /* fixo + % do líquido de categorias (todas as lojas) */
+const FOLHA_FIXOS_TODOS = ["AMANDA","CAROLINA","SAYMON","KAUA"];
+const folhaFixos = () => FOLHA_FIXOS_TODOS.filter(n=> !FOLHA_INATIVOS.includes(n));
+const FOLHA_CATEG = ["SILVANO","WLADISLAN"];                       /* fixo + % do líquido de categorias (todas as lojas) */
 const CATS_FOLHA = ["ALIANCA","FABRICACAO","SERVICO"];
 const FUNCAO_FOLHA = { SILVANO:"Fixo + % aliança/fabricação/serviço", SAYMON:"Fixo", KAUA:"Fixo" };
 const funcaoFolha = n => FUNCAO_ESPECIAL[n] || FUNCAO_FOLHA[n] || 'Fixo';
@@ -908,8 +912,8 @@ function folhaPadrao(){
       CAMILA:{ fixo:3000, pct:{ "MARECHAL":0.5, "JOAO BERALDO":0.5, "JARDIM NORTE":0, "REFORMA":0 } },
       LARISSA:{ fixo:3000, pct:{ "MARECHAL":0, "JOAO BERALDO":0, "JARDIM NORTE":1, "REFORMA":0 } },
     },
-    categ:{ SILVANO:{ fixo:3000, pct:{ ALIANCA:0.5, FABRICACAO:0.5, SERVICO:0.5 } } },
-    fixos:{ AMANDA:2300, SAYMON:2300, KAUA:2500 },
+    categ:{ SILVANO:{ fixo:3000, pct:{ ALIANCA:0.5, FABRICACAO:0.5, SERVICO:0.5 } }, WLADISLAN:{ fixo:3000, pct:{ ALIANCA:0.5, FABRICACAO:0.5, SERVICO:0.5 } } },
+    fixos:{ AMANDA:2300, CAROLINA:2300, SAYMON:2300, KAUA:2500 },
   };
 }
 let folhaEstado = folhaPadrao();
@@ -924,7 +928,7 @@ function carregarEstadoFolha(){
     feriados: Array.isArray(d.feriados) ? d.feriados.slice() : null,
     pessoas: JSON.parse(JSON.stringify(d.pessoas||{})),
     gerentes:{ CAMILA: ger("CAMILA"), LARISSA: ger("LARISSA") },
-    categ:{ SILVANO: cat("SILVANO") },
+    categ:{ SILVANO: cat("SILVANO"), WLADISLAN: cat("WLADISLAN") },
     fixos:{ ...base.fixos, ...(d.fixos||{}) },
   };
   document.getElementById('infoFolha').textContent = reg ? quando(reg) : 'Folha ainda não salva neste mês (valores calculados na tela).';
@@ -1029,7 +1033,7 @@ function distribuirFolha(T, p, c){
   R.vt = tem('vt') ? r2(man.vt) : r2((Number(p.passagem)||0) * (Number(p.passagensDia)||0) * c.diasVT);
   R.dental = tem('dental') ? r2(man.dental) : r2(Number(p.dental)||0);
   R.bruto = r2(R.base + R.vt + R.dental);                                 /* tudo */
-  R.vale = r2(c.vale);
+  R.vale = c.vale!=null ? r2(c.vale) : R.vr;   /* adiantamento = VR (o da divisão, já com metade do extra), a menos que digitado à mão */
   R.liquido = r2(R.bruto - R.vale);                                       /* tudo − vale adiantamento */
   /* descontos da carteira: INSS (sem prêmio, VR, VT e dental), IRRF (sem VR, VT e dental), VT até 6% do salário base */
   R.inss = tem('inss') ? r2(man.inss) : calcINSS(R.salario + R.diaEx + R.comissao + R.dsr + R.assid + R.hextra);
@@ -1043,7 +1047,7 @@ function modeloFolha(){
   const cal = calendarioMes(document.getElementById('mes').value, folhaEstado.feriados);
   const p = { ...folhaEstado.params, diasDsr: cal.diasUteis, domingos: cal.descanso };  /* DSR = comissão ÷ dias úteis × (domingos + feriados) */
   const linhas = [], semLanc = [];
-  FOLHA_ORDEM.forEach(nome=>{
+  folhaOrdem().forEach(nome=>{
     let C = 0, vendido = null, loja = '', fator = null, aviso = '', tipo = 'vend';
     if(FOLHA_GERENTES.includes(nome)){
       tipo = 'ger'; const g = folhaEstado.gerentes[nome];
@@ -1055,7 +1059,7 @@ function modeloFolha(){
       C = r2((Number(g.fixo)||0) + CATS_FOLHA.reduce((a,c)=> a + somaCategoria(c) * (Number(g.pct[c])||0) / 100, 0)); loja = funcaoFolha(nome);
       const faltam = LOJAS.filter(l=> !dadosMes.loja[l]);
       if(faltam.length) aviso = 'fechamento sem lançamento: ' + faltam.map(l=>LOJA_LABEL[l]).join(', ');
-    }else if(FOLHA_FIXOS.includes(nome)){
+    }else if(FOLHA_FIXOS_TODOS.includes(nome)){
       tipo = 'fixo'; C = r2(Number(folhaEstado.fixos[nome])||0); loja = funcaoFolha(nome);
     }else{
       if(!dadosMes.vendedora[nome]){ semLanc.push(nome); return; }
@@ -1065,7 +1069,7 @@ function modeloFolha(){
     const T = tipo==='fixo' ? C : r2(Math.max(C, Number(p.minimo)||0));   /* fixo (Amanda, Saymon, Kauã) não entra no mínimo */
     const calc = distribuirFolha(T, p, {
       man: inp.man, extra: Number(inp.extra)||0, outros: Number(inp.outros)||0,
-      vale: inp.vale!=null ? Number(inp.vale)||0 : Number(p.valeAdiant)||0,
+      vale: inp.vale!=null ? Number(inp.vale)||0 : null,   /* 02/12 (Felipe): sem valor digitado, o adiantamento acompanha o VR da divisão do total do mês */
       diaExAuto: ehJardimNorte(nome) ? Number(p.diaExtraJN)||0 : 0,
       diasVT: inp.diasVT!=null ? Number(inp.diasVT)||0 : cal.diasUteis,
       dep: Number(inp.dep)||0,
@@ -1197,7 +1201,7 @@ function renderGerentes(){
       ${LOJAS.map(l=>`<td><input class="pct" data-gp="${l}" inputmode="decimal" aria-label="% ${LOJA_LABEL[l]} — ${n}" value="${g.pct[l] ? String(g.pct[l]).replace('.',',') : ''}" placeholder="0"></td>`).join('')}
       <td class="num" data-c="variavel"></td><td class="num" data-c="totalg"></td></tr>`;
   }).join('');
-  const fl = FOLHA_FIXOS.map(n=>`<tr data-fx="${n}"><td><b>${n}</b><div class="nome-sub">${funcaoFolha(n)} · valor fixo</div></td>
+  const fl = folhaFixos().map(n=>`<tr data-fx="${n}"><td><b>${n}</b><div class="nome-sub">${funcaoFolha(n)} · valor fixo</div></td>
       <td><input class="din" data-fx inputmode="decimal" aria-label="Valor fixo de ${n} (R$)" value="${fmt(folhaEstado.fixos[n])}"></td><td colspan="${LOJAS.length+2}" class="muted" style="text-align:left">Sem percentual de loja</td></tr>`).join('');
   tab.innerHTML = `<thead><tr><th>Nome</th><th>Fixo (R$)</th>${LOJAS.map(l=>`<th>% ${LOJA_LABEL[l]}</th>`).join('')}<th>Variável (R$)</th><th>Total</th></tr></thead><tbody>${gl}${fl}</tbody>`;
   tab.querySelectorAll('tr[data-g]').forEach(tr=>{
@@ -1212,7 +1216,7 @@ function renderGerentes(){
   const tc = document.getElementById('tbCateg'); if(!tc) return;
   const catLabel = c => (CATEGORIAS.find(x=>x.id===c)||{}).label || c;
   tc.innerHTML = `<thead><tr><th>Nome</th><th>Fixo (R$)</th>${CATS_FOLHA.map(c=>`<th>% ${catLabel(c)}</th>`).join('')}<th>Variável (R$)</th><th>Total</th></tr></thead><tbody>` +
-    FOLHA_CATEG.map(n=>{ const g = folhaEstado.categ[n];
+    FOLHA_CATEG.filter(n=> !FOLHA_INATIVOS.includes(n)).map(n=>{ const g = folhaEstado.categ[n];
       return `<tr data-cg="${n}"><td><b>${n}</b><div class="nome-sub">${funcaoFolha(n)} (líquido de todas as lojas)</div></td>
         <td><input class="din" data-cf="fixo" inputmode="decimal" aria-label="Fixo de ${n} (R$)" value="${fmt(g.fixo)}"></td>
         ${CATS_FOLHA.map(c=>`<td><input class="pct" data-cp="${c}" inputmode="decimal" aria-label="% ${catLabel(c)} — ${n}" value="${g.pct[c] ? String(g.pct[c]).replace('.',',') : ''}" placeholder="0"></td>`).join('')}
@@ -1325,11 +1329,27 @@ function mapaLojasFuncionarios(fichas){
   });
   return out;
 }
+/* 02/12: quem está DESLIGADO no DP (e sem outra ficha ativa) sai da folha */
+function inativosDaFolha(fichas){
+  const ativo = {};
+  (fichas||[]).forEach(f=>{
+    if(!f) return; const at = f.status !== 'desligado';
+    const chaves = [semAc(f.nome).split(/\s+/)[0], semAc(f.apelido)].filter(Boolean);
+    chaves.slice().forEach(k=>{ if(ALIAS_FOLHA[k]) chaves.push(ALIAS_FOLHA[k]); });
+    chaves.forEach(k=>{ ativo[k] = ativo[k] || at; });
+  });
+  return FOLHA_ORDEM_TODOS.filter(n=> n in ativo && !ativo[n]);
+}
 async function carregarLojasFuncionarios(){
   try{
     const res = await fetch(SUPABASE_URL + '/functions/v1/db-gateway', { method:'POST', headers:{ 'Content-Type':'application/json','apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __senha, op:'selectAll', table:'dp_funcionarios' }) });
     const j = await res.json();
-    if(j && !j.error) LOJA_FUNC = mapaLojasFuncionarios((j.data||[]).map(r=> r.payload));
+    if(j && !j.error){
+      const fichas = (j.data||[]).map(r=> r.payload);
+      LOJA_FUNC = mapaLojasFuncionarios(fichas);
+      FOLHA_INATIVOS = inativosDaFolha(fichas);
+      try{ if(typeof renderGerentes === 'function') renderGerentes(); if(typeof recalcFolha === 'function') recalcFolha(); }catch(e){}
+    }
   }catch(e){ console.error('lojas do DP', e); }
 }
 function blocosFolhaDoc(m){
