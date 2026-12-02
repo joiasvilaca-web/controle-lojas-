@@ -38,7 +38,8 @@
     DIAS_ORCAMENTO_ABERTO: DIAS_ORCAMENTO_ABERTO, DIAS_PRONTO_SEM_RETIRADA: DIAS_PRONTO_SEM_RETIRADA, STATUS_ORC_FECHADOS: STATUS_ORC_FECHADOS,
     hoje: hoje, diasDesde: diasDesde, diaUltimaMudancaOrc: diaUltimaMudancaOrc, obsOficina: obsOficina,
     /* R-082: pendência com Ciente some para todos, menos a Oficina */
-    pendenciaVisivel: function(o, user){ if(o.status!=='pendencia') return false; var ob = obsOficina(o); return (user && user.nivel==='oficina') || !(ob && ob.ciente===true); },
+    pendenciaResolvida: function(ob){ return !!(ob && (ob.ciente===true || (ob.recado && ob.recado.enviadoEm))); },   // 01/12 (R-149): Ciente OU recado enviado ao cliente encerra
+    pendenciaVisivel: function(o, user){ if(o.status!=='pendencia') return false; var ob = obsOficina(o); return (user && user.nivel==='oficina') || !R.pendenciaResolvida(ob); },
     osVencida: function(o, hj){ return o.status==='aguardando' && !!o.data && o.data < (hj||hoje()); },
     orcAberto: function(o){ return STATUS_ORC_FECHADOS.indexOf(o.status) < 0 && !o.rascunho && !o.convertidoEm; },
     orcVencido: function(o, hj){ return !!o.validade && o.validade < (hj||hoje()); },
@@ -167,5 +168,34 @@
     out.sort(function(a,b){ return (ordem[a.nivel]-ordem[b.nivel]) || String(a.data||'9').localeCompare(String(b.data||'9')); });
     return out;
   }
-  window.AvisosCore = { calcular: calcular, controlesAdm: controlesAdm, ehAdm: ehAdm, regras: R };
+
+  /* 01/12 (Felipe, R-149): POPUPS DE ENTRADA para a vendedora RESPONSÁVEL pela via: (1) via com nota fiscal sem número; (2) via em PENDÊNCIA da Oficina sem Ciente/recado.
+   * Devolve { notas:[{id,alvo,tipo,codigoVia,cliente,data,vendedora}], pendencias:[{ordem, ob}] }. Só lê. A regra da nota é a mesma do Dados incompletos (dashboard.html). */
+  var RJ_CORTE = 1796170904003;
+  async function popupsEntrada(ctx){
+    var gw = ctx.gatewayCall, config = ctx.config || {}, user = ctx.user || {}, out = { notas:[], pendencias:[] };
+    if(!user || user.nivel==='oficina') return out;
+    var fu = (config.funcionarios||[]).find(function(x){ return x.id===user.funcionarioId; }) || {};
+    var meus = [user.nome, user.apelido, fu.nome, fu.apelido].map(function(n){ return String(n||'').trim().toLowerCase(); }).filter(Boolean);
+    function minha(r){ var v = String(r.vendedora||'').trim().toLowerCase(); return (!!v && meus.indexOf(v) >= 0) || (!!user.funcionarioId && r.vendedoraId===user.funcionarioId); }
+    async function ler(table){ try{ var r = await gw({ op:'selectAll', table:table }); if(!r || r.error) return []; return (r.data||[]).map(function(x){ return x.payload; }).filter(Boolean); }catch(e){ return []; } }
+    var rr = await Promise.all([ ler('vendas_pdv'), ler('ordens_servico') ]);
+    var vendas = rr[0].filter(function(v){ return v.tipo!=='recargaCredito' && v.tipo!=='recebimentoFiado'; }), ordens = rr[1];
+    var formaNome = function(id){ var f = (config.formasPagamento||[]).find(function(x){ return x.id===id; }); return String((f && f.nome) || id || ''); };
+    var soPixPF = function(r){ var v = (r.pagamentos||[]).filter(function(p){ return (Number(p.valor)||0) > 0; }); return v.length > 0 && v.every(function(p){ return /pix/i.test(formaNome(p.formaId)) && p.pessoa==='PF'; }); };
+    var viva = function(r){ return ['cancelada','cancelado','abandonada','rascunho'].indexOf(String(r.status||'')) < 0 && !(r.lojaId==='loja_rj' && !(Number(r.criadoEm) > RJ_CORTE)); };
+    function dia(r){ var d = r.criadoEm ? new Date(Number(r.criadoEm)) : null; return d && !isNaN(d) ? d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0') : String(r.data||'').slice(0,10); }
+    function semNum(r){ return r.emissaoNota==='sim' && (r.pagamentos||[]).some(function(p){ return Number(p.valor) > 0; }) && !String(r.numeroNota||'').trim() && !soPixPF(r); }
+    vendas.concat(ordens.map(function(o){ o.__os = true; return o; })).forEach(function(r){
+      if(!viva(r) || !minha(r) || !semNum(r)) return;
+      out.notas.push({ id:r.id, alvo:r.__os ? 'pedido' : 'venda', tipo:r.__os ? 'Pedido' : 'Venda', codigoVia:r.codigoVia||'', cliente:r.cliente||'', data:dia(r), vendedora:r.vendedora||'' });
+    });
+    out.notas.sort(function(a,b){ return String(a.data).localeCompare(String(b.data)); });
+    ordens.forEach(function(o){
+      if(o.status!=='pendencia' || !minha(o) || !R.pendenciaVisivel(o, user)) return;
+      var ob = obsOficina(o); if(ob) out.pendencias.push({ ordem:o, ob:ob });
+    });
+    return out;
+  }
+  window.AvisosCore = { popupsEntrada: popupsEntrada, calcular: calcular, controlesAdm: controlesAdm, ehAdm: ehAdm, regras: R };
 })();

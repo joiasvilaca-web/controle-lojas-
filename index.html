@@ -15,6 +15,7 @@
 <script src="buscador.js"></script>
 <script src="cashback.js"></script>
 <script src="avisos-core.js"></script>
+<script src="recado-cliente.js"></script>
 <script src="copiloto.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -1730,7 +1731,8 @@ async function finalizarLogin(r){
   await loadConfig();
   salvarSessao();
   enterShell();
-  try{ mostrarAvisosPopup(); }catch(e){ console.error(e); }   // 07/11: avisos em vermelho (Configurações › Avisos aos usuários)
+  try{ await mostrarAvisosPopup(); }catch(e){ console.error(e); }   // 07/11: avisos em vermelho (Configurações › Avisos aos usuários)
+  try{ mostrarPopupsDaVia(); }catch(e){ console.error(e); }   // 01/12 (R-149): vias com pendência da vendedora
 }
 
 /* Ao abrir/atualizar a página: se houver uma sessão válida salva, reentra sozinho
@@ -1750,6 +1752,7 @@ async function tentarRestaurarSessao(){
   __restauracaoSessao = true;
   enterShell(s.modulo || null);
   atualizarBannerComo();
+  try{ mostrarPopupsDaVia(); }catch(e){ console.error(e); }   // 01/12 (R-149)
   return true;
 }
 window.addEventListener('DOMContentLoaded', ()=>{ tentarRestaurarSessao(); });
@@ -3921,6 +3924,109 @@ async function mostrarAvisosPopup(){
       b.addEventListener('click', ()=>{ ov.remove(); resolve(); });
       setTimeout(()=>{ try{ b.focus(); }catch(e){} }, 50);
     });
+  }
+}
+
+/* ---------- POPUPS DE ENTRADA DA VIA (01/12, Felipe, R-149) ----------
+ * Para a vendedora RESPONSÁVEL pela via, ao abrir o sistema, em destaque: (1) via com nota fiscal sem número → [Lembrar na próxima] [Abrir via];
+ * (2) via em PENDÊNCIA da Oficina → [Ciente] (encerra) ou [Abrir pendência] (Ciente ou recado ao cliente; depois some).
+ * Não para de aparecer até resolver. "Lembrar na próxima" só dispensa nesta sessão do navegador. */
+const POP_CHAVE = ()=> 'vilaca_pop_lembrar_' + (currentUser && currentUser.id);
+function popLembradas(){ try{ return new Set(JSON.parse(sessionStorage.getItem(POP_CHAVE())||'[]')); }catch(e){ return new Set(); } }
+function popLembrar(chave){ try{ const s = popLembradas(); s.add(chave); sessionStorage.setItem(POP_CHAVE(), JSON.stringify([...s])); }catch(e){} }
+function popFmtDia(d){ const p = String(d||'').slice(0,10).split('-'); return p.length===3 ? p[2]+'/'+p[1]+'/'+p[0] : ''; }
+/* Mostra um aviso vermelho e devolve o id do botão tocado. botoes: [{id, rotulo, primario}] */
+function popAviso({ titulo, html, contador, botoes }){
+  return new Promise(resolve=>{
+    const ov = document.createElement('div');
+    ov.className = 'aviso-popup-overlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.innerHTML = `<div role="alertdialog" aria-modal="true" style="background:var(--surface,#fff);color:var(--ink,#1b1f24);border:3px solid var(--danger,#B3261E);border-radius:14px;max-width:540px;width:100%;box-shadow:0 18px 50px rgba(0,0,0,.4);overflow:hidden;">
+      <div style="background:var(--danger,#B3261E);color:#fff;padding:12px 18px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;display:flex;justify-content:space-between;gap:10px;"><span>${escapeHtml(titulo)}</span>${contador?`<span style="font-weight:600;opacity:.9;">${escapeHtml(contador)}</span>`:''}</div>
+      <div style="padding:18px 20px;font-size:16px;line-height:1.5;max-height:60vh;overflow:auto;">${html}</div>
+      <div style="padding:12px 18px 16px;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">${botoes.map(b=>`<button type="button" class="btn ${b.primario?'btn-accent':'btn-ghost'}" data-pop="${b.id}" style="min-width:130px;">${escapeHtml(b.rotulo)}</button>`).join('')}</div>
+    </div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll('[data-pop]').forEach(b=> b.addEventListener('click', ()=>{ ov.remove(); resolve(b.dataset.pop); }));
+    setTimeout(()=>{ try{ const f = ov.querySelector('[data-pop]:last-child'); if(f) f.focus(); }catch(e){} }, 50);
+  });
+}
+async function popGravarObs(oid, obid, mudar){
+  const r = await gatewayCall({ op:'selectOne', table:'ordens_servico', params:{ column:'id', value:oid } });
+  const row = r && r.data; if(!row || !row.payload) return null;
+  const ob = (row.payload.observacoes||[]).find(x=>x.id===obid); if(!ob) return null;
+  mudar(ob);
+  const w = await gatewayCall({ op:'upsert', table:'ordens_servico', params:{ row:{ id:oid, payload:row.payload, updated_at:new Date().toISOString() } } });
+  return (!w || w.error) ? null : { ob, ordem:row.payload };
+}
+/* Janela "Abrir pendência": Ciente ou recado ao cliente (mesmos botões da Agenda). Devolve true se resolveu. */
+function popAbrirPendencia(item){
+  return new Promise(resolve=>{
+    const nome = apelidoUsuarioAtual();
+    let { ordem, ob } = item;
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px;';
+    document.body.appendChild(ov);
+    const ctx = {
+      senha: __gatewaySenha, nomeUsuario: nome,
+      achar: ()=> ({ order:ordem, ob }),
+      gravar: async (oid, obid, recado)=>{ const x = await popGravarObs(oid, obid, o=>{ if(recado) o.recado = recado; else delete o.recado; }); if(x){ ordem = x.ordem; ob = x.ob; } return !!x; },
+      ciente: async (oid, obid)=>{ const x = await popGravarObs(oid, obid, o=>{ if(!o.ciente){ o.ciente = true; o.cienteNome = String(nome).toUpperCase(); o.cienteEm = Date.now(); } }); if(x){ ordem = x.ordem; ob = x.ob; } return !!x; },
+      lojaNome: id=>{ const l = (config.lojas||[]).find(x=>x.id===id); return l ? (l.nomeFantasia || l.nome) : ''; },
+      statusNome: ()=> 'PENDÊNCIA',
+      aoMudar: ()=>{ if(AvisosCore.regras.pendenciaResolvida(ob)){ ov.remove(); resolve(true); } else desenhar(); },
+    };
+    function desenhar(){
+      const motivo = String(ob.descricao||'').replace(/^\[OFICINA\]\s*/,'').trim();
+      ov.innerHTML = `<div role="dialog" aria-modal="true" style="background:var(--surface,#fff);color:var(--ink,#1b1f24);border:3px solid var(--danger,#B3261E);border-radius:14px;max-width:560px;width:100%;box-shadow:0 18px 50px rgba(0,0,0,.4);overflow:hidden;">
+        <div style="background:var(--danger,#B3261E);color:#fff;padding:12px 18px;font-weight:800;text-transform:uppercase;">Pendência · via ${escapeHtml(ordem.codigoVia||'')}</div>
+        <div style="padding:16px 20px;max-height:62vh;overflow:auto;">
+          <div style="font-weight:700;">${escapeHtml(ordem.cliente||'Sem cliente')}</div>
+          <div style="margin:8px 0 12px;white-space:pre-wrap;color:var(--danger,#B3261E);font-weight:700;">${escapeHtml(motivo||'(sem explicação)')}</div>
+          <div class="muted" style="font-size:13px;margin-bottom:6px;">Dê o <b>Ciente</b> ou mande um <b>recado ao cliente</b>. Depois disso a pendência some.</div>
+          <div id="popPendAcoes"><div class="rc-btns">${RecadoCliente.cienteHtml(ordem, ob)}</div>${ordem.telefone ? RecadoCliente.linhaHtml(ordem, ob) : ''}</div>
+        </div>
+        <div style="padding:10px 18px 16px;display:flex;justify-content:flex-end;"><button type="button" class="btn btn-ghost" data-popfechar>Decidir depois</button></div>
+      </div>`;
+      RecadoCliente.ligar(ov.querySelector('#popPendAcoes'), ctx);
+      ov.querySelector('[data-popfechar]').addEventListener('click', ()=>{ ov.remove(); resolve(false); });
+    }
+    desenhar();
+  });
+}
+async function mostrarPopupsDaVia(){
+  if(!currentUser || !window.AvisosCore || !window.RecadoCliente) return;
+  if(window.__popViaFeito === currentUser.id) return;
+  window.__popViaFeito = currentUser.id;
+  if(!document.getElementById('popRcZ')){ const st = document.createElement('style'); st.id = 'popRcZ'; st.textContent = '.rc-ov{z-index:100002 !important;}'; document.head.appendChild(st); }
+  let d; try{ d = await AvisosCore.popupsEntrada({ gatewayCall, config, user: Object.assign({}, currentUser, { apelido: apelidoUsuarioAtual() }) }); }catch(e){ console.error(e); return; }
+  const lembradas = popLembradas();
+  const pends = d.pendencias.filter(x=> !lembradas.has('p:'+x.ordem.id));
+  for(let i = 0; i < pends.length; i++){
+    const it = pends[i], o = it.ordem, ob = it.ob;
+    const motivo = String(ob.descricao||'').replace(/^\[OFICINA\]\s*/,'').trim();
+    const r = await popAviso({ titulo:'Pendência na via '+(o.codigoVia||''), contador: pends.length>1 ? (i+1)+' de '+pends.length : '',
+      html:`<div style="font-weight:700;">${escapeHtml(o.cliente||'Sem cliente')}</div><div style="margin-top:8px;color:var(--danger,#B3261E);font-weight:700;white-space:pre-wrap;">${escapeHtml(motivo||'A Oficina registrou uma pendência nesta via.')}</div>`,
+      botoes:[{ id:'ciente', rotulo:'Ciente' }, { id:'abrir', rotulo:'Abrir pendência', primario:true }] });
+    if(r==='ciente'){
+      const x = await popGravarObs(o.id, ob.id, v=>{ if(!v.ciente){ v.ciente = true; v.cienteNome = String(apelidoUsuarioAtual()).toUpperCase(); v.cienteEm = Date.now(); } });
+      if(!x){ showToast('Não consegui registrar o ciente. Tente de novo.'); popLembrar('p:'+o.id); }
+    } else if(r==='abrir'){
+      const ok = await popAbrirPendencia(it);
+      if(!ok) popLembrar('p:'+o.id);
+    }
+  }
+  const notas = d.notas.filter(x=> !lembradas.has('n:'+x.id));
+  for(let i = 0; i < notas.length; i++){
+    const n = notas[i];
+    const botoes = [{ id:'lembrar', rotulo:'Lembrar na próxima' }, { id:'abrir', rotulo:'Abrir via', primario:true }];
+    if(notas.length - i > 1) botoes.splice(1, 0, { id:'lembrarTodas', rotulo:'Lembrar todas na próxima' });
+    const r = await popAviso({ titulo:'Via com pendência', contador: notas.length>1 ? (i+1)+' de '+notas.length : '',
+      html:`<div style="font-weight:800;font-size:18px;">${escapeHtml(n.tipo)} ${escapeHtml(n.codigoVia||'')}</div><div class="muted" style="margin:2px 0 10px;">${escapeHtml(n.cliente||'Sem cliente')} · ${escapeHtml(popFmtDia(n.data))}</div><div style="color:var(--danger,#B3261E);font-weight:700;">Pendência: via marcada com nota fiscal, mas sem o número da nota.</div>`,
+      botoes });
+    if(r==='lembrar') popLembrar('n:'+n.id);
+    else if(r==='lembrarTodas'){ notas.slice(i).forEach(x=> popLembrar('n:'+x.id)); break; }
+    else if(r==='abrir'){ popLembrar('n:'+n.id); abrirRegistroEncontrado(n.alvo, { id:n.id, codigoVia:n.codigoVia }); break; }
   }
 }
 function renderAvisosPopupCfgTab(main){
