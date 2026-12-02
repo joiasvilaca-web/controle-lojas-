@@ -4354,6 +4354,7 @@ async function abrirCancelarVenda(venda){
     ${venda.estoqueConsumido && Object.keys(venda.estoqueConsumido).length>0 ? `<div class="aviso aviso-info">${ic('pacote')}<div>Os itens desta venda voltam ao estoque automaticamente.</div></div>` : `<div class="aviso aviso-wait">${ic('alerta')}<div><b>Venda antiga, sem registro de baixa de estoque.</b><small>Se ela baixou estoque, ajuste à mão em Configurações › Cadastro › Produto.</small></div></div>`}
     <div class="aviso aviso-info">${ic('alerta')}<div>A venda fica na lista como <b>CANCELADA</b>, para consulta.${venda.data !== hoje() ? '<small>Venda de outro dia: ela fica no dia em que foi feita e entra como <b>devolução hoje</b> (desconta no faturamento e na comissão de hoje).</small>' : ''}</div></div>
     <div class="field" style="margin-top:14px;"><label for="cv_motivo">Motivo do cancelamento <span class="muted">(obrigatório)</span></label><textarea id="cv_motivo" style="min-height:70px;" placeholder="Ex.: cliente desistiu, erro de lançamento"></textarea></div>
+    ${recebido>0 ? `<label class="cv-radio" style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;"><input type="checkbox" id="cv_duplicada"> <span><b>Lançamento em duplicidade</b> — esta via repete outra já lançada e <b>nenhum valor foi recebido por ela</b>. Não gera crédito nem devolução. Precisa da senha de gerente ou diretoria.</span></label>` : ''}
     <div class="modal-actions">
       <button class="btn btn-ghost" id="cv_fechar">Voltar</button>
       <button class="btn btn-danger" id="cv_confirmar">${ic('cancelar')} Cancelar venda</button>
@@ -4364,7 +4365,12 @@ async function abrirCancelarVenda(venda){
     const motivo = maiusc(document.getElementById('cv_motivo').value);
     if(!motivo){ showToast('Escreva o motivo do cancelamento.'); return; }
     let dest = null;
-    if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
+    const dupl = !!(document.getElementById('cv_duplicada') && document.getElementById('cv_duplicada').checked);
+    if(dupl && recebido > 0.004){   // 02/12 (R-155): via duplicada — nada foi recebido, não gera crédito nem devolução; exige gerência e fica no LOG
+      const a = await senhaGerenciaSempre('cancelar_duplicidade', 'Cancelar a venda '+(venda.codigoVia||'')+' como LANÇAMENTO EM DUPLICIDADE ('+fmtMoeda(recebido)+' sem crédito nem devolução)', venda.id, venda.lojaId);
+      if(!a) return;
+      dest = { tipo:'duplicidade', por: a.nome || '' };
+    }else if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
       const cli = await localizarClienteDaVenda(venda);
       if(!cli){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return; }
       dest = { tipo:'credito' };
@@ -4502,7 +4508,10 @@ async function executarCancelamentoVenda(venda, motivo, dest){
   addHistorico(venda, 'Venda cancelada' + (motivo?(': '+motivo):''));
   if(dest && recebido > 0.004){
     venda.cancelamentoDestino = { tipo: dest.tipo, valor: recebido };
-    if(dest.tipo === 'credito'){
+    if(dest.tipo === 'duplicidade'){   // R-155: nada foi recebido por esta via
+      venda.caixaSaidaCancelamento = 0; venda.cancelamentoDestino.autorizadoPor = dest.por || '';
+      addHistorico(venda, 'Lançamento em duplicidade: sem crédito e sem devolução (autorizado por ' + (dest.por || 'gerência') + ')');
+    }else if(dest.tipo === 'credito'){
       const cli = clienteCadastro || await localizarClienteDaVenda(venda);
       if(cli){
         const _okC = await creditarCliente(cli, recebido, { data: hoje(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento venda ${String(venda.id).slice(-8)}` });
@@ -4528,6 +4537,11 @@ async function caixaFechadoEm(lojaId, data){
 }
 /* Senha de gerente/diretoria libera a ação (fica no LOG). Quem já é gerente/diretoria passa direto (o servidor registra o que for gravado). */
 const __vendasLiberadas = new Set();
+/* 02/12 (R-155): sempre pede a senha de gerente/diretoria, mesmo para a vendedora da própria loja. */
+async function senhaGerenciaSempre(acao, resumo, registroId, lojaId){
+  if(!window.Autorizacao){ showToast('Recarregue a página (Ctrl+F5) para pedir a autorização.'); return null; }
+  return Autorizacao.pedir({ sessao: __gatewaySenha, acao, modulo: 'Vendas', registroId, resumo, texto: resumo + '. Precisa da senha de um gerente ou da diretoria — fica registrado no LOG.' });
+}
 async function autorizarGerencia(acao, resumo, registroId, lojaId){
   if(ehGestaoLoja() || ehVendedoraDaLoja(lojaId)) return { nome: currentUser.nome, proprio: true };
   if(!window.Autorizacao){ showToast('Recarregue a página (Ctrl+F5) para pedir a autorização.'); return null; }

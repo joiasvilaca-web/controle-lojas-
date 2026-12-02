@@ -1735,6 +1735,11 @@ async function caixaFechadoEm(lojaId, data){
 }
 /* Senha de gerente/diretoria libera a ação (fica no LOG). Quem já é gerente/diretoria passa direto. */
 const __pedidosLiberados = new Set();
+/* 02/12 (R-155): sempre pede a senha de gerente/diretoria, mesmo para a vendedora da própria loja. */
+async function senhaGerenciaSempre(acao, resumo, registroId, lojaId){
+  if(!window.Autorizacao){ showToast('Recarregue a página (Ctrl+F5) para pedir a autorização.'); return null; }
+  return Autorizacao.pedir({ sessao: __gatewaySenha, acao, modulo: 'Pedidos', registroId, resumo, texto: resumo + '. Precisa da senha de um gerente ou da diretoria — fica registrado no LOG.' });
+}
 async function autorizarGerencia(acao, resumo, registroId, lojaId){
   if(currentUser && (currentUser.nivel==='diretoria' || currentUser.nivel==='gerente' || ehVendedoraDaLoja(lojaId))) return { nome: currentUser.nome, proprio: true };
   if(!window.Autorizacao){ showToast('Recarregue a página (Ctrl+F5) para pedir a autorização.'); return null; }
@@ -1818,13 +1823,17 @@ const estornarOuroDaVia = v=> OuroVia.estornar(v);
 const refazerOuroDaVia = v=> OuroVia.refazer(v);
 
 /** Retorna false se a pessoa voltou atrás na escolha do destino (nada foi alterado). */
-async function aplicarCancelamentoOrdem(order, motivo){
+async function aplicarCancelamentoOrdem(order, motivo, duplicada){
   if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED, 'pedido')) return false;   // 30/11 R-046
   if(await CancRegras.bloqueioDiretoria(order, currentUser, 'cancelar', caixaFechadoEm, alert)) return false;   // 30/11 R-045
   if(await bloqueadoPorCaixaFechado(order.lojaId)) return false;
   const recebido = valorRecebidoDe(order);
   let dest = null;
-  if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
+  if(duplicada && recebido > 0.004){   // 02/12 (R-155): via duplicada — nada foi recebido; exige gerência e fica no LOG
+    const a = await senhaGerenciaSempre('cancelar_duplicidade', 'Cancelar o pedido '+(viaTxt(order)||'')+' como LANÇAMENTO EM DUPLICIDADE ('+fmtMoeda(recebido)+' sem crédito nem devolução)', order.id, order.lojaId);
+    if(!a) return false;
+    dest = { tipo:'duplicidade', por: a.nome || '' };
+  }else if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
     const cliDest = await localizarClienteDaOrdem(order);
     if(!cliDest){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return false; }
     dest = { tipo:'credito' };
@@ -1841,7 +1850,10 @@ async function aplicarCancelamentoOrdem(order, motivo){
   addHistorico(order, 'Pedido cancelado' + (motivo?(': '+motivo):''));
   if(dest){
     order.cancelamentoDestino = { tipo: dest.tipo, valor: recebido };
-    if(dest.tipo === 'credito'){
+    if(dest.tipo === 'duplicidade'){   // R-155: nada foi recebido por esta via
+      order.caixaSaidaCancelamento = 0; order.cancelamentoDestino.autorizadoPor = dest.por || '';
+      addHistorico(order, 'Lançamento em duplicidade: sem crédito e sem devolução (autorizado por ' + (dest.por || 'gerência') + ')');
+    }else if(dest.tipo === 'credito'){
       const cli = await localizarClienteDaOrdem(order);
       if(cli){
         const _okC = await creditarCliente(cli, recebido, { data: hojeStr(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento O.S. ${viaTxt(order)||''}` });
@@ -1872,6 +1884,7 @@ async function abrirCancelarOrdem(order){
     <p>${escapeHtml(order.cliente||'Cliente não identificado')} · Via ${escapeHtml(viaTxt(order)||'—')} · <b>${fmtMoeda(order.valorTotal)}</b></p>
     ${recebido>0 ? `<div class="aviso-linha excede" style="margin-bottom:12px;">${ico('alerta')}<span>Este pedido já recebeu ${fmtMoeda(recebido)}. Ao confirmar, o valor pago vira <b>crédito do cliente</b> (qualquer que tenha sido a forma de pagamento).</span></div>` : ''}
     <div class="field"><label>Motivo do cancelamento <span class="muted">(obrigatório)</span></label><textarea id="co_motivo" style="min-height:70px;" placeholder="Ex: cliente desistiu, erro de lançamento..."></textarea></div>
+    ${recebido>0 ? `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 10px;font-size:13.5px;"><input type="checkbox" id="co_duplicada"> <span><b>Lançamento em duplicidade</b> — esta via repete outra já lançada e <b>nenhum valor foi recebido por ela</b>. Não gera crédito nem devolução. Precisa da senha de gerente ou diretoria.</span></label>` : ''}
     <div class="modal-actions">
       <button class="btn btn-ghost" id="co_fechar">Voltar</button>
       <button class="btn btn-danger" id="co_confirmar">Cancelar pedido</button>
@@ -1881,9 +1894,10 @@ async function abrirCancelarOrdem(order){
   document.getElementById('co_confirmar').addEventListener('click', async ()=>{
     const motivo = maiusc(document.getElementById('co_motivo').value);
     if(!motivo){ showToast('Informe o motivo do cancelamento.'); return; }
+    const dupl = !!(document.getElementById('co_duplicada') && document.getElementById('co_duplicada').checked);
     let _ok = false;
     try{
-      _ok = await aplicarCancelamentoOrdem(order, motivo);
+      _ok = await aplicarCancelamentoOrdem(order, motivo, dupl);
       if(_ok !== false){ await saveOrders(); showToast('O.S. cancelada.'); }
     }catch(e){ console.error('cancelar pedido', e); showToast('Não consegui concluir o cancelamento: '+((e&&e.message)||e)); }
     finally{ closeModal(); renderView(); }
