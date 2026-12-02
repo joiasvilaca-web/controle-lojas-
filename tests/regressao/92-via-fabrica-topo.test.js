@@ -10,4 +10,10 @@ module.exports = { casos: [
     t.ok(/PESO ENTRADA:/.test(c) && /PESO SAÍDA:/.test(c) && /DESENHO \/ ESBOÇO DA PEÇA:/.test(c) && /SOBRA:/.test(c), 'campos do topo');
     t.ok(/Cupom\.topoFabrica\(pesoEntradaTotal/.test(p) && /pesoTem\(it && it\.pesoEntrada\)/.test(p), 'peso de entrada vem dos itens da via');
   } },
+  { nome: 'Ordem de produção também imprime via fábrica com o mesmo topo', bug: 'via da oficina sem peso/esboço/sobra', rodar: async ({ t, ler }) => {
+    const p = ler('producao.html');
+    t.ok(/<script src="cupom\.js">/.test(p) && /id="btnViaFabrica"/.test(p), 'botão e cupom.js na ordem de produção');
+    t.ok(/Cupom\.topoFabrica\(pesoEntrada\)/.test(p) && /VIA FÁBRICA/.test(p), 'mesmo topo da via fábrica');
+    t.ok(!/R\$/.test(p.slice(p.indexOf('function imprimirViaFabricaOP'), p.indexOf('async function abrirOrdem'))), 'sem valores em R$');
+  } },
 ] };
