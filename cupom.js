@@ -42,12 +42,12 @@
     return '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>'+esc(titulo)+'</title>'
       + (codigoVia ? '<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"><\/script>' : '')
       + '<style>@page{ margin:0; } *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }'
-      + 'body{ font-family:"Courier New", monospace; box-sizing:border-box; width:'+(/^via caixa/i.test(String(titulo||'')) ? Math.min(54, areaImpressaoMm(c.larguraBobina)) : areaImpressaoMm(c.larguraBobina))+'mm; margin:0 auto; padding:'+c.margemSupMm+'mm 0 '+c.margemInfMm+'mm; '+alturaCss+' color:#000; font-weight:'+peso+'; font-size:'+px.base+'px; line-height:1.42; -webkit-font-smoothing:none; '+reforco+' }'
+      + 'body{ font-family:"Courier New", monospace; box-sizing:border-box; width:'+areaImpressaoMm(c.larguraBobina)+'mm; margin:0 auto; padding:'+c.margemSupMm+'mm 0 '+c.margemInfMm+'mm; '+alturaCss+' color:#000; font-weight:'+peso+'; font-size:'+px.base+'px; line-height:1.42; -webkit-font-smoothing:none; '+reforco+' }'
       + '.titulo{ font-size:'+px.titulo+'px; font-weight:800; text-align:center; letter-spacing:.02em; } .sub{ font-size:'+px.sub+'px; color:#000; text-align:center; }'
       + 'hr{ border:0; border-top:1px dashed #000; margin:6px 0; } .linha{ border-top:1px dashed #000; margin:6px 0; } .rodape{ text-align:center; margin-top:10px; font-size:'+px.sub+'px; } b{ font-weight:800; }'
       + '.assinatura{ border-top:1px solid #000; margin-top:26px; } .destaque{ font-weight:800; font-size:'+Math.round(px.base*1.25)+'px; }'
       + '.barcode-wrap{ text-align:center; margin-top:6px; } .barcode-wrap svg{ max-width:100%; }'
-      + 'html{ margin:0; padding:0; height:auto; background:#fff; } body > :first-child{ margin-top:0 !important; } body > :last-child{ margin-bottom:0 !important; }'
+      + 'html{ margin:0; padding:0; height:auto; background:#fff; } body{ display:flow-root; } body > :first-child{ margin-top:0 !important; } body > :last-child{ margin-bottom:0 !important; }'
       + '@media print{ html{ height:auto !important; } }</style></head><body>'
       + (c.logo && !/^via (caixa|f[aá]brica)/i.test(String(titulo||'')) ? '<div style="text-align:center; margin:0 0 4px;"><img src="'+LOGO_IMP+'" alt="Vilaça App" style="width:'+Math.round(areaImpressaoMm(c.larguraBobina)*0.55)+'mm; height:auto;"></div>' : '')
       + (topoHtml || '') + codigoHtml + conteudoHtml + (rodape ? '<div class="linha"></div><div class="rodape">'+esc(rodape)+'</div>' : '')
@@ -96,7 +96,7 @@
       try{
         var d = w.document;
         var h = Math.max(d.body.getBoundingClientRect().height, d.body.offsetHeight);
-        var mm = c.alturaMm > 0 ? c.alturaMm : Math.ceil(h * 25.4 / 96);
+        var mm = c.alturaMm > 0 ? c.alturaMm : Math.max(Math.ceil(h * 25.4 / 96), Number(c.larguraBobina) + 1);   // 01/12: corte na altura exata; cupom curto (Via Caixa) nunca fica mais baixo que a bobina é larga, senão o Chrome imprime VIRADO (paisagem)
         var st = d.createElement('style'); st.textContent = '@page{ size:'+c.larguraBobina+'mm '+mm+'mm; margin:0; } html,body{ height:auto !important; min-height:0 !important; }'; d.head.appendChild(st);
         /* 27/11: o Chrome usa o @page do documento PRINCIPAL ao imprimir um iframe (por isso saía folha grande, com data e endereço no papel).
            Repete a regra aqui, só durante a impressão. */
