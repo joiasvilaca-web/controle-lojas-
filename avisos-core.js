@@ -182,10 +182,9 @@
     var rr = await Promise.all([ ler('vendas_pdv'), ler('ordens_servico') ]);
     var vendas = rr[0].filter(function(v){ return v.tipo!=='recargaCredito' && v.tipo!=='recebimentoFiado'; }), ordens = rr[1];
     var formaNome = function(id){ var f = (config.formasPagamento||[]).find(function(x){ return x.id===id; }); return String((f && f.nome) || id || ''); };
-    var soPixPF = function(r){ var v = (r.pagamentos||[]).filter(function(p){ return (Number(p.valor)||0) > 0; }); return v.length > 0 && v.every(function(p){ return /pix/i.test(formaNome(p.formaId)) && p.pessoa==='PF'; }); };
     var viva = function(r){ return ['cancelada','cancelado','abandonada','rascunho'].indexOf(String(r.status||'')) < 0 && !(r.lojaId==='loja_rj' && !(Number(r.criadoEm) > RJ_CORTE)); };
     function dia(r){ var d = r.criadoEm ? new Date(Number(r.criadoEm)) : null; return d && !isNaN(d) ? d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0') : String(r.data||'').slice(0,10); }
-    function semNum(r){ return r.emissaoNota==='sim' && (r.pagamentos||[]).some(function(p){ return Number(p.valor) > 0; }) && !String(r.numeroNota||'').trim() && !soPixPF(r); }
+    function semNum(r){ return r.emissaoNota==='sim' && (r.pagamentos||[]).some(function(p){ return Number(p.valor) > 0; }) && !String(r.numeroNota||'').trim(); }   /* 02/12: Pix PF com nota Sim também cobra o número */
     vendas.concat(ordens.map(function(o){ o.__os = true; return o; })).forEach(function(r){
       if(!viva(r) || !minha(r) || !semNum(r)) return;
       out.notas.push({ id:r.id, alvo:r.__os ? 'pedido' : 'venda', tipo:r.__os ? 'Pedido' : 'Venda', codigoVia:r.codigoVia||'', cliente:r.cliente||'', data:dia(r), vendedora:r.vendedora||'' });
