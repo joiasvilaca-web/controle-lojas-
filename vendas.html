@@ -54,6 +54,7 @@
 <script src="foto-produto.js"></script>
 <script src="autorizacao.js"></script>
 <script src="caixa-regras.js"></script>
+<script src="credito-guardas.js"></script>
 <script src="leitor-codigo.js"></script>
 <script src="busca-vias.js"></script>
 <script src="cadastro-incompleto.js"></script>
@@ -4236,6 +4237,13 @@ function renderNovaVenda(main){
     const cbVal = await cashbackProcessar(venda, 'Venda', (venda.valorAVista ?? venda.valorTotal), 'validar', null, window.__credCli.id || (window.__cbCli && window.__cbCli.id));
     if(!cbVal.ok){ showToast(cbVal.erro); return; }
     if(cbVal.resumo) venda.cashback = cbVal.resumo;
+    /* 02/12 (R-156): mesma compra lançada duas vezes era a origem dos créditos indevidos — avisa antes de lançar */
+    if(window.CreditoGuardas && !(await CreditoGuardas.confirmarNovaVia(venda, { locais: vendas, tipoLocal:'venda', sessao: __gatewaySenha }))) return;
+    if(window.CreditoGuardas && creditoGerado > 0){   // sobra de ouro alta virando crédito: senha da gerência
+      const _aS = await CreditoGuardas.liberarSobraOuro(creditoGerado, 0, { cliente: venda.cliente, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, venda.id, venda.lojaId) });
+      if(!_aS) return;
+      if(_aS !== true) venda.creditoGeradoAutorizadoPor = _aS.nome || '';
+    }
     let clienteCadastro = null;
     if(pagsCredito.length>0 || pagsFiado.length>0 || creditoGerado>0){
       const telD = (venda.telefone||'').replace(/\D/g,'');
@@ -4374,6 +4382,11 @@ async function abrirCancelarVenda(venda){
       const cli = await localizarClienteDaVenda(venda);
       if(!cli){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return; }
       dest = { tipo:'credito' };
+      if(window.CreditoGuardas){   // 02/12 (R-156): cliente com outra via no mesmo dia — crédito só com senha da gerência
+        const _lib = await CreditoGuardas.liberarCreditoNoCancelamento(venda, recebido, { locais: vendas, tipoLocal:'venda', sessao: __gatewaySenha, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, venda.id, venda.lojaId) });
+        if(!_lib.ok) return;
+        if(_lib.autorizadoPor) dest.por = _lib.autorizadoPor;
+      }
     }
     closeModal();   // 27/11: fecha assim que confirma o destino; o resto roda por trás
     try{ await executarCancelamentoVenda(venda, motivo, dest); }
@@ -4514,7 +4527,8 @@ async function executarCancelamentoVenda(venda, motivo, dest){
     }else if(dest.tipo === 'credito'){
       const cli = clienteCadastro || await localizarClienteDaVenda(venda);
       if(cli){
-        const _okC = await creditarCliente(cli, recebido, { data: hoje(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento venda ${String(venda.id).slice(-8)}` });
+        const _okC = await creditarCliente(cli, recebido, { data: hoje(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento venda ${venda.codigoVia || String(venda.id).slice(-8)}` + (dest.por ? ` (havia outra via no dia; liberado por ${dest.por})` : ''), viaId: venda.id, por: currentUser.nome });
+        if(_okC && dest.por){ venda.cancelamentoDestino.autorizadoPor = dest.por; addHistorico(venda, 'Crédito gerado com outra via do cliente no mesmo dia — liberado por ' + dest.por); }
         if(_okC) venda.caixaSaidaCancelamento = 0;   // o dinheiro fica na loja como crédito do cliente
         else { venda.cancelamentoDestino = { tipo:'devolver', valor: recebido }; addHistorico(venda, 'Crédito NÃO gravado — valor segue como saída do caixa; lançar o crédito à mão'); }
       } else {
@@ -4579,7 +4593,7 @@ function lojaEstoqueDaVenda(lojaIdVenda, dadosNota){
 /* Os clientes não ficam todos em memória: se não achar no cache, procura no servidor (telefone e depois nome exato). */
 async function acharClienteDaVenda(venda){
   const local = encontrarClienteDaVenda(venda);
-  if(local) return local;
+  if(local) return window.CreditoGuardas ? await CreditoGuardas.atualizarCliente(gatewayCall, local) : local;   // 02/12 (R-156): saldo sempre o do servidor, nunca o da tela aberta há horas
   try{
     if((venda.telefone||'').replace(/\D/g,'')){ const c = await buscarClientePorTelefoneOuCpf(venda.telefone, ''); if(c) return c; }
     const termo = (venda.cliente||'').trim();
@@ -4885,8 +4899,12 @@ async function abrirDevolucaoItem(venda){
           - trocas.filter(t=>t.diferenca<0 && t.formaDiferenca!=='__credito').reduce((a,t)=>a+Math.abs(t.diferenca),0);
         if(valor > recebidoLiquido + 0.005 && !confirm(`Esta venda recebeu só ${fmtMoeda(Math.max(0,recebidoLiquido))} em dinheiro/PIX/cartão (o resto foi fiado ou crédito), mas a devolução é de ${fmtMoeda(valor)}.\n\nDevolver mesmo assim?`)) return;
       }
+      if(cliente && window.CreditoGuardas){   // 02/12 (R-156): crédito acima do que a venda recebeu só com senha da gerência
+        const _aD = await CreditoGuardas.liberarDevolucaoCredito(venda, valor, { pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, venda.id, venda.lojaId) });
+        if(!_aD) return;
+      }
       if(cliente){
-        const _okD = await creditarCliente(cliente, valor, { data: hoje(), valor, tipo:'estorno', obs:`Devolução de item — venda ${String(venda.id).slice(-8)}` });
+        const _okD = await creditarCliente(cliente, valor, { data: hoje(), valor, tipo:'estorno', obs:`Devolução de item — venda ${venda.codigoVia || String(venda.id).slice(-8)}`, viaId: venda.id, por: currentUser.nome });
         if(!_okD){ return; }   // nada foi alterado na venda: o crédito não gravou, então a devolução não segue
       }
       await devolverEstoqueDoItem(venda, item, lojaEstoqueDev);
@@ -5820,6 +5838,10 @@ function abrirFormularioEdicaoCompleta(v){
     const totalFiado = pagsFiado.reduce((a,p)=>a+(Number(p.valor)||0),0);
     const exOuroEd = OuroPag.excesso(pagHolder.pagamentos, Number(pagHolder.valorTotal)||0, config);
     const creditoGeradoEd = (exOuroEd.ex > 0.009 && exOuroEd.ok) ? exOuroEd.ex : 0;
+    if(window.CreditoGuardas && creditoGeradoEd > 0){   // 02/12 (R-156): sobra de ouro alta (ou que aumentou na edição) só com senha da gerência
+      const _aSe = await CreditoGuardas.liberarSobraOuro(creditoGeradoEd, Number(v.creditoGerado)||0, { cliente, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, v.id, lojaId) });
+      if(!_aSe) return;
+    }
     let clienteNovo = null;
     if(pagsCredito.length>0 || pagsFiado.length>0 || creditoGeradoEd>0){
       const telD = (telefone||'').replace(/\D/g,'');

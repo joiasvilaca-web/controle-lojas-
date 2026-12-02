@@ -16,6 +16,7 @@
 <script src="cashback.js"></script>
 <script src="avisos-core.js"></script>
 <script src="recado-cliente.js"></script>
+<script src="credito-guardas.js"></script>
 <script src="copiloto.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -1732,7 +1733,7 @@ async function finalizarLogin(r){
   salvarSessao();
   enterShell();
   try{ await mostrarAvisosPopup(); }catch(e){ console.error(e); }   // 07/11: avisos em vermelho (Configurações › Avisos aos usuários)
-  try{ mostrarPopupsDaVia(); }catch(e){ console.error(e); }   // 01/12 (R-149): vias com pendência da vendedora
+  try{ Promise.resolve(mostrarPopupsDaVia()).catch(e=>console.error(e)).then(()=> mostrarAuditoriaCredito()).catch(e=>console.error(e)); }catch(e){ console.error(e); }   // 01/12 (R-149) vias com pendência; 02/12 (R-156) créditos para a diretoria conferir
 }
 
 /* Ao abrir/atualizar a página: se houver uma sessão válida salva, reentra sozinho
@@ -1752,7 +1753,7 @@ async function tentarRestaurarSessao(){
   __restauracaoSessao = true;
   enterShell(s.modulo || null);
   atualizarBannerComo();
-  try{ mostrarPopupsDaVia(); }catch(e){ console.error(e); }   // 01/12 (R-149)
+  try{ Promise.resolve(mostrarPopupsDaVia()).catch(e=>console.error(e)).then(()=> mostrarAuditoriaCredito()).catch(e=>console.error(e)); }catch(e){ console.error(e); }   // 01/12 (R-149) vias com pendência; 02/12 (R-156) créditos para a diretoria conferir
   return true;
 }
 window.addEventListener('DOMContentLoaded', ()=>{ tentarRestaurarSessao(); });
@@ -3993,6 +3994,33 @@ function popAbrirPendencia(item){
     }
     desenhar();
   });
+}
+/* 02/12 (Felipe, R-156): AUDITORIA DE CRÉDITO — ao entrar, a diretoria vê as mudanças de crédito de cliente que o banco
+ * marcou para conferir (crédito alto, saldo que não bate com os movimentos, histórico sumido…). "Conferido" tira da lista. */
+async function mostrarAuditoriaCredito(){
+  if(!currentUser || currentUser.nivel !== 'diretoria' || !window.CreditoGuardas) return;
+  if(window.__audCredFeito === currentUser.id) return;
+  window.__audCredFeito = currentUser.id;
+  const r = await CreditoGuardas.api(__gatewaySenha, { op:'auditoria' });
+  const lista = (r && Array.isArray(r.data)) ? r.data : [];
+  if(!lista.length) return;
+  const dt = t => { try{ return new Date(t).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }); }catch(e){ return ''; } };
+  const linhas = lista.slice(0, 40).map(l=>{
+    const movs = (l.movimentos_novos||[]).map(m=> escapeHtml((m.tipo||'') + (m.obs ? ': ' + m.obs : ''))).join('<br>');
+    const al = (l.alertas||[]).map(a=> `<span style="display:inline-block;background:#fde8e6;color:#8c1d18;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:700;margin:2px 4px 0 0;">${escapeHtml(CreditoGuardas.rotulo(a))}</span>`).join('');
+    const d = Number(l.delta)||0;
+    return `<div style="padding:9px 0;border-bottom:1px solid var(--line,#e5e5e5);">
+      <div style="display:flex;justify-content:space-between;gap:10px;"><b>${escapeHtml(l.cliente_nome||'Cliente')}</b><b style="color:${d>=0?'#8c1d18':'#1f6b3d'};white-space:nowrap;">${d>=0?'+':'−'} ${escapeHtml(CreditoGuardas.moeda(Math.abs(d)))}</b></div>
+      <div style="font-size:13px;color:var(--muted,#666);">${escapeHtml(dt(l.em))} · saldo ${escapeHtml(CreditoGuardas.moeda(l.saldo_antes))} → ${escapeHtml(CreditoGuardas.moeda(l.saldo_depois))}</div>
+      ${movs ? `<div style="font-size:13.5px;margin-top:3px;">${movs}</div>` : ''}${al ? `<div>${al}</div>` : ''}</div>`;
+  }).join('');
+  const resp = await popAviso({ titulo:'Créditos de cliente para conferir', contador: String(lista.length),
+    html: `<p style="margin:0 0 8px;font-size:14px;">O sistema registrou estas mudanças de crédito. Confira se cada uma é verdadeira (dinheiro realmente recebido).</p>${linhas}${lista.length>40?`<p class="muted" style="font-size:13px;">…e mais ${lista.length-40}.</p>`:''}`,
+    botoes:[ { id:'depois', rotulo:'Ver depois' }, { id:'ok', rotulo:'Conferido', primario:true } ] });
+  if(resp === 'ok'){
+    const w = await CreditoGuardas.api(__gatewaySenha, { op:'visto', ids: lista.map(l=>l.id) });
+    showToast(w && w.ok ? 'Créditos marcados como conferidos.' : 'Não consegui marcar como conferido. Tente de novo ao entrar.');
+  }
 }
 async function mostrarPopupsDaVia(){
   if(!currentUser || !window.AvisosCore || !window.RecadoCliente) return;

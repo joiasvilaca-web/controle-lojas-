@@ -11,6 +11,7 @@
 <script src="foto-produto.js"></script>
 <script src="autorizacao.js"></script>
 <script src="caixa-regras.js"></script>
+<script src="credito-guardas.js"></script>
 <script src="busca-vias.js"></script>
 <script src="cadastro-incompleto.js"></script>
 <script src="salvar-seguro.js"></script>
@@ -1765,6 +1766,7 @@ async function localizarClienteDaOrdem(order){
     try{ const r = await gatewayCall({ op:'searchClients', params:{ termo: (order.cliente||'').trim() } });
       c = ((r && r.data) || []).find(x=> (x.nome||'').trim().toLowerCase()===nomeL) || null; }catch(e){ c = null; }
   }
+  if(c && window.CreditoGuardas) await CreditoGuardas.atualizarCliente(gatewayCall, c);   // 02/12 (R-156): saldo sempre o do servidor
   return c;
 }
 /* Pergunta o destino do valor já recebido: crédito do cliente ou devolução (dinheiro / pix). Resolve null se voltar. */
@@ -1837,6 +1839,11 @@ async function aplicarCancelamentoOrdem(order, motivo, duplicada){
     const cliDest = await localizarClienteDaOrdem(order);
     if(!cliDest){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return false; }
     dest = { tipo:'credito' };
+    if(window.CreditoGuardas){   // 02/12 (R-156): cliente com outra via no mesmo dia — crédito só com senha da gerência
+      const _lib = await CreditoGuardas.liberarCreditoNoCancelamento(order, recebido, { locais: orders, tipoLocal:'pedido', sessao: __gatewaySenha, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, order.id, order.lojaId) });
+      if(!_lib.ok) return false;
+      if(_lib.autorizadoPor) dest.por = _lib.autorizadoPor;
+    }
   }
   closeModal();   // 27/11: a janela fecha assim que o cancelamento é confirmado (antes ficava parada até tudo terminar)
   await reverterFiadoECreditoOrdem(order);
@@ -1856,7 +1863,8 @@ async function aplicarCancelamentoOrdem(order, motivo, duplicada){
     }else if(dest.tipo === 'credito'){
       const cli = await localizarClienteDaOrdem(order);
       if(cli){
-        const _okC = await creditarCliente(cli, recebido, { data: hojeStr(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento O.S. ${viaTxt(order)||''}` });
+        const _okC = await creditarCliente(cli, recebido, { data: hojeStr(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento O.S. ${viaTxt(order)||''}` + (dest.por ? ` (havia outra via no dia; liberado por ${dest.por})` : ''), viaId: order.id, por: currentUser.nome });
+        if(_okC && dest.por){ order.cancelamentoDestino.autorizadoPor = dest.por; addHistorico(order, 'Crédito gerado com outra via do cliente no mesmo dia — liberado por ' + dest.por); }
         if(_okC) order.caixaSaidaCancelamento = 0;   // o dinheiro fica na loja como crédito do cliente
         else { order.cancelamentoDestino = { tipo:'devolver', valor: recebido }; addHistorico(order, 'Crédito NÃO gravado — valor segue como saída do caixa; lançar o crédito à mão'); }
       } else {
@@ -4709,6 +4717,10 @@ async function abrirDevolverItemOrdem(order){
       if(forma === '__credito'){
         cliente = await localizarClienteDaOrdem(order);
         if(!cliente){ showToast('Para devolver como crédito, o cliente precisa estar cadastrado. Escolha outra forma ou cadastre o cliente.'); return; }
+        if(window.CreditoGuardas){   // 02/12 (R-156): crédito acima do que o pedido recebeu só com senha da gerência
+          const _aD = await CreditoGuardas.liberarDevolucaoCredito(order, valor, { pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, order.id, order.lojaId) });
+          if(!_aD) return;
+        }
       } else {
         const trocasAnt = order.trocas||[];
         const recebidoLiquido = valorRecebidoDe(order)
@@ -4732,7 +4744,7 @@ async function abrirDevolverItemOrdem(order){
       if(cliente){
         cliente.credito = (Number(cliente.credito)||0) + valor;
         if(!cliente.creditoMovimentos) cliente.creditoMovimentos = [];
-        cliente.creditoMovimentos.push({ data: hojeStr(), valor, tipo:'estorno', obs:`Devolução de item — O.S. ${viaTxt(order)||''}` });
+        cliente.creditoMovimentos.push({ data: hojeStr(), valor, tipo:'estorno', obs:`Devolução de item — O.S. ${viaTxt(order)||''}`, viaId: order.id, por: currentUser.nome });
         await salvarUmCliente(cliente);
       }
       const reg = {
@@ -6049,6 +6061,17 @@ function renderNovaOrdem(main){
     const totalFiaOS = pagsFiadoOS.reduce((a,p)=>a+(Number(p.valor)||0),0);
     const exOuroOS = tempPagHolder.momentoPagamento==='na_volta' ? { ex:0, ok:false } : OuroPag.excesso(tempPagHolder.pagamentos, Number(tempPagHolder.valorTotal)||0, config);
     const creditoGeradoOS = (exOuroOS.ex > 0.009 && exOuroOS.ok) ? exOuroOS.ex : 0;   // sobra do ouro vira crédito do cliente (04/11)
+    /* 02/12 (R-156): mesma compra lançada duas vezes era a origem dos créditos indevidos — avisa antes de lançar (antes de gastar o nº da via) */
+    if(window.CreditoGuardas && tempPagHolder.momentoPagamento!=='na_volta' && (tempPagHolder.pagamentos||[]).length){
+      const _prev = { id:'', cliente: cli.cliente, telefone: cli.telefone, valorTotal: Number(tempPagHolder.valorTotal)||0, pagamentos: tempPagHolder.pagamentos, criadoEm: Date.now() };
+      if(!(await CreditoGuardas.confirmarNovaVia(_prev, { locais: orders, tipoLocal:'pedido', sessao: __gatewaySenha }))) return;
+    }
+    let _sobraOuroPor = '';
+    if(window.CreditoGuardas && creditoGeradoOS > 0){   // sobra de ouro alta virando crédito: senha da gerência
+      const _aS = await CreditoGuardas.liberarSobraOuro(creditoGeradoOS, 0, { cliente: cli.cliente, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, '', loja) });
+      if(!_aS) return;
+      if(_aS !== true) _sobraOuroPor = _aS.nome || '';
+    }
     const novoFiadoDebitoIdOS = totalFiaOS>0 ? ('fd_'+Math.random().toString(36).slice(2)+Date.now().toString(36)) : null;
     const novaOrdem = {
       id: uid('ord'),
@@ -6076,6 +6099,7 @@ function renderNovaOrdem(main){
       infoInterna: (document.getElementById('f_infoInterna')?.value||'').trim(),
       creditoUsado: totalCredOS,
       creditoGerado: creditoGeradoOS || 0,
+      creditoGeradoAutorizadoPor: _sobraOuroPor || undefined,
       notaEntrada: (tempPagHolder.momentoPagamento!=='na_volta' && OuroPag.temOuro(tempPagHolder.pagamentos, config)) ? { ...(tempPagHolder.notaEntrada||{}) } : null,
       ouroItens: (window.OuroItens && tempPagHolder.momentoPagamento!=='na_volta' && OuroPag.temOuro(tempPagHolder.pagamentos, config)) ? OuroItens.paraSalvar(tempPagHolder, config) : null,
       ouroAjusteAutorizado: tempPagHolder.ouroAjusteAutorizado || null,
@@ -6111,6 +6135,7 @@ function renderNovaOrdem(main){
           cliCad = ((r&&r.data)||[]).find(c=>(c.nome||'').trim().toLowerCase()===nomeL)||null;
         }catch(e){ cliCad = null; }
       }
+      if(cliCad && window.CreditoGuardas) await CreditoGuardas.atualizarCliente(gatewayCall, cliCad);   // 02/12 (R-156): saldo do servidor antes de usar/gerar crédito
       if(!cliCad){
         Destaque.marcar('#f_clienteAcWrap', creditoGeradoOS>0 && !totalCredOS && !totalFiaOS ? 'Pra deixar o crédito do ouro, o cliente precisa estar no cadastro (selecione pela busca).' : 'Pra usar Crédito ou Fiado, o cliente precisa estar no cadastro (selecione pela busca).');
         return;
@@ -6670,6 +6695,11 @@ function openEditModalCompleto(order, opts){
       if(!_cli && _telE) _cli = await buscarClientePorTelefoneOuCpf(telefone, '');
       if(!_cli && cliente){ try{ const r = await gatewayCall({ op:'searchClients', params:{ termo: cliente.trim() } }); const nl = cliente.trim().toLowerCase(); _cli = ((r&&r.data)||[]).find(c=>(c.nome||'').trim().toLowerCase()===nl)||null; }catch(e){ _cli = null; } }
       if(!_cli){ Destaque.marcar('#e_cliente', 'Pra deixar o crédito do ouro, o cliente precisa estar no cadastro.'); return; }
+      if(window.CreditoGuardas) await CreditoGuardas.atualizarCliente(gatewayCall, _cli);   // 02/12 (R-156): saldo do servidor
+      if(window.CreditoGuardas && _credNovoEd > _credAntEd){   // sobra de ouro alta (ou que aumentou) só com senha da gerência
+        const _aSe = await CreditoGuardas.liberarSobraOuro(_credNovoEd, _credAntEd, { cliente, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, order.id, loja) });
+        if(!_aSe) return;
+      }
       const _dl = _credNovoEd - _credAntEd;
       const _mov = _dl > 0 ? _dl : -Math.min(-_dl, Math.max(0, Number(_cli.credito)||0));
       // 24/11 (varredura): só ANOTA aqui; o crédito é gravado depois da conferência do cashback (mais abaixo).
