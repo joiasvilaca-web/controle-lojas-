@@ -27,7 +27,7 @@ window.AJUDA_MODULOS = [
   { grupo:'AGENDA', ico:'estrela', nome:'Vilacinha (gerente-auxiliar)', oque:'Meta do dia, quem chamar hoje, dicas, aulas de pedras e ouro, quiz e conversa sobre vendas.', onde:'Carinha no canto da tela', quem:'Vendedoras, gerência e diretoria' },
   { grupo:'AGENDA', ico:'calendario', nome:'Agenda', oque:'Tarefas, calendário, suas vias e os avisos do sistema.', onde:'AGENDA', quem:'Todos' },
   { grupo:'PAINEL', ico:'sino', nome:'Avisos', oque:'O que precisa da sua atenção hoje.', onde:'AGENDA → Tarefas (painel Avisos do sistema)', quem:'Todos' },
-  { grupo:'AGENDA', ico:'sino', nome:'Dados incompletos', oque:'Vias com nota fiscal faltando (número ou empresa), para corrigir.', onde:'AGENDA → Dados incompletos', quem:'Todos' },
+  { grupo:'AGENDA', ico:'sino', nome:'Dados incompletos', oque:'Vias marcadas com nota fiscal, mas sem o número da nota, para corrigir.', onde:'AGENDA → Dados incompletos', quem:'Todos' },
   { grupo:'PAINEL', ico:'grafico', nome:'Dashboard', oque:'Vendas, metas e desempenho.', onde:'PAINEL → DASHBOARD', quem:'Gerência e diretoria' },
   { grupo:'PAINEL', ico:'estrela', nome:'IA', oque:'Perguntas sobre o negócio.', onde:'PAINEL → IA', quem:'Gerência e diretoria' },
   { grupo:'CONFIGURAÇÕES', ico:'lista', nome:'Cadastro', oque:'Clientes, produtos, lojas e tabelas.', onde:'CONFIGURAÇÕES → CADASTRO', quem:'Gerência e diretoria' },
