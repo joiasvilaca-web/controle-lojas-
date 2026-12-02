@@ -6,6 +6,7 @@
 <script src="maiusculas.js"></script>
 <script src="icones.js"></script>
 <script src="formato.js"></script>
+<script src="cupom.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ordem de Produção — Gestão e Controle</title>
@@ -184,6 +185,32 @@ function fecharModal(){ $('ov').style.display = 'none'; $('mod').innerHTML = '';
 $('ov').addEventListener('mousedown', e=>{ if(e.target === $('ov') && !$('mod').querySelector('[data-sujo]')) fecharModal(); });
 
 /* ---------- detalhe ---------- */
+
+/* 01/12 (Felipe, R-145/R-150): a ordem de produção também sai em VIA FÁBRICA, com o mesmo topo (PESO ENTRADA, PESO SAÍDA, ESBOÇO, SOBRA). Sem valores. */
+function imprimirViaFabricaOP(o){
+  if(!window.Cupom){ toast('Recarregue a página (Ctrl+F5) para imprimir.', 4000); return; }
+  const nomeLoja = id => { const l = (INIT.lojas||[]).find(x=>x.id===id); return l ? (l.nomeFantasia || l.nome || id) : id; };
+  const g = n => n === '' || n == null ? '' : String(Number(n)).replace('.', ',');
+  const pesoPrev = (o.itens||[]).reduce((t,i)=> t + (Number(i.pesoPrevisto)>0 ? Number(i.pesoPrevisto) : 0), 0);   // peso do item = total do item (já dividido pelas peças na baixa)
+  const pesoEntrada = pesoPrev > 0 ? String(Math.round(pesoPrev*1000)/1000).replace('.', ',') : '';
+  const L = [];
+  L.push('<div class="titulo">ORDEM DE PRODUÇÃO</div>');
+  L.push('<div style="text-align:center;margin:2px 0 4px;padding:4px 6px;border:2px solid #000;font-weight:800;font-size:1.15em;letter-spacing:.04em;">VIA FÁBRICA</div>');
+  if(o.dataPrevista) L.push('<div class="destaque" style="text-align:center;">ENTREGA ' + dataBR(o.dataPrevista) + '</div>');
+  L.push('<div class="linha"></div>');
+  if(o.titulo) L.push('<div><b>Título:</b> ' + esc(o.titulo) + '</div>');
+  L.push('<div><b>Tipo:</b> ' + esc(o.tipoOrdem||'') + '</div>');
+  L.push('<div class="linha"></div><div><b>ITENS</b></div>');
+  (o.itens||[]).forEach((i,n)=>{
+    const q = Object.entries(i.qtdPorLoja||{}).map(([lj,q])=> esc(nomeLoja(lj)) + ' x' + q).join(' · ');
+    L.push('<div>' + (n+1) + '. ' + esc(i.descricao||'') + '</div>');
+    if(q) L.push('<div style="font-size:.92em;">' + q + '</div>');
+    if(Number(i.pesoPrevisto)>0 || i.insumoId) L.push('<div style="font-size:.92em;">' + (Number(i.pesoPrevisto)>0 ? 'Peso previsto ' + g(i.pesoPrevisto) + ' g' : '') + (i.insumoId ? ' · ' + esc(nomeMetal(i.insumoId)) : '') + '</div>');
+    if(i.obs) L.push('<div style="font-size:.92em;">Obs.: ' + esc(i.obs) + '</div>');
+  });
+  if(o.observacao) L.push('<div class="linha"></div><div><b>Obs.:</b> ' + esc(o.observacao) + '</div>');
+  Cupom.imprimir((window.INIT && INIT.config) || {}, 'Via Fábrica', L.join(''), o.codigo, undefined, Cupom.topoFabrica(pesoEntrada));
+}
 async function abrirOrdem(id){
   try{ const r = await api('obter', { id }); detalhe(r.ordem); }
   catch(e){ toast(e.message, 5000); }
@@ -235,11 +262,12 @@ function detalhe(o){
       <div class="field" style="margin-top:8px;"><textarea id="obsNova" placeholder="Escrever observação"></textarea></div>
       <div class="acoes" style="border:0;padding-top:4px;margin-top:4px;"><button class="btn btn-sm" type="button" id="btnObs">Adicionar observação</button></div></div>
     <div class="bloco"><div class="bloco-tit">Histórico</div>${(o.historico||[]).slice().reverse().map(h=>`<div class="hist">${quando(h.em)} · ${esc(h.por)} · ${h.para?(h.de?esc((INIT.status.find(s=>s.id===h.de)||{}).nome||h.de)+' → ':'')+esc((INIT.status.find(s=>s.id===h.para)||{}).nome||h.para):esc(h.acao||'')}${h.obs?' — '+esc(h.obs):''}</div>`).join('')}</div>
-    <div class="acoes">${P.excluir?'<button class="btn btn-ghost" type="button" id="btnExcluir" style="margin-right:auto;color:var(--danger);">Excluir</button>':''}${P.editar?'<button class="btn" type="button" id="btnEditar">Editar ordem</button>':''}<button class="btn btn-accent" type="button" data-fechar>Fechar</button></div>`);
+    <div class="acoes"><button class="btn" type="button" id="btnViaFabrica">Imprimir via fábrica</button>${P.excluir?'<button class="btn btn-ghost" type="button" id="btnExcluir" style="margin-right:auto;color:var(--danger);">Excluir</button>':''}${P.editar?'<button class="btn" type="button" id="btnEditar">Editar ordem</button>':''}<button class="btn btn-accent" type="button" data-fechar>Fechar</button></div>`);
   const m = $('mod');
   m.querySelectorAll('[data-fechar]').forEach(b=>b.addEventListener('click', ()=>{ fecharModal(); carregar(); }));
   const on = (id, fn) => { const el = $(id); if(el) el.addEventListener('click', fn); };
   on('btnEditar', ()=> formulario(o));
+  on('btnViaFabrica', ()=> imprimirViaFabricaOP(o));
   on('btnExcluir', async ()=>{ if(!confirm('Excluir a ' + o.codigo + '? O peso baixado do insumo é devolvido. Não dá para desfazer.')) return;
     try{ await api('excluir', { id:o.id }); toast('Ordem excluída.'); fecharModal(); carregar(); }catch(e){ toast(e.message, 5000); } });
   on('btnStatus', async ()=>{ try{ const r = await api('status', { id:o.id, status:$('novoSt').value, obs:$('stObs').value });

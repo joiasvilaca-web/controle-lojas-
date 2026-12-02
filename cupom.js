@@ -58,17 +58,16 @@
   /* 01/12 (Felipe): topo da VIA FÁBRICA — peso de entrada (já preenchido ao lançar a via), peso de saída (a mão, ao sair),
    * quadro para esboço da peça e quadrado SOBRA. Fica acima do código de barras. */
   function topoFabrica(pesoEntradaTxt){
+    /* 01/12 (Felipe): organizado — linha 1: PESO ENTRADA | PESO SAÍDA lado a lado; linha 2: DESENHO / ESBOÇO (largo) | SOBRA (quadrado). */
     var caixa = 'border:1.5px solid #000; border-radius:4px; box-sizing:border-box;';
-    var lab = 'font-weight:800; font-size:11px; letter-spacing:.02em; margin:0 0 2px;';
+    var lab = 'font-weight:800; font-size:11px; letter-spacing:.02em; margin:0 0 1px;';
     var pe = pesoEntradaTxt ? esc(pesoEntradaTxt) : '';
-    return '<div style="display:flex; gap:2mm; align-items:stretch; margin:0 0 2mm;">'
-      + '<div style="width:36%; display:flex; flex-direction:column; gap:1.5mm;">'
-      +   '<div><div style="'+lab+'">PESO ENTRADA:</div><div style="'+caixa+' height:9mm; display:flex; align-items:center; justify-content:flex-end; padding:0 2mm; font-weight:800;">'+pe+'&nbsp;g</div></div>'
-      +   '<div><div style="'+lab+'">PESO SAÍDA:</div><div style="'+caixa+' height:9mm; display:flex; align-items:center; justify-content:flex-end; padding:0 2mm; font-weight:800;">&nbsp;g</div></div>'
-      + '</div>'
-      + '<div style="flex:1; '+caixa+' min-height:25mm; padding:1mm 1.5mm;"><div style="'+lab+'">DESENHO / ESBOÇO DA PEÇA:</div></div>'
-      + '</div>'
-      + '<div style="display:flex; align-items:flex-end; gap:2mm; margin:0 0 1mm;"><div style="'+lab+' margin:0;">SOBRA:</div><div style="'+caixa+' width:16mm; height:16mm;"></div></div>';
+    var peso = function(rot, v){ return '<div style="flex:1;"><div style="'+lab+'">'+rot+'</div><div style="'+caixa+' height:9mm; display:flex; align-items:center; justify-content:flex-end; padding:0 2mm; font-weight:800;">'+v+'&nbsp;g</div></div>'; };
+    return '<div style="display:flex; gap:2mm; margin:0 0 2mm;">'+peso('PESO ENTRADA:', pe)+peso('PESO SAÍDA:', '')+'</div>'
+      + '<div style="display:flex; gap:2mm; align-items:stretch; margin:0 0 2mm;">'
+      +   '<div style="flex:1; '+caixa+' min-height:26mm; padding:1mm 1.5mm;"><div style="'+lab+'">DESENHO / ESBOÇO DA PEÇA:</div></div>'
+      +   '<div style="width:24mm;"><div style="'+lab+'">SOBRA:</div><div style="'+caixa+' width:24mm; height:24mm;"></div></div>'
+      + '</div>';
   }
   function desenharCodigo(win, codigoVia, depois){
     if(!codigoVia){ setTimeout(depois, 150); return; }
