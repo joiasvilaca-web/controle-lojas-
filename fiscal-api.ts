@@ -6,12 +6,14 @@
 //   op "cancelar" / "consultar": idem.
 // DESLIGADA por padrão (fiscal_kv.estado = { ativo:false, emissor:"nenhum" }). Enquanto estiver assim o app segue igual:
 // o número da nota continua digitado à mão. Esta função NÃO grava nada nas vias.
-// O miolo (FiscalCore) é o MESMO arquivo do site (fiscal-core.js): uma regra só, sem cópia. Mudou lá: troque o ?v= abaixo e publique esta função de novo.
+// O miolo (FiscalCore) é o MESMO fiscal-core.js do site, lido do repositório num commit fixo (não muda sozinho).
+// Mudou o fiscal-core.js: troque o commit do import e a VERSAO_ESPERADA abaixo e publique esta função de novo (teste 106 confere).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import "https://vilaca.app/fiscal-core.js?v=2026-12-03b";
+import * as CoreMod from "https://raw.githubusercontent.com/joiasvilaca-web/controle-lojas-/74829754e54abdf6d8be0898f29eeb4de0a056c3/fiscal-core.js";
 
-const Fiscal = (globalThis as any).FiscalCore;
+const VERSAO_ESPERADA = "2026-12-03b";
+const Fiscal = (globalThis as any).FiscalCore || (CoreMod as any).default || CoreMod;
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -95,7 +97,7 @@ Deno.serve(async (req: Request) => {
     const user = (config.users || []).find((u: any) => sessaoValida(u, String(b?.senha || "")));
     if (!user) return json({ error: "não autorizado" }, 401);
     const est = await estado();
-    if (b.op === "estado") return json({ ok: true, ativo: est.ativo, emissor: est.emissor, versao: Fiscal.VERSAO });
+    if (b.op === "estado") return json({ ok: true, ativo: est.ativo, emissor: est.emissor, versao: Fiscal.VERSAO, versaoOk: Fiscal.VERSAO === VERSAO_ESPERADA });
 
     const tabela = String(b.tabela || ""), id = String(b.id || "").slice(0, 80);
     if (!TABELAS[tabela] || !id) return json({ error: "via obrigatória" }, 400);
