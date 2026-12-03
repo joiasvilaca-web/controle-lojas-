@@ -26,6 +26,7 @@
   function diaLancamento(r){ return (r && r.criadoEm) ? (diaDeTs(r.criadoEm) || r.data) : (r && r.data); }
   function semAcento(s){ return String(s || '').toUpperCase().normalize('NFD').replace(/\p{M}/gu, ''); }
   function lojaIdDoGasto(g, lojas){
+    if(g && g.origemOuro) return '';   /* 03/12 (Felipe, R-162): compra do ouro recebido na via é saída ADMINISTRATIVA, fora do caixa da loja */
     if(g.lojaId) return g.lojaId;
     var n = semAcento(g.loja);
     if(!n) return '';
