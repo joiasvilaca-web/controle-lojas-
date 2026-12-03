@@ -5589,6 +5589,17 @@ function lojaFieldsHtml(prefix, l){
       <div class="field"><label>Série NFC-e</label><input id="${prefix}_serieNfce" value="${escapeHtml(l.serieNfce||'')}"></div>
       <div class="field"><label>Situação cadastral (SEFAZ)</label><input id="${prefix}_sitcad" placeholder="Ex.: Sem restrição" value="${escapeHtml(l.situacaoCadastral||'')}"></div>
     </div>
+    <div class="grid-3">
+      <div class="field"><label>Série NFS-e</label><input id="${prefix}_serieNfse" value="${escapeHtml(l.serieNfse||'')}"></div>
+      <div class="field"><label>Ambiente de emissão</label><select id="${prefix}_ambiente"><option value="">Não definido</option>${[['homologacao','Homologação (teste, sem valor fiscal)'],['producao','Produção (nota de verdade)']].map(([v,t])=>`<option value="${v}" ${l.ambienteFiscal===v?'selected':''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>CST/CSOSN padrão da venda</label><input id="${prefix}_cstVenda" maxlength="3" placeholder="Simples: 102 · Normal: 00" value="${escapeHtml(l.cstVendaPadrao||'')}"></div>
+    </div>
+    <div class="grid-3">
+      <div class="field"><label>Próximo nº NF-e</label><input id="${prefix}_proxNfe" inputmode="numeric" placeholder="Continua do emissor atual" value="${escapeHtml(String(l.proxNumeroNfe||''))}"></div>
+      <div class="field"><label>Próximo nº NFC-e</label><input id="${prefix}_proxNfce" inputmode="numeric" placeholder="Continua do emissor atual" value="${escapeHtml(String(l.proxNumeroNfce||''))}"></div>
+      <div class="field"><label>Próximo nº NFS-e</label><input id="${prefix}_proxNfse" inputmode="numeric" placeholder="Continua do emissor atual" value="${escapeHtml(String(l.proxNumeroNfse||''))}"></div>
+    </div>
+    <div class="field"><label>CNAEs secundários (separados por vírgula)</label><input id="${prefix}_cnaesSec" placeholder="Ex.: 9529106, 4783102, 3211602" value="${escapeHtml((l.cnaesSecundarios||[]).join(', '))}"></div>
     ${/bloquead/i.test(l.situacaoCadastral||'')?`<div class="cad-alerta">${cadIco('alerta')}<span>A SEFAZ-MG consta este CNPJ como "${escapeHtml(l.situacaoCadastral)}": ele não pode receber nota como destinatário. Regularize antes de usar nas emissões.</span></div>`:''}
     <p class="cad-dica" style="margin:-4px 0 10px;">${cadIco('cadeado')} Certificado digital A1 e CSC da NFC-e são segredos e não ficam neste cadastro.</p>
     <div class="field"><label>Observação</label><textarea id="${prefix}_obs" rows="3" style="width:100%; padding:8px 11px; border-radius:8px; font-family:inherit; font-size:14px; resize:vertical;">${escapeHtml(l.observacao||'')}</textarea></div>
@@ -5677,6 +5688,14 @@ function openLojaModal(loja, somenteVer){
       serieNfe: document.getElementById('lj_serieNfe').value.trim(),
       serieNfce: document.getElementById('lj_serieNfce').value.trim(),
       situacaoCadastral: document.getElementById('lj_sitcad').value.trim(),
+      /* 02/12 (Felipe, R-158): campos que faltavam para a emissão de nota */
+      serieNfse: document.getElementById('lj_serieNfse').value.trim(),
+      ambienteFiscal: document.getElementById('lj_ambiente').value,
+      cstVendaPadrao: document.getElementById('lj_cstVenda').value.replace(/\D/g,''),
+      proxNumeroNfe: document.getElementById('lj_proxNfe').value.replace(/\D/g,''),
+      proxNumeroNfce: document.getElementById('lj_proxNfce').value.replace(/\D/g,''),
+      proxNumeroNfse: document.getElementById('lj_proxNfse').value.replace(/\D/g,''),
+      cnaesSecundarios: document.getElementById('lj_cnaesSec').value.split(/[,;\s]+/).map(x=>x.replace(/\D/g,'')).filter(x=>x.length===7),
     };
     if(loja){ Object.assign(loja, dados); }
     else{ config.lojas.push({ id: uid('loja'), ...dados }); }
@@ -8446,6 +8465,10 @@ function renderTiposOrdemTab(main){
   });
 }
 
+/* Meios de pagamento da NF-e/NFC-e (tPag — IT 2024.002). */
+const TPAG_OPCOES = [['01','01 - Dinheiro'],['02','02 - Cheque'],['03','03 - Cartão de crédito'],['04','04 - Cartão de débito'],['05','05 - Crediário / cartão da loja'],['10','10 - Vale alimentação'],['15','15 - Boleto'],['16','16 - Depósito bancário'],['17','17 - PIX (QR dinâmico)'],['18','18 - Transferência/carteira digital'],['19','19 - Fidelidade, cashback, crédito virtual'],['20','20 - PIX (chave/QR estático)'],['21','21 - Crédito em loja'],['90','90 - Sem pagamento'],['91','91 - Pagamento posterior'],['99','99 - Outros']];
+/* Formas internas do app (não ficam na lista acima): meio usado na nota. */
+const TPAG_INTERNOS = [['credito','Crédito do cliente','21'],['cashback','Cashback','19'],['fiado','Fiado','05']];
 function renderPagamentoTab(main){
   main.innerHTML = `
     <div class="cad-head">
@@ -8460,6 +8483,11 @@ function renderPagamentoTab(main){
         ${(config.formasPagamento||[]).some(f=>/link\s*eco/i.test(f.nome||'')) ? '' : `<button class="btn btn-ghost" id="btnAddLinkEco" title="Link de pagamento do e-commerce: conta como cartão e a nota sai pela Ecommerce">${cadIco('mais')} Adicionar LINK ECO</button>`}
       </div>
     </div>
+    <div class="card">
+      <div class="section-label">Formas internas na nota fiscal</div>
+      <p class="cad-dica" style="margin:0 0 10px;">Crédito do cliente, cashback e fiado não aparecem na lista acima, mas entram na nota com estes meios de pagamento.</p>
+      <div class="grid-3" id="payInternos">${TPAG_INTERNOS.map(([k,nome,pad])=>`<div class="field"><label>${nome}</label><select data-tpagint="${k}">${TPAG_OPCOES.map(([v,t])=>`<option value="${v}" ${(((config.tPagInternos||{})[k])||pad)===v?'selected':''}>${t}</option>`).join('')}</select></div>`).join('')}</div>
+    </div>
   `;
   const btnLinkEco = document.getElementById('btnAddLinkEco');
   if(btnLinkEco) btnLinkEco.addEventListener('click', async ()=>{
@@ -8470,7 +8498,7 @@ function renderPagamentoTab(main){
   function renderRows(){
     const wrap = document.getElementById('payRows');
     wrap.innerHTML = config.formasPagamento.length===0 ? cadVazio('Nenhuma forma de pagamento cadastrada', 'Digite o nome abaixo e clique em "Adicionar".') : config.formasPagamento.map((pt,i)=>`
-      <div class="code-list-item pay-linha">${controlesPosicaoHtml(i, config.formasPagamento.length)}<input data-payi="${i}" value="${escapeHtml(pt.nome)}" aria-label="Nome da forma de pagamento"><select data-paytpag="${i}" title="Meio de pagamento na nota fiscal (tPag)" aria-label="Meio de pagamento na nota fiscal"><option value="">Meio na NF: não definido</option>${[['01','01 - Dinheiro'],['02','02 - Cheque'],['03','03 - Cartão de crédito'],['04','04 - Cartão de débito'],['05','05 - Crédito da loja'],['10','10 - Vale alimentação'],['15','15 - Boleto'],['17','17 - PIX'],['18','18 - Transferência/carteira digital'],['90','90 - Sem pagamento'],['99','99 - Outros']].map(([v,t])=>`<option value="${v}" ${pt.tPag===v?'selected':''}>${t}</option>`).join('')}</select><input data-paycred="${i}" value="${escapeHtml(pt.cnpjCredenciadora||'')}" placeholder="Só para cartão" title="Só para cartão: CNPJ da adquirente (Stone, Cielo, Rede, PagBank...)" aria-label="CNPJ da credenciadora do cartão">${cadBtnIcone('lixeira','Remover forma de pagamento',`data-del="${i}"`,true)}</div>
+      <div class="code-list-item pay-linha">${controlesPosicaoHtml(i, config.formasPagamento.length)}<input data-payi="${i}" value="${escapeHtml(pt.nome)}" aria-label="Nome da forma de pagamento"><select data-paytpag="${i}" title="Meio de pagamento na nota fiscal (tPag)" aria-label="Meio de pagamento na nota fiscal"><option value="">Meio na NF: não definido</option>${TPAG_OPCOES.map(([v,t])=>`<option value="${v}" ${pt.tPag===v?'selected':''}>${t}</option>`).join('')}</select><input data-paycred="${i}" value="${escapeHtml(pt.cnpjCredenciadora||'')}" placeholder="Só para cartão" title="Só para cartão: CNPJ da adquirente (Stone, Cielo, Rede, PagBank...)" aria-label="CNPJ da credenciadora do cartão">${cadBtnIcone('lixeira','Remover forma de pagamento',`data-del="${i}"`,true)}</div>
       <div class="pay-opcoes" style="display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:2px 0 12px 4px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line);margin-bottom:8px;">
         <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;"><input type="checkbox" data-paycartao="${i}" ${pt.cartao===true?'checked':''}> Funciona como cartão (+20%, até 12x)</label>
         <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;"><input type="checkbox" data-paynota="${i}" ${pt.exigeNota===true?'checked':''}> Nota fiscal obrigatória no fechamento do caixa</label>
@@ -8512,6 +8540,10 @@ function renderPagamentoTab(main){
     ligarControlesPosicao(wrap, config.formasPagamento, '.pay-linha', null, async ()=>{ const ok = await configSave(); renderRows(); if(ok) showToast('Ordem das formas de pagamento salva.'); });
   }
   renderRows();
+  main.querySelectorAll('[data-tpagint]').forEach(sel=> sel.addEventListener('change', async ()=>{
+    config.tPagInternos = Object.assign({}, config.tPagInternos, { [sel.dataset.tpagint]: sel.value });
+    if(await configSave()) showToast('Meio de pagamento fiscal salvo.');
+  }));
   document.getElementById('btnAddPay').addEventListener('click', async ()=>{
     const nome = document.getElementById('pt_nome').value.trim();
     if(!nome){ showToast('Digite o nome da forma de pagamento.'); return; }
