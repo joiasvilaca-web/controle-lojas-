@@ -14,7 +14,7 @@
 // Assim a regra é uma só (site e servidor). Mudou o fiscal-core.js ou este arquivo: publique no GitHub, troque <COMMIT> e publique a função.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const VERSAO_ESPERADA = "2026-12-03c";
+const VERSAO_ESPERADA = "2026-12-03d";
 const Fiscal = (globalThis as any).FiscalCore;
 if (!Fiscal) throw new Error("fiscal-core.js não foi carregado antes do fiscal-api.ts");
 
