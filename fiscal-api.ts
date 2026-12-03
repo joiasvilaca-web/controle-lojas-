@@ -6,14 +6,17 @@
 //   op "cancelar" / "consultar": idem.
 // DESLIGADA por padrão (fiscal_kv.estado = { ativo:false, emissor:"nenhum" }). Enquanto estiver assim o app segue igual:
 // o número da nota continua digitado à mão. Esta função NÃO grava nada nas vias.
-// O miolo (FiscalCore) é o MESMO fiscal-core.js do site, lido do repositório num commit fixo (não muda sozinho).
-// Mudou o fiscal-core.js: troque o commit do import e a VERSAO_ESPERADA abaixo e publique esta função de novo (teste 106 confere).
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+// COMO É PUBLICADA: a função no Supabase é só um "index.ts" de 3 linhas, que lê do repositório, num COMMIT FIXO (não muda sozinho),
+// primeiro o miolo do site (fiscal-core.js) e depois este arquivo:
+//     import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+//     import "https://raw.githubusercontent.com/joiasvilaca-web/controle-lojas-/<COMMIT>/fiscal-core.js";
+//     import "https://raw.githubusercontent.com/joiasvilaca-web/controle-lojas-/<COMMIT>/fiscal-api.ts";
+// Assim a regra é uma só (site e servidor). Mudou o fiscal-core.js ou este arquivo: publique no GitHub, troque <COMMIT> e publique a função.
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import * as CoreMod from "https://raw.githubusercontent.com/joiasvilaca-web/controle-lojas-/74829754e54abdf6d8be0898f29eeb4de0a056c3/fiscal-core.js";
 
-const VERSAO_ESPERADA = "2026-12-03b";
-const Fiscal = (globalThis as any).FiscalCore || (CoreMod as any).default || CoreMod;
+const VERSAO_ESPERADA = "2026-12-03c";
+const Fiscal = (globalThis as any).FiscalCore;
+if (!Fiscal) throw new Error("fiscal-core.js não foi carregado antes do fiscal-api.ts");
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };

@@ -13,7 +13,8 @@
  *  - Emite sozinho quando: nota "Sim" + via ativa + via quitada. Antes disso fica "aguardando".
  *  - Compra de ouro no balcão: NF-e de ENTRADA pela loja que comprou, vinculada ao termo (montarEntradaOuro).
  *
- * ATENÇÃO: a função fiscal-api (servidor) leva uma CÓPIA deste arquivo. Mudou aqui, publique a função de novo (teste 106 confere).
+ * ATENÇÃO: a função fiscal-api (servidor) usa ESTE arquivo, lido do repositório num commit fixo. Mudou aqui: troque VERSAO (fim do arquivo),
+ * a VERSAO_ESPERADA em fiscal-api.ts e publique a função de novo com o commit novo (teste 106 confere).
  */
 (function(root){
   'use strict';
@@ -222,17 +223,40 @@
     return out;
   }
 
-  /* ================= NOTA DE ENTRADA DO OURO (compra no balcão), vinculada ao TERMO =================
-   * ctx = { config, termo: linha de termos_ouro (status, hash_termo, aceite, loja_id, dados{declarante, itens}) | null, cliente }
-   * Quem emite é a loja que comprou (a do termo; sem termo, a loja da via). Quem vende é o declarante do termo.
-   * Sai uma NF-e de ENTRADA (emitida pela própria empresa), com as peças em gramas e o termo citado nas informações. */
-  var ENTRADA_OURO = { ncm:'71131900', cfop:'1101', origem:'0', cstCsosn:'102', unidade:'G', cstIbsCbs:'000', cClassTrib:'000001' };
+  /* ================= OURO: COMPRA DE CLIENTE (PF) E COMPRA DE DTVM (PJ) =================
+   * Parâmetros que valem sozinhos, tirados das respostas da SEF-MG (dá para trocar em config.fiscalOuro, sem mexer no código):
+   *  - Consulta de Contribuinte nº 127/2019 (compra de joia/ouro de PESSOA FÍSICA): a loja emite NF-e de ENTRADA
+   *    (art. 20, I, Parte 1, Anexo V do RICMS/2002), SEM destaque do ICMS, CFOP 1.101 (2.101 se quem vendeu é de outro estado).
+   *    A descrição tem de identificar a PEÇA (tipo, teor, estado) — não pode lançar "gramas de ouro". Se quem vende é
+   *    contribuinte do ICMS, é ELE quem emite a nota (com ICMS); a loja não emite entrada.
+   *  - Consulta de Contribuinte nº 190/2018 (ouro ATIVO FINANCEIRO comprado de instituição autorizada/DTVM): não incide ICMS
+   *    (art. 5º, V, do RICMS/2002; Lei 7.766/1989). Quem emite a nota de negociação é a DTVM (IN SRF 49/2001). A loja NÃO emite
+   *    NF-e de entrada: destina o ouro ao estoque de matéria-prima por DOCUMENTO INTERNO. O ICMS incide na saída da joia. */
+  var OURO_PADRAO = {
+    pf:   { consulta:'Consulta de Contribuinte SEF/MG nº 127/2019', base:'art. 20, I, Parte 1, Anexo V do RICMS/2002', natureza:'Compra para industrialização',
+            cfopDentro:'1101', cfopFora:'2101', ncm:'71131900', origem:'0', cstCsosn:'102', unidade:'UN', destacaIcms:false, cstIbsCbs:'000', cClassTrib:'000001' },
+    dtvm: { consulta:'Consulta de Contribuinte SEF/MG nº 190/2018', base:'art. 5º, V, do RICMS/2002 e art. 1º da Lei Federal nº 7.766/1989', natureza:'Ouro ativo financeiro destinado a matéria-prima',
+            unidade:'G', emiteNota:false, destacaIcms:false }
+  };
+  var ENTRADA_OURO = OURO_PADRAO.pf;   // nome antigo, mantido
+  function paramOuro(config, qual){ var c = (config && config.fiscalOuro && config.fiscalOuro[qual]) || {}, d = OURO_PADRAO[qual], o = {}; Object.keys(d).forEach(function(k){ o[k] = (c[k] === undefined || c[k] === null || c[k] === '') ? d[k] : c[k]; }); return o; }
+  /* Qual regra vale para quem vendeu o ouro: 'pf' (cliente), 'dtvm' (instituição financeira/DTVM) ou 'contribuinte' (outra empresa: ela emite a nota). */
+  function regraCompraOuro(vendedor){
+    var v = vendedor || {}, doc = dig(v.cnpj || v.cpf || v.doc);
+    if(v.dtvm === true || /dtvm|distribuidora de t[ií]tulos|ativo financeiro/i.test(String(v.nome || '') + ' ' + String(v.tipo || ''))) return 'dtvm';
+    if(doc.length === 14) return 'contribuinte';
+    return 'pf';
+  }
+  var TIPO_PECA = { ANEL:'Anel', BRINCO:'Brinco', PINGENTE:'Pingente', CORDAO:'Cordão', PULSEIRA:'Pulseira', ALIANCA:'Aliança' };
+  function gramasTxt(g){ return String(Math.round(num(g) * 100) / 100).replace('.', ',') + ' g'; }
   function ouroItensDe(via){ return (Array.isArray(via && via.ouroItens) ? via.ouroItens : []).filter(function(o){ return o && num(o.valor) > 0; }); }
   function pagoEmOuro(via, config){ return r2(pagamentosDe(via).reduce(function(a, p){ var f = formaDe(config, p.formaId); return a + (f && /ouro/i.test(f.nome || '') ? num(p.valor) : 0); }, 0)); }
+
+  /* COMPRA DE CLIENTE (PF), vinculada ao TERMO. ctx = { config, termo: linha de termos_ouro | null, cliente } */
   function montarEntradaOuro(via, ctx){
     ctx = ctx || {}; via = via || {};
-    var config = ctx.config || {}, itens = ouroItensDe(via);
-    var out = { via: via.codigoVia || via.via || '', tem: itens.length > 0, documentos: [], pendencias: [], avisos: [], deve: false, situacao: '', pronto: false, total: 0, emitente: null, remetente: null, termo: null };
+    var config = ctx.config || {}, itens = ouroItensDe(via), P = paramOuro(config, 'pf');
+    var out = { via: via.codigoVia || via.via || '', tem: itens.length > 0, regra: 'pf', documentos: [], pendencias: [], avisos: [], deve: false, situacao: '', pronto: false, total: 0, emitente: null, remetente: null, termo: null };
     if(!itens.length){ out.situacao = 'Via sem pagamento em ouro.'; return out; }
     var t = ctx.termo || null, dados = (t && t.dados) || {}, dec = dados.declarante || {}, cli = ctx.cliente || {};
     var vt = via.ouroTermo || {}, st = String((t && t.status) || vt.status || ''), dispensado = !!vt.dispensado;
@@ -243,6 +267,8 @@
     var rem = out.remetente = { nome: String(dec.nome || cli.nome || via.cliente || '').trim(), doc: dig(dec.cpf || cli.cpf || via.cpf), telefone: dig(dec.fone || cli.telefone || via.telefone), email: String(dec.email || cli.email || '').trim(),
       endereco: { logradouro: String(dec.endereco || cli.endereco || '').trim(), numero: String(dec.numero || cli.numero || '').trim(), complemento: String(dec.complemento || cli.complemento || '').trim(), bairro: String(dec.bairro || cli.bairro || '').trim(),
         cidade: String(dec.cidade || cli.cidade || '').trim(), uf: String(dec.uf || cli.estado || '').trim().toUpperCase().slice(0, 2), cep: dig(dec.cep || cli.cep), codigoMunicipioIbge: dig(cli.codigoMunicipioIbge) } };
+    var foraUF = !!(rem.endereco.uf && out.emitente && out.emitente.uf && rem.endereco.uf !== out.emitente.uf);
+    var cfop = dig(foraUF ? P.cfopFora : P.cfopDentro);
 
     var ne = via.notaEntrada || {};
     if(!viaAtiva(via)) out.situacao = 'Via cancelada ou rascunho: não emite nota de entrada.';
@@ -250,7 +276,7 @@
     else if(st !== 'confirmado' && !dispensado) out.situacao = 'Aguardando o cliente confirmar o termo do ouro.';
     else { out.deve = true; out.situacao = 'Nota de entrada a emitir.'; }
 
-    var d = { tipo: 'NFeEntrada', nome: 'NF-e de entrada', natureza: 'Compra de ouro usado de pessoa física', itens: [], total: 0, pagamentos: [], pendencias: [], serie: '', numero: '' };
+    var d = { tipo: 'NFeEntrada', nome: 'NF-e de entrada', natureza: P.natureza, consulta: P.consulta, destacaIcms: P.destacaIcms === true, itens: [], total: 0, pagamentos: [], pendencias: [], serie: '', numero: '' };
     if(!loja) d.pendencias.push('Empresa da nota não encontrada no cadastro.');
     else {
       d.serie = String(loja.serieNfe || ''); d.numero = String(loja.proxNumeroNfe || '');
@@ -267,26 +293,56 @@
     else if(!t && st !== 'confirmado') d.pendencias.push('Termo do ouro não encontrado para esta via.');
     else if(st !== 'confirmado') d.pendencias.push('Termo do ouro ainda não confirmado pelo cliente.');
     if(!rem.nome) d.pendencias.push('Falta o nome de quem vendeu o ouro.');
-    if(rem.doc.length !== 11 && rem.doc.length !== 14) d.pendencias.push('Falta o CPF de quem vendeu o ouro.');
+    if(rem.doc.length === 14){ d.pendencias.push('Quem vendeu é empresa (CNPJ): pela ' + P.consulta + ', contribuinte do ICMS emite a própria nota. A loja não emite entrada.'); }
+    else if(rem.doc.length !== 11) d.pendencias.push('Falta o CPF de quem vendeu o ouro.');
     if(!enderecoCompleto(rem.endereco)) d.pendencias.push('Falta o endereço completo de quem vendeu o ouro (rua, número, bairro, cidade, UF e CEP).');
 
     var descTermo = Array.isArray(dados.itens) ? dados.itens : [];
     itens.forEach(function(o, i){
       var g = num(o.gramas), valor = r2(o.valor);
-      var nome = String((descTermo[i] && descTermo[i].descricao) || o.nome || ('Peça ' + (i + 1))).trim();
-      d.itens.push({ descricao: nome, codigo: String(o.produtoId || o.nome || ''), teor: String(o.teor || ''), gramas: g, quantidade: g > 0 ? g : 1, unidade: g > 0 ? ENTRADA_OURO.unidade : 'UN',
-        valorUnitario: g > 0 ? Math.round(valor / g * 10000) / 10000 : valor, valorBruto: valor, desconto: 0, acrescimo: 0, valor: valor,
-        ncm: ENTRADA_OURO.ncm, cfop: ENTRADA_OURO.cfop, origem: ENTRADA_OURO.origem, cstCsosn: ENTRADA_OURO.cstCsosn, gtin: 'SEM GTIN', cstIbsCbs: ENTRADA_OURO.cstIbsCbs, cClassTrib: ENTRADA_OURO.cClassTrib });
+      var bruta = String((descTermo[i] && descTermo[i].descricao) || '').trim();
+      var mq = bruta.match(/^(\d+)\s+(.+)$/), qtd = mq ? Math.max(1, parseInt(mq[1], 10)) : 1;
+      /* a peça identificada (tipo, teor, estado) + o peso; nunca "gramas de ouro" (Consulta 127/2019) */
+      var base = mq ? mq[2] : (bruta || ((TIPO_PECA[String(o.tipo || '').toUpperCase()] || 'Joia') + ', ouro ' + (o.teor ? String(o.teor).replace(/\D/g, '') + 'k' : '') + (o.pedra ? ', com pedra' : '') + ', usado'));
+      var nome = base.charAt(0).toUpperCase() + base.slice(1) + (g > 0 ? ', ' + gramasTxt(g) : '');
+      d.itens.push({ descricao: nome, codigo: String(o.produtoId || o.nome || ''), teor: String(o.teor || ''), gramas: g, quantidade: qtd, unidade: P.unidade,
+        valorUnitario: Math.round(valor / qtd * 10000) / 10000, valorBruto: valor, desconto: 0, acrescimo: 0, valor: valor,
+        ncm: dig(P.ncm), cfop: cfop, origem: String(P.origem), cstCsosn: dig(P.cstCsosn), gtin: 'SEM GTIN', cstIbsCbs: P.cstIbsCbs, cClassTrib: P.cClassTrib });
       if(g <= 0) d.pendencias.push('"' + nome + '": sem o peso em gramas.');
     });
     d.total = out.total = r2(d.itens.reduce(function(a, x){ return a + x.valor; }, 0));
     var po = pagoEmOuro(via, config);
     if(po > 0 && Math.abs(po - d.total) > TOL) d.pendencias.push('As peças de ouro (' + brl(d.total) + ') não fecham com o pagamento em ouro (' + brl(po) + ').');
-    d.infoComplementar = 'Compra de ouro usado de pessoa física. Termo de declaração de propriedade nº ' + (out.termo.numero || '—')
-      + (out.termo.aceitoEm ? ', aceito em ' + out.termo.aceitoEm : '') + (out.termo.hash ? '. SHA-256 ' + out.termo.hash : '') + '. Via ' + (out.via || '—') + '.';
+    d.infoComplementar = 'Nota fiscal de entrada emitida nos termos do ' + P.base + (P.destacaIcms === true ? '' : ', sem destaque do ICMS') + '. ' + P.consulta + '. Compra de joia usada de pessoa física para industrialização.'
+      + ' Termo de declaração de propriedade nº ' + (out.termo.numero || '—') + (out.termo.aceitoEm ? ', aceito em ' + out.termo.aceitoEm : '') + (out.termo.hash ? '. SHA-256 ' + out.termo.hash : '') + '. Via ' + (out.via || '—') + '.';
     out.documentos.push(d);
     out.pendencias = d.pendencias.slice();
     out.pronto = out.pendencias.length === 0;
+    return out;
+  }
+
+  /* COMPRA DE OURO DE DTVM (ouro ativo financeiro). compra = { lojaId, fornecedor:{ nome, cnpj }, gramas, teor, valor, data, notaNegociacao:{ numero, data } }
+   * Não gera NF-e: gera o DOCUMENTO INTERNO que destina o ouro ao estoque de matéria-prima (Consulta 190/2018). */
+  function montarCompraOuroDTVM(compra, ctx){
+    ctx = ctx || {}; compra = compra || {};
+    var config = ctx.config || {}, P = paramOuro(config, 'dtvm'), loja = lojaDe(config, compra.lojaId), f = compra.fornecedor || {}, nn = compra.notaNegociacao || {};
+    var g = num(compra.gramas), valor = r2(compra.valor), teor = String(compra.teor || '24k');
+    var out = { regra: 'dtvm', emiteNota: false, documentos: [], pendencias: [], avisos: [], pronto: false, total: valor,
+      emitente: loja ? { id: loja.id, nome: loja.razaoSocial || loja.nome, cnpj: dig(loja.cnpj) } : null, fornecedor: { nome: String(f.nome || '').trim(), cnpj: dig(f.cnpj) } };
+    var d = { tipo: 'DocInternoOuro', nome: 'Documento interno (ouro ativo financeiro)', natureza: P.natureza, consulta: P.consulta, destacaIcms: false, pendencias: [],
+      itens: [{ descricao: 'Ouro ativo financeiro, teor ' + teor + ', ' + gramasTxt(g), gramas: g, quantidade: g, unidade: P.unidade, valorUnitario: g > 0 ? Math.round(valor / g * 10000) / 10000 : valor, valor: valor }], total: valor };
+    if(!loja || dig(loja.cnpj).length !== 14) d.pendencias.push('Empresa que comprou sem CNPJ no cadastro.');
+    if(!out.fornecedor.nome) d.pendencias.push('Falta o nome da instituição que vendeu o ouro (DTVM).');
+    if(out.fornecedor.cnpj.length !== 14) d.pendencias.push('Falta o CNPJ da instituição que vendeu o ouro (DTVM).');
+    if(!String(nn.numero || '').trim()) d.pendencias.push('Falta o número da nota de negociação do ouro emitida pela DTVM.');
+    if(!String(nn.data || '').trim()) d.pendencias.push('Falta a data da nota de negociação do ouro.');
+    if(g <= 0) d.pendencias.push('Falta o peso em gramas.');
+    if(valor <= 0) d.pendencias.push('Falta o valor da compra.');
+    d.observacao = 'Ouro adquirido como ativo financeiro de instituição autorizada, com não incidência do ICMS (' + P.base + '). Destinado ao estoque de matéria-prima por este documento interno, conforme ' + P.consulta + '.'
+      + ' Nota de negociação nº ' + (String(nn.numero || '').trim() || '—') + (nn.data ? ', de ' + nn.data : '') + ', emitida por ' + (out.fornecedor.nome || '—') + (out.fornecedor.cnpj ? ', CNPJ ' + out.fornecedor.cnpj : '') + '.';
+    out.avisos.push('A DTVM emite a nota de negociação do ouro. A loja não emite NF-e de entrada.');
+    out.avisos.push('O ICMS incide na saída da joia fabricada com esse ouro.');
+    out.documentos.push(d); out.pendencias = d.pendencias.slice(); out.pronto = out.pendencias.length === 0;
     return out;
   }
 
@@ -298,7 +354,8 @@
   }
 
   var api = { montar: montar, resumo: resumo, idsProdutos: idsProdutos, totalDaNota: totalDaNota, quitada: quitada, emitente: emitente, tPagDe: tPagDe, destinatario: destinatario, SERVICO_PADRAO: SERVICO_PADRAO,
-    montarEntradaOuro: montarEntradaOuro, ENTRADA_OURO: ENTRADA_OURO, VERSAO: '2026-12-03b' };
+    montarEntradaOuro: montarEntradaOuro, ENTRADA_OURO: ENTRADA_OURO,
+    montarCompraOuroDTVM: montarCompraOuroDTVM, regraCompraOuro: regraCompraOuro, OURO_PADRAO: OURO_PADRAO, paramOuro: paramOuro, VERSAO: '2026-12-03c' };
   root.FiscalCore = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
