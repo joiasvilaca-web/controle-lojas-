@@ -11,6 +11,9 @@
  *    A diferença entre a soma dos itens e esse total é rateada nos itens (desconto ou acréscimo).
  *  - CST/CSOSN vem da EMPRESA (cstVendaPadrao); sem ele, vale o do produto.
  *  - Emite sozinho quando: nota "Sim" + via ativa + via quitada. Antes disso fica "aguardando".
+ *  - Compra de ouro no balcão: NF-e de ENTRADA pela loja que comprou, vinculada ao termo (montarEntradaOuro).
+ *
+ * ATENÇÃO: a função fiscal-api (servidor) leva uma CÓPIA deste arquivo. Mudou aqui, publique a função de novo (teste 106 confere).
  */
 (function(root){
   'use strict';
@@ -219,6 +222,74 @@
     return out;
   }
 
+  /* ================= NOTA DE ENTRADA DO OURO (compra no balcão), vinculada ao TERMO =================
+   * ctx = { config, termo: linha de termos_ouro (status, hash_termo, aceite, loja_id, dados{declarante, itens}) | null, cliente }
+   * Quem emite é a loja que comprou (a do termo; sem termo, a loja da via). Quem vende é o declarante do termo.
+   * Sai uma NF-e de ENTRADA (emitida pela própria empresa), com as peças em gramas e o termo citado nas informações. */
+  var ENTRADA_OURO = { ncm:'71131900', cfop:'1101', origem:'0', cstCsosn:'102', unidade:'G', cstIbsCbs:'000', cClassTrib:'000001' };
+  function ouroItensDe(via){ return (Array.isArray(via && via.ouroItens) ? via.ouroItens : []).filter(function(o){ return o && num(o.valor) > 0; }); }
+  function pagoEmOuro(via, config){ return r2(pagamentosDe(via).reduce(function(a, p){ var f = formaDe(config, p.formaId); return a + (f && /ouro/i.test(f.nome || '') ? num(p.valor) : 0); }, 0)); }
+  function montarEntradaOuro(via, ctx){
+    ctx = ctx || {}; via = via || {};
+    var config = ctx.config || {}, itens = ouroItensDe(via);
+    var out = { via: via.codigoVia || via.via || '', tem: itens.length > 0, documentos: [], pendencias: [], avisos: [], deve: false, situacao: '', pronto: false, total: 0, emitente: null, remetente: null, termo: null };
+    if(!itens.length){ out.situacao = 'Via sem pagamento em ouro.'; return out; }
+    var t = ctx.termo || null, dados = (t && t.dados) || {}, dec = dados.declarante || {}, cli = ctx.cliente || {};
+    var vt = via.ouroTermo || {}, st = String((t && t.status) || vt.status || ''), dispensado = !!vt.dispensado;
+    var loja = lojaDe(config, (t && (t.loja_id || t.lojaId)) || via.lojaId);
+    out.emitente = loja ? { id: loja.id, nome: loja.razaoSocial || loja.nome, cnpj: dig(loja.cnpj), inscricaoEstadual: dig(loja.inscricaoEstadual), crt: crt(loja), uf: String(loja.estado || '').toUpperCase(), codigoMunicipioIbge: dig(loja.codigoMunicipioIbge), ambiente: loja.ambienteFiscal || '' } : null;
+    var ac = (t && t.aceite) || dados.aceite || null;
+    out.termo = { numero: String((t && (t.via_codigo || t.viaCodigo)) || vt.viaCodigo || out.via || ''), status: st, dispensado: dispensado, aceitoEm: ac ? [ac.data, ac.hora].filter(Boolean).join(' ') : '', conferidoPor: ac ? String(ac.conferidoPor || '') : '', hash: String((t && (t.hash_termo || t.hash)) || '') };
+    var rem = out.remetente = { nome: String(dec.nome || cli.nome || via.cliente || '').trim(), doc: dig(dec.cpf || cli.cpf || via.cpf), telefone: dig(dec.fone || cli.telefone || via.telefone), email: String(dec.email || cli.email || '').trim(),
+      endereco: { logradouro: String(dec.endereco || cli.endereco || '').trim(), numero: String(dec.numero || cli.numero || '').trim(), complemento: String(dec.complemento || cli.complemento || '').trim(), bairro: String(dec.bairro || cli.bairro || '').trim(),
+        cidade: String(dec.cidade || cli.cidade || '').trim(), uf: String(dec.uf || cli.estado || '').trim().toUpperCase().slice(0, 2), cep: dig(dec.cep || cli.cep), codigoMunicipioIbge: dig(cli.codigoMunicipioIbge) } };
+
+    var ne = via.notaEntrada || {};
+    if(!viaAtiva(via)) out.situacao = 'Via cancelada ou rascunho: não emite nota de entrada.';
+    else if(String(ne.numero || '').trim()) out.situacao = 'Nota de entrada já informada (nº ' + String(ne.numero).trim() + ').';
+    else if(st !== 'confirmado' && !dispensado) out.situacao = 'Aguardando o cliente confirmar o termo do ouro.';
+    else { out.deve = true; out.situacao = 'Nota de entrada a emitir.'; }
+
+    var d = { tipo: 'NFeEntrada', nome: 'NF-e de entrada', natureza: 'Compra de ouro usado de pessoa física', itens: [], total: 0, pagamentos: [], pendencias: [], serie: '', numero: '' };
+    if(!loja) d.pendencias.push('Empresa da nota não encontrada no cadastro.');
+    else {
+      d.serie = String(loja.serieNfe || ''); d.numero = String(loja.proxNumeroNfe || '');
+      if(loja.interna || dig(loja.cnpj).length !== 14) d.pendencias.push((loja.nome || 'A empresa') + ' não tem CNPJ no cadastro: não emite nota fiscal.');
+      if(!crt(loja)) d.pendencias.push('Empresa sem regime de tributação no cadastro.');
+      if(!loja.ambienteFiscal) d.pendencias.push('Empresa sem ambiente de emissão (homologação ou produção).');
+      if(dig(loja.codigoMunicipioIbge).length !== 7) d.pendencias.push('Empresa sem código do município (IBGE).');
+      if(!temDoc(loja, 'NFe')) d.pendencias.push('NF-e não está em "Documentos fiscais habilitados" desta empresa.');
+      if(!d.serie) d.pendencias.push('Falta a série da NF-e no cadastro da empresa.');
+      if(!d.numero) d.pendencias.push('Falta o próximo número da NF-e no cadastro da empresa.');
+      if(dig(loja.inscricaoEstadual).length < 9) d.pendencias.push('Empresa sem inscrição estadual.');
+    }
+    if(dispensado) out.avisos.push('Termo dispensado nesta via (' + (vt.dispensado.motivo || ('liberada por ' + (vt.dispensado.por || 'diretoria'))) + ').');
+    else if(!t && st !== 'confirmado') d.pendencias.push('Termo do ouro não encontrado para esta via.');
+    else if(st !== 'confirmado') d.pendencias.push('Termo do ouro ainda não confirmado pelo cliente.');
+    if(!rem.nome) d.pendencias.push('Falta o nome de quem vendeu o ouro.');
+    if(rem.doc.length !== 11 && rem.doc.length !== 14) d.pendencias.push('Falta o CPF de quem vendeu o ouro.');
+    if(!enderecoCompleto(rem.endereco)) d.pendencias.push('Falta o endereço completo de quem vendeu o ouro (rua, número, bairro, cidade, UF e CEP).');
+
+    var descTermo = Array.isArray(dados.itens) ? dados.itens : [];
+    itens.forEach(function(o, i){
+      var g = num(o.gramas), valor = r2(o.valor);
+      var nome = String((descTermo[i] && descTermo[i].descricao) || o.nome || ('Peça ' + (i + 1))).trim();
+      d.itens.push({ descricao: nome, codigo: String(o.produtoId || o.nome || ''), teor: String(o.teor || ''), gramas: g, quantidade: g > 0 ? g : 1, unidade: g > 0 ? ENTRADA_OURO.unidade : 'UN',
+        valorUnitario: g > 0 ? Math.round(valor / g * 10000) / 10000 : valor, valorBruto: valor, desconto: 0, acrescimo: 0, valor: valor,
+        ncm: ENTRADA_OURO.ncm, cfop: ENTRADA_OURO.cfop, origem: ENTRADA_OURO.origem, cstCsosn: ENTRADA_OURO.cstCsosn, gtin: 'SEM GTIN', cstIbsCbs: ENTRADA_OURO.cstIbsCbs, cClassTrib: ENTRADA_OURO.cClassTrib });
+      if(g <= 0) d.pendencias.push('"' + nome + '": sem o peso em gramas.');
+    });
+    d.total = out.total = r2(d.itens.reduce(function(a, x){ return a + x.valor; }, 0));
+    var po = pagoEmOuro(via, config);
+    if(po > 0 && Math.abs(po - d.total) > TOL) d.pendencias.push('As peças de ouro (' + brl(d.total) + ') não fecham com o pagamento em ouro (' + brl(po) + ').');
+    d.infoComplementar = 'Compra de ouro usado de pessoa física. Termo de declaração de propriedade nº ' + (out.termo.numero || '—')
+      + (out.termo.aceitoEm ? ', aceito em ' + out.termo.aceitoEm : '') + (out.termo.hash ? '. SHA-256 ' + out.termo.hash : '') + '. Via ' + (out.via || '—') + '.';
+    out.documentos.push(d);
+    out.pendencias = d.pendencias.slice();
+    out.pronto = out.pendencias.length === 0;
+    return out;
+  }
+
   /* resumo curto, para lista: "NFC-e R$ 100,00 + NFS-e R$ 50,00 · 2 pendências" */
   function resumo(m){
     if(!m) return '';
@@ -226,7 +297,8 @@
     return (docs || 'sem nota') + (m.pendencias.length ? ' · ' + m.pendencias.length + (m.pendencias.length === 1 ? ' pendência' : ' pendências') : ' · pronta');
   }
 
-  var api = { montar: montar, resumo: resumo, idsProdutos: idsProdutos, totalDaNota: totalDaNota, quitada: quitada, emitente: emitente, tPagDe: tPagDe, destinatario: destinatario, SERVICO_PADRAO: SERVICO_PADRAO };
+  var api = { montar: montar, resumo: resumo, idsProdutos: idsProdutos, totalDaNota: totalDaNota, quitada: quitada, emitente: emitente, tPagDe: tPagDe, destinatario: destinatario, SERVICO_PADRAO: SERVICO_PADRAO,
+    montarEntradaOuro: montarEntradaOuro, ENTRADA_OURO: ENTRADA_OURO, VERSAO: '2026-12-03b' };
   root.FiscalCore = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -613,15 +613,25 @@ function mensagemConfiavel(ev){
     const r = x.reg;
     if(!window.FiscalCore){ showToast('Recarregue a página para ver a prévia da nota.'); return; }
     openModal(`<h3>Prévia da nota · ${escapeHtml(x.origem)} ${escapeHtml(viaDe(r))}</h3><p class="muted">Montando…</p>`);
-    const produtos = {};
-    await Promise.all(FiscalCore.idsProdutos(r).map(async id=>{ try{ const g = await gatewayCall({ op:'selectOne', table:'produtos_estoque', params:{ column:'id', value:id } }); const row = g && g.data; const p = row && (row.payload || (Array.isArray(row) && row[0] && row[0].payload)); if(p) produtos[id] = p; }catch(e){} }));
-    let cliente = null;
+    /* 1º o servidor (fiscal-api: lê via, produtos, cliente e termo direto do banco); se ele não responder, monta aqui mesmo. */
+    let m = null, ent = null;
     try{
-      const tel = String(r.telefone||'').replace(/\D/g,''), cpf = String(r.cpf||'').replace(/\D/g,'');
-      const termo = cpf.length>=11 ? String(r.cpf).trim() : String(r.telefone||'').trim();
-      if(termo.length>=8){ const g = await gatewayCall({ op:'searchClients', params:{ termo } }); cliente = ((g && g.data)||[]).find(c=> (tel && String(c.telefone||'').replace(/\D/g,'')===tel) || (cpf && String(c.cpf||'').replace(/\D/g,'')===cpf)) || null; }
+      const rs = await fetch(SUPABASE_URL + '/functions/v1/fiscal-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY },
+        body: JSON.stringify({ senha: __gatewaySenha, op:'previa', tabela: x.tabela, id: r.id }) });
+      const j = await rs.json(); if(j && j.ok && j.saida){ m = j.saida; ent = j.entrada || null; }
     }catch(e){}
-    const m = FiscalCore.montar(r, { config, produtos, cliente, tipo: x.origem==='Pedido' ? 'pedido' : 'venda' });
+    if(!m){
+      const produtos = {};
+      await Promise.all(FiscalCore.idsProdutos(r).map(async id=>{ try{ const g = await gatewayCall({ op:'selectOne', table:'produtos_estoque', params:{ column:'id', value:id } }); const row = g && g.data; const p = row && (row.payload || (Array.isArray(row) && row[0] && row[0].payload)); if(p) produtos[id] = p; }catch(e){} }));
+      let cliente = null;
+      try{
+        const tel = String(r.telefone||'').replace(/\D/g,''), cpf = String(r.cpf||'').replace(/\D/g,'');
+        const termo = cpf.length>=11 ? String(r.cpf).trim() : String(r.telefone||'').trim();
+        if(termo.length>=8){ const g = await gatewayCall({ op:'searchClients', params:{ termo } }); cliente = ((g && g.data)||[]).find(c=> (tel && String(c.telefone||'').replace(/\D/g,'')===tel) || (cpf && String(c.cpf||'').replace(/\D/g,'')===cpf)) || null; }
+      }catch(e){}
+      m = FiscalCore.montar(r, { config, produtos, cliente, tipo: x.origem==='Pedido' ? 'pedido' : 'venda' });
+      ent = FiscalCore.montarEntradaOuro(r, { config, cliente });
+    }
     const li = a=> a.map(t=>`<li>${escapeHtml(t)}</li>`).join('');
     const docHtml = d=>`<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px;">
         <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><b>${escapeHtml(d.nome)}</b><b>${fmtMoeda(d.total)}</b></div>
@@ -637,6 +647,11 @@ function mensagemConfiavel(ev){
       <p class="muted" style="font-size:13px;">Empresa que emite: <b>${escapeHtml(m.emitente ? m.emitente.nome : '—')}</b>${m.emitente && m.emitente.ambiente ? ' · ambiente: '+escapeHtml(m.emitente.ambiente==='producao'?'produção':'homologação (teste)') : ''}<br>Cliente na nota: ${escapeHtml(m.destinatario.nome||'—')}${m.destinatario.doc ? ' · '+(m.destinatario.tipo==='PJ'?'CNPJ':'CPF')+' informado' : ' · sem CPF/CNPJ'}</p>
       ${m.documentos.map(docHtml).join('') || (m.pendencias.length ? `<div style="padding:8px 10px;border-radius:8px;background:var(--danger-soft);"><ul style="margin:0 0 0 18px;">${li(m.pendencias)}</ul></div>` : '')}
       ${m.avisos.length ? `<div class="muted" style="font-size:12.5px;margin-top:10px;"><b>Observações</b><ul style="margin:4px 0 0 18px;">${li(m.avisos)}</ul></div>` : ''}
+      ${ent && ent.tem ? `<div style="margin-top:16px;padding-top:12px;border-top:2px solid var(--line);"><b>Ouro recebido nesta via</b>
+        <p style="margin:6px 0;"><b>${escapeHtml(ent.situacao)}</b></p>
+        <p class="muted" style="font-size:13px;margin:0;">Quem compra: <b>${escapeHtml(ent.emitente ? ent.emitente.nome : '—')}</b><br>Quem vendeu: ${escapeHtml((ent.remetente && ent.remetente.nome) || '—')}${ent.remetente && ent.remetente.doc ? ' · CPF informado' : ' · sem CPF'}<br>Termo nº ${escapeHtml((ent.termo && ent.termo.numero) || '—')}${ent.termo && ent.termo.status ? ' · '+escapeHtml(ent.termo.status) : ''}${ent.termo && ent.termo.aceitoEm ? ' · aceito em '+escapeHtml(ent.termo.aceitoEm) : ''}</p>
+        ${ent.documentos.map(docHtml).join('')}
+        ${ent.avisos.length ? `<div class="muted" style="font-size:12.5px;margin-top:8px;"><ul style="margin:0 0 0 18px;">${li(ent.avisos)}</ul></div>` : ''}</div>` : ''}
       <p class="muted" style="font-size:12px;margin-top:10px;">Esta tela só mostra como a nota será montada. A emissão pelo app ainda não está ligada.</p>
       <div class="modal-actions"><button class="btn btn-accent" type="button" id="pfFechar">Fechar</button></div>`);
     const mb = document.getElementById('modalBox'); if(mb) mb.classList.add('largo');
