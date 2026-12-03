@@ -53,16 +53,26 @@ module.exports = { casos: [
     const s = F.montar(via(), { config, produtos:{} });
     t.ok(s.total === 5000, 'a nota de saída continua pelo total da via (o ouro é pagamento)');
   } },
-  { nome: 'Ouro de DTVM (ativo financeiro): sem NF-e, documento interno com a Consulta 190/2018', bug: 'emitir nota de entrada para ouro ativo financeiro', rodar: async ({ t, ler }) => {
+  { nome: 'Compra de ouro à parte: DTVM (NF-e de entrada com a nota de negociação e a Consulta 190/2018), cliente e sobra', bug: 'nota de entrada da DTVM sem a nota de negociação; sobra lançada como joia', rodar: async ({ t, ler }) => {
     const F = carregar(ler);
     t.ok(F.regraCompraOuro({ cpf:'123.456.789-09' }) === 'pf' && F.regraCompraOuro({ nome:'OURO X DTVM LTDA', cnpj:'11.222.333/0001-81' }) === 'dtvm' && F.regraCompraOuro({ cnpj:'11.222.333/0001-81', dtvm:true }) === 'dtvm' && F.regraCompraOuro({ nome:'JOALHERIA Y', cnpj:'11.222.333/0001-81' }) === 'contribuinte', 'regra por quem vendeu: cliente, DTVM ou empresa comum');
-    const m = F.montarCompraOuroDTVM({ lojaId:'loja_jb', fornecedor:{ nome:'OURO X DTVM LTDA', cnpj:'11.222.333/0001-81' }, gramas:50, teor:'24k', valor:25000, notaNegociacao:{ numero:'998877', data:'01/12/2026' } }, { config });
-    const d = m.documentos[0];
-    t.ok(m.emiteNota === false && m.pronto && d.tipo === 'DocInternoOuro' && d.total === 25000 && d.itens[0].quantidade === 50 && d.itens[0].unidade === 'G' && d.itens[0].valorUnitario === 500, 'não emite NF-e: documento interno em gramas');
-    t.ok(/não incidência do ICMS \(art\. 5º, V, do RICMS\/2002 e art\. 1º da Lei Federal nº 7\.766\/1989\)/.test(d.observacao) && /conforme Consulta de Contribuinte SEF\/MG nº 190\/2018\. Nota de negociação nº 998877, de 01\/12\/2026, emitida por OURO X DTVM LTDA, CNPJ 11222333000181\./.test(d.observacao), 'observação com a consulta 190/2018 e a nota de negociação');
-    t.ok(m.avisos.some(a=>/não emite NF-e de entrada/.test(a)) && m.avisos.some(a=>/ICMS incide na saída/.test(a)), 'avisos da regra');
-    const f = F.montarCompraOuroDTVM({ lojaId:'loja_jb', fornecedor:{ nome:'' }, gramas:0, valor:0 }, { config });
-    t.ok(!f.pronto && ['nome da instituição','CNPJ da instituição','número da nota de negociação','data da nota de negociação','peso em gramas','valor da compra'].every(x=> f.pendencias.some(p=> p.includes(x))), 'o que falta aparece');
+    const dtvm = { nome:'OURO X DTVM LTDA', cnpj:'11.222.333/0001-81', endereco:'AV PAULISTA', numero:'1000', bairro:'BELA VISTA', cidade:'SÃO PAULO', estado:'SP', cep:'01310-100' };
+    let m = F.montarCompraOuro({ tipo:'dtvm', lojaId:'loja_jb', vendedor: dtvm, itens:[{ teor:'24', gramas:50, valor:25000 }], notaNegociacao:{ numero:'998877', data:'01/12/2026' } }, { config });
+    let d = m.documentos[0];
+    t.ok(m.regra === 'dtvm' && m.deve && m.pronto && d.tipo === 'NFeEntrada' && d.total === 25000 && d.destacaIcms === false, 'DTVM: NF-e de entrada, sem ICMS (decisão do Felipe em 03/12): ' + JSON.stringify(m.pendencias));
+    t.ok(d.itens[0].descricao === 'Ouro ativo financeiro, teor 24k, 50 g' && d.itens[0].quantidade === 50 && d.itens[0].unidade === 'G' && d.itens[0].valorUnitario === 500 && d.itens[0].cfop === '2101' && d.itens[0].ncm === '71081310', 'ouro em gramas; DTVM de outro estado sai com CFOP 2.101');
+    t.ok(/não incidência do ICMS \(art\. 5º, V, do RICMS\/2002 e art\. 1º da Lei Federal nº 7\.766\/1989\)\. Consulta de Contribuinte SEF\/MG nº 190\/2018\. Nota de negociação nº 998877, de 01\/12\/2026, emitida por OURO X DTVM LTDA, CNPJ 11222333000181\./.test(d.infoComplementar), 'observações: consulta 190/2018 + nota de negociação');
+    m = F.montarCompraOuro({ tipo:'dtvm', lojaId:'loja_jb', vendedor:{ nome:'' }, itens:[] }, { config });
+    t.ok(!m.pronto && ['CNPJ da DTVM','número da nota de negociação','data da nota de negociação','endereço completo','pelo menos um item'].every(x=> m.pendencias.some(p=> p.includes(x))), 'DTVM: o que falta aparece');
+    const cli = { nome:'FULANO', cpf:'123.456.789-09', endereco:'RUA A', numero:'1', bairro:'B', cidade:'JUIZ DE FORA', estado:'MG', cep:'36000-000' };
+    m = F.montarCompraOuro({ tipo:'pf', lojaId:'loja_jb', vendedor: cli, itens:[{ tipo:'ANEL', teor:'18', gramas:4, valor:2000 }] }, { config }); d = m.documentos[0];
+    t.ok(m.pronto && d.itens[0].descricao === 'Anel, ouro 18k, usado, 4 g' && d.itens[0].unidade === 'UN' && d.itens[0].quantidade === 1 && d.itens[0].cfop === '1101' && d.itens[0].ncm === '71131900' && /Consulta de Contribuinte SEF\/MG nº 127\/2019/.test(d.infoComplementar) && m.avisos.some(a=>/não tem termo/.test(a)), 'cliente: peça identificada, 127/2019, aviso de que não tem termo');
+    m = F.montarCompraOuro({ tipo:'sobra', lojaId:'loja_jb', viaCodigo:'JV10P', servico:true, vendedor: cli, itens:[{ teor:'18', gramas:1.25, valor:625 }] }, { config }); d = m.documentos[0];
+    t.ok(m.pronto && d.itens[0].descricao === 'Sobra de ouro 18k, 1,25 g' && d.itens[0].unidade === 'G' && d.itens[0].quantidade === 1.25 && d.itens[0].valorUnitario === 500 && d.itens[0].ncm === '71129100' && /sobra de ouro de pessoa física para industrialização, após a conclusão do serviço\. Via JV10P\./.test(d.infoComplementar), 'sobra: em gramas, citando a via e o serviço');
+    t.ok(F.montarCompraOuro({ tipo:'pf', lojaId:'loja_jb', vendedor: Object.assign({}, cli, { cpf:'', cnpj:'11.222.333/0001-81' }), itens:[{ tipo:'ANEL', teor:'18', gramas:4, valor:2000 }] }, { config }).pendencias.some(p=>/Se for DTVM, marque DTVM/.test(p)), 'empresa lançada como cliente: orienta marcar DTVM');
+    t.ok(/Nota de entrada já informada \(nº 77\)/.test(F.montarCompraOuro({ tipo:'pf', lojaId:'loja_jb', notaNumero:'77', vendedor: cli, itens:[{ tipo:'ANEL', teor:'18', gramas:4, valor:2000 }] }, { config }).situacao), 'número já digitado: não emite de novo');
+    const ix = ler('index.html');
+    t.ok(/id="fn_cnpj"/.test(ix) && /id="fn_ie"/.test(ix) && /id="fn_dtvm"/.test(ix) && /dtvm: document\.getElementById\('fn_dtvm'\)\.checked/.test(ix) && /cnpj: document\.getElementById\('fn_cnpj'\)\.value\.trim\(\)/.test(ix), 'Cadastro › Fornecedores: CNPJ, IE e marca DTVM');
   } },
   { nome: 'Servidor fiscal: desligado por padrão, mesmo miolo do site, não grava na via; regra do número digitado intacta', bug: 'emissão ligar sozinha ou mudar a regra do número da nota', rodar: async ({ t, ler }) => {
     const f = ler('fiscal-api.ts'), core = ler('fiscal-core.js'), c = ler('caixa.html');
