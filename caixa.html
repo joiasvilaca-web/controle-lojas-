@@ -3,6 +3,7 @@
 <head>
 <script src="vilaca-extras.js"></script>
 <script src="caixa-calc.js"></script>
+<script src="fiscal-core.js"></script>
 <script src="cupom.js"></script>
 <script src="supabase-config.js"></script>
 <script src="tema.js"></script>
@@ -601,10 +602,45 @@ function mensagemConfiavel(ev){
         ${celula('Origem', escapeHtml(x.origem))}${celula('Incluída em', fmtDate(dataInclusao(r)))}${celula('Agendada p/', r.data && r.data!==dataInclusao(r) ? fmtDate(r.data) : '—')}${celula('Via', escapeHtml(viaDe(r)))}${celula('Loja', escapeHtml(nomeLojaCaixa(r.lojaId)||'—'))}${celula('Cliente', escapeHtml(r.cliente||'—'))}
         ${com ? celula('Nota nº', r.numeroNota ? escapeHtml(r.numeroNota) : '<span style="color:var(--danger);font-weight:600;">falta o número</span>') : ''}
         ${celula('Valor', fmtMoeda(r.valorTotal), 'r')}
-        <td><button class="btn btn-ghost btn-sm" data-nota="${i}" type="button">${com ? (r.numeroNota?'Editar nº':'Informar nº') : 'Nota emitida'}</button></td></tr>`; }).join('')}
+        <td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm" data-fiscal="${i}" type="button" title="Mostra qual nota sai desta via e o que falta para emitir">Prévia da nota</button> <button class="btn btn-ghost btn-sm" data-nota="${i}" type="button">${com ? (r.numeroNota?'Editar nº':'Informar nº') : 'Nota emitida'}</button></td></tr>`; }).join('')}
       </tbody></table></div>`}
     </div>`;
     box.querySelectorAll('[data-nota]').forEach(b=> b.addEventListener('click', ()=> abrirNotaEmitida(lista[+b.dataset.nota], ()=> renderNotas(visao, de, ate, lojaId))));
+    box.querySelectorAll('[data-fiscal]').forEach(b=> b.addEventListener('click', ()=> abrirPreviaFiscal(lista[+b.dataset.fiscal])));
+  }
+  /* 03/12 (Felipe, R-159): PRÉVIA DA NOTA — qual nota sai desta via, por qual empresa, e o que falta. Só mostra; não emite. */
+  async function abrirPreviaFiscal(x){
+    const r = x.reg;
+    if(!window.FiscalCore){ showToast('Recarregue a página para ver a prévia da nota.'); return; }
+    openModal(`<h3>Prévia da nota · ${escapeHtml(x.origem)} ${escapeHtml(viaDe(r))}</h3><p class="muted">Montando…</p>`);
+    const produtos = {};
+    await Promise.all(FiscalCore.idsProdutos(r).map(async id=>{ try{ const g = await gatewayCall({ op:'selectOne', table:'produtos_estoque', params:{ column:'id', value:id } }); const row = g && g.data; const p = row && (row.payload || (Array.isArray(row) && row[0] && row[0].payload)); if(p) produtos[id] = p; }catch(e){} }));
+    let cliente = null;
+    try{
+      const tel = String(r.telefone||'').replace(/\D/g,''), cpf = String(r.cpf||'').replace(/\D/g,'');
+      const termo = cpf.length>=11 ? String(r.cpf).trim() : String(r.telefone||'').trim();
+      if(termo.length>=8){ const g = await gatewayCall({ op:'searchClients', params:{ termo } }); cliente = ((g && g.data)||[]).find(c=> (tel && String(c.telefone||'').replace(/\D/g,'')===tel) || (cpf && String(c.cpf||'').replace(/\D/g,'')===cpf)) || null; }
+    }catch(e){}
+    const m = FiscalCore.montar(r, { config, produtos, cliente, tipo: x.origem==='Pedido' ? 'pedido' : 'venda' });
+    const li = a=> a.map(t=>`<li>${escapeHtml(t)}</li>`).join('');
+    const docHtml = d=>`<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px;">
+        <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><b>${escapeHtml(d.nome)}</b><b>${fmtMoeda(d.total)}</b></div>
+        <div style="overflow-x:auto;"><table class="tabela-cartoes" style="margin-top:6px;"><thead><tr><th>Item</th><th>${d.tipo==='NFSe'?'Cód. serviço':'NCM'}</th><th>${d.tipo==='NFSe'?'LC 116':'CFOP'}</th><th>${d.tipo==='NFSe'?'NBS':'CST'}</th><th class="r">Valor</th></tr></thead><tbody>
+        ${d.itens.map(it=>`<tr><td>${escapeHtml(it.descricao)}${it.quantidade!==1?' × '+it.quantidade:''}</td><td>${escapeHtml(d.tipo==='NFSe'?it.codTribNacional:it.ncm)||'—'}</td><td>${escapeHtml(d.tipo==='NFSe'?it.itemLC116:it.cfop)||'—'}</td><td>${escapeHtml(d.tipo==='NFSe'?it.nbs:it.cstCsosn)||'—'}</td><td class="r">${fmtMoeda(it.valor)}</td></tr>`).join('')}
+        </tbody></table></div>
+        ${d.pagamentos.length ? `<div class="muted" style="font-size:12.5px;margin-top:6px;">Pagamento: ${d.pagamentos.map(p=> escapeHtml(p.nome)+' ('+(escapeHtml(p.tPag)||'sem meio')+') '+fmtMoeda(p.valor)).join(' · ')}</div>` : ''}
+        ${d.pendencias.length ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--danger-soft);"><b style="color:var(--danger);">Falta para emitir</b><ul style="margin:4px 0 0 18px;">${li(d.pendencias)}</ul></div>` : `<div style="margin-top:8px;color:var(--ok,#1a7f37);font-weight:600;">Dados completos para emitir.</div>`}
+      </div>`;
+    openModal(`<h3>Prévia da nota · ${escapeHtml(x.origem)} ${escapeHtml(viaDe(r))}</h3>
+      <p class="muted">${escapeHtml(r.cliente||'')} · total da nota ${fmtMoeda(m.total)}</p>
+      <p><b>${escapeHtml(m.situacao)}</b></p>
+      <p class="muted" style="font-size:13px;">Empresa que emite: <b>${escapeHtml(m.emitente ? m.emitente.nome : '—')}</b>${m.emitente && m.emitente.ambiente ? ' · ambiente: '+escapeHtml(m.emitente.ambiente==='producao'?'produção':'homologação (teste)') : ''}<br>Cliente na nota: ${escapeHtml(m.destinatario.nome||'—')}${m.destinatario.doc ? ' · '+(m.destinatario.tipo==='PJ'?'CNPJ':'CPF')+' informado' : ' · sem CPF/CNPJ'}</p>
+      ${m.documentos.map(docHtml).join('') || (m.pendencias.length ? `<div style="padding:8px 10px;border-radius:8px;background:var(--danger-soft);"><ul style="margin:0 0 0 18px;">${li(m.pendencias)}</ul></div>` : '')}
+      ${m.avisos.length ? `<div class="muted" style="font-size:12.5px;margin-top:10px;"><b>Observações</b><ul style="margin:4px 0 0 18px;">${li(m.avisos)}</ul></div>` : ''}
+      <p class="muted" style="font-size:12px;margin-top:10px;">Esta tela só mostra como a nota será montada. A emissão pelo app ainda não está ligada.</p>
+      <div class="modal-actions"><button class="btn btn-accent" type="button" id="pfFechar">Fechar</button></div>`);
+    const mb = document.getElementById('modalBox'); if(mb) mb.classList.add('largo');
+    const bf = document.getElementById('pfFechar'); if(bf) bf.addEventListener('click', closeModal);
   }
   function abrirNotaEmitida(x, aoSalvar){
     const r = x.reg;
