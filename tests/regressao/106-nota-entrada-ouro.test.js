@@ -18,9 +18,19 @@ module.exports = { casos: [
     t.ok(m.tem && m.deve && m.pronto && m.pendencias.length === 0, 'pronta: ' + JSON.stringify(m.pendencias));
     const d = m.documentos[0], it = d.itens[0];
     t.ok(d.tipo === 'NFeEntrada' && d.total === 1650 && d.serie === '1' && d.numero === '1717' && m.emitente.cnpj === '36091303000104', 'NF-e de entrada de 1.650 pela JV');
-    t.ok(it.descricao === '1 Brinco, ouro 18k (750), usado' && it.quantidade === 3.3 && it.unidade === 'G' && it.valorUnitario === 500 && it.ncm === '71131900' && it.cfop === '1101' && it.cstCsosn === '102', 'peça em gramas, NCM de joia de ouro e CFOP de entrada');
+    t.ok(it.descricao === 'Brinco, ouro 18k (750), usado, 3,3 g' && it.quantidade === 1 && it.unidade === 'UN' && it.valorUnitario === 1650 && it.gramas === 3.3, 'Consulta 127/2019: a nota descreve a PEÇA (não "gramas de ouro"); o peso vai na descrição');
+    t.ok(it.ncm === '71131900' && it.cfop === '1101' && it.cstCsosn === '102' && d.destacaIcms === false && d.natureza === 'Compra para industrialização', 'NCM de joia de ouro, CFOP 1.101, sem destaque de ICMS');
     t.ok(m.remetente.nome === 'FULANA DE TAL' && m.remetente.doc === '12345678909' && m.remetente.endereco.cep === '36010302', 'quem vendeu = declarante do termo');
     t.ok(/Termo de declaração de propriedade nº JV240V, aceito em 30\/11\/2026 17:40:31\. SHA-256 5672d57c\. Via JV240V\./.test(d.infoComplementar) && m.termo.numero === 'JV240V' && m.termo.status === 'confirmado', 'termo citado na nota');
+    t.ok(/art\. 20, I, Parte 1, Anexo V do RICMS\/2002, sem destaque do ICMS\. Consulta de Contribuinte SEF\/MG nº 127\/2019\./.test(d.infoComplementar) && d.consulta === 'Consulta de Contribuinte SEF/MG nº 127/2019', 'número da consulta nas observações da nota');
+    const semTermoDesc = F.montarEntradaOuro(Object.assign(via(), { ouroItens:[{ nome:'18 K CORDÃO F2,2', teor:'18', tipo:'CORDAO', gramas:2.2, valor:1650 }] }), { config, termo: Object.assign({}, termo, { dados: Object.assign({}, termo.dados, { itens: [] }) }) });
+    t.ok(semTermoDesc.documentos[0].itens[0].descricao === 'Cordão, ouro 18k, usado, 2,2 g', 'sem descrição no termo: monta pela peça (tipo, teor, estado, peso)');
+    const fora = F.montarEntradaOuro(via(), { config, termo: Object.assign({}, termo, { dados: Object.assign({}, termo.dados, { declarante: Object.assign({}, termo.dados.declarante, { uf:'RJ', cidade:'RIO DE JANEIRO' }) }) }) });
+    t.ok(fora.documentos[0].itens[0].cfop === '2101', 'quem vendeu é de outro estado: CFOP 2.101');
+    const pj = F.montarEntradaOuro(via(), { config, termo: Object.assign({}, termo, { dados: Object.assign({}, termo.dados, { declarante: Object.assign({}, termo.dados.declarante, { cpf:'11222333000181' }) }) }) });
+    t.ok(pj.pendencias.some(p=>/contribuinte do ICMS emite a própria nota/.test(p)), 'vendedor com CNPJ: a loja não emite entrada (127/2019)');
+    const troca = F.montarEntradaOuro(via(), { config: Object.assign({}, config, { fiscalOuro:{ pf:{ cfopDentro:'1102', consulta:'Consulta X' } } }), termo });
+    t.ok(troca.documentos[0].itens[0].cfop === '1102' && troca.documentos[0].consulta === 'Consulta X' && troca.documentos[0].itens[0].ncm === '71131900', 'parâmetros valem sozinhos e podem ser trocados em config.fiscalOuro');
     t.ok(F.montarEntradaOuro({ lojaId:'loja_jb', itens:[], pagamentos:[] }, { config }).tem === false, 'via sem ouro não tem nota de entrada');
   } },
   { nome: 'Ouro: termo pendente, dispensado, já com número, valores que não fecham e via cancelada', bug: 'emitir entrada sem termo confirmado', rodar: async ({ t, ler }) => {
@@ -43,10 +53,21 @@ module.exports = { casos: [
     const s = F.montar(via(), { config, produtos:{} });
     t.ok(s.total === 5000, 'a nota de saída continua pelo total da via (o ouro é pagamento)');
   } },
+  { nome: 'Ouro de DTVM (ativo financeiro): sem NF-e, documento interno com a Consulta 190/2018', bug: 'emitir nota de entrada para ouro ativo financeiro', rodar: async ({ t, ler }) => {
+    const F = carregar(ler);
+    t.ok(F.regraCompraOuro({ cpf:'123.456.789-09' }) === 'pf' && F.regraCompraOuro({ nome:'OURO X DTVM LTDA', cnpj:'11.222.333/0001-81' }) === 'dtvm' && F.regraCompraOuro({ cnpj:'11.222.333/0001-81', dtvm:true }) === 'dtvm' && F.regraCompraOuro({ nome:'JOALHERIA Y', cnpj:'11.222.333/0001-81' }) === 'contribuinte', 'regra por quem vendeu: cliente, DTVM ou empresa comum');
+    const m = F.montarCompraOuroDTVM({ lojaId:'loja_jb', fornecedor:{ nome:'OURO X DTVM LTDA', cnpj:'11.222.333/0001-81' }, gramas:50, teor:'24k', valor:25000, notaNegociacao:{ numero:'998877', data:'01/12/2026' } }, { config });
+    const d = m.documentos[0];
+    t.ok(m.emiteNota === false && m.pronto && d.tipo === 'DocInternoOuro' && d.total === 25000 && d.itens[0].quantidade === 50 && d.itens[0].unidade === 'G' && d.itens[0].valorUnitario === 500, 'não emite NF-e: documento interno em gramas');
+    t.ok(/não incidência do ICMS \(art\. 5º, V, do RICMS\/2002 e art\. 1º da Lei Federal nº 7\.766\/1989\)/.test(d.observacao) && /conforme Consulta de Contribuinte SEF\/MG nº 190\/2018\. Nota de negociação nº 998877, de 01\/12\/2026, emitida por OURO X DTVM LTDA, CNPJ 11222333000181\./.test(d.observacao), 'observação com a consulta 190/2018 e a nota de negociação');
+    t.ok(m.avisos.some(a=>/não emite NF-e de entrada/.test(a)) && m.avisos.some(a=>/ICMS incide na saída/.test(a)), 'avisos da regra');
+    const f = F.montarCompraOuroDTVM({ lojaId:'loja_jb', fornecedor:{ nome:'' }, gramas:0, valor:0 }, { config });
+    t.ok(!f.pronto && ['nome da instituição','CNPJ da instituição','número da nota de negociação','data da nota de negociação','peso em gramas','valor da compra'].every(x=> f.pendencias.some(p=> p.includes(x))), 'o que falta aparece');
+  } },
   { nome: 'Servidor fiscal: desligado por padrão, mesmo miolo do site, não grava na via; regra do número digitado intacta', bug: 'emissão ligar sozinha ou mudar a regra do número da nota', rodar: async ({ t, ler }) => {
     const f = ler('fiscal-api.ts'), core = ler('fiscal-core.js'), c = ler('caixa.html');
     const v = core.match(/VERSAO: '([^']+)'/)[1];
-    t.ok(/import \* as CoreMod from "https:\/\/raw\.githubusercontent\.com\/joiasvilaca-web\/controle-lojas-\/[0-9a-f]{40}\/fiscal-core\.js";/.test(f) && f.includes('const VERSAO_ESPERADA = "' + v + '";'), 'a função usa o fiscal-core.js do repositório num commit fixo, e espera a versão atual (' + v + ') — mudou o miolo, republique a função');
+    t.ok(!/^import .*fiscal-core/m.test(f) && /const Fiscal = \(globalThis as any\)\.FiscalCore;/.test(f) && f.includes('const VERSAO_ESPERADA = "' + v + '";'), 'a função usa o MESMO fiscal-core.js do site (carregado antes dela, de um commit fixo) e espera a versão atual (' + v + ') — mudou o miolo, republique a função');
     t.ok(/return \{ ativo: v\.ativo === true, emissor: String\(v\.emissor \|\| "nenhum"\) \}/.test(f) && /if \(!est\.ativo\) return json\(\{ ok: false, desligada: true, error: MSG_DESLIGADA \}\)/.test(f), 'só emite com ativo === true');
     t.ok(/nenhum: \{/.test(f) && /Nenhum emissor de nota está ligado ao app/.test(f), 'emissor padrão: nenhum');
     t.ok(!/from\("(vendas_pdv|ordens_servico)"\)\s*\.(update|upsert|insert|delete)/.test(f) && !/from\(tabela\)\s*\.(update|upsert|insert|delete)/.test(f) && !/from\("(clientes_cadastro|produtos_estoque|termos_ouro|gestao_config)"\)\s*\.(update|upsert|insert|delete)/.test(f), 'a função só lê vias, clientes, produtos, termo e config');
