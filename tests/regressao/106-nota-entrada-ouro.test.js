@@ -46,7 +46,7 @@ module.exports = { casos: [
   { nome: 'Servidor fiscal: desligado por padrão, mesmo miolo do site, não grava na via; regra do número digitado intacta', bug: 'emissão ligar sozinha ou mudar a regra do número da nota', rodar: async ({ t, ler }) => {
     const f = ler('fiscal-api.ts'), core = ler('fiscal-core.js'), c = ler('caixa.html');
     const v = core.match(/VERSAO: '([^']+)'/)[1];
-    t.ok(f.includes('import "https://vilaca.app/fiscal-core.js?v=' + v + '";'), 'a função usa o mesmo fiscal-core.js do site, na versão atual (' + v + ')');
+    t.ok(/import \* as CoreMod from "https:\/\/raw\.githubusercontent\.com\/joiasvilaca-web\/controle-lojas-\/[0-9a-f]{40}\/fiscal-core\.js";/.test(f) && f.includes('const VERSAO_ESPERADA = "' + v + '";'), 'a função usa o fiscal-core.js do repositório num commit fixo, e espera a versão atual (' + v + ') — mudou o miolo, republique a função');
     t.ok(/return \{ ativo: v\.ativo === true, emissor: String\(v\.emissor \|\| "nenhum"\) \}/.test(f) && /if \(!est\.ativo\) return json\(\{ ok: false, desligada: true, error: MSG_DESLIGADA \}\)/.test(f), 'só emite com ativo === true');
     t.ok(/nenhum: \{/.test(f) && /Nenhum emissor de nota está ligado ao app/.test(f), 'emissor padrão: nenhum');
     t.ok(!/from\("(vendas_pdv|ordens_servico)"\)\s*\.(update|upsert|insert|delete)/.test(f) && !/from\(tabela\)\s*\.(update|upsert|insert|delete)/.test(f) && !/from\("(clientes_cadastro|produtos_estoque|termos_ouro|gestao_config)"\)\s*\.(update|upsert|insert|delete)/.test(f), 'a função só lê vias, clientes, produtos, termo e config');
