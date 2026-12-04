@@ -19,10 +19,18 @@ module.exports = { casos: [
     t.igual(await p.locator('#bvSecaoPedidos .bv-campo').inputValue(), '', 'Limpar busca esvazia o campo');
     t.igual(await p.locator('#quadroOS').count(), 1, 'e a tela volta ao quadro');
     await p.locator('#bvSecaoPedidos .bv-campo').fill('maria'); await p.waitForTimeout(500);
-    await p.locator('.filtros-os').evaluate(el => el.classList.add('aberto'));
-    await p.locator('#filtroServico').selectOption({ index: 0 }); await p.locator('#filtroServico').dispatchEvent('input'); await p.waitForTimeout(300);
+    await p.evaluate(() => { document.getElementById('filtroServico').dispatchEvent(new Event('input')); }); await p.waitForTimeout(300);   // 04/12 (R-166): a barra de filtros está escondida; o código ainda reage
     t.igual(await p.locator('#bvSecaoPedidos .bv-campo').inputValue(), '', 'mexer num filtro tira a busca (o filtro passa a valer)');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
+  } },
+  { nome: 'Sem barra de filtros (R-166): só o Buscar; Lista sem busca mostra tudo em andamento', bug: 'filtros confundindo as vendedoras', rodar: async ({ t, abrir }) => {
+    for (const nivel of ['vendedora', 'diretoria']) {
+      const p = await abrir('painel-ordens.html', { ls: { vilaca_modo_os_v2: 'lista' } }); await p.waitForTimeout(500);
+      await p.evaluate(n => { currentUser.nivel = n; currentUser.lojas = ['loja_mc']; renderView(); }, nivel); await p.waitForTimeout(400);
+      t.igual(await p.locator('.filtros-os:visible, #filtroStatus:visible, #filtroLoja:visible, #filtroData:visible, #btnLimparFiltro:visible').count(), 0, nivel + ': nenhum filtro visível');
+      t.igual(await p.locator('#bvSecaoPedidos .bv-campo:visible').count(), 1, nivel + ': o Buscar pedido continua');
+      t.igual(await p.locator('.tabela-os tbody tr').count(), 4, nivel + ': Lista mostra os 4 pedidos em andamento (o entregue fica de fora; não filtra por "gerados hoje")');
+    }
   } },
   { nome: 'Mudar status guiado: acha a via, toca no status, grava e volta para a próxima', bug: 'difícil localizar a via só para mudar o status', rodar: async ({ t, abrir }) => {
     salvos.length = 0;
