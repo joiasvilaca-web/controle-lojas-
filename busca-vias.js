@@ -4,6 +4,9 @@
  * Clicar num resultado abre a ficha com Abrir a via e Editar (Editar aparece para todos; Pedido já ENTREGUE pede a senha de gerente/diretoria,
  * quem é gerente/diretoria logado já vale). Mesma regra nos três cards.
  *   BuscaVias.secao(elemento, { tipo:'venda'|'pedido'|'orcamento', titulo, abrirVia(x, editar) })
+ * 04/12 (R-164) — BUSCA ÚNICA: com opts.aoDigitar(texto) a tela mostra o resultado NA PRÓPRIA LISTA (enquanto digita), e esta seção
+ *   não desenha lista de vias (só Ordens de produção). opts.registros() = vias já carregadas na tela (não lê o banco de novo);
+ *   opts.dica = texto da linha de ajuda; opts.botaoExtra = { rotulo, fn } ao lado do Buscar. Devolve { limpar(), campo }.
  * Usa: gatewayCall, currentUser, config, Busca, Autorizacao, Leitor, __gatewaySenha (da tela que a carrega). */
 (function(){
   var TABELA = { venda: 'vendas_pdv', pedido: 'ordens_servico', orcamento: 'orcamentos' };
@@ -87,28 +90,30 @@
     var tipo = opts.tipo, titulo = opts.titulo || 'Buscar via';
     el.innerHTML = '<div class="bv-secao"><div class="bv-linha"><span class="bv-rot">' + esc(titulo) + '</span>'
       + '<input class="bv-campo" type="search" autocomplete="off" placeholder="Nome, código da via, telefone, vendedora, produto…" aria-label="' + esc(titulo) + '">'
-      + '<button type="button" class="bv-b pri" data-bv-buscar>Buscar</button></div>'
-      + '<div class="bv-dica">Sem filtro de data. Partes do nome, juntas ou separadas. Com o leitor de código, a via abre sozinha.</div>'
+      + '<button type="button" class="bv-b pri" data-bv-buscar>Buscar</button>'
+      + (opts.botaoExtra ? '<button type="button" class="bv-b" data-bv-topo>' + esc(opts.botaoExtra.rotulo) + '</button>' : '') + '</div>'
+      + '<div class="bv-dica">' + esc(opts.dica || 'Sem filtro de data. Partes do nome, juntas ou separadas. Com o leitor de código, a via abre sozinha.') + '</div>'
       + '<div class="bv-lista" style="display:none;"></div></div>';
-    var campo = el.querySelector('.bv-campo'), lista = el.querySelector('.bv-lista'), seq = 0;
+    var campo = el.querySelector('.bv-campo'), lista = el.querySelector('.bv-lista'), seq = 0, naTela = typeof opts.aoDigitar === 'function', tDig = null;
     function mostrar(html){ lista.style.display = html ? '' : 'none'; lista.innerHTML = html || ''; }
     async function buscar(texto, viaLeitor){
       texto = String(texto || '').trim();
       if (texto.length < 2) { mostrar('<div class="bv-vazio">Digite pelo menos 2 letras ou números.</div>'); return; }
-      var meu = ++seq;
-      mostrar('<div class="bv-vazio">' + (cache[tipo] ? 'Buscando…' : 'Carregando (só na primeira vez)…') + '</div>');
-      var todas = await carregar(tipo);
+      var meu = ++seq, locais = typeof opts.registros === 'function' ? opts.registros() : null;
+      if (!locais) mostrar('<div class="bv-vazio">' + (cache[tipo] ? 'Buscando…' : 'Carregando (só na primeira vez)…') + '</div>');
+      var todas = locais ? locais.map(function(p){ return montar(tipo, p); }) : await carregar(tipo);
       if (meu !== seq) return;
       var achados = Busca.filtrar(todas, texto, function(x){ return x.alvo; }, { limite: 60, ordenar: true });
       var ops = tipo === 'pedido' ? await buscarOP(texto) : [];
       if (meu !== seq) return;
       var opExato = ops.filter(function(x){ return semEspaco(x.cod) === semEspaco(texto); });
-      if (opExato.length === 1 && (viaLeitor || pareceCodigo(texto))) { mostrar(''); campo.value = ''; abrirOP(opExato[0]); return; }
+      if (opExato.length === 1 && (viaLeitor || pareceCodigo(texto))) { mostrar(''); campo.value = ''; if (naTela) { clearTimeout(tDig); opts.aoDigitar(''); } abrirOP(opExato[0]); return; }
       // leitor (ou código digitado) que bate com UMA via: abre direto, sem ação do usuário
       if (viaLeitor || pareceCodigo(texto)) {
         var exatos = achados.filter(function(x){ return semEspaco(x.cod) === semEspaco(texto); });
-        if (exatos.length === 1 || (viaLeitor && achados.length === 1)) { var alvo = exatos[0] || achados[0]; mostrar(''); campo.value = ''; opts.abrirVia(alvo, false); return; }
+        if (exatos.length === 1 || (viaLeitor && achados.length === 1)) { var alvo = exatos[0] || achados[0]; mostrar(''); campo.value = ''; if (naTela) { clearTimeout(tDig); opts.aoDigitar(''); } opts.abrirVia(alvo, false); return; }
       }
+      if (naTela) { opts.aoDigitar(texto); achados = []; if (!ops.length) { mostrar(''); return; } }   // 04/12 (R-164): as vias aparecem na lista da tela
       achados = ops.concat(achados);
       if (!achados.length) { mostrar('<div class="bv-vazio">Nada encontrado para “' + esc(texto) + '”.</div>'); return; }
       mostrar(achados.map(function(x, i){
@@ -123,8 +128,15 @@
     }
     el.querySelector('[data-bv-buscar]').addEventListener('click', function(){ buscar(campo.value, false); });
     campo.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); buscar(campo.value, false); } });
-    campo.addEventListener('input', function(){ if (!String(campo.value || '').trim()) { seq++; mostrar(''); } });
+    campo.addEventListener('input', function(){
+      var v = String(campo.value || '').trim();
+      if (!v) { seq++; mostrar(''); }
+      if (naTela) { clearTimeout(tDig); tDig = setTimeout(function(){ opts.aoDigitar(String(campo.value || '').trim()); }, v ? 200 : 0); }
+    });
+    var bTopo = el.querySelector('[data-bv-topo]');
+    if (bTopo) bTopo.addEventListener('click', function(){ if (opts.botaoExtra && opts.botaoExtra.fn) opts.botaoExtra.fn(); });
     if (window.Leitor) Leitor.ligar(campo, function(cod){ buscar(cod, true); }, { espera: 120 });
+    return { campo: campo, limpar: function(){ clearTimeout(tDig); seq++; campo.value = ''; mostrar(''); } };
   }
 
   function ficha(x, opts){
@@ -157,5 +169,5 @@
       fechar(); opts.abrirVia(x, true);
     });
   }
-  window.BuscaVias = { secao: secao, _teste: { montar: montar, pareceCodigo: pareceCodigo } };
+  window.BuscaVias = { secao: secao, alvo: function(tipo, p){ return montar(tipo, p).alvo; }, _teste: { montar: montar, pareceCodigo: pareceCodigo } };
 })();

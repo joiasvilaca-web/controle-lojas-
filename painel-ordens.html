@@ -271,6 +271,21 @@
   .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;}
   .resumo-os{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:4px 2px 12px;font-size:13px;color:var(--ink-faint);}
   .resumo-os b{color:var(--ink);font-weight:700;}
+  /* 04/12 (R-164): busca única + Mudar status guiado */
+  .resumo-os .busca-ativa{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:8px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);color:var(--ink-soft);}
+  .filtros-os.em-busca > :not(#btnLimparFiltro){opacity:.5;}
+  .ms-aviso{display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:10px;font-size:14px;font-weight:600;margin:0 0 12px;}
+  .ms-aviso.ok{background:var(--ok-soft);color:var(--ok);} .ms-aviso.erro{background:var(--danger-soft);color:var(--danger);}
+  .ms-lista{display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto;margin-bottom:6px;}
+  .ms-vazio{padding:8px 2px;font-size:13.5px;color:var(--ink-faint);}
+  .ms-via,.ms-ficha{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;min-height:48px;}
+  .ms-via{cursor:pointer;} .ms-via:hover,.ms-via:focus-visible{border-color:var(--primary);outline:none;}
+  .ms-cod{font-family:var(--mono);font-weight:700;white-space:nowrap;}
+  .ms-cli{flex:1 1 auto;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;} .ms-cli small{display:block;font-weight:400;font-size:12px;color:var(--ink-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .ms-rot{margin:12px 0 8px;font-size:13.5px;color:var(--ink-soft);display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  .ms-opcoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-bottom:8px;}
+  .ms-opcao{min-height:52px;padding:8px 12px;border-radius:10px;border:1px solid currentColor;font:inherit;font-size:14px;font-weight:700;cursor:pointer;text-align:center;}
+  .ms-opcao:hover,.ms-opcao:focus-visible{filter:brightness(.96);outline:2px solid currentColor;outline-offset:1px;}
   .resumo-os .ok b{color:var(--ok);}
   .resumo-os .perigo b{color:var(--danger);}
   .resumo-os .sep{width:1px;height:14px;background:var(--line-strong);}
@@ -6799,7 +6814,7 @@ function renderPainel(main){
     <div id="prontosCard"></div>
     <div id="bvSecaoPedidos"></div>
     <div class="filtros-os" role="search">
-      <div class="busca" ${ehVG ? 'style="display:none;"' : ''}>${ico('busca')}<input type="text" id="filtroBusca" placeholder="Filtrar esta lista por cliente, via ou telefone" aria-label="Filtrar esta lista"></div>
+      <div class="busca" style="display:none;"><input type="text" id="filtroBusca" tabindex="-1" aria-hidden="true"></div><!-- 04/12 (R-164): busca única — só guarda o texto digitado em "Buscar pedido" -->
       <button type="button" class="btn btn-ghost btn-filtros" onclick="this.parentElement.classList.toggle('aberto')" aria-label="Mostrar ou esconder filtros">${ico('filtro')} Filtros</button>
       <select id="filtroStatus" aria-label="Status">
         <option value="">Status: em andamento</option>
@@ -6888,6 +6903,84 @@ function renderPainel(main){
   const fBusca = document.getElementById('filtroBusca');
   const fSemPagamento = document.getElementById('filtroSemPagamento');
   const fHoje = document.getElementById('filtroHoje');
+
+  /* ── 04/12 (Felipe, R-164) BUSCA ÚNICA + MUDAR STATUS ─────────────────────────────────────────────
+     Um campo só ("Buscar pedido"): enquanto digita, a lista de baixo mostra os pedidos achados em qualquer data, loja e status.
+     O texto fica guardado em #filtroBusca (escondido). Acha por código, cliente, telefone, vendedora, loja, produto, status e data. */
+  let bvPedidos = null;
+  function textoBuscaOS(){ const t = fBusca.value.trim(); return t.length >= 2 ? t : ''; }
+  function limparBuscaOS(){ fBusca.value = ''; if(bvPedidos) bvPedidos.limpar(); }
+  function casaBuscaOS(o, q){
+    const alvo = (window.BuscaVias && BuscaVias.alvo) ? BuscaVias.alvo('pedido', o) : [o.cliente, viaTxt(o), o.codigoVia, o.vendedora];
+    const qDig = onlyDigits(q);
+    return Busca.testa(alvo.filter(x=> x!=null && x!=='').join(' '), q) || (qDig.length>=4 && onlyDigits(o.telefone||'').includes(qDig));
+  }
+  /** A busca mostra vias de todas as lojas: a vendedora só troca o status das vias que ela pode editar (as da loja dela). */
+  function podeTrocarStatusDaVia(o){ return currentUser.nivel!=='vendedora' || podeEditarRegistro(o) || __pedidosLiberados.has(o.id); }
+  /** Status que ESTE usuário pode colocar NESTA via agora (mesmas travas do seletor da lista). */
+  function statusPossiveis(ord){
+    if(!ord || ord.status==='rascunho') return [];
+    if(currentUser.nivel==='oficina' ? !STATUS_FABRICA_OFICINA.includes(ord.status) : !podeTrocarStatusDaVia(ord)) return [];
+    const travada = viaTravadaPorAutorizacao(ord);
+    return STATUS_ORDEM.filter(st=> st!=='rascunho' && st!==ord.status && podeMudarStatus(ord.status, st) && !(travada && !STATUS_LIVRES_COM_PENDENCIA.includes(st)));
+  }
+  function motivoSemStatus(ord){
+    if(ord.status==='rascunho') return 'Via em RASCUNHO: abra o pedido (lápis) e conclua o lançamento.';
+    if(currentUser.nivel==='oficina' && !STATUS_FABRICA_OFICINA.includes(ord.status)) return 'A Oficina só muda o status de via ENVIADA P/ FÁBRICA, EM PRODUÇÃO, PENDÊNCIA ou LIBERADO FÁBRICA.';
+    if(!podeTrocarStatusDaVia(ord)) return 'Esta via é de outra loja: você pode ver e imprimir, mas não mudar o status.';
+    if(viaTravadaPorAutorizacao(ord)) return 'Via aguardando a Oficina liberar o encaixe: o status só muda depois da liberação.';
+    return motivoSemMudarStatus(ord.status, STATUS_ORDEM.find(st=> st!=='rascunho' && st!==ord.status && !podeMudarStatus(ord.status, st)) || 'pronto');
+  }
+  /* MUDAR STATUS (guiado): 1) acha a via (nome, código, telefone ou leitor)  2) toca no novo status. Volta sozinho para a próxima via.
+     A troca passa por trocarStatusOrdem: código do cliente na entrega, saldo, motivo do cancelamento, abandono, estoque etc. continuam valendo. */
+  function modalMS(html){ const ov = document.getElementById('modalOverlay'); if(ov.classList.contains('show')) document.getElementById('modalBox').innerHTML = html; else openModal(html); }   // troca o conteúdo sem empilhar "voltar"
+  function abrirMudarStatusGuiado(aviso){
+    modalMS(`<h3>Mudar status</h3>
+      <p class="modal-sub"><b>1.</b> Ache a via &nbsp;·&nbsp; <b>2.</b> Toque no novo status. Pode usar o leitor de código.</p>
+      ${aviso ? `<div class="ms-aviso ${aviso.ok?'ok':'erro'}">${ico(aviso.ok?'check':'alerta',15)} ${escapeHtml(aviso.texto)}</div>` : ''}
+      <div class="field"><label for="msgBusca">Código da via, nome do cliente ou telefone</label><input id="msgBusca" type="search" autocomplete="off" placeholder="Ex.: JN84P ou Maria Silva"></div>
+      <div id="msgLista" class="ms-lista"><div class="ms-vazio">Digite pelo menos 2 letras ou números, ou leia o código da via.</div></div>
+      <div class="modal-actions"><button class="btn btn-accent" id="msgFechar">Fechar</button></div>`);
+    const campo = document.getElementById('msgBusca'), lista = document.getElementById('msgLista');
+    let achados = [];
+    const sem = t=> String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+    function desenhar(){
+      const q = campo.value.trim();
+      if(q.length < 2){ achados = []; lista.innerHTML = '<div class="ms-vazio">Digite pelo menos 2 letras ou números, ou leia o código da via.</div>'; return; }
+      const base = orders.filter(o=> o && (currentUser.nivel!=='oficina' || o.status!=='rascunho') && casaBuscaOS(o, q));
+      achados = base.map((o,i)=>({o,i,p:Busca.pontua([o.cliente,viaTxt(o),o.codigoVia].join(' '), q)})).sort((x,y)=>((x.p<0?9e9:x.p)-(y.p<0?9e9:y.p))||((y.o.criadoEm||0)-(x.o.criadoEm||0))).map(x=>x.o);
+      if(!achados.length){ lista.innerHTML = `<div class="ms-vazio">Nada encontrado para “${escapeHtml(q)}”.</div>`; return; }
+      lista.innerHTML = achados.slice(0,8).map((o,i)=>`<button type="button" class="ms-via" data-i="${i}"><span class="ms-cod">${escapeHtml(viaTxt(o)||'—')}</span><span class="ms-cli">${escapeHtml(o.cliente||'Sem cliente')}<small>${escapeHtml([o.serviceTypeName, nomeLojaOrder(o), o.data?fmtDate(dataExibicaoVia(o.data)):''].filter(Boolean).join(' · '))}</small></span>${seloStatusHtml(o.status)}</button>`).join('')
+        + (achados.length>8 ? `<div class="ms-vazio">Mais ${achados.length-8} — digite mais um pedaço do nome ou o código.</div>` : '');
+      lista.querySelectorAll('.ms-via').forEach(b=> b.addEventListener('click', ()=> abrirEscolhaStatus(achados[+b.dataset.i])));
+    }
+    campo.addEventListener('input', desenhar);
+    campo.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); desenhar(); const ex = achados.filter(o=> sem(viaTxt(o))===sem(campo.value)); if(ex.length===1) abrirEscolhaStatus(ex[0]); else if(achados.length===1) abrirEscolhaStatus(achados[0]); } });
+    if(window.Leitor) Leitor.ligar(campo, cod=>{ if(!document.body.contains(campo)) return; campo.value = cod; desenhar(); const ex = achados.filter(o=> sem(viaTxt(o))===sem(cod)); if(ex.length===1) abrirEscolhaStatus(ex[0]); else if(achados.length===1) abrirEscolhaStatus(achados[0]); }, { espera:120 });
+    document.getElementById('msgFechar').addEventListener('click', ()=>{ closeModal(); renderTable(); });
+    setTimeout(()=>{ try{ campo.focus(); }catch(e){} }, 60);
+  }
+  function abrirEscolhaStatus(ord){
+    if(!ord) return;
+    const ops = statusPossiveis(ord);
+    modalMS(`<h3>Mudar status</h3>
+      <div class="ms-ficha"><span class="ms-cod">${escapeHtml(viaTxt(ord)||'—')}</span><span class="ms-cli">${escapeHtml(ord.cliente||'Sem cliente')}<small>${escapeHtml([ord.serviceTypeName, nomeLojaOrder(ord), ord.data?fmtDate(dataExibicaoVia(ord.data)):''].filter(Boolean).join(' · '))}</small></span></div>
+      <p class="ms-rot">Hoje está em ${seloStatusHtml(ord.status)}</p>
+      ${ops.length ? `<p class="ms-rot">Toque no novo status:</p><div class="ms-opcoes">${ops.map(st=>`<button type="button" class="ms-opcao st-${st}" data-st="${st}">${escapeHtml(STATUS_NOMES[st])}</button>`).join('')}</div>`
+                   : `<div class="locked-note">${ico('cadeado')}<span>${escapeHtml(motivoSemStatus(ord))}</span></div>`}
+      <div class="modal-actions"><button class="btn btn-ghost" id="msgVoltar">${ico('busca',14)} Outra via</button><span class="espaco"></span><button class="btn btn-ghost" id="msgFechar2">Fechar</button></div>`);
+    document.getElementById('msgVoltar').addEventListener('click', ()=> abrirMudarStatusGuiado());
+    document.getElementById('msgFechar2').addEventListener('click', ()=>{ closeModal(); renderTable(); });
+    document.querySelectorAll('#modalBox .ms-opcao').forEach(b=> b.addEventListener('click', async ()=>{
+      const novo = b.dataset.st, antes = ord.status;
+      closeModal();
+      await trocarStatusOrdem(ord, novo, ()=>{});
+      const atual = (orders.find(o=>o.id===ord.id) || ord).status;
+      if(document.getElementById('modalOverlay').classList.contains('show')) return;   // a troca abriu outra tela (ex.: cancelamento): não atropela
+      abrirMudarStatusGuiado(atual===novo ? { ok:true, texto: (viaTxt(ord)||'Via')+' agora está em '+statusLabel(novo)+'. Pode achar a próxima.' }
+                                          : { ok:false, texto: (viaTxt(ord)||'Via')+' continua em '+statusLabel(atual||antes)+' (a troca não foi concluída).' });
+    }));
+  }
 
   /* 04/11: troca de status usada pela lista (select) e pelo QUADRO (arrastar). desfazer() volta a tela se não deu certo. */
   /* REGRA FIXA (16/11, Felipe): mudar o status NUNCA envia mensagem ao cliente. Só disparam sozinhos: Venda ao salvar, Pedido ao salvar (APROVADO),
@@ -7079,12 +7172,19 @@ function renderPainel(main){
     try{ desenharAcompanhamentoOS(); }catch(e){ console.error('acompanhamento', e); }
     // no Quadro, "status" e "só gerados hoje" não se aplicam (as colunas já são os status)
     { const q = modoListaOS()==='quadro'; fStatus.style.display = q ? 'none' : ''; const lh = fHoje.closest('label'); if(lh) lh.style.display = q ? 'none' : ''; }
-    if(modoListaOS()==='quadro'){ renderProntosCard(); renderQuadro(); return; }
+    /* 04/12 (R-164) BUSCA ÚNICA: com texto em "Buscar pedido" a lista mostra os pedidos achados em QUALQUER data, loja e status
+       (os outros filtros ficam de fora até limpar a busca) e sempre em Lista, para o status ficar à mão em cada linha. */
+    const termoBusca = textoBuscaOS(), buscando = !!termoBusca;
+    { const fl = document.querySelector('.filtros-os'); if(fl) fl.classList.toggle('em-busca', buscando); }
+    if(modoListaOS()==='quadro' && !buscando){ renderProntosCard(); renderQuadro(); return; }
     renderProntosCard();
     let list = [...orders];
     if(currentUser.nivel==='oficina'){
       list = list.filter(o=>o.status!=='rascunho');
     }
+    if(buscando){
+      list = list.filter(o=> casaBuscaOS(o, termoBusca));
+    } else {
     if(fStatus.value==='todos'){
       // todos os status (rascunho só para quem pode vê-lo, já tratado acima)
     } else if(fStatus.value){
@@ -7098,30 +7198,27 @@ function renderPainel(main){
     if(fLoja.value) list = list.filter(o=>o.lojaId===fLoja.value);
     if(fLocal.value) list = list.filter(o=>localDaOrdem(o)===fLocal.value);
     if(fData.value) list = list.filter(o=>dataExibicaoVia(o.data)===fData.value);
-    if(fBusca.value.trim()) {
-      const q = fBusca.value.trim();
-      const qDig = onlyDigits(q);
-      list = list.filter(o=> Busca.testa([o.cliente,viaTxt(o),o.codigoVia].join(' '), q)
-        || (qDig.length>=4 && onlyDigits(o.telefone||'').includes(qDig)));
-    }
     if(fSemPagamento.checked) list = list.filter(o=>semPagamentoLancado(o));
-    if(fStatus.value==='todos' || fHoje.checked) list.sort((a,b)=> (b.criadoEm||0)-(a.criadoEm||0));   // mais recentes primeiro
+    }
+    if(buscando || fStatus.value==='todos' || fHoje.checked) list.sort((a,b)=> (b.criadoEm||0)-(a.criadoEm||0));   // mais recentes primeiro
     else list.sort((a,b)=> a.data.localeCompare(b.data) || b.criadoEm-a.criadoEm );
-    if(fBusca.value.trim()) list = list.map((o,i)=>({o,i,p:Busca.pontua([o.cliente,viaTxt(o),o.codigoVia].join(' '), fBusca.value.trim())})).sort((x,y)=>((x.p<0?9e9:x.p)-(y.p<0?9e9:y.p))||(x.i-y.i)).map(x=>x.o);   // mais parecido com o digitado primeiro
+    if(buscando) list = list.map((o,i)=>({o,i,p:Busca.pontua([o.cliente,viaTxt(o),o.codigoVia].join(' '), termoBusca)})).sort((x,y)=>((x.p<0?9e9:x.p)-(y.p<0?9e9:y.p))||(x.i-y.i)).map(x=>x.o);   // mais parecido com o digitado primeiro
 
     const totalRecebido = list.reduce((acc,o)=> acc + valorRecebidoExibir(o), 0);
     const totalAReceber = list.reduce((acc,o)=> acc + valorAReceberDe(o), 0);
     const semPagCount = list.filter(o=>semPagamentoLancado(o)).length;
     document.getElementById('resumoValores').innerHTML =
-      `<span><b>${list.length}</b> ${list.length===1?'pedido':'pedidos'}${fHoje.checked?' gerados hoje':''}</span><span class="sep"></span>` +
+      (buscando ? `<span class="busca-ativa">${ico('busca',14)} Busca “${escapeHtml(termoBusca)}” — em qualquer data, loja e status. Para mudar o status, use a caixa colorida da linha. <button type="button" class="btn btn-ghost btn-sm" id="btnLimparBuscaOS">${ico('x',14)} Limpar busca</button></span>` : '') +
+      `<span><b>${list.length}</b> ${list.length===1?'pedido':'pedidos'}${buscando?(list.length===1?' achado':' achados'):fHoje.checked?' gerados hoje':''}</span><span class="sep"></span>` +
       `<span class="ok">Recebido <b>${fmtMoeda(totalRecebido)}</b></span>` +
       `<span class="perigo">A receber <b>${fmtMoeda(totalAReceber)}</b></span>` +
       (semPagCount>0 ? `<span class="badge badge-flag">${semPagCount} sem pagamento lançado</span>` : '');
 
+    { const bl = document.getElementById('btnLimparBuscaOS'); if(bl) bl.addEventListener('click', ()=>{ limparBuscaOS(); renderTable(); }); }
     const wrap = document.getElementById('tabelaWrap');
     if(list.length===0){
-      const temFiltro = fServico.value||fLocal.value||fStatus.value||fData.value||fBusca.value.trim()||fSemPagamento.checked;
-      wrap.innerHTML = `<div class="empty">${ico('busca',28)}<b>Nenhum pedido encontrado</b>${fHoje.checked ? 'Nenhum pedido gerado hoje. Desmarque “Só gerados hoje” em Filtros para ver os demais.' : temFiltro ? 'Mude ou limpe os filtros para ver mais pedidos.' : 'Os pedidos lançados aparecem aqui. Use “Novo pedido” para lançar o primeiro.'}</div>`;
+      const temFiltro = fServico.value||fLocal.value||fStatus.value||fData.value||fSemPagamento.checked;
+      wrap.innerHTML = `<div class="empty">${ico('busca',28)}<b>Nenhum pedido encontrado</b>${buscando ? 'Nada para “'+escapeHtml(termoBusca)+'”. Confira o nome, o código da via ou o telefone.' : fHoje.checked ? 'Nenhum pedido gerado hoje. Desmarque “Só gerados hoje” em Filtros para ver os demais.' : temFiltro ? 'Mude ou limpe os filtros para ver mais pedidos.' : 'Os pedidos lançados aparecem aqui. Use “Novo pedido” para lançar o primeiro.'}</div>`;
       return;
     }
     wrap.innerHTML = `
@@ -7229,7 +7326,7 @@ function renderPainel(main){
         <td class="c-status"><div class="status-com-local">${bolinhaLocalHtml(o)}
           ${isRascunho
             ? `<span class="selo st-rascunho">Rascunho</span>`
-            : (oficina && !STATUS_FABRICA_OFICINA.includes(o.status))
+            : ((oficina && !STATUS_FABRICA_OFICINA.includes(o.status)) || !podeTrocarStatusDaVia(o))
               ? seloStatusHtml(o.status)
               : `<select class="status-select" data-id="${o.id}" aria-label="Status do pedido ${escapeHtml(viaTxt(o)||'')}">
                   ${statusOptionsHtml(o.status, false, o)}
@@ -7262,9 +7359,10 @@ function renderPainel(main){
     `;
   }
 
-  [fServico,fLoja,fLocal,fStatus,fData,fBusca,fSemPagamento,fHoje].forEach(el=>el.addEventListener('input', renderTable));
+  [fServico,fLoja,fLocal,fStatus,fData,fSemPagamento,fHoje].forEach(el=>el.addEventListener('input', ()=>{ if(textoBuscaOS()) limparBuscaOS(); renderTable(); }));   // 04/12 (R-164): mexeu num filtro → a busca sai
   document.getElementById('btnLimparFiltro').addEventListener('click', ()=>{
-    fServico.value=''; fLoja.value=''; fLocal.value=''; fStatus.value=''; fData.value=''; fBusca.value=''; fSemPagamento.checked=false; fHoje.checked=false;
+    limparBuscaOS();
+    fServico.value=''; fLoja.value=''; fLocal.value=''; fStatus.value=''; fData.value=''; fSemPagamento.checked=false; fHoje.checked=false;
     if(restringirPorLojaAtiva && window.__lojaAtual && window.__lojaAtual.id) fLoja.value = window.__lojaAtual.id;
     renderTable();
   });
@@ -7284,7 +7382,12 @@ function renderPainel(main){
     document.getElementById('msbX').addEventListener('click', closeModal);
     document.getElementById('msbOk').addEventListener('click', async ()=>{ const novo = document.getElementById('msbStatus').value; closeModal(); await trocarStatusOrdem(ord, novo, ()=>{}); });
   };
-  BuscaVias.secao(document.getElementById('bvSecaoPedidos'), { tipo:'pedido', titulo:'Buscar pedido', rotuloVer: ehVG ? 'Ver' : '', abrirVia:(x, editar)=> openEditModal(x.id, !editar),
+  /* 04/12 (R-164): um campo só — o resultado aparece na lista de baixo; "Mudar status" abre o passo a passo. */
+  bvPedidos = BuscaVias.secao(document.getElementById('bvSecaoPedidos'), { tipo:'pedido', titulo:'Buscar pedido', rotuloVer: ehVG ? 'Ver' : '', abrirVia:(x, editar)=> openEditModal(x.id, !editar),
+    registros: ()=> orders.filter(o=> o && (currentUser.nivel!=='oficina' || o.status!=='rascunho')),
+    aoDigitar: t=>{ t = String(t||'').trim(); const novo = t.length>=2 ? t : ''; if(novo === fBusca.value) return; fBusca.value = novo; renderTable(); },
+    botaoExtra: { rotulo:'Mudar status', fn: ()=> abrirMudarStatusGuiado() },
+    dica: 'Digite e a lista abaixo já mostra o pedido, de qualquer data, loja e status. Só trocar o status? Toque em “Mudar status”. Com o leitor de código, a via abre sozinha.',
     acoesExtra: ehVG ? (x=>[{ rotulo:'Imprimir', fn:()=>{ const o = orders.find(r=> r.id===x.id); if(o) escolherViaEImprimir(o); else showToast('Via não carregada nesta tela.'); } }, { rotulo:'Mudar status', fn: mudarStatusViaBusca }]) : null });
   if(ehVG){
     const secBv = document.querySelector('#bvSecaoPedidos .bv-secao'), flt = document.querySelector('.filtros-os');
