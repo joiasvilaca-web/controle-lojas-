@@ -2975,7 +2975,30 @@ function mountPagamentos(container, holder, getLojaVendaId){
     return `<div style="display:flex;flex-direction:column;gap:8px;width:100%;margin-top:4px;"><div style="display:flex;justify-content:space-between;gap:8px;font-weight:700;font-variant-numeric:tabular-nums;color:${d?'var(--danger,#B3261E)':'var(--ok,#0F6B40)'};"><span>${d?'Desconto':'Acréscimo'}${pct}</span><span>${d?'−':'+'}${fmtMoeda(delta)}</span></div><div class="pag-saldo"><span>Saldo a pagar</span><strong>${fmtMoeda(fin+acrescPag())}</strong></div></div>`;
   }
 
+  /* 04/12 (Felipe, R-167): via TODA em garantia/cortesia (todos os itens sem cobrança) não tem pagamento: some "Quando o cliente paga?",
+     forma de pagamento, nota e desconto, e a via salva sozinha com valor zero. O valor cheio de cada item (valorCheio) fica guardado
+     e segue nas estatísticas (quanto deixamos de ganhar). Se já houve dinheiro recebido nesta via, o bloco normal continua aparecendo. */
+  function semCobrancaTotal(){
+    const its = window.__itensHolder ? (window.__itensHolder.itens||[]).filter(it=>it._modo==='ok') : [];
+    if(!its.length || !its.every(it=>it.semCobranca)) return false;
+    return !(holder.pagamentos||[]).some(p=>p._modo!=='editar' && Number(p.valor)>0);
+  }
   function draw(){
+    if(semCobrancaTotal()){
+      if(!holder.semCobranca){ holder._momentoAntes = holder.momentoPagamento||''; holder._notaAntes = holder.emissaoNota||''; }
+      holder.semCobranca = true;
+      holder.momentoPagamento = 'na_volta'; holder.pagamentos = []; holder.emissaoNota = 'nao'; holder.numeroNota = '';
+      holder.valorTotal = 0; holder.descTotalTipo = 'nenhum'; holder.descTotalPerc = ''; holder.descTotalR = '';
+      const tipos = [...new Set((window.__itensHolder.itens||[]).filter(it=>it._modo==='ok').map(it=>it.semCobranca==='cortesia'?'cortesia':'garantia'))];
+      const rotulo = tipos.length>1 ? 'cortesia e garantia' : tipos[0];
+      container.innerHTML = `
+        <div class="section-label">Pagamento</div>
+        <div class="locked-note" id="pagSemCobranca">${ico('check')}<span><b>Via de ${rotulo} — sem cobrança.</b> Não há pagamento nem “pagar agora ou depois”: é só salvar. O valor cheio dos itens continua nas estatísticas de cortesia e garantia.</span></div>`;
+      return;
+    }
+    if(holder.semCobranca){   // voltou a ter item cobrado: devolve o que estava antes para a pessoa escolher de novo
+      holder.semCobranca = false; holder.momentoPagamento = holder._momentoAntes==='na_volta' ? 'na_volta' : ''; holder.emissaoNota = holder._notaAntes || ''; holder.valorTotal = null;
+    }
     // 04/11 (Felipe): via "Pagar depois" pode receber pagamento na edição — entra no caixa do dia em que for lançado
     const depoisComPag = holder.permitirPagarDepois===true && holder.momentoPagamento==='na_volta';
     const agora = holder.momentoPagamento==='na_encomenda' || depoisComPag;
@@ -4298,7 +4321,7 @@ function printOrder(order, tipoVia){
   if(imp.valores !== false && !fabrica){
     linhas.push(`<div class="linha"></div>`);
     linhas.push(`<div><b>PAGAMENTO</b></div>`);
-    linhas.push(`<div>Momento: ${order.momentoPagamento==='na_volta' ? 'Na retirada' : 'No ato'}</div>`);
+    linhas.push(`<div>Momento: ${(order.itens||[]).length && order.itens.every(it=>it.semCobranca) ? 'Sem cobrança ('+(order.itens.every(it=>it.semCobranca==='cortesia')?'cortesia':order.itens.every(it=>it.semCobranca==='garantia')?'garantia':'cortesia/garantia')+')' : order.momentoPagamento==='na_volta' ? 'Na retirada' : 'No ato'}</div>`);
     (order.pagamentos||[]).filter(p=>p.formaId).forEach(p=>{
       linhas.push(`<div class="destaque">${escapeHtml(CondPag.rotuloPag(p, paymentTypesMap[p.formaId]||'—', config, fmtMoeda))}: ${fmtMoeda(p.valor||0)}</div>`);
     });
