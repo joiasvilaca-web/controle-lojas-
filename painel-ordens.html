@@ -307,6 +307,7 @@
   .tabela-os .data-atraso{color:var(--danger);font-weight:600;font-size:12px;display:block;margin-top:2px;}
   .tabela-os td.acoes{white-space:nowrap;text-align:right;width:1%;}
   .acoes-linha{display:inline-flex;gap:2px;align-items:center;}
+  .tabela-os td.acoes .acoes-linha{flex-wrap:wrap;justify-content:flex-end;width:186px;}   /* 04/12 (R-165): botões todos à vista, em duas linhas, sem cobrir o status */
   .sigla-loja{display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:12px;color:var(--ink-soft);background:var(--surface-2);padding:3px 9px 3px 7px;border-radius:999px;white-space:nowrap;}
   .sigla-loja::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--loja-cor,var(--accent));}
   /* menu "Mais" das ações da linha */
@@ -659,7 +660,7 @@
     .tabela-os td.c-rec{grid-column:1;}
     .tabela-os td.c-areceber{grid-column:2;text-align:right;}
     .tabela-os td.acoes{grid-column:1 / -1;text-align:left;width:auto;border-top:1px solid var(--line);padding-top:8px;margin-top:2px;}
-    .tabela-os td.acoes .acoes-linha{display:flex;justify-content:space-between;width:100%;}
+    .tabela-os td.acoes .acoes-linha{display:flex;flex-wrap:wrap;gap:4px 6px;justify-content:space-between;width:100%;}
     .modal{padding:18px;max-width:100%;}
     .modal > .modal-actions:last-child{position:sticky;}
     .cal-grid{gap:3px;}
@@ -6294,7 +6295,7 @@ function openEditModalCompleto(order, opts){
   const somenteLeitura = !!opts.somenteLeitura || bloqueadoPorLoja;
   openModal(`
     <h3>${opts.soPagamento && !somenteLeitura ? 'Pagamento — pedido' : somenteLeitura ? 'Pedido' : 'Editar pedido'} ${escapeHtml(viaTxt(order)||'')}</h3>
-    <div class="resumo-ordem">${seloStatusHtml(order.status)} ${siglaLojaHtml(order.lojaId, nomeLojaOrder(order))} <b style="color:var(--ink);">${escapeHtml(order.cliente||'')}</b>${order.encaixe?` <span class="badge badge-encaixe" title="Autorizado por ${escapeHtml(order.autorizadoPor||'')}">Encaixe autorizado por ${escapeHtml(order.autorizadoPor||'—')}</span>`:''}</div>
+    <div class="resumo-ordem">${seloStatusHtml(order.status)} ${siglaLojaHtml(order.lojaId, nomeLojaOrder(order))} <b style="color:var(--ink);">${escapeHtml(order.cliente||'')}</b>${order.encaixe?` <span class="badge badge-encaixe" title="Autorizado por ${escapeHtml(order.autorizadoPor||'')}">Encaixe autorizado por ${escapeHtml(order.autorizadoPor||'—')}</span>`:''} <button type="button" class="btn btn-ghost btn-sm" id="btnHistoricoVia" data-hist="${order.id}" style="margin-left:auto;" title="Tudo o que aconteceu com esta via: status, pagamentos, mensagens, cientes e prazos">${ico('documento',14)} Histórico da via</button></div>
     ${bloqueadoPorLoja ? `<div class="locked-note">${ico('cadeado')}<span>${escapeHtml(motivoSemEdicao(order))}</span> <button type="button" class="btn btn-ghost btn-sm" id="btnLiberarEdicao">Liberar edição (senha da gerência)</button></div>` : `<p>${somenteLeitura ? 'Só leitura. Para alterar, feche e clique no lápis da lista.' : 'Se a nova data ou o novo serviço saírem do padrão, o sistema pede o código de autorização.'}</p>`}
     <div class="section-label">Cliente</div>
     <div class="modal-acoes-topo">
@@ -6431,6 +6432,8 @@ function openEditModalCompleto(order, opts){
       }, clienteAchado);
     });
   }
+  { const bh = document.getElementById('btnHistoricoVia');   // 04/12 (R-165): Histórico da via dentro da via (ver ou editar)
+    if(bh) bh.addEventListener('click', ()=>{ if(!window.RetiradaTerceiro){ showToast('Recarregue a página para ver o histórico.'); return; } RetiradaTerceiro.comprovante({ tipo:'os', id:order.id, senha:__gatewaySenha, usuario:(currentUser&&currentUser.nome)||'' }); }); }
   const btnTrocarClienteEdit = document.getElementById('btnTrocarClienteEdit');
   if(btnTrocarClienteEdit){
     btnTrocarClienteEdit.addEventListener('click', ()=>{
@@ -6461,7 +6464,7 @@ function openEditModalCompleto(order, opts){
   if(somenteLeitura){
     document.querySelectorAll('#modalBox input, #modalBox select, #modalBox textarea').forEach(el=>{ el.disabled = true; });
     document.querySelectorAll('#modalBox button').forEach(el=>{
-      if(el.id !== 'editCancel' && el.id !== 'printBtnCompleto' && el.id !== 'btnLiberarEdicao') el.disabled = true;
+      if(el.id !== 'editCancel' && el.id !== 'printBtnCompleto' && el.id !== 'btnLiberarEdicao' && el.id !== 'btnHistoricoVia') el.disabled = true;
     });
     document.getElementById('editCancel').addEventListener('click', closeModal);
     { const bl = document.getElementById('btnLiberarEdicao'); if(bl) bl.addEventListener('click', async ()=>{
@@ -7340,18 +7343,20 @@ function renderPainel(main){
           <button class="btn-icone" data-edit="${o.id}" title="${oficina?'Observações':'Editar pedido'}" aria-label="${oficina?'Observações':'Editar pedido'}">${ico('lapis')}</button>
           <button class="btn-icone" data-print="${o.id}" title="Imprimir via" aria-label="Imprimir via">${ico('impressora')}</button>
           ${!oficina ? `
+          <button class="btn-icone" data-view="${o.id}" title="Ver detalhes" aria-label="Ver detalhes">${ico('olho')}</button>
           <button class="btn-icone wa" data-wa="${o.id}" title="Enviar WhatsApp ao cliente" aria-label="Enviar WhatsApp ao cliente">${waIconSvg(17)}</button>
-          <div class="menu-mais">
+          <button class="btn-icone" data-mail="${o.id}" title="Enviar e-mail ao cliente" aria-label="Enviar e-mail ao cliente">${ico('email')}</button>
+          <button class="btn-icone" data-retirada="${o.id}" title="Retirada na loja (conferir código)" aria-label="Retirada na loja (conferir código)">${ico('usuarios')}</button>
+          ${/* 04/12 (Felipe, R-165): tudo à vista, sem os 3 pontinhos. Vendedora e gerente não têm Devolver item nem Excluir pedido aqui
+               (item se devolve em PDV › Cancelar pedido › Cancelar item); o Histórico da via fica DENTRO da via (Ver detalhes / Editar).
+               Só a diretoria mantém os 3 pontinhos, com Devolver item e Excluir pedido. */ ''}
+          ${currentUser.nivel==='diretoria' ? `<div class="menu-mais">
             <button class="btn-icone menu-mais-btn" type="button" title="Mais ações" aria-label="Mais ações" aria-haspopup="true">${ico('mais3')}</button>
             <div class="menu-mais-lista" role="menu">
-              <button type="button" role="menuitem" data-view="${o.id}">${ico('olho')} Ver detalhes</button>
-              <button type="button" role="menuitem" data-mail="${o.id}">${ico('email')} Enviar e-mail ao cliente</button>
-              <button type="button" role="menuitem" data-retirada="${o.id}">${ico('usuarios')} Retirada na loja (conferir código)</button>
-              <button type="button" role="menuitem" data-hist="${o.id}">${ico('documento')} Histórico da via</button>
               ${(o.status!=='cancelado' && o.status!=='rascunho') ? `<button type="button" role="menuitem" data-devitem="${o.id}">${ico('devolver')} Devolver item</button>` : ''}
               ${podeExcluirOrdem(o) ? `<hr><button type="button" role="menuitem" class="perigo" data-del="${o.id}">${ico('lixeira')} Excluir pedido</button>` : ''}
             </div>
-          </div>
+          </div>` : ''}
           ` : (podeExcluirOrdem(o) ? `<button class="btn-icone perigo" data-del="${o.id}" title="Excluir pedido" aria-label="Excluir pedido">${ico('lixeira')}</button>` : '')}
           </div>
         </td>
