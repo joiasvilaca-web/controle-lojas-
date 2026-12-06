@@ -19,6 +19,13 @@ module.exports = { casos: [
     t.ok(/GEMINI_API_KEY/.test(s) && !/AIza[0-9A-Za-z_-]{20,}/.test(s), 'chave só pelo ambiente');
     t.ok(/protocol !== "https:"/.test(s) && /HOSTS_IMAGEM/.test(s), 'link: só https e hosts permitidos (sem SSRF)');
   } },
+  // 06/12 (R-182): Felipe fixou 5 provas por pessoa/dia e 50 por dia no total, e a pessoa vê quantas ainda tem.
+  { nome: 'limites 5 por pessoa e 50 por dia, com aviso da cota', rodar: async ({ t }) => {
+    const s = ler('provador-api.ts'), h = ler('provador.html');
+    t.ok(/limitePorIp:\s*5/.test(s) && /tetoDia:\s*50/.test(s), 'padrão 5 e 50');
+    t.ok(/restantes:\s*Math\.max\(0, lim/.test(s), 'config devolve restantes do aparelho');
+    t.ok(/id="cota"/.test(h) && /provas hoje/.test(h), 'página mostra "X de 5 provas hoje"');
+  } },
   { nome: 'página pública só fala com provador-api', rodar: async ({ t }) => {
     const s = ler('provador.html');
     t.ok(s.includes('/functions/v1/provador-api'), 'usa provador-api');
