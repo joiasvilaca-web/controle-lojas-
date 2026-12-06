@@ -3222,7 +3222,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
     const soma = somaConf();
     const total = temSemCusto ? 0 : (Number(holder.valorTotal)||calcTotalItens());
     if(holder.pagamentos.length === 0 && total <= 0){ hint.textContent = ''; return; }
-    const saldo = total - soma;
+    const saldo = total - soma; holder._excede = saldo < -0.009 ? Math.round(-saldo*100)/100 : 0;   // 06/12 (R-172)
     { const _ac = temSemCusto ? 0 : acrescPag(), _d = container.querySelector('#pagValorTotalDisplay'), _s = container.querySelector('.pag-saldo strong');
       if(_d) _d.textContent = fmtMoeda(total + _ac);
       if(_s) _s.textContent = fmtMoeda(total + _ac); }
@@ -3235,6 +3235,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
       try{ OuroItens.render(oiEl, holder, config, updateHint); } finally { window.__oiRenderizando = false; }
     }
     const exOuro = (saldo < -0.009) ? OuroPag.excesso(holder.pagamentos, total, config) : null;
+    if(exOuro && exOuro.ok) holder._excede = 0;   // sobra do ouro vira crédito: não é pagamento a mais
     if(exOuro && exOuro.ok){
       hint.innerHTML = `<div class="aviso-linha completo">${ico('check')}<span>Ouro passou do total em ${fmtMoeda(exOuro.ex)} — fica de CRÉDITO para o cliente (usa na próxima compra; cliente precisa estar cadastrado).</span></div>`;
       return;
@@ -3425,7 +3426,7 @@ function mountPagamentosEdicao(container, holder){
     const soma = holder.pagamentos.filter(p=>p._modo!=='editar').reduce((acc,p)=> acc + (Number(p.valor)||0), 0);
     const total = Number(holder.valorTotal)||0;
     if(holder.pagamentos.length === 0 && total <= 0){ hint.textContent = ''; return; }
-    const saldo = total - soma;
+    const saldo = total - soma; holder._excede = saldo < -0.009 ? Math.round(-saldo*100)/100 : 0;   // 06/12 (R-172)
     if(saldo > 0.009){
       hint.innerHTML = `<div class="aviso-linha falta">${ico('carteira')}<span>Falta lançar ${fmtMoeda(saldo)} <span class="fraco">(total ${fmtMoeda(total)} · lançado ${fmtMoeda(soma)})</span></span></div>`;
     } else if(saldo < -0.009){
@@ -6014,6 +6015,7 @@ function renderNovaOrdem(main){
       if(__cu.trocou) ConfirmaUsuario.aplicarNoCampo('f_vendedora'); }
     const cli = collectClienteFields();
     const { cliente, telefone } = cli;
+    if(String(telefone||'').replace(/\D/g,'').length < 10){ showToast('Telefone do cliente é obrigatório. Cadastre o celular do cliente antes de salvar o pedido.'); return; }   // 06/12 (R-172)
     const via = viaInp.value.trim();
     const numeroNota = tempPagHolder.numeroNota || '';
     const vendedora = document.getElementById('f_vendedora').value.trim();
@@ -6022,7 +6024,7 @@ function renderNovaOrdem(main){
     const sid = servicoSel.value;
     const dt = dataInp.value;
     if(document.querySelector('.osNotifChk:checked') && !(document.getElementById('f_infoInterna')?.value||'').trim()){ showToast('Escreva a observação interna para enviar a notificação.'); return; }
-    if(window.PendCorr && !(await PendCorr.podeLancar(gatewayCall, currentUser, alert))) return;   // R-171: bloqueada até corrigir as vias com erro
+    if(window.PendCorr && !(await PendCorr.podeLancar(gatewayCall, currentUser, alert, 'pedido'))) return;   // R-171/R-172: bloqueada até resolver as pendências
     if(!(await CaixaRegras.podeLancar(loja, gatewayCall, alert, window.__diaTelaPedido))) return;   // R-147
     if(await bloqueadoPorCaixaFechado(loja)) return;
     { const _cl = new Set(itensOsParaSalvar(tempItensHolder).map(classeItemAgenda));
@@ -6066,6 +6068,7 @@ function renderNovaOrdem(main){
     // Catálogo obrigatório: cada item ligado a um produto ou marcado como avulso
     if(!validarCatalogoItensOs(tempItensHolder, itensApiNova)) return;
     if(!validarValorItensOs(tempItensHolder, itensApiNova)) return;   // R-170
+    if(tempPagHolder && tempPagHolder._excede > 0){ showToast('Os pagamentos passam do total da via em ' + fmtMoeda(tempPagHolder._excede) + '. Corrija os valores antes de salvar.'); return; }   // R-172
     const itensNova = itensOsParaSalvar(tempItensHolder);
     const planoNova = planoConsumoDaOrdem({ itens: itensNova, lojaId: loja, lojaSaidaId: tempPagHolder.lojaSaidaId || '' });
     if(!(await confirmarDisponibilidadeOrdem(planoNova, null))) return;
@@ -6629,6 +6632,7 @@ function openEditModalCompleto(order, opts){
     const cliente = maiusc(document.getElementById('e_cliente').value);
     const telefone = combinarTelefoneValidado('e');
     if(telefone === null) return;
+    if(!telefone && currentUser.nivel!=='oficina' && !['rascunho','cancelado'].includes((document.getElementById('e_status')||{}).value)){ showToast('Telefone do cliente é obrigatório. Preencha o DDD e o celular antes de salvar.'); return; }   // 06/12 (R-172)
     const email = document.getElementById('e_email').value.trim();
     const cpf = document.getElementById('e_cpf').value.trim();
     const dataNascimento = document.getElementById('e_nascimento').value;
@@ -6721,6 +6725,7 @@ function openEditModalCompleto(order, opts){
     if(status !== 'rascunho' && status !== 'cancelado'){
       if(!validarCatalogoItensOs(editItensHolder, itensApiEdit)) return;
       if(!validarValorItensOs(editItensHolder, itensApiEdit)) return;   // R-170
+      if(editPagHolder && editPagHolder._excede > 0 && currentUser.nivel!=='oficina'){ showToast('Os pagamentos passam do total da via em ' + fmtMoeda(editPagHolder._excede) + '. Corrija os valores antes de salvar.'); return; }   // R-172
       if(!order.estoqueBaixadoEm){
         planoEdit = planoConsumoDaOrdem({ itens: itensOsParaSalvar(editItensHolder), lojaId: loja, lojaSaidaId: editPagHolder ? editPagHolder.lojaSaidaId : order.lojaSaidaId });
         if(!(await confirmarDisponibilidadeOrdem(planoEdit, order.id))) return;
