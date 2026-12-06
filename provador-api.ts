@@ -1,3 +1,4 @@
+// provador-api v3 — v3: limite 5 por pessoa/dia, teto 50/dia, config devolve as provas restantes da pessoa
 // provador-api v2 — v2: link do Instagram (embed + agente do Facebook), op detectar (acha as joias da foto; a pessoa escolhe uma)
 // provador-api v1 — API PÚBLICA do Provador de joias (vilaca.app/provador). Sem login; chamada com a chave anônima (verify_jwt ligado).
 // Substitui o app antigo do AI Studio (run.app). A chave do Gemini fica só aqui no servidor (GEMINI_API_KEY).
@@ -22,7 +23,7 @@ const json = (b: unknown, status = 200) =>
 const PADRAO = {
   ligado: false,            // começa DESLIGADO: só liga quando o Felipe mandar ("liga o provador")
   limitePorIp: 5,           // provas por aparelho/IP por dia
-  tetoDia: 150,             // provas no total por dia (trava de custo)
+  tetoDia: 50,              // provas no total por dia (trava de custo)
   whatsapp: "",             // número do botão "Quero essa joia" (só dígitos, com 55)
   hostsSite: ["vilacajoias.com.br", "www.vilacajoias.com.br", "vilaca.app"],
 };
@@ -197,7 +198,8 @@ Deno.serve(async (req) => {
     const cfg = await config();
 
     if (op === "config") {
-      return json({ ok: true, ligado: !!cfg.ligado, whatsapp: String(cfg.whatsapp || "").replace(/\D/g, ""), tipos: Object.keys(TIPOS) });
+      const u = await lerUsos(); const hh = await hashIp(req); const lim = Number(cfg.limitePorIp);
+      return json({ ok: true, ligado: !!cfg.ligado, whatsapp: String(cfg.whatsapp || "").replace(/\D/g, ""), tipos: Object.keys(TIPOS), limite: lim, restantes: Math.max(0, lim - (u.porIp[hh] || 0)), esgotadoHoje: u.total >= Number(cfg.tetoDia) });
     }
 
     if (op === "buscarLink") {
