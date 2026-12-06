@@ -37,6 +37,8 @@ module.exports = { casos: [
     t.ok(/op === "registrarEnvioCliente"/.test(s) && /function faltaEnvioCliente/.test(s), 'pendência de código reverso + rastreio');
     t.ok(/WHATS_OFICIAL = "5532988307617"/.test(s) && /status: "cloud_fila"/.test(s) && /enviarOficial\(config, user, row, p/.test(s), 'WhatsApp do pedido pelo número oficial (fila da API da Meta)');
     t.ok(/lojaId === LOJA_ENVIO;/.test(s), 'pedido do Ecommerce aparece para todas as vendedoras');
+    t.ok(s.includes('return "APP" + String(numero) + (p && p.tipo === "fabricacao" ? "F" : "S")') && s.includes('const codigoVia = codigo;'), 'código do pedido e da via = APP + número + F ou S');
+    t.ok(!/aceitar os termos/.test(s) && !/aceiteTermos/.test(s), 'servidor não exige mais o aceite de LGPD');
     t.ok(/if \(ehFab\(p\)\) return json\(\{ error: "Fabricação não tem peça para receber\." \}/.test(s), 'fabricação não tem check-in de peça');
   } },
   { nome: 'App: início com Serviço e Fabricação, avisos e duas listas separadas', rodar: async ({ browser, t }) => {
@@ -95,12 +97,13 @@ module.exports = { casos: [
     t.ok(!(await page.locator('#blocoChegada').isVisible()), 'fabricação não pergunta como a peça chega');
     await page.fill('#fNome', 'Maria Teste'); await page.fill('#fTel', '32999990000');
     await page.fill('#itens textarea[data-f="descricao"]', 'par de alianças retas 4 mm'); await page.selectOption('#itens select[data-f="metal"]', 'Prata 925');
-    await page.check('#fTermos'); await page.locator('#btnEnviar').click(); await page.waitForTimeout(500);
+    t.ok(await page.locator('#fTermos').count() === 0 && !/LGPD|autoriza/i.test(await page.locator('#telaForm').innerText()), 'sem caixa de autorização de LGPD (Felipe, 06/12)');
+    await page.locator('#btnEnviar').click(); await page.waitForTimeout(500);
     t.ok(env[0] && env[0].tipo === 'fabricacao' && env[0].itens[0].metal === 'Prata 925' && env[0].itens[0].fotos.length === 0 && env[0].devolucao.modo === 'retirar', 'envia fabricação sem exigir foto');
     await page.goto(page.url().split('?')[0] + '?tipo=servico'); await page.waitForTimeout(700);
     t.ok(await page.locator('#blocoChegada').isVisible(), 'serviço pergunta como a peça chega');
     await page.fill('#fNome', 'Maria Teste'); await page.fill('#fTel', '32999990000'); await page.fill('#itens textarea[data-f="descricao"]', 'corrente partida');
-    await page.check('#fTermos'); await page.locator('#btnEnviar').click(); await page.waitForTimeout(300);
+    await page.locator('#btnEnviar').click(); await page.waitForTimeout(300);
     t.ok(/foto/i.test(await page.locator('#formErro').innerText()) && env.length === 1, 'serviço continua exigindo foto da peça');
     t.igual(page.errosJs.length, 0, 'sem erro de JavaScript: ' + page.errosJs.join(' | '));
     await page.context().close();
