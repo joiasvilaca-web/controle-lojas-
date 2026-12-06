@@ -16,11 +16,12 @@ module.exports = { casos: [
       t.ok(!dentroDeRetorno, 'resposta pública não pode conter ' + k);
     });
     t.ok(!/acompanhar\.html\?id=/.test(s.split('op === "acompanhar"')[1].split('op === "clique"')[0]), 'acompanhar público não devolve o link do cartão completo (tem código de retirada)');
-    t.ok(/Não encontramos nenhuma via com esses dados/.test(s), 'erro genérico do acompanhar');
+    t.ok(/Não encontramos nenhuma via em aberto com esses dados/.test(s), 'erro genérico do acompanhar');
     const ac = s.split('op === "acompanhar"')[1].split('op === "clique"')[0];
     t.ok(!/codigoRetirada|retirada_codigo|retirada_terceiro|wa\.me/.test(ac), 'acompanhar público não devolve código de retirada nem botão de WhatsApp');
     t.ok(/\(32\) 98830-7617/.test(ac), 'informa o número que enviou o link');
-    t.ok(/if \(via\)[\s\S]*vendas_pdv/.test(ac) && !/else \{[^}]*vendas_pdv/.test(ac), 'compra só pelo número da via (nome nunca lista compras)');
+    t.ok(!/vendas_pdv/.test(ac), 'acompanhar lista só vias em aberto: nunca compras');
+    t.ok(/FORA = \[[^\]]*entregue/.test(ac), 'acompanhar não lista via entregue');
   } },
   { nome: 'páginas públicas só falam com cartao-publico', rodar: async ({ t }) => {
     ['links.html', 'cartao.html'].forEach(f => {

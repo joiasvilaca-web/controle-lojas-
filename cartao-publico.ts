@@ -30,15 +30,6 @@ const soDigitos = (s: unknown) => String(s || "").replace(/\D/g, "");
 const txt = (v: unknown, max = 200) => String(v ?? "").slice(0, max);
 
 const normNome = (s: unknown) => semAcento(String(s || "")).toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
-function dataEntrega(p: any): string {
-  let ms = NaN;
-  const r = p.retirada;
-  if (r && r.em) ms = Date.parse(r.em);
-  if (isNaN(ms) && Number(p.statusEm)) ms = Number(p.statusEm);
-  if (isNaN(ms)) return "";
-  return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(ms)).replace(", ", " às ");
-}
-
 // Telefone para comparar: DDD + últimos 8 dígitos (ignora o 55 e o 9 extra).
 function chaveTel(s: unknown): string {
   let d = soDigitos(s);
@@ -196,9 +187,9 @@ Deno.serve(async (req: Request) => {
 
     if (op === "acompanhar") {
       // Busca: (número da via OU nome, podendo ser parecido) + telefone cadastrado (sempre obrigatório e exato).
-      // Devolve o MESMO card que o cliente recebe no WhatsApp (via de serviço: acompanhar.html; compra: via.html), SEM o
-      // código de retirada (esse só aparece no link enviado no dia). Por nome: só vias de serviço (nunca o histórico de compras).
-      const FALHA = { error: "Não encontramos nenhuma via com esses dados. Confira o número da via (ou o nome) e o telefone cadastrado." };
+      // Só vias de serviço EM ABERTO (a entregar): nunca entregues, canceladas nem compras. Devolve o MESMO card do WhatsApp
+      // (acompanhar.html), SEM o código de retirada (esse só aparece no link enviado no dia).
+      const FALHA = { error: "Não encontramos nenhuma via em aberto com esses dados. Confira o número da via (ou o nome) e o telefone cadastrado." };
       const via = txt(params.via, 30).toUpperCase().replace(/[^A-Z0-9]/g, "");
       const nome = normNome(txt(params.nome, 120));
       const tel = chaveTel(params.telefone);
@@ -212,50 +203,27 @@ Deno.serve(async (req: Request) => {
       // Candidatas: todas as vias desse telefone (os 4 últimos dígitos ficam juntos em qualquer formato gravado).
       const { data, error } = await sb.from("ordens_servico").select("id,payload").ilike("payload->>telefone", "%" + tel.slice(-4)).limit(300);
       if (error) throw error;
-      let achadas = (data || []).filter((r: any) => doTel(r) && !["rascunho", "cancelado"].includes(String(r.payload.status)));
-      let vendas: any[] = [];
-      if (via) {
-        achadas = achadas.filter((r: any) => normVia(r.payload.codigoVia) === via || normVia(r.payload.via) === via);
-        const { data: vd, error: ev } = await sb.from("vendas_pdv").select("id,payload").ilike("payload->>telefone", "%" + tel.slice(-4)).limit(500);
-        if (ev) throw ev;
-        vendas = (vd || []).filter((r: any) => doTel(r) && normVia(r.payload.codigoVia) === via);
-      } else {
-        achadas = achadas.filter((r: any) => nomeParecido(nome, normNome(r.payload.cliente)));
-      }
-      if (!achadas.length && !vendas.length) { await espera(300); return json(FALHA, 404); }
+      const FORA = ["rascunho", "cancelado", "entregue", "abandonada"];
+      let achadas = (data || []).filter((r: any) => doTel(r) && !FORA.includes(String(r.payload.status)));
+      if (via) achadas = achadas.filter((r: any) => normVia(r.payload.codigoVia) === via || normVia(r.payload.via) === via);
+      else achadas = achadas.filter((r: any) => nomeParecido(nome, normNome(r.payload.cliente)));
+      if (!achadas.length) { await espera(300); return json(FALHA, 404); }
       const lojasCfg: any[] = Array.isArray(c.cfg.lojas) ? c.cfg.lojas : [];
       const nomeLoja = (id: string) => { const l = lojasCfg.find((x: any) => x && x.id === id); return l ? txt(l.nomePublico || l.nome, 80) : null; };
       const itensOs = achadas.map((r: any) => {
         const p = r.payload;
         return {
-          tipo: "os", via: String(p.via || p.codigoVia || ""), entregue: p.status === "entregue", entregueEm: p.status === "entregue" ? dataEntrega(p) : "",
+          tipo: "os", via: String(p.via || p.codigoVia || ""),
           card: {
             cliente: p.cliente, via: p.via || null, loja: nomeLoja(p.lojaId) || p.loja || null, servico: p.serviceTypeName, data: p.data, status: p.status,
             encaixe: !!p.encaixe,
             dataPendente: (p.autorizacao && p.autorizacao.status === "pendente" && p.autorizacao.dataSolicitada && p.autorizacao.dataSolicitada !== p.data) ? p.autorizacao.dataSolicitada : null,
-            numeroNota: p.numeroNota || null, recebidoPor: p.status === "entregue" ? p.recebidoPor : null, descricao: p.descricao || null,
+            numeroNota: p.numeroNota || null, descricao: p.descricao || null,
             prazoRetirada: prazoRetirada(p),
           },
         };
       });
-      const itensVenda = vendas.map((r: any) => {
-        const p = r.payload;
-        const its = (Array.isArray(p.itens) ? p.itens : []).filter((it: any) => it && it._modo !== "editar").map((it: any) => ({
-          nome: it.produto || it.nome || "Item", qtd: Number(it.quantidade) || 1, valor: Number(it.valorUnitario ?? it.valor) || 0, original: Number(it.precoOriginal) || null,
-          obs: txt(it.observacaoItem, 300),
-          fotos: (Array.isArray(it.fotos) ? it.fotos : []).map((f: any) => f && (f.driveUrl || f.siteUrl || f.url)).filter((u: any) => typeof u === "string" && /^https:\/\//.test(u)).slice(0, 4),
-        }));
-        const total = Number(p.valorTotal) || its.reduce((a: number, i: any) => a + i.valor * i.qtd, 0);
-        const pago = (Array.isArray(p.pagamentos) ? p.pagamentos : []).filter((x: any) => x && x.formaId !== "__fiado" && x.formaId !== "__credito").reduce((a: number, x: any) => a + (Number(x.valor) || 0), 0);
-        const saldo = Math.max(0, Math.round((total - pago) * 100) / 100);
-        return {
-          tipo: "venda", via: String(p.codigoVia || p.via || ""), entregue: false,
-          card: { cliente: p.cliente, via: p.codigoVia || p.via || null, loja: nomeLoja(p.lojaId), data: p.data, status: p.status, itens: its, total, pago: total - saldo, saldo, observacao: p.observacaoGeral || p.descricao || null },
-        };
-      });
-      const todas = [...itensOs, ...itensVenda];
-      const abertas = todas.filter((i) => !i.entregue);
-      const lista = via ? todas : (abertas.length ? abertas : todas);
+      const lista = itensOs;
       return json({ ok: true, envio: "(32) 98830-7617", vias: lista.slice(0, 20) });
     }
 
