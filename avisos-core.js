@@ -4,7 +4,7 @@
  * Cada aviso: { id, modulo, area, icone, grupo, nivel:'danger'|'wait'|'info', titulo, sub, tag,
  *               data:'AAAA-MM-DD'|null (dia no calendário), rotuloData, abrir:{ alvo, registroId?, tab? }, classe:'urgente'|'importante'|'normal' }
  * QUEM VÊ (22/11, ordem do Felipe): só quem PARTICIPA da via (vendedora, funcionário, quem criou ou recebeu) ou a GESTÃO da loja
- * (gerente: todas as vias das lojas dela — o db-gateway já entrega só as lojas dela; diretoria: todas). Oficina: só os pedidos em poder dela.
+ * (gerente: todas as vias das lojas dela — o db-gateway já entrega só as lojas dela; diretoria: todas). Fábrica: só os pedidos em poder dela.
  * DP: gestão vê tudo; os demais só a própria ficha.
  * Não grava nada: só lê (pelo db-gateway, com as permissões de quem está logado). Tabela sem permissão = seção some. */
 (function(){
@@ -37,7 +37,7 @@
   var R = {
     DIAS_ORCAMENTO_ABERTO: DIAS_ORCAMENTO_ABERTO, DIAS_PRONTO_SEM_RETIRADA: DIAS_PRONTO_SEM_RETIRADA, STATUS_ORC_FECHADOS: STATUS_ORC_FECHADOS,
     hoje: hoje, diasDesde: diasDesde, diaUltimaMudancaOrc: diaUltimaMudancaOrc, obsOficina: obsOficina,
-    /* R-082: pendência com Ciente some para todos, menos a Oficina */
+    /* R-082: pendência com Ciente some para todos, menos a Fábrica */
     pendenciaResolvida: function(ob){ return !!(ob && (ob.ciente===true || (ob.recado && ob.recado.enviadoEm))); },   // 01/12 (R-149): Ciente OU recado enviado ao cliente encerra
     pendenciaVisivel: function(o, user){ if(o.status!=='pendencia') return false; var ob = obsOficina(o); return (user && user.nivel==='oficina') || !R.pendenciaResolvida(ob); },
     osVencida: function(o, hj){ return o.status==='aguardando' && !!o.data && o.data < (hj||hoje()); },
@@ -123,12 +123,12 @@
       var base = { modulo:'CAIXA', area:'Pedido', icone:'recibo', abrir:{ alvo:'os', registroId:o.id } };
       var sub = (o.serviceTypeName||o.descricao||'Serviço') + (o.loja?' · '+o.loja:'') + (o.vendedora?' · '+o.vendedora:'');
       if(o.status==='pendencia'){
-        if(!R.pendenciaVisivel(o, user)) return;   // 29/11 (R-082): com CIENTE dado, some para todos menos a Oficina
+        if(!R.pendenciaVisivel(o, user)) return;   // 29/11 (R-082): com CIENTE dado, some para todos menos a Fábrica
         var ob = R.obsOficina(o);
         var motivo = ob ? String(ob.descricao||'').replace(/^\[OFICINA\]\s*/,'').trim() : '';
-        add(Object.assign({}, base, { id:'os-pend-'+o.id, grupo:'Vias em pendência', nivel:'danger', titulo:via(o), sub: motivo ? 'Oficina: '+motivo : sub, tag:'pendência', data:o.data||null, rotuloData:'Pendência', ordem:o, obsId: ob ? ob.id : null }));   // 22/11: ordem/obsId → Ciente e recado ao cliente
+        add(Object.assign({}, base, { id:'os-pend-'+o.id, grupo:'Vias em pendência', nivel:'danger', titulo:via(o), sub: motivo ? 'Fábrica: '+motivo : sub, tag:'pendência', data:o.data||null, rotuloData:'Pendência', ordem:o, obsId: ob ? ob.id : null }));   // 22/11: ordem/obsId → Ciente e recado ao cliente
       } else if(R.osVencida(o, hj)){
-        add(Object.assign({}, base, { id:'os-venc-'+o.id, grupo:'Vencidos ainda na oficina', nivel:'danger', titulo:via(o), sub:sub+' · entrega prevista '+fmt(o.data), tag:plural(diasDesde(o.data),'dia','dias')+' de atraso', data:o.data, rotuloData:'Atrasado' }));
+        add(Object.assign({}, base, { id:'os-venc-'+o.id, grupo:'Vencidos ainda na fábrica', nivel:'danger', titulo:via(o), sub:sub+' · entrega prevista '+fmt(o.data), tag:plural(diasDesde(o.data),'dia','dias')+' de atraso', data:o.data, rotuloData:'Atrasado' }));
       }   // 29/11: "Prontos sem retirada" não aparece mais na Agenda para ninguém
     });
 
@@ -169,7 +169,7 @@
     return out;
   }
 
-  /* 01/12 (Felipe, R-149): POPUPS DE ENTRADA para a vendedora RESPONSÁVEL pela via: (1) via com nota fiscal sem número; (2) via em PENDÊNCIA da Oficina sem Ciente/recado.
+  /* 01/12 (Felipe, R-149): POPUPS DE ENTRADA para a vendedora RESPONSÁVEL pela via: (1) via com nota fiscal sem número; (2) via em PENDÊNCIA da Fábrica sem Ciente/recado.
    * Devolve { notas:[{id,alvo,tipo,codigoVia,cliente,data,vendedora}], pendencias:[{ordem, ob}] }. Só lê. A regra da nota é a mesma do Dados incompletos (dashboard.html). */
   var RJ_CORTE = 1796170904003;
   async function popupsEntrada(ctx){
