@@ -1281,5 +1281,7 @@
     var r = await api({ op:'dia', lojaId: lojaShell() });
     if(r && r.ok){ S.dia = r; pintarFab(); desenhar(); }
   }
-  window.Copiloto = { iniciar:iniciar, parar:parar, abrir:abrirPainel, trocouLoja:trocouLoja, moduloAberto:moduloAberto };
+  /* 06/12 (R-173): o Vigia (vigia.js) pede para conversar sobre o que ele avisou — abre o chat já com a pergunta. */
+  function perguntarSobre(t){ try{ abrirPainel(); }catch(e){} setTimeout(function(){ perguntar(String(t||'').slice(0, 600)); }, 350); }
+  window.Copiloto = { iniciar:iniciar, parar:parar, abrir:abrirPainel, trocouLoja:trocouLoja, moduloAberto:moduloAberto, perguntarSobre:perguntarSobre };
 })();
