@@ -93,6 +93,7 @@ module.exports = { casos: [
     await page.waitForTimeout(600);
     t.ok(await page.locator('#telaEscolha [data-tipo="servico"]').isVisible() && await page.locator('#telaEscolha [data-tipo="fabricacao"]').isVisible(), 'primeira tela: Serviço ou Fabricação');
     t.ok(/Vilaça Joias/.test(await page.locator('header.top').innerText()) && !/Reforma Joias/.test(await page.locator('body').innerText()), 'marca Vilaça (Reforma Joias não participa)');
+    t.ok(await page.locator('header.top a.volta-app[href="/cliente"]').isVisible(), 'botão Voltar leva para vilaca.app/cliente (Felipe, 06/12)');
     await page.locator('#telaEscolha [data-tipo="fabricacao"]').click(); await page.waitForTimeout(300);
     t.ok(!(await page.locator('#blocoChegada').isVisible()), 'fabricação não pergunta como a peça chega');
     // 06/12 (Felipe): "Como funciona" é texto de instrução (sem card) e o ícone não tem moldura branca
