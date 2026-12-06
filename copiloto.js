@@ -10,7 +10,7 @@
  * 25/11 (v7, pedido da diretoria): MENOS balão e MAIS variedade — no máximo 3 dicas por dia, 50 min entre elas (cresce se a pessoa ignora), dica só da
  *   tela aberta, sem repetir (21 dias) nem dica parecida (10 dias), banco próprio de dicas por tela com ícone; ao iniciar só aparece se tiver algo bom;
  *   bem-estar: 16 perguntas que rodam entre os dias, nunca a mesma duas vezes seguidas, e param por uns dias se a pessoa não responde.
- * Shell: Copiloto.iniciar({ senha, user, lojaNome }) ao entrar; Copiloto.parar() ao sair. Oficina não tem copiloto. Fora da produção a função não existe → some sozinho. */
+ * Shell: Copiloto.iniciar({ senha, user, lojaNome }) ao entrar; Copiloto.parar() ao sair. Fábrica não tem copiloto. Fora da produção a função não existe → some sozinho. */
 (function(){
   'use strict';
   if(window.Copiloto) return;
@@ -39,7 +39,7 @@
     catch(e){ return { ok:false, error:'Sem conexão.' }; }
   }
 
-  /* 23/11: função irmã `copiloto-extra` — Vilacinha da OFICINA (sem nenhum dado de venda) e os RECADOS. */
+  /* 23/11: função irmã `copiloto-extra` — Vilacinha da FÁBRICA (sem nenhum dado de venda) e os RECADOS. */
   async function apiX(body){
     try{ var r = await fetch(URL_FN('copiloto-extra'), { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify(Object.assign({ senha:S.senha }, body)) });
       if(r.status===404) return { ok:false, sem:true }; return await r.json(); }
@@ -402,7 +402,7 @@
   function chave(k){ return 'copiloto_' + k + '_' + (S.user && S.user.id) + '_' + hojeISO(); }
 
   /** Saudação do dia (1x por dia, ao entrar). As outras dicas vêm por módulo (moduloAberto). */
-  /* 06/12 (Felipe, R-174): avisos automáticos do Vilacinha SUSPENSOS (saudação, dicas, bem-estar, recados/avisos de DP) enquanto as pendências são resolvidas.
+  /* 06/12 (R-174, diretoria): avisos automáticos do Vilacinha SUSPENSOS (saudação, dicas, bem-estar, recados/avisos de DP) enquanto as pendências são resolvidas.
      Fica só o Vilacinha vigia das vias (vigia.js) e o chat quando a pessoa abre. Para voltar com tudo: PAUSA_AVISOS = false. */
   var PAUSA_AVISOS = true;
   function talvezDica(){
@@ -478,7 +478,7 @@
   function marcarVista(t){ var H = histDicas(); H.push({ h: hashTxt(t), t: Date.now(), s: String(t).slice(0, 180) }); gravarJ(uidK('hist'), H.slice(-250)); }
   var ICONE = { venda:['💎','Dica de venda'], pedido:['🛠️','Dica de pedido'], orcamento:['📝','Dica de orçamento'], chat:['💬','Dica de atendimento'], agenda:['📅','Dica de agenda'], painel:['📊','Dica do painel'], adm:['🗂️','Dica do dia a dia'], geral:['💡','Dica do dia'] };
   function tagHtml(i){ i = i || ICONE.geral; return '<div class="cp-tag"><span aria-hidden="true">' + i[0] + '</span> ' + esc(i[1]) + '</div>'; }
-  /* Banco próprio de dicas por tela (só para quem vende; a Oficina recebe só as dicas dela, vindas do servidor). */
+  /* Banco próprio de dicas por tela (só para quem vende; a Fábrica recebe só as dicas dela, vindas do servidor). */
   var BANCO = {
     venda: [
       'Antes de falar de preço, pergunte para quem é a joia e qual é a ocasião. Quem entende o motivo vende a peça certa.',
@@ -495,12 +495,12 @@
       'Presente? Pergunte se quer embalagem especial e cartão. O capricho fecha a venda.' ],
     pedido: [
       'Combine a data de entrega com folga. Entregar antes do prazo encanta; atrasar um dia desgasta.',
-      'Escreva na via tudo o que foi combinado: medida, gravação, acabamento. O que está escrito a oficina faz igual.',
+      'Escreva na via tudo o que foi combinado: medida, gravação, acabamento. O que está escrito a fábrica faz igual.',
       'Fotografe a peça do cliente na entrada, na frente dele. Evita dúvida na devolução.',
       'Confirme a medida do aro duas vezes, de preferência no fim do dia, quando o dedo está no tamanho real.',
       'Explique ao cliente o que vai ser feito e o que NÃO vai. Expectativa certa evita retrabalho.',
       'Pedido pronto parado na loja é dinheiro parado. Um contato hoje costuma resolver a retirada.',
-      'Antes de enviar para a oficina, releia a descrição como se fosse o ourives. Dá para entender sem perguntar?',
+      'Antes de enviar para a fábrica, releia a descrição como se fosse o ourives. Dá para entender sem perguntar?',
       'Na retirada, peça para o cliente conferir a peça com calma antes de sair. Ajuste na hora custa menos.',
       'Anote na via o telefone que o cliente realmente atende. Aviso que não chega atrasa a entrega.',
       'Serviço entregue é chance de venda: mostre uma peça que combina com a que ficou pronta.' ],
@@ -888,7 +888,7 @@
 
   /* ---------- RECADOS: o Vilacinha como portador de avisos ----------
      Vem de duas fontes: o que a diretoria escreveu e o que o sistema calcula na hora
-     (hoje: via fora do padrão esperando a Oficina liberar). O do sistema some sozinho quando resolve. */
+     (hoje: via fora do padrão esperando a Fábrica liberar). O do sistema some sozinho quando resolve. */
   function cartaoRecados(){
     var R = S.recados || []; if(!R.length) return '';
     var corDe = function(t){ return t==='urgente' ? '#c62828' : t==='pendencia' ? '#d98324' : '#2f7bd0'; };
@@ -918,7 +918,7 @@
     }; });
   }
 
-  /* ---------- OFICINA: o dia da produção (nunca com valores) ---------- */
+  /* ---------- FÁBRICA: o dia da produção (nunca com valores) ---------- */
   function cartaoOficina(d){
     var pr = d.producao || {}, h = '';
     var num = function(rot, v, destaque){ return '<div class="cp-num"><b'+(destaque?' style="color:#c62828;"':'')+'>'+v+'</b><small>'+rot+'</small></div>'; };
@@ -930,7 +930,7 @@
        + '<div class="cp-meta-s" style="margin-top:6px;">'
        + ((pr.comCravacao||0) ? '<b>'+pr.comCravacao+'</b> via(s) com cravação em aberto. ' : '')
        + ((pr.comPendencia||0) ? '<b>'+pr.comPendencia+'</b> com pendência para resolver com a loja. ' : '')
-       + 'Os prazos aqui já são os da Oficina.</div></div>';
+       + 'Os prazos aqui já são os da Fábrica.</div></div>';
 
     var fila = pr.fila || [];
     h += '<div class="cp-card"><h4>'+ic('lista',14)+'O que fazer primeiro</h4>';
@@ -962,7 +962,7 @@
         + '<button type="button" class="cp-b '+(pd.respondida?'':'pri')+'" style="margin-top:6px;" data-cp="dia">'+(pd.respondida?'Rever a resposta':'Responder agora')+'</button></div>';
     }
     h += '<div class="cp-meta-s">Quiz técnico: ouro e ligas, pedras, solda, cravação, polimento, banho e cuidado com a peça.</div>'
-      + '<div class="cp-acoes" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;"><button type="button" class="cp-b pri" data-cp="quiz">'+ic('estrela',13)+'Fazer o quiz da oficina</button></div></div>';
+      + '<div class="cp-acoes" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;"><button type="button" class="cp-b pri" data-cp="quiz">'+ic('estrela',13)+'Fazer o quiz da fábrica</button></div></div>';
     return h;
   }
 
@@ -1240,7 +1240,7 @@
        o resto segue o caminho de sempre (Vilacinha / Ajuda). A oficina NUNCA recebe faturamento nem valores de vendas. */
     var rota = rotaPergunta(texto);
     if(rota === 'bloqueio-oficina'){
-      S.hist.push({ de:'ia', texto:'Sobre vendas e faturamento eu não posso responder por aqui. Posso ajudar com as vias, a produção e os prazos da oficina.' }); desenhar();
+      S.hist.push({ de:'ia', texto:'Sobre vendas e faturamento eu não posso responder por aqui. Posso ajudar com as vias, a produção e os prazos da fábrica.' }); desenhar();
       var cb = document.getElementById('cpChat'); if(cb) cb.scrollIntoView({ block:'end' }); return;
     }
     if(rota === 'dados'){
