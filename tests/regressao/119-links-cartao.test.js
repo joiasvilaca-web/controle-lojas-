@@ -15,6 +15,7 @@ module.exports = { casos: [
       const dentroDeRetorno = new RegExp('json\\(\\{[^}]*\\b' + k + '\\b', 'i').test(s);
       t.ok(!dentroDeRetorno, 'resposta pública não pode conter ' + k);
     });
+    t.ok(!/acompanhar\.html\?id=/.test(s.split('op === "acompanhar"')[1].split('op === "clique"')[0]), 'acompanhar público não devolve o link do cartão completo (tem código de retirada)');
     t.ok(/Não encontramos nenhuma via com esses dados/.test(s), 'erro genérico do acompanhar');
   } },
   { nome: 'páginas públicas só falam com cartao-publico', rodar: async ({ t }) => {

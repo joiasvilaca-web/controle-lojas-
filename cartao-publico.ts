@@ -108,6 +108,16 @@ function pessoasComCartao(c: any) {
 
 // ───── limite de tentativas do "acompanhar" (por instância; some ao reiniciar — é uma barreira extra, a trava
 //       principal é exigir via + telefone juntos e nunca dizer qual dos dois errou) ─────
+const ETAPAS: Record<string, { titulo: string; texto: string }> = {
+  aguardando: { titulo: "Aprovado", texto: "Recebemos a sua autorização. O pedido será enviado à nossa fábrica em breve." },
+  enviado_fabrica: { titulo: "Enviado para a fábrica", texto: "Seu pedido está a caminho da nossa fábrica, onde será produzido." },
+  em_producao: { titulo: "Em produção", texto: "Sua peça está sendo produzida com todo o cuidado pela nossa equipe." },
+  pendencia: { titulo: "Pendência", texto: "Surgiu um detalhe a resolver. Se precisarmos de algo, a loja entra em contato com você." },
+  oficina_pronto: { titulo: "Liberado pela fábrica", texto: "Sua peça foi produzida e está a caminho da loja para a conferência final." },
+  pronto: { titulo: "Disponível para retirada", texto: "Sua peça está pronta! Para retirar, apresente o código de retirada que enviamos por WhatsApp ao número cadastrado." },
+  abandonada: { titulo: "Prazo de retirada encerrado", texto: "O prazo para retirar esta peça terminou. Fale com a loja." },
+};
+
 const tent = new Map<string, number[]>();
 function estourou(chave: string, max: number, janelaMs: number): boolean {
   const agora = Date.now();
@@ -187,11 +197,17 @@ Deno.serve(async (req: Request) => {
       }
       achadas = achadas.filter((r: any) => r.payload && !["rascunho", "cancelado"].includes(String(r.payload.status)));
       if (!achadas.length) { marcar("ip:" + ip); await espera(300); return json(FALHA, 404); }
+      // SEGURANÇA: nunca devolve o link do acompanhamento completo (ele mostra o código de retirada). Só um resumo:
+      // etapa, previsão e loja. O link completo, com o código, só vai pelo WhatsApp que a loja envia ao número cadastrado.
+      const lojasCfg: any[] = Array.isArray(c.cfg.lojas) ? c.cfg.lojas : [];
       const itens = achadas.map((r: any) => {
         const p = r.payload;
         const numero = String(p.via || p.codigoVia || "");
         if (p.status === "entregue") return { via: numero, entregue: true, entregueEm: dataEntrega(p) };
-        return { via: numero, entregue: false, url: "/acompanhar.html?id=" + encodeURIComponent(r.id) };
+        const e = ETAPAS[String(p.status)] || ETAPAS.aguardando;
+        const l = lojasCfg.find((x: any) => x && x.id === p.lojaId);
+        const prev = /^\d{4}-\d{2}-\d{2}/.test(String(p.data || "")) ? String(p.data).slice(0, 10).split("-").reverse().join("/") : "";
+        return { via: numero, entregue: false, etapa: e.titulo, texto: e.texto, loja: l ? bonito(txt(l.nomePublico || l.nome, 80)) : "", previsao: p.status === "pronto" ? "" : prev };
       });
       const abertas = itens.filter((i) => !i.entregue);
       // Nome: só as em aberto; se só houver entregues, mostra a(s) entregue(s). Número da via: mostra a via pedida.
