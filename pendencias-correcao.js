@@ -123,7 +123,7 @@
   }
 
   /* ───────────────────────── tela (shell) ───────────────────────── */
-  var CSS = '.pc-bar{position:fixed;left:0;right:0;bottom:0;z-index:9000;background:#9b1c1c;color:#fff;font:600 14px/1.3 system-ui,sans-serif;padding:8px 14px;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;box-shadow:0 -2px 8px rgba(0,0,0,.25);}'
+  var CSS = '.pc-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;width:max-content;max-width:calc(100% - 24px);box-sizing:border-box;z-index:9000;background:#9b1c1c;color:#fff;font:600 14px/1.3 system-ui,sans-serif;padding:8px 12px;border-radius:12px;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;box-shadow:0 4px 14px rgba(0,0,0,.3);}'   /* 06/12: tarja flutuante no meio — não cobre o Sair do menu */
     + '.pc-bar button{background:#fff;color:#9b1c1c;border:0;border-radius:8px;font-weight:700;padding:6px 12px;cursor:pointer;min-height:34px;}'
     + '.pc-ov{position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:24px 12px;}'
     + '.pc-box{background:var(--surface,#fff);color:var(--ink,#1b1b1b);max-width:780px;width:100%;border-radius:14px;padding:18px 18px 14px;box-shadow:0 10px 40px rgba(0,0,0,.35);font:14px/1.45 system-ui,sans-serif;}'
@@ -223,8 +223,9 @@
     var b = document.getElementById('pcBar');
     if(!n){ if(b) b.remove(); return; }
     if(!b){ b = document.createElement('div'); b.id = 'pcBar'; b.className = 'pc-bar'; document.body.appendChild(b); }
-    b.innerHTML = '<span>BLOQUEADA PARA VENDAS E PEDIDOS: ' + n + (n === 1 ? ' pendência' : ' pendências') + ' para resolver.</span><button type="button" id="pcVer">Ver pendências</button>';
+    b.innerHTML = '<span>BLOQUEADA PARA VENDAS E PEDIDOS: ' + n + (n === 1 ? ' pendência' : ' pendências') + ' para resolver.</span><button type="button" id="pcVer">Ver pendências</button>' + (opts.sair ? '<button type="button" id="pcBarSair">Sair</button>' : '');
     document.getElementById('pcVer').addEventListener('click', function(){ verificar(opts, true, true); });
+    var bs = document.getElementById('pcBarSair'); if(bs) bs.addEventListener('click', function(){ fechar(); barra(opts, 0); opts.sair(); });
   }
 
   async function verificar(opts, forcar, abrir){
