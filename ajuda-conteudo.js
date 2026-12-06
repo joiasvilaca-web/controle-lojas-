@@ -15,7 +15,7 @@ window.AJUDA_MODULOS = [
   { grupo:'ADM', ico:'trocar', nome:'Transferências', oque:'Pedir peça de outra loja e reposição do escritório.', onde:'ADM → TRANSFERÊNCIAS', quem:'Lojas e escritório' },
   { grupo:'ADM', ico:'dinheiro', nome:'Gastos', oque:'Contas a pagar e despesas.', onde:'ADM → GASTOS', quem:'Gerência e diretoria' },
   { grupo:'ADM', ico:'check', nome:'Conciliação', oque:'Conferir cartão e PIX com o que foi vendido.', onde:'ADM → CONCILIAÇÃO', quem:'Gerência e diretoria' },
-  { grupo:'PDV', ico:'joia', nome:'Orçamento de serviço on line', oque:'Pedidos de serviço feitos pelo cliente: orçamento, custódia e O.S.', onde:'PDV → SERVIÇO ON LINE', quem:'Equipe da Reforma' },
+  { grupo:'PDV', ico:'joia', nome:'Serviço on line', oque:'Serviço ou fabricação: você escolhe no início, orça, o cliente aprova pelo link e a vendedora dá o ciente (a via sai no nome dela).', onde:'PDV → SERVIÇO ON LINE', quem:'Equipe da Reforma' },
   { grupo:'ADM', ico:'ferramenta', nome:'Fábrica', oque:'Vias de todas as lojas, pendência e material usado.', onde:'ADM → FÁBRICA', quem:'Fábrica' },
   { grupo:'ADM', ico:'relogio', nome:'Controle de horas', oque:'Registrar entrada, almoço e saída pelo celular da loja.', onde:'ADM → CONTROLE DE HORAS', quem:'Todos' },
   { grupo:'ADM', ico:'leitor', nome:'Inventário', oque:'Estoque por loja e contagem das peças com leitor.', onde:'ADM → INVENTÁRIO', quem:'Lojas, gerência e diretoria' },
@@ -599,16 +599,17 @@ window.AJUDA_TOPICOS = [
   `
 },
 {
-  cat:'Mensagens ao cliente', ico:'joia', tit:'Reforma Joias: pedidos pelo link',
-  chave:'reforma joias link cliente fotos orcamento custodia gerar os',
+  cat:'Mensagens ao cliente', ico:'joia', tit:'Serviço on line: serviço e fabricação',
+  chave:'servico on line orcamento on line fabricacao link cliente fotos orcamento ciente via rastreio reverso',
   body:`
-    <p>O cliente da Reforma manda as <b>fotos da peça</b> por um link. A equipe trabalha em <span class="btn-ref">PDV</span> → <span class="btn-ref">SERVIÇO ON LINE</span>:</p>
+    <p>Em <span class="btn-ref">PDV</span> → <span class="btn-ref">SERVIÇO ON LINE</span>, escolha <b>Serviço</b> (conserto, reforma) ou <b>Fabricação</b> (joia nova). O cliente também pode pedir pelo link <b>Orçamento on line</b>.</p>
     <ol class="passos">
-      <li>Veja o pedido novo e as fotos.</li>
-      <li>Mande o <b>orçamento</b>. O cliente aceita pelo link.</li>
-      <li>Ao receber a peça, registre a <b>custódia</b> (fotos de como a peça chegou).</li>
-      <li>Toque em <span class="btn-ref">Gerar O.S.</span> para virar pedido.</li>
+      <li>Lance o pedido (ou veja o que chegou pelo link) e mande o <b>orçamento</b>.</li>
+      <li>O cliente <b>aprova pelo link</b> (ou você registra o aceite na loja).</li>
+      <li>Toque em <span class="btn-ref">Ciente: assumir pedido</span>: a via sai no seu nome (comissão e acompanhamento) e libera <b>Imprimir via</b>.</li>
+      <li>Se o cliente vai enviar a peça pelos Correios, informe o <b>código reverso</b> e o <b>rastreio</b>.</li>
     </ol>
+    <p>Loja escolhida pelo cliente assume o pedido. Tudo pelos Correios = pedido do Ecommerce, aparece para todas as vendedoras.</p>
   `
 },
 {
