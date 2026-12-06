@@ -4,7 +4,7 @@
 // REGRA: só devolve campo PÚBLICO. Nunca devolve id de funcionário, e-mail, nível de acesso, CPF, valores,
 // observações internas, custo, nem lista de vendedoras (o cartão só abre pelo "nome" exato).
 //
-// Ops: links · cartao { slug } · acompanhar { via } ou { nome, telefone } · clique { chave }
+// Ops: links · cartao { slug } · acompanhar { via, telefone } ou { nome, telefone } · clique { chave }
 // Config editável: tabela site_config, id = "links" (payload). Lojas e vendedoras vêm de gestao_config (só leitura).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -154,9 +154,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (op === "acompanhar") {
-      // Dois jeitos: (1) número da via → mostra só aquela via; (2) nome completo + telefone → lista as vias em aberto.
+      // Dois jeitos: (1) número da via + telefone → mostra só aquela via; (2) nome completo + telefone → lista as vias em aberto.
       // Via entregue: só informa "entregue" com data e hora (nunca abre o acompanhamento).
-      const FALHA = { error: "Não encontramos nenhuma via com esses dados. Confira o número da via, ou o nome completo e o telefone cadastrado." };
+      const FALHA = { error: "Não encontramos nenhuma via com esses dados. Confira o número da via (ou o nome completo) e o telefone cadastrado." };
       const via = txt(params.via, 30).toUpperCase().replace(/[^A-Z0-9]/g, "");
       const nome = normNome(txt(params.nome, 120));
       const tel = chaveTel(params.telefone);
@@ -166,7 +166,7 @@ Deno.serve(async (req: Request) => {
       marcar("ip:" + ip); marcar("geral");
       let achadas: any[] = [];
       if (via) {
-        if (via.length < 3) { await espera(300); return json(FALHA, 404); }
+        if (via.length < 3 || !tel) { await espera(300); return json(FALHA, 404); }
         const m = via.match(/^([A-Z]+)(\d+)$/);
         const [r1, r2] = await Promise.all([
           sb.from("ordens_servico").select("id,payload").eq("payload->>codigoVia", via).limit(5),
@@ -174,7 +174,7 @@ Deno.serve(async (req: Request) => {
         ]);
         if (r1.error) throw r1.error;
         if (r2.error) throw r2.error;
-        achadas = [...(r1.data || []), ...(r2.data || [])];
+        achadas = [...(r1.data || []), ...(r2.data || [])].filter((r: any) => r.payload && chaveTel(r.payload.telefone) === tel);
       } else {
         if (nome.split(" ").length < 2 || !tel) { await espera(300); return json(FALHA, 404); }
         // vogais e c viram curinga para casar com acento ("jose" acha "JOSÉ")

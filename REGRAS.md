@@ -180,7 +180,8 @@ Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Fel
 ## 12b. Links públicos e cartão virtual
 
 - **R-176** (06/12) `vilaca.app/links` (substitui o Linktree do Instagram) e `vilaca.app/c/<apelido>` (cartão por vendedora; contatos iguais, endereço da loja dela) são páginas públicas SEM login. Só falam com a função `cartao-publico` (leitura, nunca grava dado da loja) e nunca mostram dado interno: nada de funcionário, e-mail, nível, CPF, valores ou notas. A lista de vendedoras não aparece; o cartão só abre pelo apelido exato. Botões, grupos e lojas vêm de `site_config` id `links`. **Onde:** links.html, cartao.html, cartao-publico.ts, vercel.json. **Teste:** 119
-- **R-177** (06/12, atualizada) "Acompanhar meu pedido" busca por número da via (abre aquela via) OU nome completo + telefone (lista as vias em aberto). Via entregue nunca abre: só mostra "entregue" com data e hora. Erro sempre genérico, com limite de tentativas; sem busca por CPF. Só leva à página pública `acompanhar.html`. Código por WhatsApp (nível 2) fica preparado, desligado até o Felipe aceitar o custo. **Onde:** cartao-publico.ts. **Teste:** 119
+- **R-177** (06/12, atualizada) "Acompanhar meu pedido" exige DOIS dados: número da via + telefone, OU nome completo + telefone (o telefone é sempre obrigatório). Via abre aquela via; nome lista as vias em aberto. Via entregue nunca abre: só mostra "entregue" com data e hora. Erro sempre genérico, com limite de tentativas; sem busca por CPF. Só leva à página pública `acompanhar.html`. Código por WhatsApp (nível 2) fica preparado, desligado até o Felipe aceitar o custo. **Onde:** cartao-publico.ts. **Teste:** 119
+- **R-178** (06/12) O cartão de acompanhamento que o cliente abre (`acompanhar.html`) sempre mostra o **Nº da via** impresso (ex.: JV-246). **Onde:** acompanhar.html, get-order-status.ts. **Teste:** —
 
 ## 13. Publicação e trabalho (para a IA)
 

@@ -21,6 +21,7 @@ const corsHeaders = {
  * v5 (22/11): `prazoRetirada` — pedido DISPONÍVEL PARA RETIRADA: data limite (30 dias sem pagamento / 60 com pagamento, a partir do pronto;
  *   os que já estavam prontos contam de 22/11), se venceu e o crédito previsto (pago − 20%). Mesma regra do acompanhamento-auto v28.
  *   Via ABANDONADA: o crédito lançado. O aviso fica no cartão; a mensagem do WhatsApp não muda.
+ * v7 (06/12): `via` — número da via impresso (ex.: JV-246), para o cliente ver no cartão.
  */
 const ABANDONO_DESDE = Date.parse("2026-11-22T15:00:00Z");
 function diaBR(ms: number) { return new Date(ms - 3 * 3600000).toISOString().slice(0, 10); }
@@ -76,6 +77,7 @@ Deno.serve(async (req: Request) => {
 
     const publicData = {
       cliente: order.cliente,
+      via: order.via || null,
       loja: lojaNome,
       servico: order.serviceTypeName,
       data: order.data,
