@@ -12,8 +12,8 @@ module.exports = { casos: [
     t.ok(/`8 \$\{NOME_MODELO_FATOR/.test(r) && /F\$\{fatorTxt\(f\)\} \$\{nomeMetalCurto/.test(r), 'formato 8 TIPO Fx,x METAL');
     t.ok(/teto\(cheio\*\(1-d\/100\)\)/.test(r) && /teto\(avista\*1\.2\)/.test(r) && /parcelas:12/.test(r), 'regra de preço e cartão');
   } },
-  { nome: 'Card renomeado para SERVIÇO ON LINE', bug: 'nome confundia com Reforma', rodar: async ({ t, ler }) => {
+  { nome: 'Card renomeado para ORÇAMENTO ON LINE', bug: 'nome confundia com Reforma', rodar: async ({ t, ler }) => {
     const i = ler('index.html');
-    t.ok(/titulo:'SERVIÇO ON LINE'/.test(i) && !/titulo:'REFORMA'/.test(i), 'card renomeado');
+    t.ok(/titulo:'ORÇAMENTO ON LINE'/.test(i) && !/titulo:'REFORMA'/.test(i), 'card renomeado');
   } },
 ] };
