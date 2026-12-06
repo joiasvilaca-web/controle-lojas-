@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 /**
+ * reforma-api — v7 (06/12/2026): código do pedido e da via = APP + número sequencial + F/S; sem aceite de LGPD no link do cliente.
  * reforma-api — v6 (06/12/2026, R-183): SERVIÇO ON LINE unificado — cada pedido tem `tipo` (servico | fabricacao);
  *   fabricação pelo link e pelo app (sem custódia de peça); lojas só da Vilaça (Reforma Joias fora); envio pelos Correios = loja Ecommerce;
  *   CIENTE (gerarOS) = a vendedora assume, a via nasce no nome dela (comissão) e libera imprimir; peça que o cliente envia fica pendente
@@ -98,7 +99,8 @@ function fmtTel(d: string) {
   return d;
 }
 function fmtMoney(v: number) { return "R$ " + (Number(v) || 0).toFixed(2).replace(".", ","); }
-function codigoDe(numero: number) { return "R" + String(numero).padStart(5, "0"); }
+/** v7 (06/12, R-183): código do pedido E da via = APP + número sequencial + F (fabricação) ou S (serviço). Ex.: APP12S. */
+function codigoDe(numero: number, p?: any) { return "APP" + String(numero) + (p && p.tipo === "fabricacao" ? "F" : "S"); }
 function ufDoCep(cep: string): string {
   const n = parseInt(onlyDigits(cep).slice(0, 5), 10); if (isNaN(n)) return "";
   const faixas: [number, number, string][] = [[1000, 19999, "SP"], [20000, 28999, "RJ"], [29000, 29999, "ES"], [30000, 39999, "MG"], [40000, 48999, "BA"], [49000, 49999, "SE"], [50000, 56999, "PE"], [57000, 57999, "AL"], [58000, 58999, "PB"], [59000, 59999, "RN"], [60000, 63999, "CE"], [64000, 64999, "PI"], [65000, 65999, "MA"], [66000, 68899, "PA"], [68900, 68999, "AP"], [69000, 69299, "AM"], [69300, 69399, "RR"], [69400, 69899, "AM"], [69900, 69999, "AC"], [70000, 72799, "DF"], [72800, 72999, "GO"], [73000, 73699, "DF"], [73700, 76799, "GO"], [76800, 76999, "RO"], [77000, 77999, "TO"], [78000, 78899, "MT"], [79000, 79999, "MS"], [80000, 87999, "PR"], [88000, 89999, "SC"], [90000, 99999, "RS"]];
@@ -258,7 +260,7 @@ async function visaoCliente(row: any, config: any, rcfg: any) {
   const status = orcamentoExpirado(p) ? "expirado" : p.status;
   const o = p.orcamento; const c = p.custodia || {};
   return {
-    codigo: codigoDe(row.numero), status, criadoEm: p.criadoEm, tipo: ehFab(p) ? "fabricacao" : "servico",
+    codigo: codigoDe(row.numero, p), status, criadoEm: p.criadoEm, tipo: ehFab(p) ? "fabricacao" : "servico",
     atendente: p.responsavel?.nome ? String(p.responsavel.nome).trim().split(/\s+/)[0] : "",
     envioCliente: p.envioCliente && (p.envioCliente.reverso || p.envioCliente.rastreio) ? { reverso: p.envioCliente.reverso || "", rastreio: p.envioCliente.rastreio || "" } : null,
     cliente: { nome: p.cliente?.nome || "", telefone: p.cliente?.telefone || "" },
@@ -322,7 +324,7 @@ async function criarPedido(params: any, config: any, rcfg: any, origem: "cliente
     cliente: { nome: v.nome, telefone: fmtTel(v.tel), email: String(params.email || "").trim().slice(0, 120) },
     lojaId: v.lojaId, entrega: v.entrega, devolucao: v.devolucao, endereco: v.endereco,
     itens: v.itens.map((it: any) => { const { fotosIn, ...rest } = it; if (origem === "cliente") { delete rest.valorSugerido; delete rest.estimativa; } return rest; }),
-    aceiteTermos: origem === "cliente" ? { em: Date.now(), ip, ua: String(params.ua || "").slice(0, 200) } : null,
+    envio: origem === "cliente" ? { em: Date.now(), ip, ua: String(params.ua || "").slice(0, 200) } : null,   // v7: sem aceite de LGPD (Felipe, 06/12); o IP fica só para o limite de pedidos por aparelho
     historico: [],
   };
   evento(payload, "criado", por, `${v.tipo === "fabricacao" ? "Fabricação" : "Serviço"}: ${origem === "cliente" ? "pedido enviado pelo cliente" : "pedido lançado pelo app"} (${v.itens.length} peça(s))`);
@@ -331,7 +333,7 @@ async function criarPedido(params: any, config: any, rcfg: any, origem: "cliente
   try {
     for (let i = 0; i < v.itens.length; i++) payload.itens[i].fotos = await subirFotos(id, "cliente_" + (i + 1), v.itens[i].fotosIn, por);
   } catch (e) { console.error("upload fotos", e); payload.fotosErro = String(e); }
-  payload.numero = data.numero; payload.codigo = codigoDe(data.numero);
+  payload.numero = data.numero; payload.codigo = codigoDe(data.numero, payload);
   await salvarPedido({ id }, payload);
   return { id, token, numero: data.numero, codigo: payload.codigo };
 }
@@ -447,7 +449,7 @@ async function enviarOficial(config: any, user: any, row: any, p: any, rotulo: s
   const vend = cap(String(p.responsavel?.nome || user.apelido || user.nome || "").trim().split(/\s+/).slice(0, 2).join(" ")) || "nossa equipe";
   const loja = lojaDe(config, p.lojaId) || {}; const lojaNome = String(loja.nomePublico || loja.nomeFantasia || "Vilaça Joias").replace(/[.]/g, "");
   const link = `https://vilaca.app/reforma.html?t=${encodeURIComponent(p.token || row.token || "")}`;
-  const texto = `Olá, ${primeiro}!\n\nAtendimento: ${vend} · ${lojaNome}.\n\nTodas as informações do seu pedido ${codigoDe(row.numero)} estão no link:\n${link}`;
+  const texto = `Olá, ${primeiro}!\n\nAtendimento: ${vend} · ${lojaNome}.\n\nTodas as informações do seu pedido ${codigoDe(row.numero, p)} estão no link:\n${link}`;
   const linha: any = { tipo: "via", campanha: "SERVIÇO ON LINE (API oficial)", cliente_nome: String(p.cliente?.nome || "").slice(0, 160), telefone: "55" + dd, texto, loja_id: p.lojaId || null,
     criado_por: user.apelido || user.nome || "", dia_criacao: hojeBR(), status: "cloud_fila", registro_tabela: "reforma", registro_id: row.id, rotulo: String(rotulo || "").slice(0, 60), vendedora: vend, marcar: null, atualizado_em: new Date().toISOString() };
   const { data: ins, error } = await admin.from("marketing_fila").insert(linha).select("id"); if (error) throw error;
@@ -559,15 +561,14 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, lojas: lojasPublicas(config, rcfg), servicos: servicosCfg(rcfg), maxItens: MAX_ITENS, metais: METAIS_FAB, whatsapp: WHATS_OFICIAL,
         frete: { gratisAcima: fc.gratisAcima != null && Number(fc.gratisAcima) > 0 ? Number(fc.gratisAcima) : null, correiosDisponivel: rcfg.correiosAtivo !== false },
         textos: { titulo: rcfg.tituloPublico || "Orçamento on line", subtitulo: rcfg.subtituloPublico || "Conserto, reforma ou fabricação: mande as fotos, receba o orçamento no WhatsApp e aprove só o que quiser.",
-          termo: rcfg.termoCliente || "Ao enviar, você autoriza o uso das fotos e do seu telefone apenas para este orçamento (LGPD). O orçamento tem validade de 10 dias." } });
+          termo: "" } });
     }
     if (op === "publicCriar") {
       const tel = onlyDigits(params.telefone); const desde = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
       const { count: cTel } = await admin.from("reforma_pedidos").select("id", { count: "exact", head: true }).eq("telefone_digits", tel).gte("created_at", desde);
       if ((cTel || 0) >= LIMITE_PEDIDOS_TEL_24H) return json({ error: "Limite de pedidos por dia atingido para este telefone." }, 429);
-      const { count: cIp } = await admin.from("reforma_pedidos").select("id", { count: "exact", head: true }).eq("payload->aceiteTermos->>ip", ip).gte("created_at", desde);
+      const { count: cIp } = await admin.from("reforma_pedidos").select("id", { count: "exact", head: true }).eq("payload->envio->>ip", ip).gte("created_at", desde);
       if ((cIp || 0) >= LIMITE_PEDIDOS_IP_24H) return json({ error: "Muitos pedidos deste dispositivo. Tente mais tarde." }, 429);
-      if (!params.aceiteTermos) return json({ error: "É preciso aceitar os termos." }, 400);
       const r = await criarPedido(params, config, rcfg, "cliente", "CLIENTE", ip);
       return json({ ok: true, token: r.token, codigo: r.codigo });
     }
@@ -624,12 +625,12 @@ Deno.serve(async (req: Request) => {
       const tipoF = params.tipo === "fabricacao" || params.tipo === "servico" ? String(params.tipo) : "";
       const lista = (data || []).filter((r: any) => podeVerLoja(r.loja_id)).map((r: any) => { normalizar(r.payload); return r; }).filter((r: any) => !tipoF || (ehFab(r.payload) ? "fabricacao" : "servico") === tipoF).filter((r: any) => {
         if (!busca) return true; const p = r.payload || {};
-        return codigoDe(r.numero).includes(busca) || String(p.cliente?.nome || "").includes(busca) || (bd.length >= 4 && onlyDigits(p.cliente?.telefone).includes(bd)) ||
+        return codigoDe(r.numero, p).includes(busca) || String(p.cliente?.nome || "").includes(busca) || (bd.length >= 4 && onlyDigits(p.cliente?.telefone).includes(bd)) ||
           String(p.os?.codigoVia || "").toUpperCase().includes(busca) || (p.itens || []).some((it: any) => String(it.custodia?.entrada?.lacre || "").toUpperCase().includes(busca)) || String(p.postagem?.rastreio || "").toUpperCase().includes(busca);
       }).map((r: any) => {
         const p = r.payload || {}; const aprov = itensAprovados(p);
         const valor = p.aceite?.totais?.total ?? (p.orcamento ? calcularTotais(p, (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel)).total : null);
-        return { id: r.id, codigo: codigoDe(r.numero), status: orcamentoExpirado(p) ? "expirado" : r.status, lojaId: r.loja_id, criadoEm: p.criadoEm, cliente: p.cliente,
+        return { id: r.id, codigo: codigoDe(r.numero, p), status: orcamentoExpirado(p) ? "expirado" : r.status, lojaId: r.loja_id, criadoEm: p.criadoEm, cliente: p.cliente,
           tipo: ehFab(p) ? "fabricacao" : "servico", responsavel: p.responsavel?.nome || "", aguardaCiente: r.status === STATUS.APROVADO && !p.os, faltaEnvio: faltaEnvioCliente(p),
           resumo: (p.itens || []).map((it: any) => it.servicoNome || it.servico).join(", "), nItens: (p.itens || []).length, nAprovados: aprov.length, valor, validadeAte: p.orcamento?.validadeAte || null,
           entrega: p.entrega?.modo, devolucao: p.devolucao?.modo, os: p.os ? { codigoVia: p.os.codigoVia, data: p.os.data } : null, origem: p.origem, rastreio: p.postagem?.rastreio || null };
@@ -652,7 +653,7 @@ Deno.serve(async (req: Request) => {
       const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
       if (!podeVerLoja(row.loja_id)) return json({ error: "Pedido de outra loja." }, 403);
       const p = row.payload;
-      const out: any = { ...p, tipo: ehFab(p) ? "fabricacao" : "servico", faltaEnvio: faltaEnvioCliente(p), codigo: codigoDe(row.numero), numero: row.numero, statusCalc: orcamentoExpirado(p) ? "expirado" : p.status, itens: await assinarItens(p.itens || []) };
+      const out: any = { ...p, tipo: ehFab(p) ? "fabricacao" : "servico", faltaEnvio: faltaEnvioCliente(p), codigo: codigoDe(row.numero, p), numero: row.numero, statusCalc: orcamentoExpirado(p) ? "expirado" : p.status, itens: await assinarItens(p.itens || []) };
       if (out.custodia?.fotosPacote) out.custodia = { ...out.custodia, fotosPacote: await assinarFotos(out.custodia.fotosPacote) };
       if (out.postagem?.fotos) out.postagem = { ...out.postagem, fotos: await assinarFotos(out.postagem.fotos) };
       out.totaisPrevia = p.orcamento ? calcularTotais(p, p.aceite ? itensAprovados(p) : (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel)) : null;
@@ -769,9 +770,7 @@ Deno.serve(async (req: Request) => {
       const lojaId = String((gestaoTotal(user) && params.lojaId) || p.lojaId); const loja = lojaDe(config, lojaId); if (!loja) return json({ error: "Loja inválida." }, 400);
       const st = (config.serviceTypes || []).find((s: any) => s.id === params.serviceTypeId); if (!st) return json({ error: "Escolha o Tipo de Ordem." }, 400);
       const data = /^\d{4}-\d{2}-\d{2}$/.test(String(params.data || "")) ? String(params.data) : (await sugerirData(config, st.id, p.orcamento.prazoDias)).data;
-      const abrev = String(loja.abreviacao || "XX").toUpperCase().trim();
-      const { data: seq, error: eSeq } = await admin.rpc("incrementar_via_sequence", { p_chave: `codigo_${abrev}_pedido` }); if (eSeq) throw eSeq;
-      const codigoVia = `${abrev}${seq}P`; const codigo = codigoDe(row.numero);
+      const codigo = codigoDe(row.numero, p); const codigoVia = codigo;   // v7: a via usa o mesmo código do pedido (APP + número + F/S)
       const totais = calcularTotais(p, aprov);
       const todasFotos = aprov.flatMap((it: any) => [...(it.fotos || []), ...((it.custodia?.entrada?.fotos) || [])]);
       const fotosOS = (await assinarFotos(todasFotos, SIGNED_LONGO)).filter((f: any) => f.url).map((f: any) => ({ id: f.id, nome: f.nome || f.id, criadoEm: f.criadoEm || Date.now(), driveUrl: f.url }));
