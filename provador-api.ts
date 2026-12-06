@@ -1,10 +1,11 @@
+// provador-api v2 — v2: link do Instagram (embed + agente do Facebook), op detectar (acha as joias da foto; a pessoa escolhe uma)
 // provador-api v1 — API PÚBLICA do Provador de joias (vilaca.app/provador). Sem login; chamada com a chave anônima (verify_jwt ligado).
 // Substitui o app antigo do AI Studio (run.app). A chave do Gemini fica só aqui no servidor (GEMINI_API_KEY).
 //
 // REGRA (R-182): a foto da pessoa só é usada para gerar a prova e NUNCA é gravada (nem no banco, nem no Drive, nem em log).
 // Custo: cada prova gera 1 imagem paga no Gemini. Por isso: chave liga/desliga + limite por aparelho/IP + teto diário geral.
 //
-// Ops: config · buscarLink { url } · provar { joia:{base64,mime}, pessoa:{base64,mime}, tipo }
+// Ops: config · detectar { foto } · buscarLink { url } · provar { joia:{base64,mime}, pessoa:{base64,mime}, tipo }
 // Config editável: site_config id "provador" (payload). Contagem do dia: site_config id "provador_usos".
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -75,6 +76,40 @@ function meta(html: string, prop: string) {
   const m = html.match(re);
   return m ? (m[1] || m[2]).replace(/&amp;/g, "&") : "";
 }
+const UA_FB = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+async function pegarHtml(url: string, ua: string) {
+  const r = await fetch(url, { headers: { "User-Agent": ua, "Accept-Language": "pt-BR,pt;q=0.9", "Accept": "text/html,*/*" }, redirect: "follow", signal: AbortSignal.timeout(9000) });
+  return { status: r.status, url: r.url, html: (await r.text()).slice(0, 900_000) };
+}
+const decodeHtml = (x: string) => x.replace(/&amp;/g, "&").replace(/&#x2F;/g, "/").replace(/&#39;/g, "'").replace(/\\u0026/g, "&").replace(/\\\//g, "/");
+/** Instagram: tenta a página "embed" (abre sem login) e depois a página normal com o agente do Facebook. */
+async function imagemDoInstagram(u: URL): Promise<{ img: string; titulo: string } | null> {
+  const m = u.pathname.match(/\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/);
+  const tentativas: Array<() => Promise<{ img: string; titulo: string } | null>> = [];
+  if (m) {
+    const tipo = m[1] === "reels" ? "reel" : m[1];
+    tentativas.push(async () => {
+      const r = await pegarHtml(`https://www.instagram.com/${tipo}/${m[2]}/embed/captioned/`, UA);
+      const a = r.html.match(/class="EmbeddedMediaImage"[^>]*src="([^"]+)"/) || r.html.match(/<img[^>]+src="(https:[^"]*(?:cdninstagram|fbcdn)[^"]*)"[^>]*class="EmbeddedMediaImage"/);
+      const v = r.html.match(/"display_url"\s*:\s*"([^"]+)"/) || r.html.match(/"thumbnail_src"\s*:\s*"([^"]+)"/);
+      const x = (a && a[1]) || (v && v[1]);
+      return x ? { img: decodeHtml(x), titulo: "" } : null;
+    });
+  }
+  tentativas.push(async () => {
+    const r = await pegarHtml(u.toString(), UA_FB);
+    const og = meta(r.html, "og:image");
+    return og ? { img: decodeHtml(og), titulo: meta(r.html, "og:title").slice(0, 120) } : null;
+  });
+  tentativas.push(async () => {
+    const r = await pegarHtml(u.toString(), UA);
+    const og = meta(r.html, "og:image");
+    return og ? { img: decodeHtml(og), titulo: meta(r.html, "og:title").slice(0, 120) } : null;
+  });
+  for (const t of tentativas) { try { const x = await t(); if (x) return x; } catch (e) { console.error("instagram:", String(e).slice(0, 120)); } }
+  return null;
+}
+
 async function baixarImagem(url: URL): Promise<{ base64: string; mime: string }> {
   if (!HOSTS_IMAGEM.some((r) => r.test(url.hostname))) throw new Error("host de imagem não permitido");
   const r = await fetch(url, { headers: { "User-Agent": UA }, redirect: "follow" });
@@ -122,6 +157,32 @@ async function gerarProva(joia: any, pessoa: any, tipo: string) {
   return { base64: inl.data as string, mime: (inl.mimeType || inl.mime_type || "image/png") as string };
 }
 
+
+// ───── identifica as joias da foto (uma ou várias) ─────
+const TIPOS_ENUM = Object.keys(TIPOS);
+async function detectarJoias(foto: any) {
+  const key = Deno.env.get("GEMINI_API_KEY");
+  if (!key) throw new Error("GEMINI_API_KEY ausente");
+  const modelo = Deno.env.get("GEMINI_VISION_MODEL") || Deno.env.get("GEMINI_TEXT_MODEL") || "gemini-flash-latest";
+  const prompt = `Esta é a foto (ou capa de vídeo) de um anúncio de joalheria. Liste cada JOIA diferente que aparece (colar/pingente/corrente, brinco, anel, pulseira, piercing, relógio). ` +
+    `Para cada uma devolva: "tipo" (um de: ${TIPOS_ENUM.join(", ")}), "nome" (curto, em português, ex.: "Brinco argola dourado"), "box" [ymin,xmin,ymax,xmax] em escala 0-1000 ao redor da joia. ` +
+    `Se a joia estiver sendo usada por uma pessoa, a caixa deve cobrir só a joia (com pequena margem). Se um par de brincos aparece, é UM item. Máximo 8 itens. Se não houver joia, devolva lista vazia. Responda só o JSON: [{"tipo":"","nome":"","box":[0,0,0,0]}]`;
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: foto.mime, data: foto.base64 } }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.1 } }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("gemini " + r.status);
+  const t = d?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "[]";
+  let lista: any[] = [];
+  try { lista = JSON.parse(t.replace(/^```json|```$/g, "").trim()); } catch { lista = []; }
+  return (Array.isArray(lista) ? lista : []).slice(0, 8).map((x: any) => {
+    const b = Array.isArray(x.box) ? x.box.map((n: any) => Math.max(0, Math.min(1000, Number(n) || 0))) : [0, 0, 1000, 1000];
+    const tipo = TIPOS[String(x.tipo)] ? String(x.tipo) : "";
+    return { tipo, nome: String(x.nome || "Joia").slice(0, 50), box: b.length === 4 && b[2] > b[0] && b[3] > b[1] ? b : [0, 0, 1000, 1000] };
+  });
+}
+
 const fotoValida = (f: any) =>
   f && typeof f.base64 === "string" && /^image\/(jpeg|png|webp)$/.test(String(f.mime)) &&
   f.base64.length > 1000 && f.base64.length < 5_500_000; // ~4 MB (o navegador já reduz para 1280 px)
@@ -150,19 +211,35 @@ Deno.serve(async (req) => {
       try {
         // Imagem direta do site
         if (/\.(jpe?g|png|webp)$/i.test(u.pathname)) return json({ ok: true, foto: await baixarImagem(u), titulo: "" });
-        const r = await fetch(u, { headers: { "User-Agent": UA, "Accept-Language": "pt-BR" }, redirect: "follow" });
+        if (ehInstagram(host)) {
+          const x = await imagemDoInstagram(u);
+          const iu = x && urlSegura(x.img);
+          if (!iu) return json({ error: "O Instagram não deixou abrir esse post. Tire um print da joia e envie como foto.", motivo: "instagram-sem-imagem" }, 422);
+          return json({ ok: true, foto: await baixarImagem(iu), titulo: x!.titulo });
+        }
+        const r = await pegarHtml(u.toString(), UA);
         const fim = new URL(r.url);
-        if (!ehInstagram(fim.hostname) && !(cfg.hostsSite || []).includes(fim.hostname)) return json({ error: erro }, 422);
-        const html = (await r.text()).slice(0, 600_000);
-        const og = meta(html, "og:image");
-        const img = og && urlSegura(new URL(og, fim).toString());
-        if (!img) return json({ error: erro }, 422);
-        const titulo = meta(html, "og:title").slice(0, 120);
+        if (!(cfg.hostsSite || []).includes(fim.hostname)) return json({ error: erro }, 422);
+        const og = meta(r.html, "og:image");
+        const img = og && urlSegura(new URL(decodeHtml(og), fim).toString());
+        if (!img) return json({ error: erro, motivo: "sem-og-image" }, 422);
+        const titulo = meta(r.html, "og:title").slice(0, 120);
         return json({ ok: true, foto: await baixarImagem(img), titulo });
       } catch (e) {
         console.error("buscarLink:", String(e));
-        return json({ error: erro }, 422);
+        return json({ error: erro, motivo: String(e).slice(0, 80) }, 422);
       }
+    }
+
+    if (op === "detectar") {
+      if (!cfg.ligado) return json({ error: "O provador está em manutenção." }, 503);
+      if (!fotoValida(p.foto)) return json({ error: "Foto inválida." }, 400);
+      const usos = await lerUsos(); const h = await hashIp(req);
+      usos.detectar = usos.detectar || {};
+      if ((usos.detectar[h] || 0) >= 30) return json({ ok: true, joias: [] }); // sem erro: a pessoa escolhe o tipo na mão
+      usos.detectar[h] = (usos.detectar[h] || 0) + 1; await gravarUsos(usos);
+      try { return json({ ok: true, joias: await detectarJoias(p.foto) }); }
+      catch (e) { console.error("detectar:", String(e).slice(0, 120)); return json({ ok: true, joias: [] }); }
     }
 
     if (op === "provar") {

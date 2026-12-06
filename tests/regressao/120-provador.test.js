@@ -24,5 +24,6 @@ module.exports = { casos: [
     t.ok(s.includes('/functions/v1/provador-api'), 'usa provador-api');
     t.ok(!/db-gateway|gestao_config|localStorage|sessionStorage|generativelanguage|AIza/.test(s), 'sem área interna nem chave de IA');
     t.ok(/id="aceite"/.test(s), 'tem aceite do uso da foto');
+    t.ok(/'detectar'/.test(s) && /escolherJoia/.test(s), 'foto com várias joias: a pessoa escolhe uma');
   } },
 ] };
