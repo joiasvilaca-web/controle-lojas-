@@ -14,7 +14,7 @@ module.exports = { casos: [
       const dentroDeRetorno = new RegExp('json\\(\\{[^}]*\\b' + k + '\\b', 'i').test(s);
       t.ok(!dentroDeRetorno, 'resposta pública não pode conter ' + k);
     });
-    t.ok(/Não encontramos uma via com esses dados/.test(s), 'erro genérico do acompanhar');
+    t.ok(/Não encontramos nenhuma via com esses dados/.test(s), 'erro genérico do acompanhar');
   } },
   { nome: 'páginas públicas só falam com cartao-publico', rodar: async ({ t }) => {
     ['links.html', 'cartao.html'].forEach(f => {

@@ -4,7 +4,7 @@
 // REGRA: só devolve campo PÚBLICO. Nunca devolve id de funcionário, e-mail, nível de acesso, CPF, valores,
 // observações internas, custo, nem lista de vendedoras (o cartão só abre pelo "nome" exato).
 //
-// Ops: links · cartao { slug } · acompanhar { via, telefone } · clique { chave }
+// Ops: links · cartao { slug } · acompanhar { via } ou { nome, telefone } · clique { chave }
 // Config editável: tabela site_config, id = "links" (payload). Lojas e vendedoras vêm de gestao_config (só leitura).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -28,6 +28,16 @@ const bonito = (s: string) => String(s || "").toLowerCase().split(/\s+/).filter(
   .map((p, i) => (i > 0 && MINUSCULAS.has(p)) ? p : p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
 const soDigitos = (s: unknown) => String(s || "").replace(/\D/g, "");
 const txt = (v: unknown, max = 200) => String(v ?? "").slice(0, max);
+
+const normNome = (s: unknown) => semAcento(String(s || "")).toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+function dataEntrega(p: any): string {
+  let ms = NaN;
+  const r = p.retirada;
+  if (r && r.em) ms = Date.parse(r.em);
+  if (isNaN(ms) && Number(p.statusEm)) ms = Number(p.statusEm);
+  if (isNaN(ms)) return "";
+  return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(ms)).replace(", ", " às ");
+}
 
 // Telefone para comparar: DDD + últimos 8 dígitos (ignora o 55 e o 9 extra).
 function chaveTel(s: unknown): string {
@@ -144,25 +154,47 @@ Deno.serve(async (req: Request) => {
     }
 
     if (op === "acompanhar") {
-      const FALHA = { error: "Não encontramos uma via com esses dados. Confira o número da via e o telefone cadastrado." };
+      // Dois jeitos: (1) número da via → mostra só aquela via; (2) nome completo + telefone → lista as vias em aberto.
+      // Via entregue: só informa "entregue" com data e hora (nunca abre o acompanhamento).
+      const FALHA = { error: "Não encontramos nenhuma via com esses dados. Confira o número da via, ou o nome completo e o telefone cadastrado." };
       const via = txt(params.via, 30).toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const nome = normNome(txt(params.nome, 120));
       const tel = chaveTel(params.telefone);
-      if (estourou("ip:" + ip, 8, 10 * 60_000) || estourou("via:" + via, 6, 60 * 60_000) || estourou("geral", 150, 60 * 60_000)) {
+      if (estourou("ip:" + ip, 20, 10 * 60_000) || estourou("geral", 300, 60 * 60_000)) {
         return json({ error: "Muitas tentativas. Tente de novo mais tarde ou fale com a loja." }, 429);
       }
-      if (via.length < 3 || !tel) { marcar("ip:" + ip); await espera(300); return json(FALHA, 404); }
-      // A via tem dois números: o código (JN239P) e o número impresso (JN-399). Aceita qualquer um dos dois.
-      const m = via.match(/^([A-Z]+)(\d+)$/);
-      const [r1, r2] = await Promise.all([
-        sb.from("ordens_servico").select("id,payload").eq("payload->>codigoVia", via).limit(5),
-        m ? sb.from("ordens_servico").select("id,payload").eq("payload->>via", `${m[1]}-${m[2]}`).limit(5) : Promise.resolve({ data: [], error: null } as any),
-      ]);
-      if (r1.error) throw r1.error;
-      if (r2.error) throw r2.error;
-      const data = [...(r1.data || []), ...(r2.data || [])];
-      const achada = data.find((r: any) => r.payload && r.payload.status !== "rascunho" && chaveTel(r.payload.telefone) === tel);
-      if (!achada) { marcar("ip:" + ip); marcar("via:" + via); marcar("geral"); await espera(300); return json(FALHA, 404); }
-      return json({ ok: true, url: "/acompanhar.html?id=" + encodeURIComponent(achada.id) });
+      marcar("ip:" + ip); marcar("geral");
+      let achadas: any[] = [];
+      if (via) {
+        if (via.length < 3) { await espera(300); return json(FALHA, 404); }
+        const m = via.match(/^([A-Z]+)(\d+)$/);
+        const [r1, r2] = await Promise.all([
+          sb.from("ordens_servico").select("id,payload").eq("payload->>codigoVia", via).limit(5),
+          m ? sb.from("ordens_servico").select("id,payload").eq("payload->>via", `${m[1]}-${m[2]}`).limit(5) : Promise.resolve({ data: [], error: null } as any),
+        ]);
+        if (r1.error) throw r1.error;
+        if (r2.error) throw r2.error;
+        achadas = [...(r1.data || []), ...(r2.data || [])];
+      } else {
+        if (nome.split(" ").length < 2 || !tel) { await espera(300); return json(FALHA, 404); }
+        // vogais e c viram curinga para casar com acento ("jose" acha "JOSÉ")
+        const padrao = nome.split(" ")[0].replace(/[aeiouc]/g, "_") + "%";
+        const { data, error } = await sb.from("ordens_servico").select("id,payload").ilike("payload->>cliente", padrao).limit(400);
+        if (error) throw error;
+        achadas = (data || []).filter((r: any) => normNome(r.payload && r.payload.cliente) === nome && chaveTel(r.payload.telefone) === tel);
+      }
+      achadas = achadas.filter((r: any) => r.payload && !["rascunho", "cancelado"].includes(String(r.payload.status)));
+      if (!achadas.length) { marcar("ip:" + ip); await espera(300); return json(FALHA, 404); }
+      const itens = achadas.map((r: any) => {
+        const p = r.payload;
+        const numero = String(p.via || p.codigoVia || "");
+        if (p.status === "entregue") return { via: numero, entregue: true, entregueEm: dataEntrega(p) };
+        return { via: numero, entregue: false, url: "/acompanhar.html?id=" + encodeURIComponent(r.id) };
+      });
+      const abertas = itens.filter((i) => !i.entregue);
+      // Nome: só as em aberto; se só houver entregues, mostra a(s) entregue(s). Número da via: mostra a via pedida.
+      const lista = via ? itens : (abertas.length ? abertas : itens);
+      return json({ ok: true, vias: lista.slice(0, 20) });
     }
 
     if (op === "clique") {

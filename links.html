@@ -93,10 +93,12 @@
     if((d.botoes||[]).length){ h += '<h2>Serviços</h2>'; d.botoes.forEach(function(b){ h += botao(b, slug(b.titulo), '', '💍'); }); }
     h += '<button type="button" class="btn" id="abrirAcomp"><span class="ic">🔎</span><span class="tx">Acompanhar meu pedido<small>Veja em que etapa está a sua joia</small></span><span class="seta">›</span></button>'
       +'<form class="form" id="formAcomp" autocomplete="off">'
-      +'<label for="aVia">Número da via (está no seu comprovante)</label><input id="aVia" inputmode="text" autocapitalize="characters" placeholder="Ex.: JN-399" maxlength="20" required>'
-      +'<label for="aTel">Telefone cadastrado na loja</label><input id="aTel" inputmode="tel" placeholder="(32) 90000-0000" maxlength="20" required>'
-      +'<button class="btn destaque" type="submit" style="margin:12px 0 0;justify-content:center"><span class="tx" style="flex:none">Ver meu pedido</span></button>'
-      +'<p class="msg" id="aMsg" role="alert"></p></form>';
+      +'<label for="aVia">Número da via (está no seu comprovante)</label><input id="aVia" inputmode="text" autocapitalize="characters" placeholder="Ex.: JN-399" maxlength="20">'
+      +'<p class="nota" style="text-align:center;margin:12px 0 0">— ou —</p>'
+      +'<label for="aNome">Nome completo</label><input id="aNome" autocomplete="off" placeholder="Como está no cadastro" maxlength="80">'
+      +'<label for="aTel">Telefone cadastrado na loja</label><input id="aTel" inputmode="tel" placeholder="(32) 90000-0000" maxlength="20">'
+      +'<button class="btn destaque" type="submit" style="margin:12px 0 0;justify-content:center"><span class="tx" style="flex:none">Buscar meu pedido</span></button>'
+      +'<p class="msg" id="aMsg" role="alert"></p><div id="aRes"></div></form>';
     if((d.grupos||[]).length){ h += '<h2>Grupos de ofertas no WhatsApp</h2>'; d.grupos.forEach(function(b){ h += botao(b, slug(b.titulo), '', '🎁'); }); }
     if((d.lojas||[]).length){ h += '<h2>Nossas lojas</h2>'; d.lojas.forEach(function(l){ h += lojaCard(l); }); }
     h += '<p class="rodape">Vilaça Joias · Juiz de Fora - MG</p>';
@@ -106,10 +108,18 @@
     document.getElementById('abrirAcomp').addEventListener('click', function(){ var f = document.getElementById('formAcomp'); f.classList.toggle('aberto'); if(f.classList.contains('aberto')) document.getElementById('aVia').focus(); });
     document.getElementById('formAcomp').addEventListener('submit', function(ev){
       ev.preventDefault();
-      var msg = document.getElementById('aMsg'); msg.className = 'msg'; msg.textContent = 'Buscando…';
-      chamar('acompanhar', { via: document.getElementById('aVia').value, telefone: document.getElementById('aTel').value }).then(function(r){
-        if(r.ok && r.url){ location.href = r.url; return; }
-        msg.className = 'msg erro'; msg.textContent = r.error || 'Não foi possível buscar agora.';
+      var msg = document.getElementById('aMsg'), res = document.getElementById('aRes'); msg.className = 'msg'; res.innerHTML = '';
+      var via = document.getElementById('aVia').value.trim(), nome = document.getElementById('aNome').value.trim(), tel = document.getElementById('aTel').value.trim();
+      if(!via && !(nome && tel)){ msg.className = 'msg erro'; msg.textContent = 'Informe o número da via, ou o nome completo e o telefone.'; return; }
+      msg.textContent = 'Buscando…';
+      chamar('acompanhar', via ? { via: via } : { nome: nome, telefone: tel }).then(function(r){
+        if(!(r.ok && r.vias)){ msg.className = 'msg erro'; msg.textContent = r.error || 'Não foi possível buscar agora.'; return; }
+        msg.textContent = '';
+        res.innerHTML = r.vias.map(function(v){
+          if(v.entregue) return '<div class="card"><h3>Via '+esc(v.via)+'</h3><p>✅ Entregue'+(v.entregueEm?' em '+esc(v.entregueEm):'')+'.</p></div>';
+          return '<a class="btn destaque" href="'+esc(urlOk(v.url))+'" style="margin-top:10px"><span class="ic">💍</span><span class="tx">Via '+esc(v.via)+'<small>Toque para ver o andamento</small></span><span class="seta">›</span></a>';
+        }).join('');
+        if(r.vias.length===1 && !r.vias[0].entregue){ location.href = r.vias[0].url; }
       }).catch(function(){ msg.className = 'msg erro'; msg.textContent = 'Sem conexão. Tente de novo.'; });
     });
   }).catch(function(){
