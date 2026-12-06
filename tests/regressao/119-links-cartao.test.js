@@ -5,6 +5,7 @@ const ler = f => fs.readFileSync(path.join(RAIZ, f), 'utf8');
 module.exports = { casos: [
   { nome: 'vercel.json tem as rotas /links e /c/:nome', rodar: async ({ t }) => {
     const v = JSON.parse(ler('vercel.json'));
+    t.ok((v.rewrites || []).some(r => r.source === '/cliente' && r.destination === '/links.html'), 'rota /cliente');
     t.ok((v.rewrites || []).some(r => r.source === '/links' && r.destination === '/links.html'), 'rota /links');
     t.ok((v.rewrites || []).some(r => r.source === '/c/:nome' && r.destination === '/cartao.html'), 'rota /c/:nome');
   } },
