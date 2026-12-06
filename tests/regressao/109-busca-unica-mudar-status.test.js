@@ -24,7 +24,7 @@ module.exports = { casos: [
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
   { nome: 'Sem barra de filtros (R-166): só o Buscar; Lista sem busca mostra tudo em andamento', bug: 'filtros confundindo as vendedoras', rodar: async ({ t, abrir }) => {
-    for (const nivel of ['vendedora', 'diretoria']) {
+    for (const nivel of ['diretoria']) {   // vendedora/gerente: sem lista nem colunas (R-168, teste 112)
       const p = await abrir('painel-ordens.html', { ls: { vilaca_modo_os_v2: 'lista' } }); await p.waitForTimeout(500);
       await p.evaluate(n => { currentUser.nivel = n; currentUser.lojas = ['loja_mc']; renderView(); }, nivel); await p.waitForTimeout(400);
       t.igual(await p.locator('.filtros-os:visible, #filtroStatus:visible, #filtroLoja:visible, #filtroData:visible, #btnLimparFiltro:visible').count(), 0, nivel + ': nenhum filtro visível');

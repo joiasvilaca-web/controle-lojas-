@@ -4,6 +4,7 @@ async function comNivel(abrir, nivel, w) {
   const p = await abrir('painel-ordens.html', { w: w || 1300, ls: { vilaca_modo_os_v2: 'lista' } }); await p.waitForTimeout(500);
   await p.evaluate(n => { currentUser.nivel = n; currentUser.lojas = ['loja_mc']; renderView(); const h = document.getElementById('filtroHoje'); h.checked = false; h.dispatchEvent(new Event('input')); }, nivel);
   await p.waitForTimeout(400);
+  await p.locator('#bvSecaoPedidos .bv-campo').fill('maria'); await p.waitForTimeout(500);   // R-168: vendedora/gerente só veem a lista ao buscar
   return p;
 }
 const acoes = p => p.evaluate(() => { const tr = document.querySelector('.tabela-os tbody tr'); const tem = s => !!tr.querySelector(s);
