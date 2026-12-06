@@ -47,10 +47,10 @@
   }
   function celularOk(t){ var d=String(t||'').replace(/\D/g,''); if(d.length===13&&d.indexOf('55')===0) d=d.slice(2); return d.length===11 && Number(d.slice(0,2))>=11 && d.charAt(2)==='9'; }
 
-  function linhaHtml(order, ob){
+  function linhaHtml(order, ob, opc){   // opc.rotulo: texto do botão quando ainda não há recado (04/12: "Falar com cliente")
     var r=ob&&ob.recado;
     var ids='data-oid="'+esc(order.id)+'" data-obid="'+esc(ob.id)+'"';
-    if(!r||!r.texto) return '<div class="rc-btns"><button type="button" class="rc-b sm" data-rc="editar" '+ids+'>'+ic('mensagem',14)+' Escrever recado para o cliente</button></div>';
+    if(!r||!r.texto) return '<div class="rc-btns"><button type="button" class="rc-b sm" data-rc="editar" '+ids+'>'+ic('mensagem',14)+' '+esc((opc&&opc.rotulo)||'Escrever recado para o cliente')+'</button></div>';
     var estado=r.enviadoEm?'<span class="rc-sent" title="Enviado ao cliente por '+esc(r.enviadoPor||'')+'">'+ic('check',13)+' Enviado '+esc(dh(r.enviadoEm))+(r.enviadoPor?' · '+esc(r.enviadoPor):'')+'</span>'
       :(r.filaEm?'<span class="rc-fila">Na fila de envio…</span>':'');
     return '<div class="rc-linha"><div class="rc-top">'+ic('mensagem',14)+' Recado para o cliente'+(r.por?' <span class="muted" style="font-weight:500;">· '+esc(r.por)+'</span>':'')+' '+estado+'</div>'

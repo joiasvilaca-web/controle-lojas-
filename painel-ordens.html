@@ -271,6 +271,20 @@
   .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;}
   .resumo-os{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:4px 2px 12px;font-size:13px;color:var(--ink-faint);}
   .resumo-os b{color:var(--ink);font-weight:700;}
+  /* 04/12 (R-168): cards de pendência e sem pagamento lançado */
+  .av-os{margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);}
+  .av-pend{border-color:var(--st-laranja,#c26a00);}
+  .av-sempag{border-color:var(--danger);}
+  .av-os-t{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14.5px;color:var(--ink);}
+  .av-os-n{display:inline-flex;min-width:22px;height:22px;padding:0 7px;border-radius:999px;background:var(--danger-soft);color:var(--danger);font-size:12.5px;align-items:center;justify-content:center;}
+  .av-os-sub,.av-os-vazio{font-size:13px;color:var(--ink-faint);margin-top:4px;}
+  .av-pend-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:10px;margin-top:10px;}
+  .av-pend-card{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);}
+  .av-pend-top{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:13.5px;}
+  .av-pend-motivo{margin:6px 0 2px;padding:6px 8px;border-radius:8px;background:var(--st-laranja-soft);color:var(--st-laranja);font-size:13px;}
+  .av-sp-lista{display:flex;flex-direction:column;gap:6px;margin-top:10px;max-height:320px;overflow:auto;}
+  .av-sp-linha{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);flex-wrap:wrap;}
+  .av-sp-cli{flex:1 1 180px;min-width:0;} .av-sp-cli small{display:block;font-size:12px;color:var(--ink-faint);}
   /* 04/12 (R-164): busca única + Mudar status guiado */
   .resumo-os .busca-ativa{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:8px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);color:var(--ink-soft);}
   .filtros-os.em-busca > :not(#btnLimparFiltro){opacity:.5;}
@@ -6830,7 +6844,7 @@ function renderPainel(main){
       <div>
         <h1 class="page-title">Pedidos lançados</h1>
         <p class="page-sub">Acompanhe e atualize cada pedido. Os entregues ficam ocultos — digite o nome ou o código em Buscar pedido para achá-los.</p>
-        <div class="modo-os" role="group" aria-label="Como mostrar os pedidos" style="margin-top:10px;">
+        <div class="modo-os" role="group" aria-label="Como mostrar os pedidos" style="margin-top:10px;${ehVG ? 'display:none;' : ''}">
           <button type="button" data-modo-os="lista" class="${modoListaOS()==='lista'?'ativo':''}">${ico('lista',15)} Lista</button>
           <button type="button" data-modo-os="quadro" class="${modoListaOS()==='quadro'?'ativo':''}">${ico('grade',15)} Quadro</button>
         </div>
@@ -6869,6 +6883,7 @@ function renderPainel(main){
       <label class="chk"><input type="checkbox" id="filtroHoje"> Só gerados hoje</label>
       <button class="btn btn-ghost btn-sm" id="btnLimparFiltro">${ico('x',14)} Limpar filtros</button>
     </div>
+    <div id="painelAvisosOS"></div>
     <div id="resumoValores" class="resumo-os"></div>
     <div class="card tabela-card">
       <div id="tabelaWrap" class="tabela-scroll"></div>
@@ -6929,6 +6944,48 @@ function renderPainel(main){
   const fBusca = document.getElementById('filtroBusca');
   const fSemPagamento = document.getElementById('filtroSemPagamento');
   const fHoje = document.getElementById('filtroHoje');
+
+  /* ── 04/12 (Felipe, R-168) CARDS DE PENDÊNCIA + SEM PAGAMENTO LANÇADO ─────────────────────────────────────────── */
+  const obsOficinaVia = o=> (o.observacoes||[]).filter(x=> x && x.origem==='oficina').sort((a,b)=> (b.criadoEm||0)-(a.criadoEm||0))[0];
+  /** Pendência ainda aberta = a loja não deu o Ciente nem mandou recado ao cliente (mesma regra de R-082/R-149). */
+  const pendenciaAberta = o=>{ if(!o || o.status!=='pendencia') return false; const ob = obsOficinaVia(o); return !(ob && (ob.ciente===true || (ob.recado && ob.recado.enviadoEm))); };
+  const daMinhaLoja = o=>{ if(fLoja.value) return o.lojaId===fLoja.value; if(currentUser.nivel==='vendedora' && (currentUser.lojas||[]).length) return currentUser.lojas.includes(o.lojaId); return true; };
+  function ctxPendencia(){
+    return Object.assign({}, recadoCtx(), {
+      aoMudar: ()=> renderTable(),
+      ciente: async (oid, obid)=>{ const o = orders.find(x=>x.id===oid); const ob = o && (o.observacoes||[]).find(x=>x.id===obid); if(!ob) return false;
+        if(!ob.ciente){ ob.ciente = true; ob.cienteNome = String((currentUser && (currentUser.apelido||currentUser.nome))||'').toUpperCase(); ob.cienteEm = Date.now(); }
+        await saveOrders(); return true; },
+    });
+  }
+  function desenharAvisosOS(buscando){
+    const box = document.getElementById('painelAvisosOS'); if(!box) return;
+    if(buscando || currentUser.nivel==='oficina'){ box.innerHTML = ''; return; }
+    let html = '';
+    if(ehVG){
+      const pend = orders.filter(o=> pendenciaAberta(o) && daMinhaLoja(o)).sort((a,b)=> String(a.data||'').localeCompare(String(b.data||'')));
+      html += `<section class="av-os av-pend" aria-label="Pedidos em pendência"><div class="av-os-t">${ico('alerta',16)} Pedidos em pendência <span class="av-os-n">${pend.length}</span></div>`
+        + (pend.length ? `<div class="av-pend-lista">${pend.map(o=>{
+            const ob = obsOficinaVia(o), motivo = ob ? String(ob.descricao||'').replace(/^\[OFICINA\]\s*/,'').trim() : '';
+            const falar = (window.RecadoCliente && ob && o.telefone) ? RecadoCliente.linhaHtml(o, ob, { rotulo:'Falar com cliente' }) : `<div class="rc-btns"><button type="button" class="rc-b sm" data-pend-wa="${escapeHtml(o.id)}">${ico('mensagem',14)} Falar com cliente</button></div>`;
+            return `<article class="av-pend-card"><div class="av-pend-top"><span class="via">${escapeHtml(viaTxt(o)||'—')}</span><b>${escapeHtml(o.cliente||'Sem cliente')}</b>${siglaLojaHtml(o.lojaId, nomeLojaOrder(o))}<span class="muted">${o.vendedora?'Vendedora: '+escapeHtml(o.vendedora)+' · ':''}${o.serviceTypeName?escapeHtml(o.serviceTypeName)+' · ':''}agenda ${fmtDate(dataExibicaoVia(o.data))}</span></div>`
+              + (motivo ? `<div class="av-pend-motivo"><b>Oficina:</b> ${escapeHtml(motivo)}</div>` : '')
+              + `${falar}<div class="rc-btns" style="margin-top:6px;">${(window.RecadoCliente && ob) ? RecadoCliente.cienteHtml(o, ob) : ''}<button type="button" class="rc-b sm" data-pend-abrir="${escapeHtml(o.id)}">${ico('olho',14)} Abrir via</button></div></article>`;
+          }).join('')}</div>` : `<div class="av-os-vazio">Nenhuma pendência aberta. Para achar uma via, use o Buscar pedido.</div>`)
+        + `</section>`;
+    }
+    const semPag = orders.filter(o=> o && !['rascunho','cancelado','abandonada'].includes(o.status) && semPagamentoLancado(o) && (daMinhaLoja(o) || ehGestaoLoja())).sort((a,b)=> (b.criadoEm||0)-(a.criadoEm||0));
+    if(semPag.length){
+      html += `<section class="av-os av-sempag" aria-label="Pedidos sem pagamento lançado"><div class="av-os-t">${ico('alerta',16)} Sem pagamento lançado e com valor zerado <span class="av-os-n">${semPag.length}</span></div>`
+        + `<div class="av-os-sub">Garantia e cortesia ficam de fora. Abra a via para lançar o pagamento.</div>`
+        + `<div class="av-sp-lista">${semPag.slice(0, 60).map(o=>`<div class="av-sp-linha"><span class="via">${escapeHtml(viaTxt(o)||'—')}</span><span class="av-sp-cli"><b>${escapeHtml(o.cliente||'Sem cliente')}</b><small>${escapeHtml([o.serviceTypeName, o.vendedora, fmtDate(dataExibicaoVia(o.data))].filter(Boolean).join(' · '))}</small></span>${siglaLojaHtml(o.lojaId, nomeLojaOrder(o))}${seloStatusHtml(o.status)}<button type="button" class="btn btn-accent btn-sm" data-sp-pagar="${escapeHtml(o.id)}">Lançar pagamento</button></div>`).join('')}${semPag.length>60 ? `<div class="av-os-vazio">Mais ${semPag.length-60} — use o Buscar pedido.</div>` : ''}</div></section>`;
+    }
+    box.innerHTML = html;
+    if(window.RecadoCliente) RecadoCliente.ligar(box, ctxPendencia());
+    box.querySelectorAll('[data-pend-wa]').forEach(b=> b.addEventListener('click', ()=>{ const o = orders.find(x=>x.id===b.dataset.pendWa); if(o) sendWhatsApp(o); }));
+    box.querySelectorAll('[data-pend-abrir]').forEach(b=> b.addEventListener('click', ()=> openEditModal(b.dataset.pendAbrir, true)));
+    box.querySelectorAll('[data-sp-pagar]').forEach(b=> b.addEventListener('click', ()=> openEditModal(b.dataset.spPagar, false, true)));
+  }
 
   /* ── 04/12 (Felipe, R-164) BUSCA ÚNICA + MUDAR STATUS ─────────────────────────────────────────────
      Um campo só ("Buscar pedido"): enquanto digita, a lista de baixo mostra os pedidos achados em qualquer data, loja e status.
@@ -7202,6 +7259,12 @@ function renderPainel(main){
        (os outros filtros ficam de fora até limpar a busca) e sempre em Lista, para o status ficar à mão em cada linha. */
     const termoBusca = textoBuscaOS(), buscando = !!termoBusca;
     { const fl = document.querySelector('.filtros-os'); if(fl) fl.classList.toggle('em-busca', buscando); }
+    /* 04/12 (Felipe, R-168): vendedora e gerente não têm mais colunas/lista de status: a via se acha só pelo Buscar pedido.
+       Sem busca aparecem só os cards de PENDÊNCIA (com "Falar com cliente") e os pedidos sem pagamento lançado e com valor zerado. */
+    const semColunas = ehVG && !buscando;
+    desenharAvisosOS(buscando);
+    { const tc = document.querySelector('.tabela-card'); if(tc) tc.style.display = semColunas ? 'none' : ''; }
+    if(semColunas){ document.getElementById('resumoValores').innerHTML = ''; return; }
     if(modoListaOS()==='quadro' && !buscando){ renderProntosCard(); renderQuadro(); return; }
     renderProntosCard();
     let list = [...orders];
