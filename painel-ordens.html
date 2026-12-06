@@ -3484,6 +3484,11 @@ async function saldoRealDaOrdem(o){
   return pend;
 }
 async function bloqueioSaldoEntrega(o){
+  if(o && Array.isArray(o.itens)){   // 06/12 (R-170): não entrega via sem item ou com item zerado que não é cortesia/garantia
+    if(!o.itens.filter(it=>it && !it.devolvido).length){ showToast('Esta via não tem item lançado. Abra a via e lance o item antes de marcar como entregue.'); return true; }
+    const z = itensValorZeradoOs(o.itens);
+    if(z.length){ showToast('Esta via tem item com valor zerado (' + z.map(it=> nomeItemOs(it, o.itens.indexOf(it))).join(', ') + '). Abra a via e lance o valor, ou marque CORTESIA ou GARANTIA, antes de marcar como entregue.'); return true; }
+  }
   const pend = await saldoRealDaOrdem(o);
   if(pend > 0.009){
     showToast(o && o.fiadoDebitoId
@@ -4567,6 +4572,22 @@ function nomeItemOs(it, idx){
   return 'item ' + (idx+1) + (it.valorUnitario!=='' && it.valorUnitario!=null ? ' (R$ '+Number(it.valorUnitario).toFixed(2)+')' : ' (sem descrição)');
 }
 /** Valida o catálogo obrigatório. Retorna true se ok; senão mostra o aviso, abre as linhas para correção e retorna false. */
+/* 06/12 (Felipe, R-170): item com valor zerado só existe como CORTESIA ou GARANTIA (entra na estatística do que deixamos de ganhar).
+   Sem isso a via não salva nem vai para ENTREGUE; pedido sem nenhum item também não salva. */
+function itensValorZeradoOs(itens){ return (itens||[]).filter(it=> it && !it.devolvido && !it.semCobranca && !(Number(it.valorUnitario) > 0)); }
+const MSG_VALOR_ZERADO = 'Item com valor zerado não pode ser salvo. Se não vai cobrar, toque em CORTESIA ou GARANTIA no item (o valor entra na estatística); se vai cobrar, digite o valor.';
+function validarValorItensOs(holder, itensApi){
+  if(currentUser && currentUser.nivel==='oficina') return true;   // Oficina não lança item nem valor
+  const itens = itensOsParaSalvar(holder);
+  if(!itens.length){ showToast('Adicione pelo menos um item ao pedido.'); return false; }
+  const zerados = itensValorZeradoOs(itens);
+  if(!zerados.length) return true;
+  const nomes = zerados.map(r=> nomeItemOs(r, itens.indexOf(r)));
+  (holder.itens||[]).forEach(it=>{ if(zerados.some(r=>r.id===it.id)) it._modo = 'editar'; });
+  if(itensApi && typeof itensApi.refreshEstoque==='function'){ try{ itensApi.refreshEstoque(); }catch(e){} }
+  showToast('Valor zerado em: ' + nomes.join(', ') + '. ' + MSG_VALOR_ZERADO);
+  return false;
+}
 function validarCatalogoItensOs(holder, itensApi){
   const itens = itensOsParaSalvar(holder);
   const ruins = itensOsInvalidos(itens);
@@ -6042,6 +6063,7 @@ function renderNovaOrdem(main){
     }
     // Catálogo obrigatório: cada item ligado a um produto ou marcado como avulso
     if(!validarCatalogoItensOs(tempItensHolder, itensApiNova)) return;
+    if(!validarValorItensOs(tempItensHolder, itensApiNova)) return;   // R-170
     const itensNova = itensOsParaSalvar(tempItensHolder);
     const planoNova = planoConsumoDaOrdem({ itens: itensNova, lojaId: loja, lojaSaidaId: tempPagHolder.lojaSaidaId || '' });
     if(!(await confirmarDisponibilidadeOrdem(planoNova, null))) return;
@@ -6696,6 +6718,7 @@ function openEditModalCompleto(order, opts){
     let planoEdit = null;
     if(status !== 'rascunho' && status !== 'cancelado'){
       if(!validarCatalogoItensOs(editItensHolder, itensApiEdit)) return;
+      if(!validarValorItensOs(editItensHolder, itensApiEdit)) return;   // R-170
       if(!order.estoqueBaixadoEm){
         planoEdit = planoConsumoDaOrdem({ itens: itensOsParaSalvar(editItensHolder), lojaId: loja, lojaSaidaId: editPagHolder ? editPagHolder.lojaSaidaId : order.lojaSaidaId });
         if(!(await confirmarDisponibilidadeOrdem(planoEdit, order.id))) return;
