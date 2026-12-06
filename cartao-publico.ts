@@ -4,7 +4,7 @@
 // REGRA: só devolve campo PÚBLICO. Nunca devolve id de funcionário, e-mail, nível de acesso, CPF, valores,
 // observações internas, custo, nem lista de vendedoras (o cartão só abre pelo "nome" exato).
 //
-// Ops: links · cartao { slug } · acompanhar { via, telefone } ou { nome, telefone } · clique { chave }
+// Ops: links · cartao { slug } · acompanhar { via ou nome (parecido), telefone } · clique { chave }
 // Config editável: tabela site_config, id = "links" (payload). Lojas e vendedoras vêm de gestao_config (só leitura).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -118,6 +118,31 @@ const ETAPAS: Record<string, { titulo: string; texto: string }> = {
   abandonada: { titulo: "Prazo de retirada encerrado", texto: "O prazo para retirar esta peça terminou. Fale com a loja." },
 };
 
+// WhatsApp que envia o link da via (o do dia do serviço). Pode ser trocado em site_config "links" → waVia { padrao, <lojaId> }.
+const WA_VIA_PADRAO: Record<string, string> = { loja_rj: "https://wa.me/5532935007933" };
+
+// Distância de edição (para aceitar nome com erro de digitação).
+function dist(a: string, b: string): number {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let ant = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(ant[j] + 1, cur[j - 1] + 1, ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    ant = cur;
+  }
+  return ant[n];
+}
+const palavraParecida = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 4 && dist(a, b) <= (Math.max(a.length, b.length) >= 7 ? 2 : 1));
+// Nome parecido: o primeiro nome tem de bater (tolerando erro de digitação); se digitou sobrenome e o cadastro tem
+// sobrenome, pelo menos um sobrenome tem de bater também. O telefone exato continua sendo a trava principal.
+function nomeParecido(digitado: string, cadastro: string): boolean {
+  const LIG = new Set(["de", "da", "do", "das", "dos", "e"]);
+  const d = digitado.split(" ").filter((x) => x && !LIG.has(x)), k = cadastro.split(" ").filter((x) => x && !LIG.has(x));
+  if (!d.length || !k.length || !palavraParecida(d[0], k[0])) return false;
+  if (d.length === 1 || k.length === 1) return true;
+  return d.slice(1).some((x) => k.slice(1).some((y) => palavraParecida(x, y)));
+}
+
 const tent = new Map<string, number[]>();
 function estourou(chave: string, max: number, janelaMs: number): boolean {
   const agora = Date.now();
@@ -166,9 +191,10 @@ Deno.serve(async (req: Request) => {
     }
 
     if (op === "acompanhar") {
-      // Dois jeitos: (1) número da via + telefone → mostra só aquela via; (2) nome completo + telefone → lista as vias em aberto.
-      // Via entregue: só informa "entregue" com data e hora (nunca abre o acompanhamento).
-      const FALHA = { error: "Não encontramos nenhuma via com esses dados. Confira o número da via (ou o nome completo) e o telefone cadastrado." };
+      // Busca: (número da via OU nome, podendo ser parecido) + telefone cadastrado (sempre obrigatório e exato).
+      // Devolve só um RESUMO. O cartão completo (com código de retirada) NUNCA sai daqui: o cliente abre pelo link
+      // que a loja mandou no WhatsApp dele no dia do serviço (o botão só leva para a conversa).
+      const FALHA = { error: "Não encontramos nenhuma via com esses dados. Confira o número da via (ou o nome) e o telefone cadastrado." };
       const via = txt(params.via, 30).toUpperCase().replace(/[^A-Z0-9]/g, "");
       const nome = normNome(txt(params.nome, 120));
       const tel = chaveTel(params.telefone);
@@ -176,41 +202,41 @@ Deno.serve(async (req: Request) => {
         return json({ error: "Muitas tentativas. Tente de novo mais tarde ou fale com a loja." }, 429);
       }
       marcar("ip:" + ip); marcar("geral");
-      let achadas: any[] = [];
+      if (!tel || (!via && nome.length < 3) || (via && via.length < 3)) { await espera(300); return json(FALHA, 404); }
+      // Candidatas: todas as vias desse telefone (os 4 últimos dígitos ficam juntos em qualquer formato gravado).
+      const { data, error } = await sb.from("ordens_servico").select("id,payload").ilike("payload->>telefone", "%" + tel.slice(-4)).limit(300);
+      if (error) throw error;
+      let achadas = (data || []).filter((r: any) => r.payload && chaveTel(r.payload.telefone) === tel && !["rascunho", "cancelado"].includes(String(r.payload.status)));
       if (via) {
-        if (via.length < 3 || !tel) { await espera(300); return json(FALHA, 404); }
-        const m = via.match(/^([A-Z]+)(\d+)$/);
-        const [r1, r2] = await Promise.all([
-          sb.from("ordens_servico").select("id,payload").eq("payload->>codigoVia", via).limit(5),
-          m ? sb.from("ordens_servico").select("id,payload").eq("payload->>via", `${m[1]}-${m[2]}`).limit(5) : Promise.resolve({ data: [], error: null } as any),
-        ]);
-        if (r1.error) throw r1.error;
-        if (r2.error) throw r2.error;
-        achadas = [...(r1.data || []), ...(r2.data || [])].filter((r: any) => r.payload && chaveTel(r.payload.telefone) === tel);
+        achadas = achadas.filter((r: any) => {
+          const p = r.payload;
+          return String(p.codigoVia || "").toUpperCase().replace(/[^A-Z0-9]/g, "") === via || String(p.via || "").toUpperCase().replace(/[^A-Z0-9]/g, "") === via;
+        });
       } else {
-        if (nome.split(" ").length < 2 || !tel) { await espera(300); return json(FALHA, 404); }
-        // vogais e c viram curinga para casar com acento ("jose" acha "JOSÉ")
-        const padrao = nome.split(" ")[0].replace(/[aeiouc]/g, "_") + "%";
-        const { data, error } = await sb.from("ordens_servico").select("id,payload").ilike("payload->>cliente", padrao).limit(400);
-        if (error) throw error;
-        achadas = (data || []).filter((r: any) => normNome(r.payload && r.payload.cliente) === nome && chaveTel(r.payload.telefone) === tel);
+        achadas = achadas.filter((r: any) => nomeParecido(nome, normNome(r.payload.cliente)));
       }
-      achadas = achadas.filter((r: any) => r.payload && !["rascunho", "cancelado"].includes(String(r.payload.status)));
       if (!achadas.length) { marcar("ip:" + ip); await espera(300); return json(FALHA, 404); }
-      // SEGURANÇA: nunca devolve o link do acompanhamento completo (ele mostra o código de retirada). Só um resumo:
-      // etapa, previsão e loja. O link completo, com o código, só vai pelo WhatsApp que a loja envia ao número cadastrado.
       const lojasCfg: any[] = Array.isArray(c.cfg.lojas) ? c.cfg.lojas : [];
+      const waVia = c.links.waVia || {};
+      const dBR = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
       const itens = achadas.map((r: any) => {
         const p = r.payload;
         const numero = String(p.via || p.codigoVia || "");
         if (p.status === "entregue") return { via: numero, entregue: true, entregueEm: dataEntrega(p) };
         const e = ETAPAS[String(p.status)] || ETAPAS.aguardando;
         const l = lojasCfg.find((x: any) => x && x.id === p.lojaId);
-        const prev = /^\d{4}-\d{2}-\d{2}/.test(String(p.data || "")) ? String(p.data).slice(0, 10).split("-").reverse().join("/") : "";
-        return { via: numero, entregue: false, etapa: e.titulo, texto: e.texto, loja: l ? bonito(txt(l.nomePublico || l.nome, 80)) : "", previsao: p.status === "pronto" ? "" : prev };
+        const entrada = Number(p.criadoEm) ? dBR(new Date(Number(p.criadoEm) - 3 * 3600_000).toISOString()) : "";
+        const previsao = /^\d{4}-\d{2}-\d{2}/.test(String(p.data || "")) ? dBR(String(p.data)) : "";
+        const base = txt(waVia[p.lojaId] || WA_VIA_PADRAO[p.lojaId] || waVia.padrao || ((c.links.contatos || []).find((b: any) => b && b.tipo === "whatsapp") || {}).url || "", 300);
+        const whats = /^https:\/\/wa\.me\/\d+$/.test(base) ? base + "?text=" + encodeURIComponent("Olá! Quero ver o cartão da minha via " + numero + ".") : base;
+        return {
+          via: numero, entregue: false, etapa: e.titulo, texto: e.texto, entrada, previsao,
+          loja: l ? bonito(txt(l.nomePublico || l.nome, 80)) : "",
+          atendente: bonito(String(p.vendedora || "").trim().split(/\s+/)[0] || ""),
+          whats,
+        };
       });
       const abertas = itens.filter((i) => !i.entregue);
-      // Nome: só as em aberto; se só houver entregues, mostra a(s) entregue(s). Número da via: mostra a via pedida.
       const lista = via ? itens : (abertas.length ? abertas : itens);
       return json({ ok: true, vias: lista.slice(0, 20) });
     }
