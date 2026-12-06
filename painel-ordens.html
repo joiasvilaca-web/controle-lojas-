@@ -7498,6 +7498,27 @@ function renderPainel(main){
   }
   renderTable();
 }
+/** 06/12 (R-169): leitor de código do lote (Enviar para fábrica / Receber da fábrica) — cada via lida é marcada na lista. */
+function ligarLeitorLote(leitor, itens, atualiza){
+  const chave = t => String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  leitor.addEventListener('keydown', e=>{
+    if(e.key!=='Enter') return;
+    e.preventDefault();
+    const cod = chave(leitor.value); leitor.value = '';
+    if(!cod) return;
+    const alvo = itens().find(i=>i.dataset.cod===cod);
+    if(!alvo){ showToast('A via ' + cod + ' não está nesta lista — confira o status e a loja dela.'); return; }
+    if(alvo.checked){ showToast('A via ' + cod + ' já estava marcada.'); return; }
+    alvo.checked = true; atualiza();
+    const linha = alvo.closest('label');
+    try{ linha.scrollIntoView({ block:'nearest' }); }catch(x){}
+    linha.style.background = 'var(--ok-soft)';
+    setTimeout(()=>{ linha.style.background = ''; }, 900);
+  });
+  if(window.Leitor) Leitor.ligar(leitor, ()=> leitor.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', cancelable:true })));
+  setTimeout(()=>{ try{ leitor.focus(); }catch(e){} }, 80);
+}
+const LEITOR_LOTE_HTML = (id)=> `<input id="${id}" placeholder="Leia ou digite o código da via e tecle Enter" autocomplete="off" autocapitalize="characters" spellcheck="false" style="width:100%;min-height:44px;font-size:16px;font-weight:700;letter-spacing:.04em;padding:10px 12px;border:2px solid var(--accent);border-radius:10px;margin-bottom:10px;">`;
 /** Lote: pedidos APROVADOS da loja → ENVIADO P/ FÁBRICA (só número da via e nome). */
 function abrirEnviarParaFabrica(aoConcluir){
   const filtroLoja = (document.getElementById('filtroLoja')||{}).value || (window.__lojaAtual && window.__lojaAtual.id) || '';
@@ -7510,19 +7531,20 @@ function abrirEnviarParaFabrica(aoConcluir){
   }
   openModal(`
     <h3>ENVIAR PARA FÁBRICA</h3>
-    <p class="muted">Pedidos APROVADOS${nomeLoja?' — '+escapeHtml(nomeLoja):''}. Ao enviar, todos os marcados passam para ENVIADO P/ FÁBRICA.</p>
-    <label class="chk" style="margin:6px 0;"><input type="checkbox" id="efTodos" checked> Marcar todos (<span id="efQtd">${lista.length}</span>)</label>
+    <p class="muted">Pedidos APROVADOS${nomeLoja?' — '+escapeHtml(nomeLoja):''}. Leia o código de cada via que vai na caixa, ou marque na lista, uma a uma. As marcadas passam para ENVIADO P/ FÁBRICA.</p>
+    ${LEITOR_LOTE_HTML('efLeitor')}
+    <div class="muted" style="margin:6px 0;"><b><span id="efQtd">0</span> de ${lista.length}</b> marcados</div>
     <div style="max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:10px;">
-      ${lista.map(o=>`<label class="chk" style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);"><input type="checkbox" class="efItem" data-id="${o.id}" checked><span style="font-family:var(--mono);font-weight:700;">${escapeHtml(viaTxt(o)||'—')}</span><b>${escapeHtml(o.cliente||'')}</b></label>`).join('')}
+      ${lista.map(o=>`<label class="chk" style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);"><input type="checkbox" class="efItem" data-id="${o.id}" data-cod="${escapeHtml(String(o.codigoVia||viaTxt(o)||'').toUpperCase().replace(/[^A-Z0-9]/g,''))}"><span style="font-family:var(--mono);font-weight:700;">${escapeHtml(viaTxt(o)||'—')}</span><b>${escapeHtml(o.cliente||'')}</b></label>`).join('')}
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="efCancel">Cancelar</button>
-      <button class="btn btn-accent" id="efEnviar">${ico('ferramenta')} ENVIAR</button>
+      <button class="btn btn-accent" id="efEnviar" disabled>${ico('ferramenta')} ENVIAR</button>
     </div>`);
   const itens = ()=>[...document.querySelectorAll('.efItem')];
   const atualiza = ()=>{ const n = itens().filter(i=>i.checked).length; document.getElementById('efQtd').textContent = n; document.getElementById('efEnviar').disabled = n===0; };
-  document.getElementById('efTodos').addEventListener('change', e=>{ itens().forEach(i=>i.checked = e.target.checked); atualiza(); });
   itens().forEach(i=>i.addEventListener('change', atualiza));
+  ligarLeitorLote(document.getElementById('efLeitor'), itens, atualiza);
   document.getElementById('efCancel').addEventListener('click', closeModal);
   document.getElementById('efEnviar').addEventListener('click', async ()=>{
     const ids = itens().filter(i=>i.checked).map(i=>i.dataset.id);
@@ -7550,9 +7572,9 @@ function abrirReceberDaFabrica(aoConcluir){
   const chave = t => String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   openModal(`
     <h3>RECEBER DA FÁBRICA</h3>
-    <p class="muted">Vias LIBERADAS PELA FÁBRICA${nomeLoja?' — '+escapeHtml(nomeLoja):''}. Leia o código de cada via que chegou na caixa, ou marque na lista. As marcadas passam para DISPONÍVEL PARA RETIRADA e voltam para a loja.</p>
-    <input id="rfLeitor" placeholder="Leia ou digite o código da via e tecle Enter" autocomplete="off" autocapitalize="characters" spellcheck="false" style="width:100%;min-height:44px;font-size:16px;font-weight:700;letter-spacing:.04em;padding:10px 12px;border:2px solid var(--accent);border-radius:10px;margin-bottom:10px;">
-    <label class="chk" style="margin:6px 0;"><input type="checkbox" id="rfTodos"> Marcar todas — <b><span id="rfQtd">0</span> de ${lista.length}</b> marcadas</label>
+    <p class="muted">Vias LIBERADAS PELA FÁBRICA${nomeLoja?' — '+escapeHtml(nomeLoja):''}. Leia o código de cada via que chegou na caixa, ou marque na lista, uma a uma. As marcadas passam para DISPONÍVEL PARA RETIRADA e voltam para a loja.</p>
+    ${LEITOR_LOTE_HTML('rfLeitor')}
+    <div class="muted" style="margin:6px 0;"><b><span id="rfQtd">0</span> de ${lista.length}</b> marcadas</div>
     <div style="max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:10px;">
       ${lista.map(o=>`<label class="chk" style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);"><input type="checkbox" class="rfItem" data-id="${o.id}" data-cod="${escapeHtml(chave(o.codigoVia||viaTxt(o)||''))}"><span style="font-family:monospace;font-weight:700;min-width:72px;">${escapeHtml(o.codigoVia||viaTxt(o)||'—')}</span><span style="flex:1;">${escapeHtml(o.cliente||'')}</span></label>`).join('')}
     </div>
@@ -7565,27 +7587,9 @@ function abrirReceberDaFabrica(aoConcluir){
     const marcadas = itens().filter(i=>i.checked).length;
     document.getElementById('rfQtd').textContent = marcadas;
     document.getElementById('rfReceber').disabled = marcadas===0;
-    document.getElementById('rfTodos').checked = marcadas===itens().length;
   };
-  document.getElementById('rfTodos').addEventListener('change', e=>{ itens().forEach(i=>i.checked = e.target.checked); atualiza(); });
   itens().forEach(i=>i.addEventListener('change', atualiza));
-  const leitor = document.getElementById('rfLeitor');
-  leitor.addEventListener('keydown', e=>{
-    if(e.key!=='Enter') return;
-    e.preventDefault();
-    const cod = chave(leitor.value); leitor.value = '';
-    if(!cod) return;
-    const alvo = itens().find(i=>i.dataset.cod===cod);
-    if(!alvo){ showToast('A via ' + cod + ' não está nesta lista — confira se ela está como LIBERADA PELA FÁBRICA e se é desta loja.'); return; }
-    if(alvo.checked){ showToast('A via ' + cod + ' já estava marcada.'); return; }
-    alvo.checked = true; atualiza();
-    const linha = alvo.closest('label');
-    try{ linha.scrollIntoView({ block:'nearest' }); }catch(x){}
-    linha.style.background = 'var(--ok-soft)';
-    setTimeout(()=>{ linha.style.background = ''; }, 900);
-  });
-  if(window.Leitor) Leitor.ligar(leitor, ()=> leitor.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', cancelable:true })));   // 07/11: marca a via sozinha ao ler
-  setTimeout(()=>{ try{ leitor.focus(); }catch(e){} }, 80);
+  ligarLeitorLote(document.getElementById('rfLeitor'), itens, atualiza);
   document.getElementById('rfCancel').addEventListener('click', closeModal);
   document.getElementById('rfReceber').addEventListener('click', async ()=>{
     const ids = itens().filter(i=>i.checked).map(i=>i.dataset.id);
