@@ -4,7 +4,7 @@ module.exports = { casos: [
     const i = ler('index.html');
     const pdv = i.slice(i.indexOf('const PDV_SUBMODULOS'), i.indexOf('const CAIXA_SUBMODULOS'));
     const cx = i.slice(i.indexOf('const CAIXA_SUBMODULOS'), i.indexOf('let caixaSubAtual'));
-    t.ok(/reforma:\{ label:'Serviço on line'[^}]*reforma-admin\.html/.test(pdv) && !/reforma:/.test(cx), 'submódulo no PDV');
+    t.ok(/reforma:\{ label:'Serviço On Line'[^}]*reforma-admin\.html/.test(pdv) && !/reforma:/.test(cx), 'submódulo no PDV');
     const g = i.slice(i.indexOf('const GRUPO_CARDS'), i.indexOf('Segundo nível de cartões'));
     const gp = g.slice(g.indexOf('pdvg:'), g.indexOf('caixa: {')), gc = g.slice(g.indexOf('caixa: {'), g.indexOf('dashboard:'));
     t.ok(/titulo:'SERVIÇO ON LINE'/.test(gp) && !/titulo:'SERVIÇO ON LINE'/.test(gc), 'card no PDV');

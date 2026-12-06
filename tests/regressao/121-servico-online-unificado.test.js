@@ -87,7 +87,7 @@ module.exports = { casos: [
   { nome: 'Link do cliente: escolhe Serviço ou Fabricação; só marca Vilaça', rodar: async ({ browser, t }) => {
     const env = [];
     const page = await abrir(browser, 'reforma.html', { entrar: false, w: 390, h: 800, servidor: (body) => {
-      if (body.op === 'publicInit') return { ok: true, lojas: [{ id: 'loja_mc', nome: 'Marechal', endereco: 'Rua X', horario: '10h' }, { id: 'loja_jn', nome: 'JN' }], servicos: [{ id: 'solda', nome: 'Solda' }], maxItens: 10, metais: ['Ouro amarelo 18k', 'Prata 925'], frete: {}, textos: { titulo: 'Orçamento on line', subtitulo: 'x', termo: 'termo' } };
+      if (body.op === 'publicInit') return { ok: true, lojas: [{ id: 'loja_mc', nome: 'Marechal', endereco: 'Rua X', horario: '10h' }, { id: 'loja_jn', nome: 'JN' }], servicos: [{ id: 'solda', nome: 'Solda' }], maxItens: 10, metais: ['Ouro amarelo 18k', 'Prata 925'], frete: {}, textos: { titulo: 'Orçamento On Line', subtitulo: 'x', termo: 'termo' } };
       if (body.op === 'publicCriar') { env.push(body.params); return { ok: true, token: 'tk', codigo: 'R00010' }; }
       return undefined; } });
     await page.waitForTimeout(600);
@@ -95,6 +95,10 @@ module.exports = { casos: [
     t.ok(/Vilaça Joias/.test(await page.locator('header.top').innerText()) && !/Reforma Joias/.test(await page.locator('body').innerText()), 'marca Vilaça (Reforma Joias não participa)');
     await page.locator('#telaEscolha [data-tipo="fabricacao"]').click(); await page.waitForTimeout(300);
     t.ok(!(await page.locator('#blocoChegada').isVisible()), 'fabricação não pergunta como a peça chega');
+    // 06/12 (Felipe): "Como funciona" é texto de instrução (sem card) e o ícone não tem moldura branca
+    t.ok(await page.locator('.passos li').first().evaluate(e => { const c = getComputedStyle(e); return c.borderTopWidth === '0px' && (c.backgroundColor === 'rgba(0, 0, 0, 0)' || c.backgroundColor === 'transparent'); }), 'passos sem cara de botão');
+    t.ok(await page.locator('.logo-badge').evaluate(e => getComputedStyle(e).paddingTop === '0px'), 'ícone preenche o espaço');
+    t.ok(/Orçamento On Line/.test(await page.locator('#topTitulo').innerText()), 'título com On Line');
     await page.fill('#fNome', 'Maria Teste'); await page.fill('#fTel', '32999990000');
     await page.fill('#itens textarea[data-f="descricao"]', 'par de alianças retas 4 mm'); await page.selectOption('#itens select[data-f="metal"]', 'Prata 925');
     t.ok(await page.locator('#fTermos').count() === 0 && !/LGPD|autoriza/i.test(await page.locator('#telaForm').innerText()), 'sem caixa de autorização de LGPD (Felipe, 06/12)');
