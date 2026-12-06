@@ -26,6 +26,10 @@ module.exports = { casos: [
     t.ok(/restantes:\s*Math\.max\(0, lim/.test(s), 'config devolve restantes do aparelho');
     t.ok(/id="cota"/.test(h) && /provas hoje/.test(h), 'página mostra "X de 5 provas hoje"');
   } },
+  // 06/12: Felipe pediu o ícone do provador com cantos arredondados.
+  { nome: 'ícone do topo com cantos arredondados', rodar: async ({ t }) => {
+    t.ok(/\.topo img\{[^}]*border-radius:\s*22%/.test(ler('provador.html')), 'ícone arredondado');
+  } },
   { nome: 'página pública só fala com provador-api', rodar: async ({ t }) => {
     const s = ler('provador.html');
     t.ok(s.includes('/functions/v1/provador-api'), 'usa provador-api');
