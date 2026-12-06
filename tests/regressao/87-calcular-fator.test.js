@@ -12,7 +12,7 @@ module.exports = { casos: [
     t.ok(/`8 \$\{NOME_MODELO_FATOR/.test(r) && /F\$\{fatorTxt\(f\)\} \$\{nomeMetalCurto/.test(r), 'formato 8 TIPO Fx,x METAL');
     t.ok(/teto\(cheio\*\(1-d\/100\)\)/.test(r) && /teto\(avista\*1\.2\)/.test(r) && /parcelas:12/.test(r), 'regra de preço e cartão');
   } },
-  { nome: 'Card do PDV chama SERVIÇO ON LINE (06/12; tela interna: Orçamento de serviço on line)', bug: 'nome confundia com Reforma', rodar: async ({ t, ler }) => {
+  { nome: 'Card do PDV chama SERVIÇO ON LINE (06/12, R-183)', bug: 'nome confundia com Reforma', rodar: async ({ t, ler }) => {
     const i = ler('index.html');
     t.ok(/titulo:'SERVIÇO ON LINE'/.test(i) && !/titulo:'REFORMA'/.test(i), 'card renomeado');
   } },
