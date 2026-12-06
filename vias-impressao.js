@@ -1,6 +1,6 @@
 /* Vias de impressão (27/11/2026, Felipe) — pergunta "qual via imprimir" ao salvar Venda/Pedido e monta a VIA CAIXA.
  *  Venda salva  → pergunta: Via do Cliente · Via Caixa · X.
- *  Pedido salvo → imprime sozinho a Via da Oficina e pergunta: Via do Cliente · Via Caixa (só se há pagamento feito) · X.
+ *  Pedido salvo → imprime sozinho a Via da Fábrica e pergunta: Via do Cliente · Via Caixa (só se há pagamento feito) · X.
  *  Pagamento de via "pagar depois" (venda ou pedido) → pergunta se quer a Via Caixa (com o aviso).
  *  Via Caixa = cupom pequeno de conferência: nº da via, vendedora e formas de pagamento. Nada de cliente/itens/total.
  *  API: ViasPrint.perguntar(titulo, sub, opcoes) · temPagamento(reg) · novosPagamentos(antes, depois) · cupomCaixaHtml(o) */

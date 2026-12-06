@@ -456,7 +456,7 @@
 
 /* 11/11: grava SÓ a marca de envio ("já enviado": msgEnviadas, posVendaEnviadoEm, acoesLog) na via.
    Relê a via do servidor antes e aplica a marca nela: nunca grava por cima a cópia da tela, que pode estar velha
-   (o envio automático, a Oficina ou a conversão em venda/pedido podem ter mudado a via depois que a tela abriu).
+   (o envio automático, a Fábrica ou a conversão em venda/pedido podem ter mudado a via depois que a tela abriu).
    A cópia da tela fica igual ao que foi gravado. Se o servidor não devolver a via (sem erro), usa a cópia da tela. */
 window.gravarMarcaEnvio = async function(tabela, id, local, aplicar){
   try{
@@ -507,7 +507,7 @@ window.CreditoOuro = (function(){
 })();
 
 /* FuncAtivos (13/11): quem NÃO aparece na lista de vendedoras ao preencher a via — funcionário INATIVO (ficha do DP com status "desligado")
- * e quem é da OFICINA (cargo oficina). Lê as fichas do DP uma vez (cache de 5 min); se a leitura falhar, só vale o cargo.
+ * e quem é da FÁBRICA (cargo oficina). Lê as fichas do DP uma vez (cache de 5 min); se a leitura falhar, só vale o cargo.
  *   FuncAtivos.carregar()   FuncAtivos.pode(f) → true se pode ser escolhido como vendedora   FuncAtivos.inativo(f) */
 (function(){
   var ids = {}, nomes = {}, quando = 0, indo = null;

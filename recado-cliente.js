@@ -1,7 +1,7 @@
 /* RECADO PARA O CLIENTE em observação de pendência (18/11).
- * A Oficina para uma via (PENDÊNCIA) e deixa uma observação INTERNA para a loja. A vendedora pode escrever um RECADO para o cliente em cima dessa
+ * A Fábrica para uma via (PENDÊNCIA) e deixa uma observação INTERNA para a loja. A vendedora pode escrever um RECADO para o cliente em cima dessa
  * observação: o recado fica guardado na própria observação (obs.recado = {texto, por, em, enviadoEm, enviadoPor, filaEm}) e sai pelo WhatsApp SÓ quando
- * alguém clica no botão (ação humana). O que vai ao cliente é apenas o STATUS da via e o texto do recado — a observação da Oficina nunca vai.
+ * alguém clica no botão (ação humana). O que vai ao cliente é apenas o STATUS da via e o texto do recado — a observação da Fábrica nunca vai.
  * Usado por: painel-ordens.html (barra "aguardam a sua ciência") e avisos.html (lista "Vias em pendência").
  *
  * RecadoCliente.linhaHtml(order, ob)                    → HTML do recado (símbolo + texto + visto de enviado + botões) ou só o botão "Recado ao cliente"
@@ -34,7 +34,7 @@
    +'.rc-btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;}';
   function css(){ if(document.getElementById('rcCss')) return; var s=document.createElement('style'); s.id='rcCss'; s.textContent=CSS; document.head.appendChild(s); }
 
-  /** O que vai ao cliente: a situação da via + o que a vendedora escreveu. Nada da observação da Oficina. */
+  /** O que vai ao cliente: a situação da via + o que a vendedora escreveu. Nada da observação da Fábrica. */
   function textoCliente(order, recado, statusNome){
     var via=(order&&(order.codigoVia||order.via))||'';
     var st=statusNome?String(statusNome(order)||''):'';
@@ -64,7 +64,7 @@
     var r=ob.recado||{};
     var ov=document.createElement('div'); ov.className='rc-ov';
     ov.innerHTML='<div class="rc-modal" role="dialog" aria-modal="true" aria-label="Recado para o cliente"><h3>Recado para o cliente</h3>'
-      +'<p>Cliente: <b>'+esc(order.cliente||'—')+'</b>'+(order.codigoVia?' · via '+esc(order.codigoVia):'')+'. Escreva só o que o cliente precisa saber. A observação da Oficina é interna e <b>não vai</b> junto.</p>'
+      +'<p>Cliente: <b>'+esc(order.cliente||'—')+'</b>'+(order.codigoVia?' · via '+esc(order.codigoVia):'')+'. Escreva só o que o cliente precisa saber. A observação da Fábrica é interna e <b>não vai</b> junto.</p>'
       +'<textarea data-t maxlength="600" placeholder="Ex.: Precisamos que você passe na loja para escolher a pedra. Podemos combinar um horário?">'+esc(r.texto||'')+'</textarea>'
       +'<div class="rc-previa" data-p></div><div data-e style="color:var(--t-danger,#b3261e);font-size:13px;min-height:1.2em;margin-top:6px;"></div>'
       +'<div class="rc-acoes">'+(r.texto?'<button type="button" class="rc-b" data-rem style="margin-right:auto;">Apagar recado</button>':'')+'<button type="button" class="rc-b" data-x>Cancelar</button><button type="button" class="rc-b pri" data-s>Salvar</button></div></div>';
@@ -117,7 +117,7 @@
     if(ctx.aoMudar) ctx.aoMudar();
   }
 
-  /** 22/11: CIENTE da observação (pendência da Oficina): quem leu dá o ciente com o próprio nome. */
+  /** 22/11: CIENTE da observação (pendência da Fábrica): quem leu dá o ciente com o próprio nome. */
   function cienteHtml(order, ob){
     if(ob && ob.ciente) return '<span class="rc-sent" title="Ciente registrado">'+ic('check',13)+' Ciente: '+esc(ob.cienteNome||'')+(ob.cienteEm?' · '+esc(dh(ob.cienteEm)):'')+'</span>';
     return '<button type="button" class="rc-b sm pri" data-rc="ciente" data-oid="'+esc(order.id)+'" data-obid="'+esc(ob.id)+'" title="Marcar que você leu esta observação">'+ic('check',14)+' Ciente</button>';

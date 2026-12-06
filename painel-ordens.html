@@ -834,7 +834,7 @@ let orders = [];
 let codes = [];
 let clientes = [];
 let currentUser = null;     // { id, nome, nivel }
-const SO_CODIGO = new URLSearchParams(location.search).get('aba')==='codigo';   // cartão CÓDIGO do CAIXA (Oficina): só o gerador de código
+const SO_CODIGO = new URLSearchParams(location.search).get('aba')==='codigo';   // cartão CÓDIGO do CAIXA (Fábrica): só o gerador de código
 const MOD_ID = SO_CODIGO ? 'oscodigo' : 'os';
 let currentTab = SO_CODIGO ? 'codigo' : 'painel';
 let modoNovaOrdem = false;
@@ -853,16 +853,16 @@ function ordensDaAgenda(){
 }
 
 const STATUS = { AGUARDANDO:'aguardando', ENVIADO_FABRICA:'enviado_fabrica', EM_PRODUCAO:'em_producao', PENDENCIA:'pendencia', OFICINA_PRONTO:'oficina_pronto', CANCELADO:'cancelado', PRONTO:'pronto', ENTREGUE:'entregue', RASCUNHO:'rascunho', ABANDONADA:'abandonada' };
-// enviado_fabrica = a via está na Oficina, em processo (fabricação/serviço).
-// oficina_pronto ("Fábrica pronto") = a Oficina terminou (card OFICINA); a loja ainda confere e marca Pronto.
-/** Status que ainda ocupam vaga da agenda (trabalho por fazer na Oficina). */
+// enviado_fabrica = a via está na Fábrica, em processo (fabricação/serviço).
+// oficina_pronto ("Fábrica pronto") = a Fábrica terminou (card FÁBRICA); a loja ainda confere e marca Pronto.
+/** Status que ainda ocupam vaga da agenda (trabalho por fazer na Fábrica). */
 const STATUS_OCUPA_VAGA = ['aguardando','enviado_fabrica','em_producao','pendencia'];
 /* Nomes (sempre em MAIÚSCULAS). As chaves gravadas NÃO mudam: aguardando = APROVADO, oficina_pronto = LIBERADO FÁBRICA. */
 const STATUS_ORDEM = ['rascunho','aguardando','enviado_fabrica','em_producao','pendencia','oficina_pronto','pronto','entregue','cancelado','abandonada'];
 const STATUS_NOMES = { rascunho:'RASCUNHO', aguardando:'APROVADO', enviado_fabrica:'ENVIADO P/ FÁBRICA', em_producao:'EM PRODUÇÃO', pendencia:'PENDÊNCIA', oficina_pronto:'LIBERADO FÁBRICA', pronto:'DISPONÍVEL PARA RETIRADA', entregue:'ENTREGUE', cancelado:'CANCELADO' , abandonada:'ABANDONADA' };
 /* Quem pode colocar cada status (10/11, Felipe):
-   Vendedora e Gerente → APROVADO, ENVIADO P/ FÁBRICA, PRONTO, ENTREGUE e CANCELADO — e NÃO mudam o status de via EM PRODUÇÃO ou PENDÊNCIA (só a Oficina; o resto da via continua editável);
-   Oficina → EM PRODUÇÃO / PENDÊNCIA / LIBERADO FÁBRICA, e só enquanto a via está ENVIADA P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA; Diretoria → todos. */
+   Vendedora e Gerente → APROVADO, ENVIADO P/ FÁBRICA, PRONTO, ENTREGUE e CANCELADO — e NÃO mudam o status de via EM PRODUÇÃO ou PENDÊNCIA (só a Fábrica; o resto da via continua editável);
+   Fábrica → EM PRODUÇÃO / PENDÊNCIA / LIBERADO FÁBRICA, e só enquanto a via está ENVIADA P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA; Diretoria → todos. */
 const STATUS_LOJA = ['aguardando','enviado_fabrica','pronto','entregue','cancelado'];
 const STATUS_TRAVADOS_LOJA = ['em_producao','pendencia'];
 const STATUS_POR_NIVEL = { oficina:['em_producao','pendencia','oficina_pronto'], gerente:STATUS_LOJA.concat('abandonada'), vendedora:STATUS_LOJA };   // 22/11: ABANDONADA só gerente e diretoria
@@ -886,8 +886,8 @@ function podeMudarStatus(de, para){
 function motivoSemMudarStatus(de, para){
   if(de==='abandonada') return 'Via ABANDONADA não muda mais de status (o crédito já foi lançado ao cliente).';
   if(para==='abandonada') return de==='pronto' ? 'Só gerente ou diretoria lança a via como ABANDONADA.' : 'Só pedido DISPONÍVEL PARA RETIRADA pode ir para ABANDONADA.';
-  if(currentUser && currentUser.nivel==='oficina') return 'A Oficina só muda o status de via ENVIADA P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA.';
-  if(STATUS_TRAVADOS_LOJA.includes(de)) return 'Via ' + statusLabel(de) + ': só a Oficina muda o status (o resto da via você pode editar).';
+  if(currentUser && currentUser.nivel==='oficina') return 'A Fábrica só muda o status de via ENVIADA P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA.';
+  if(STATUS_TRAVADOS_LOJA.includes(de)) return 'Via ' + statusLabel(de) + ': só a Fábrica muda o status (o resto da via você pode editar).';
   return 'Seu perfil não pode colocar esse status.';
 }
 /** 04/11: Lista ou Quadro (kanban) — lembrado neste aparelho. */
@@ -901,7 +901,7 @@ document.addEventListener('click', e=>{
   document.querySelectorAll('[data-modo-os]').forEach(x=> x.classList.toggle('ativo', x===b));
   if(typeof renderView==='function') renderView();
 });
-/** A Oficina só mexe na via depois que a loja enviou para a fábrica e enquanto ela está lá. */
+/** A Fábrica só mexe na via depois que a loja enviou para a fábrica e enquanto ela está lá. */
 const STATUS_FABRICA_OFICINA = ['enviado_fabrica','em_producao','pendencia','oficina_pronto'];
 /** <option>s do status: os que o perfil não pode colocar ficam desabilitados (o atual sempre aparece). */
 function statusOptionsHtml(atual, comRascunho, ordem){
@@ -918,8 +918,8 @@ function podeCancelarPorStatus(){ return !!currentUser && currentUser.nivel!=='o
 /** Onde está a via, definido só pelo status: LJ loja, FB fábrica, CL cliente, CL cancelado. */
 // 24/11 (Felipe): "enviado_fabrica" tava mapeado pra 'loja' aqui, só que o próprio status (ENVIADO
 // P/ FÁBRICA) e o comentário lá em cima (linha 779) dizem que nesse status a via JÁ está na
-// Oficina. Com 'loja' aqui, toda via recém-enviada ficava com a bolinha/local marcando "LJ" (loja)
-// até a Oficina começar a mexer nela (em_producao) — parecendo, pro filtro e pro selo da tela, que
+// Fábrica. Com 'loja' aqui, toda via recém-enviada ficava com a bolinha/local marcando "LJ" (loja)
+// até a Fábrica começar a mexer nela (em_producao) — parecendo, pro filtro e pro selo da tela, que
 // ela não tinha saído da loja. Corrigido pra 'fabrica', batendo com STATUS_FABRICA_OFICINA de cima.
 const LOCAL_POR_STATUS = { rascunho:'loja', aguardando:'loja', enviado_fabrica:'fabrica', em_producao:'fabrica', pendencia:'fabrica', oficina_pronto:'fabrica', pronto:'loja', entregue:'cliente', cancelado:'cancelado' };
 const LOCAL_INFO = { loja:{sigla:'LJ', nome:'Loja', cor:'#2E7D53'}, fabrica:{sigla:'FB', nome:'Fábrica', cor:'#6E45A8'}, cliente:{sigla:'CL', nome:'Cliente', cor:'#3D7DD8'}, cancelado:{sigla:'CL', nome:'Cancelado', cor:'#8A8F98'} };
@@ -1029,8 +1029,8 @@ function fmtDate(s){
   const [y,m,d] = s.split('-');
   return `${d}/${m}/${y}`;
 }
-/* 23/11 (Felipe): a Oficina trabalha SEMPRE com um dia de folga escondido — a via que o cliente
-   recebeu para o dia 10 chega na Oficina (tela e impressão) como dia 9. Reduz o risco de atraso.
+/* 23/11 (Felipe): a Fábrica trabalha SEMPRE com um dia de folga escondido — a via que o cliente
+   recebeu para o dia 10 chega na Fábrica (tela e impressão) como dia 9. Reduz o risco de atraso.
    É só exibição: a data gravada, as vagas e a capacidade do dia continuam na data real. */
 function diaMenosUm(iso){
   if(!iso) return iso;
@@ -1040,7 +1040,7 @@ function diaMenosUm(iso){
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 function ehOficina(){ return !!currentUser && currentUser.nivel==='oficina'; }
-/** Data da via como ESTE usuário deve ver (Oficina vê sempre 1 dia antes). */
+/** Data da via como ESTE usuário deve ver (Fábrica vê sempre 1 dia antes). */
 function dataExibicaoVia(iso){ return ehOficina() ? diaMenosUm(iso) : iso; }
 /** Via que envolve cravação — destaque na via da fábrica (serviço delicado, pede atenção). */
 function viaEnvolveCravacao(o){
@@ -1051,13 +1051,13 @@ function viaEnvolveCravacao(o){
   if(!nome && o.serviceTypeId){ const st = (config.serviceTypes||[]).find(s=>s.id===o.serviceTypeId); nome = st ? st.nome : ''; }
   return /COM CRAVACAO/.test(semAcento(nome||''));
 }
-/* 23/11: via fora do prazo/vaga lançada com pendência NÃO anda na produção até a Oficina liberar. */
+/* 23/11: via fora do prazo/vaga lançada com pendência NÃO anda na produção até a Fábrica liberar. */
 function viaTravadaPorAutorizacao(o){ return !!(o && o.autorizacao && o.autorizacao.status==='pendente'); }
 const STATUS_LIVRES_COM_PENDENCIA = ['rascunho','aguardando','cancelado'];
 function bloqueioAutorizacao(o, novoStatus){
   if(!viaTravadaPorAutorizacao(o)) return '';
   if(STATUS_LIVRES_COM_PENDENCIA.includes(novoStatus)) return '';
-  return 'Via fora do prazo/vaga: aguarda a liberação da Oficina. Enquanto não liberarem, ela não vai para a fábrica.';
+  return 'Via fora do prazo/vaga: aguarda a liberação da Fábrica. Enquanto não liberarem, ela não vai para a fábrica.';
 }
 function showToast(msg){
   const t = document.getElementById('toast');
@@ -1143,7 +1143,7 @@ function siglaLojaHtml(lojaId, nomeFallback){
   return `<span class="sigla-loja"${cor} title="${escapeHtml(l ? l.nome : (nomeFallback||''))}">${escapeHtml(sigla)}</span>`;
 }
 /** Data agendada já passou e a peça ainda não ficou pronta (só para mostrar o aviso "Atrasado").
- *  04/12 (Felipe, R-163): conta pela data REAL do cliente, para todo mundo. A Oficina continua vendo
+ *  04/12 (Felipe, R-163): conta pela data REAL do cliente, para todo mundo. A Fábrica continua vendo
  *  a data 1 dia antes (R-025), mas a via que vence hoje não aparece mais como atrasada para ela. */
 function estaAtrasada(o){ return !!(o && o.data && STATUS_OCUPA_VAGA.includes(o.status) && o.data < hojeStr()); }
 function fecharMenusMais(){ document.querySelectorAll('.menu-mais.aberto').forEach(m=>m.classList.remove('aberto')); }
@@ -1164,7 +1164,7 @@ document.addEventListener('click', e=>{ if(!e.target.closest('.menu-mais-btn') &
 document.addEventListener('click', e=>{ if(e.target.closest('.menu-mais-lista button')) setTimeout(fecharMenusMais, 0); });
 window.addEventListener('scroll', fecharMenusMais, true);
 window.addEventListener('resize', fecharMenusMais);
-function levelLabel(n){ return n==='diretoria' ? 'Diretoria' : n==='oficina' ? 'Oficina' : 'Vendedora'; }
+function levelLabel(n){ return n==='diretoria' ? 'Diretoria' : n==='oficina' ? 'Fábrica' : 'Vendedora'; }
 function serviceColor(id){
   const st = config.serviceTypes.find(s=>s.id===id);
   const cat = st && categoriaDestaqueVia(st.nome);
@@ -1664,7 +1664,7 @@ async function saveOrders(){
   /* 24/11 (varredura): o local gravado (localAtual) só era acertado em 3 dos caminhos que mudam o
      status (lista, enviar p/ fábrica, receber da fábrica). Arrastar no quadro, entregar, editar a
      ficha etc. deixavam o local antigo — por isso havia via PRONTA marcada "na fábrica" e via
-     ENTREGUE marcada "na loja" (a tela da Oficina lê esse campo). Agora toda via que vai ser
+     ENTREGUE marcada "na loja" (a tela da Fábrica lê esse campo). Agora toda via que vai ser
      gravada tem o local conferido aqui, num lugar só. Só toca nas vias que já iam ser salvas. */
   mudadas.forEach(o=>{ try{ if(o.status && LOCAL_POR_STATUS[o.status]) sincronizarLocalPorStatus(o); }catch(e){} });
   const comPeso = [];
@@ -1674,7 +1674,7 @@ async function saveOrders(){
       if(r && r.error) console.error('erro ao salvar O.S.', order.id, r.error); else { snapOrdem(order); if(order.pesoSinc) comPeso.push(order.id); }
     }));
   }
-  for(const id of comPeso) await sincronizarPesoOficina(id);   // peso de entrada/saída → saldo de metal da Oficina
+  for(const id of comPeso) await sincronizarPesoOficina(id);   // peso de entrada/saída → saldo de metal da Fábrica
 }
 
 /* ============================================================
@@ -2028,7 +2028,7 @@ async function excluirOrdemDefinitivo(order, motivo){
   if(!okBackup) throw new Error('Não foi possível guardar a cópia de segurança. Nada foi excluído.');
   const r = await gatewayCall({ op:'delete', table:'ordens_servico', params:{ column:'id', value: order.id } });
   if(!r || r.error) throw new Error('Falha ao excluir no servidor: ' + ((r && r.error) || 'sem resposta') + '. Nada foi alterado.');
-  if(order.pesoSinc || ordemTemPeso(order)) await sincronizarPesoOficina(order.id);   // via apagada: o peso dela sai do saldo da Oficina
+  if(order.pesoSinc || ordemTemPeso(order)) await sincronizarPesoOficina(order.id);   // via apagada: o peso dela sai do saldo da Fábrica
   orders = orders.filter(x=>x.id!==order.id);
   // Estoque: libera reserva / oferece devolver peças já baixadas (não bloqueia a exclusão).
   await estoqueAoCancelarOuExcluir(order, 'excluído');
@@ -2083,9 +2083,9 @@ function abrirExcluirOrdem(order){
     }
   });
 }
-/* ── Solicitações de permissão (pedido fora do padrão → Oficina libera no cartão CÓDIGO) ──
+/* ── Solicitações de permissão (pedido fora do padrão → Fábrica libera no cartão CÓDIGO) ──
    Lista em painel_ordens_kv chave 'autorizacoes': [{id, criadoEm, lojaId, solicitante, status: pendente|liberado|recusado|cancelado, motivo, via:{…}, codigo, liberadoPor}] */
-/** 23/11: quantas solicitações estão esperando resposta — vira contador na aba Código (Oficina/Diretoria). */
+/** 23/11: quantas solicitações estão esperando resposta — vira contador na aba Código (Fábrica/Diretoria). */
 let __pendAutCount = 0;
 function atualizarContadorAutorizacoes(lista){
   if(!currentUser || (currentUser.nivel!=='oficina' && currentUser.nivel!=='diretoria')) return;
@@ -2094,7 +2094,7 @@ function atualizarContadorAutorizacoes(lista){
   __pendAutCount = n;
   try{ buildTabs(); renderTabs(); }catch(e){}
 }
-/** Aplica nos pedidos da loja a resposta da Oficina (liberado → encaixe verde; recusado → amarelo + data mais próxima aceita). */
+/** Aplica nos pedidos da loja a resposta da Fábrica (liberado → encaixe verde; recusado → amarelo + data mais próxima aceita). */
 async function sincronizarAutorizacoesPendentes(){
   try{
     const pend = orders.filter(o=> o && o.autorizacao && o.autorizacao.status==='pendente');
@@ -2111,8 +2111,8 @@ async function sincronizarAutorizacoesPendentes(){
         const dsol = o.autorizacao.dataSolicitada;
         o.autorizacao = { ...o.autorizacao, status:'liberado', por:r.liberadoPor||'', em:r.respondidoEm||Date.now() };
         if(dsol && o.status!=='cancelado') o.data = dsol;   // liberou: passa a valer a data pedida (encaixe)
-        o.encaixe = true; o.autorizadoPor = r.liberadoPor || 'OFICINA';
-        showToast('Encaixe do pedido '+(viaTxt(o)||'')+' liberado por '+(r.liberadoPor||'Oficina')+'. Vale a data '+fmtDate(o.data)+'.');
+        o.encaixe = true; o.autorizadoPor = r.liberadoPor || 'FÁBRICA';
+        showToast('Encaixe do pedido '+(viaTxt(o)||'')+' liberado por '+(r.liberadoPor||'Fábrica')+'. Vale a data '+fmtDate(o.data)+'.');
       } else if(r.status==='recusado'){
         /* recusou: continua valendo a data padrão em que a via já foi lançada (só recalcula se ela já passou) */
         const passou = o.data && o.data < todayStr();
@@ -3552,7 +3552,7 @@ function aplicarEntregaNaOrdem(ord, ret){
   addHistorico(ord, 'Entregue' + (ret.recebidoPor ? ' — recebido por '+ret.recebidoPor : ''));
 }
 
-/* 18/11: recado para o cliente nas observações que pedem ciência (recado-cliente.js). Sai só com o clique no WhatsApp; vai ao cliente a situação da via + o recado, nunca a observação da Oficina. */
+/* 18/11: recado para o cliente nas observações que pedem ciência (recado-cliente.js). Sai só com o clique no WhatsApp; vai ao cliente a situação da via + o recado, nunca a observação da Fábrica. */
 function recadoCtx(){
   return {
     senha: __gatewaySenha, nomeUsuario: (currentUser && (currentUser.apelido || currentUser.nome)) || '',
@@ -3908,7 +3908,7 @@ function tabsForLevel(){
   if(SO_CODIGO) return t;
   t.push({ id:'painel', label:'Lançados', icon:'lista' });
   if(currentUser.nivel!=='vendedora' && currentUser.nivel!=='gerente') t.push({ id:'agenda', label:'Agenda', icon:'calendario' });   // 01/12 (R-141): vendedora/gerente abre a Agenda por botão em Lançados
-  // 23/11: Oficina também libera — qualquer pessoa da Oficina abre a aba, vê as solicitações e libera.
+  // 23/11: Fábrica também libera — qualquer pessoa da Fábrica abre a aba, vê as solicitações e libera.
   if(currentUser.nivel==='diretoria' || currentUser.nivel==='oficina'){
     t.push({ id:'codigo', label: __pendAutCount ? `Código · ${__pendAutCount}` : 'Código', icon:'cadeado' });
   }
@@ -4122,7 +4122,7 @@ function cargosDoFuncionario(f){
 /**
  * Diz se o funcionário atende a uma área da tela.
  * 'vendedora' = quem vende: Vendedora, Gerente e Diretor(a) (definido em Cadastro → Funcionários).
- * 'oficina'   = quem tem a função Oficina marcada.
+ * 'oficina'   = quem tem a função Fábrica marcada.
  */
 function funcionarioAtendeArea(f, area){
   const cargos = cargosDoFuncionario(f);
@@ -4151,17 +4151,17 @@ function cargoLabelFuncionario(f){
   if(cargos.includes('diretor')) return 'Diretor(a)';
   if(cargos.includes('gerente')) return 'Gerente';
   if(cargos.includes('vendedora')) return 'Vendedora';
-  if(cargos.includes('oficina')) return 'Oficina';
+  if(cargos.includes('oficina')) return 'Fábrica';
   return 'Funcionário';
 }
-/** Monta as <option> de funcionários com acesso Oficina OU Diretoria — usado no gerador
+/** Monta as <option> de funcionários com acesso Fábrica OU Diretoria — usado no gerador
  * de código de autorização, já que só esses dois níveis podem autorizar um encaixe. */
 function funcionarioOptionsOficinaOuDiretoriaHtml(selected){
   const lista = (config.funcionarios||[]).filter(f=>{
     const cargos = cargosDoFuncionario(f);
     return cargos.includes('oficina') || cargos.includes('diretor');
   });
-  const vazio = lista.length===0 ? `<option value="" disabled>Nenhum(a) funcionário(a) de Oficina ou Diretoria cadastrado(a)</option>` : '';
+  const vazio = lista.length===0 ? `<option value="" disabled>Nenhum(a) funcionário(a) de Fábrica ou Diretoria cadastrado(a)</option>` : '';
   const sel = nomeGravadoParaExibicao(config.funcionarios||[], selected);
   const naoEstaNaLista = sel && !lista.some(f=>nomeExibicaoFuncionario(f)===sel);
   const extra = naoEstaNaLista ? `<option value="${escapeHtml(sel)}" selected>${escapeHtml(sel)} (não cadastrado)</option>` : '';
@@ -4256,7 +4256,7 @@ function escolherViaEImprimir(order){
   { const bc = document.getElementById('viaPrintCaixa'); if(bc) bc.addEventListener('click', ()=>{ closeModal(); imprimirViaCaixaOS(order); }); }
 }
 /* ===== 27/11 (Felipe): vias ao salvar =====
- * Pedido novo: imprime sozinho a VIA DA OFICINA e pergunta Via do Cliente / Via Caixa (só com pagamento feito) / X.
+ * Pedido novo: imprime sozinho a VIA DA FÁBRICA e pergunta Via do Cliente / Via Caixa (só com pagamento feito) / X.
  * Pagamento de via "pagar depois": pergunta se quer a Via Caixa (com o aviso). */
 function imprimirViaCaixaOS(order, pags, aviso){
   const mapa = {}; (config.paymentTypes||[]).forEach(pt=>{ mapa[pt.id] = String(pt.nome||'').toUpperCase(); });
@@ -4362,7 +4362,7 @@ function printOrder(order, tipoVia){
   }
   if(imp.valores !== false && !fabrica) linhas.push(CondPag.cupomHtml(order.itens, (order.valorAVista != null ? order.valorAVista : order.valorTotal), fmtMoeda));
 
-  const extraCupom = (window.Cashback && !fabrica) ? Cashback.cupomHtml(order, escapeHtml) : '';   // 27/11: via da oficina só leva o que a oficina usa (sem valores, pagamento, assinatura, telefone, cashback)
+  const extraCupom = (window.Cashback && !fabrica) ? Cashback.cupomHtml(order, escapeHtml) : '';   // 27/11: via da fábrica só leva o que a fábrica usa (sem valores, pagamento, assinatura, telefone, cashback)
   // 01/12 (Felipe): topo da via fábrica com peso de entrada (soma dos itens, já lançado na via), peso de saída em branco, esboço e SOBRA
   const pesoEntradaTotal = (order.itens||[]).reduce((t,it)=> t + (pesoTem(it && it.pesoEntrada) ? Number(it.pesoEntrada) : 0), 0);
   const topo = (fabrica && window.Cupom && Cupom.topoFabrica) ? Cupom.topoFabrica(pesoEntradaTotal > 0 ? String(Math.round(pesoEntradaTotal*1000)/1000).replace('.', ',') : '') : '';
@@ -4390,7 +4390,7 @@ async function marcarMsgEnviadaOS(order){
     if(!order) return;
     const agora = new Date().toISOString();
     const st = order.status, quem = (currentUser&&currentUser.nome)||'';
-    // 11/11: relê a via do servidor e grava só a marca (gravarMarcaEnvio, vilaca-extras.js) — não grava por cima mudança feita depois pela Oficina/robô
+    // 11/11: relê a via do servidor e grava só a marca (gravarMarcaEnvio, vilaca-extras.js) — não grava por cima mudança feita depois pela Fábrica/robô
     const gravouMarca = await gravarMarcaEnvio('ordens_servico', order.id, order, p=>{
       p.msgEnviadas = p.msgEnviadas || {}; p.msgEnviadas[st] = agora;
       (p.acoesLog = p.acoesLog || []).push({ em:agora, nome:statusLabel(st), por:quem, via:'whatsapp', auto:false });
@@ -4580,7 +4580,7 @@ function nomeItemOs(it, idx){
 function itensValorZeradoOs(itens){ return (itens||[]).filter(it=> it && !it.devolvido && !it.semCobranca && !(Number(it.valorUnitario) > 0)); }
 const MSG_VALOR_ZERADO = 'Item com valor zerado não pode ser salvo. Se não vai cobrar, toque em CORTESIA ou GARANTIA no item (o valor entra na estatística); se vai cobrar, digite o valor.';
 function validarValorItensOs(holder, itensApi){
-  if(currentUser && currentUser.nivel==='oficina') return true;   // Oficina não lança item nem valor
+  if(currentUser && currentUser.nivel==='oficina') return true;   // Fábrica não lança item nem valor
   const itens = itensOsParaSalvar(holder);
   if(!itens.length){ showToast('Adicione pelo menos um item ao pedido.'); return false; }
   const zerados = itensValorZeradoOs(itens);
@@ -4732,7 +4732,7 @@ function estoqueStatusLinhaHtml(order){
    que é lançada no módulo Vendas, não aqui. Por isso aqui só existe devolução.
    Grava em order.trocas[] com a MESMA forma de venda.trocas[], pra o Caixa, o DP
    e o faturamento (lancamentos-api) lerem os dois do mesmo jeito.
-   Quem pode: todo mundo menos a oficina (mesma regra do cancelamento).
+   Quem pode: todo mundo menos a fábrica (mesma regra do cancelamento).
    ============================================================ */
 function podeDevolverItemOrdem(){ return !!(currentUser && currentUser.nivel!=='oficina'); }
 function fiscalDevolucaoDeOrdem(order){
@@ -4979,7 +4979,7 @@ function itemEhGravacaoDisparo(it){
 }
 function gravTemNome(g){ return !!g && (g.tipo==='nome' || g.tipo==='nome_logo'); }
 function gravTemLogo(g){ return !!g && (g.tipo==='logo' || g.tipo==='nome_logo'); }
-/** Texto que vai na observação do item (aparece na via, na Oficina e nas listas sem mexer nessas telas). */
+/** Texto que vai na observação do item (aparece na via, na Fábrica e nas listas sem mexer nessas telas). */
 function gravObsTexto(it){
   const g = (it && it.gravacao) || {}; const op = GRAV_OPCOES.find(o=>o.id===g.tipo); const partes = [];
   if(op) partes.push(op.rot);
@@ -5014,7 +5014,7 @@ function gravSecaoHtml(it, i){
     <div class="muted" style="font-size:12px;">Outra gravação (outro nome ou logo)? Lance mais um item deste serviço.</div>
   </div>`;
 }
-/* 18/11: PESO DA PEÇA (gramas) — entrada e saída por item, opcionais. Com a via na Oficina, a entrada soma ao saldo de metal da Oficina
+/* 18/11: PESO DA PEÇA (gramas) — entrada e saída por item, opcionais. Com a via na Fábrica, a entrada soma ao saldo de metal da Fábrica
    e a saída abate (lançado pela função insumos-api, op pesoVia). O metal vem do tipo do produto. */
 const PESO_METAL_NOME = { ouro:'OURO 18K', prata:'PRATA 925' };
 function pesoMetalDoItem(it){
@@ -5028,18 +5028,38 @@ function pesoMetalDoItem(it){
 }
 const pesoTem = v => v!=='' && v!=null && Number(v)>0;
 const pesoFmt = v => String(Math.round(Number(v)*1000)/1000).replace('.', ',') + ' g';
-function pesoResumoItem(it){ const a=[]; if(pesoTem(it.pesoEntrada)) a.push('Entrada '+pesoFmt(it.pesoEntrada)); if(pesoTem(it.pesoSaida)) a.push('Saída '+pesoFmt(it.pesoSaida)); return a.join(' · '); }
+function pesoResumoItem(it){ const a=[]; if(pesoTem(it.pesoEntrada)) a.push('Entrada '+pesoFmt(it.pesoEntrada)); if(pesoTem(it.pesoSaida)) a.push('Saída '+pesoFmt(it.pesoSaida)); if(pesoTem(it.pesoLoja)) a.push('Conferido na loja '+pesoFmt(it.pesoLoja)); if(it.quebraServico && it.quebraServico.tipo==='quebra_extra') a.push('Quebra acima do esperado '+pesoFmt(-it.quebraServico.ajuste)); else if(it.quebraServico && it.quebraServico.tipo==='metal_colocado') a.push('Metal colocado '+pesoFmt(it.quebraServico.ajuste)); return a.join(' · '); }
+/* 06/12 (Felipe, R-175) PESOS OBRIGATÓRIOS — só nas vias novas (pesoObrigatorio). Item de metal (ouro/prata), fora relógio e gravação sem metal. */
+const itemDeMetal = it=> !!(it && !it.devolvido && pesoMetalDoItem(it));
+const itemServicoMetal = it=> itemDeMetal(it) && it.tipoItem==='servico';
+function validarPesoEntradaOs(holder, itensApi){
+  if(currentUser && currentUser.nivel==='oficina') return true;
+  const itens = itensOsParaSalvar(holder).filter(it=> itemServicoMetal(it) && !pesoTem(it.pesoEntrada));
+  if(!itens.length) return true;
+  (holder.itens||[]).forEach(it=>{ if(itens.some(r=>r.id===it.id)) it._modo = 'editar'; });
+  if(itensApi && typeof itensApi.refreshEstoque==='function'){ try{ itensApi.refreshEstoque(); }catch(e){} }
+  showToast('Peso de entrada obrigatório no serviço: ' + itens.map(it=> nomeItemOs(it, 0)).join(', ') + '. Pese a peça do cliente e digite o peso em gramas.');
+  return false;
+}
+/** Bloqueio de status pelos pesos (via nova): saída da fábrica exige peso de saída; PRONTO exige a conferência na loja. */
+function bloqueioPesoStatus(o, novo){
+  if(!o || !o.pesoObrigatorio) return '';
+  const itens = (o.itens||[]).filter(itemDeMetal);
+  if(novo==='oficina_pronto'){ const f = itens.filter(it=> !pesoTem(it.pesoSaida)); if(f.length) return 'Peso de saída obrigatório para liberar da Fábrica: ' + f.map(it=>nomeItemOs(it,0)).join(', ') + '.'; }
+  if(novo==='pronto'){ const f = itens.filter(it=> !pesoTem(it.pesoLoja)); if(f.length) return 'Para marcar PRONTO, confira o peso de cada item na loja: use "Receber da Fábrica" (' + f.map(it=>nomeItemOs(it,0)).join(', ') + ').'; }
+  return '';
+}
 function ordemTemPeso(o){ return !!(o && Array.isArray(o.itens) && o.itens.some(it=> it && (pesoTem(it.pesoEntrada) || pesoTem(it.pesoSaida)))); }
-/** Acerta o saldo de metal da Oficina pelo peso gravado na via (o servidor só lança a diferença; pode chamar à vontade). */
+/** Acerta o saldo de metal da Fábrica pelo peso gravado na via (o servidor só lança a diferença; pode chamar à vontade). */
 async function sincronizarPesoOficina(osId){
   if(!osId || !window.SUPABASE_URL || !__gatewaySenha) return null;
   try{
     const res = await fetch(window.SUPABASE_URL + '/functions/v1/insumos-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ senha:__gatewaySenha, op:'pesoVia', params:{ osId } }) });
     const j = await res.json().catch(()=>({}));
-    if(!res.ok || !j.ok){ showToast('Pedido salvo, mas o peso não entrou no saldo da Oficina: ' + ((j && j.error) || 'tente salvar de novo.'), 6000); return null; }
-    if(j.semMetal && j.semMetal.length) showToast('Peso sem metal definido (não entrou no saldo da Oficina): ' + j.semMetal.join(', '), 6000);
+    if(!res.ok || !j.ok){ showToast('Pedido salvo, mas o peso não entrou no saldo da Fábrica: ' + ((j && j.error) || 'tente salvar de novo.'), 6000); return null; }
+    if(j.semMetal && j.semMetal.length) showToast('Peso sem metal definido (não entrou no saldo da Fábrica): ' + j.semMetal.join(', '), 6000);
     return j;
-  }catch(e){ showToast('Pedido salvo, mas o peso não entrou no saldo da Oficina (sem conexão). Salve de novo quando a internet voltar.', 6000); return null; }
+  }catch(e){ showToast('Pedido salvo, mas o peso não entrou no saldo da Fábrica (sem conexão). Salve de novo quando a internet voltar.', 6000); return null; }
 }
 function mountItens(container, holder, getLojaId, opts){
   if(!holder.itens) holder.itens = [];
@@ -5255,9 +5275,9 @@ function recalcularValorAjustado(it){
               value="${escapeHtml(it.observacaoItem||'')}">
           </div>
           <div class="item-row-peso">
-            <label><span>Peso de entrada (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoEntrada" placeholder="opcional" value="${pesoTem(it.pesoEntrada)?it.pesoEntrada:''}"></label>
+            <label><span>Peso de entrada (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoEntrada" placeholder="${it.tipoItem==='servico' && pesoMetalDoItem(it) ? 'obrigatório' : 'opcional'}" value="${pesoTem(it.pesoEntrada)?it.pesoEntrada:''}"></label>
             <label><span>Peso de saída (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoSaida" placeholder="opcional" value="${pesoTem(it.pesoSaida)?it.pesoSaida:''}"></label>
-            <span class="muted" data-pesometal>${(()=>{ const m=pesoMetalDoItem(it); return m ? 'Metal: <b>'+PESO_METAL_NOME[m]+'</b> · vai para o saldo da Oficina quando a via for enviada para a fábrica' : (it.produto ? 'Produto sem metal definido (ouro ou prata): o peso fica só anotado na via' : 'Peso da peça, se quiser registrar'); })()}</span>
+            <span class="muted" data-pesometal>${(()=>{ const m=pesoMetalDoItem(it); return m ? 'Metal: <b>'+PESO_METAL_NOME[m]+'</b> · vai para o saldo da Fábrica quando a via for enviada para a fábrica' : (it.produto ? 'Produto sem metal definido (ouro ou prata): o peso fica só anotado na via' : 'Peso da peça, se quiser registrar'); })()}</span>
           </div>`}
           ${_grav ? `<div class="item-row-topo grav-valores">${_valDescHtml}</div>` : ''}
           <div class="item-row-fotos" style="margin-top:8px;">
@@ -5614,7 +5634,7 @@ function renderNovaOrdem(main){
       <div>
         <a href="#" id="linkVoltarPainel" class="voltar-link">${ico('voltar',14)} Voltar para a lista</a>
         <h1 class="page-title">Novo pedido</h1>
-        <p class="page-sub">Escolha o cliente, lance os itens, agende a oficina e registre o pagamento.</p>
+        <p class="page-sub">Escolha o cliente, lance os itens, agende a fábrica e registre o pagamento.</p>
       </div>
     </div>
     <div id="bannerOrcamentoOrigem"></div>
@@ -5682,7 +5702,7 @@ function renderNovaOrdem(main){
       <div id="codeArea" style="display:none;">
         <div class="field" style="margin-top:6px;">
           <label for="f_codigo">Código de autorização (encaixe)</label>
-          <input id="f_codigo" placeholder="Código de 6 letras gerado pela oficina ou diretoria" style="text-transform:uppercase;">
+          <input id="f_codigo" placeholder="Código de 6 letras gerado pela fábrica ou diretoria" style="text-transform:uppercase;">
           <div id="f_codigoHint" style="margin-top:4px;font-size:12.5px;"></div>
         </div>
       </div>
@@ -5837,7 +5857,7 @@ function renderNovaOrdem(main){
     viaInp.value = `${abrev}-${proximo}`;
   })();
 
-  // ── Fora do padrão: pedido de permissão à Oficina ─────────────────────────────
+  // ── Fora do padrão: pedido de permissão à Fábrica ─────────────────────────────
   let pendenciaReq = null, foraPadrao = false, tenhoCodigo = false, solicitacaoAtual = null, pollSol = null, motivoForaPadrao = '';
   const btnLancar = document.getElementById('btnSalvarOrdem'), btnSolic = document.getElementById('btnSolicitarPerm'), btnTenho = document.getElementById('btnTenhoCodigo'), solBox = document.getElementById('solicitacaoBox');
   function atualizarBotoesPermissao(){
@@ -5849,8 +5869,8 @@ function renderNovaOrdem(main){
     btnTenho.style.display = (foraPadrao && !mostrarLancar) ? '' : 'none';
     codeArea.style.display = (foraPadrao && (tenhoCodigo || liberado)) ? 'block' : 'none';
     if(!foraPadrao || !solicitacaoAtual){ solBox.innerHTML = ''; return; }
-    if(pendente) solBox.innerHTML = `<div class="slot-banner slot-bad" style="margin-top:10px;"><span class="dot"></span><div><b>Aguardando a Oficina liberar.</b> Os dados da via já foram enviados (${escapeHtml(viaDaSolicitacao(solicitacaoAtual))}). Esta tela libera sozinha quando a Oficina aprovar. <button type="button" class="btn btn-sm" id="btnCancelarSol" style="margin-left:8px;">Cancelar solicitação</button></div></div>`;
-    else if(liberado) solBox.innerHTML = `<div class="slot-banner slot-ok" style="margin-top:10px;"><span class="dot"></span><div><b>Liberado por ${escapeHtml(solicitacaoAtual.liberadoPor||'Oficina')}.</b> O código já foi preenchido — pode lançar o pedido.</div></div>`;
+    if(pendente) solBox.innerHTML = `<div class="slot-banner slot-bad" style="margin-top:10px;"><span class="dot"></span><div><b>Aguardando a Fábrica liberar.</b> Os dados da via já foram enviados (${escapeHtml(viaDaSolicitacao(solicitacaoAtual))}). Esta tela libera sozinha quando a Fábrica aprovar. <button type="button" class="btn btn-sm" id="btnCancelarSol" style="margin-left:8px;">Cancelar solicitação</button></div></div>`;
+    else if(liberado) solBox.innerHTML = `<div class="slot-banner slot-ok" style="margin-top:10px;"><span class="dot"></span><div><b>Liberado por ${escapeHtml(solicitacaoAtual.liberadoPor||'Fábrica')}.</b> O código já foi preenchido — pode lançar o pedido.</div></div>`;
     const bc = document.getElementById('btnCancelarSol');
     if(bc) bc.onclick = async ()=>{ await autorizacoesMut(l=>{ const r=l.find(x=>x.id===solicitacaoAtual.id); if(r && r.status==='pendente') r.status='cancelado'; }); solicitacaoAtual=null; if(pollSol){clearInterval(pollSol);pollSol=null;} atualizarBotoesPermissao(); showToast('Solicitação cancelada.'); };
   }
@@ -5869,7 +5889,7 @@ function renderNovaOrdem(main){
         pagamento: { pagamentos: tempPagHolder.pagamentos||[], valorTotal: tempPagHolder.valorTotal||0, momentoPagamento: tempPagHolder.momentoPagamento||'', emissaoNota: tempPagHolder.emissaoNota||'', numeroNota: tempPagHolder.numeroNota||'', descTotalTipo: tempPagHolder.descTotalTipo||'nenhum', descTotalModo: tempPagHolder.descTotalModo||'', descTotalPerc: tempPagHolder.descTotalPerc||'', descTotalR: tempPagHolder.descTotalR||'', lojaSaidaId: tempPagHolder.lojaSaidaId||'', lojaPagamentoId: tempPagHolder.lojaPagamentoId||'' },
         fotos: (tempFotoHolder.fotos||[]).map(f=>({ id:f.id, nome:f.nome, driveUrl:f.driveUrl||'' })),
         observacoes: coletarObsNova(), infoInterna: (document.getElementById('f_infoInterna')?.value||'').trim() } };
-    // O pedido é lançado já, com pendência de autorização; a Oficina responde depois (lista mostra vermelho → verde / amarelo)
+    // O pedido é lançado já, com pendência de autorização; a Fábrica responde depois (lista mostra vermelho → verde / amarelo)
     pendenciaReq = req;
     btnSolic.disabled = true;
     try{ await lancarPedido(); } finally { pendenciaReq = null; btnSolic.disabled = false; }
@@ -5896,7 +5916,7 @@ function renderNovaOrdem(main){
       }
       motivoForaPadrao = motivos.join(' e ');
       foraPadrao = true;
-      banner.innerHTML = `<div class="slot-banner slot-bad" style="background:var(--danger);border-color:var(--danger);color:#fff;"><span class="dot" style="background:#fff;"></span><div><b>Fora do padrão:</b> ${motivoForaPadrao}.<br>Clique em <b>Solicitar permissão</b>: o pedido é lançado agora na primeira data com vaga (<b>${(()=>{ try{ const d=proximaDataDisponivel(sid,null,qtdVia); return d?fmtDate(d):'—'; }catch(e){ return '—'; } })()}</b>) e a data que você pediu fica <b>pendente</b> até a Oficina liberar (vira encaixe) ou recusar (vale a data padrão). Enquanto estiver pendente, o caixa do dia não fecha. Se você já tem o código, clique em <b>Tenho o código</b>.</div></div>`;
+      banner.innerHTML = `<div class="slot-banner slot-bad" style="background:var(--danger);border-color:var(--danger);color:#fff;"><span class="dot" style="background:#fff;"></span><div><b>Fora do padrão:</b> ${motivoForaPadrao}.<br>Clique em <b>Solicitar permissão</b>: o pedido é lançado agora na primeira data com vaga (<b>${(()=>{ try{ const d=proximaDataDisponivel(sid,null,qtdVia); return d?fmtDate(d):'—'; }catch(e){ return '—'; } })()}</b>) e a data que você pediu fica <b>pendente</b> até a Fábrica liberar (vira encaixe) ou recusar (vale a data padrão). Enquanto estiver pendente, o caixa do dia não fecha. Se você já tem o código, clique em <b>Tenho o código</b>.</div></div>`;
       // Busca os códigos mais atuais (podem ter sido gerados agora mesmo em outro
       // dispositivo/sessão) pra validar em tempo real o que a vendedora digitar.
       storageGet('codes', true).then(c=>{ if(c) codes = c; });
@@ -5998,6 +6018,7 @@ function renderNovaOrdem(main){
       observacoes: coletarObsNova(),
       fotos: tempFotoHolder.fotos,
       infoInterna: (document.getElementById('f_infoInterna')?.value||'').trim(),
+      pesoObrigatorio: true,   // 06/12 (R-175): via nova — pesos obrigatórios (entrada do serviço, saída da fábrica, conferência na loja)
       criadoEm: Date.now()
     };
     addHistorico(rascunho, 'Rascunho criado');
@@ -6070,6 +6091,7 @@ function renderNovaOrdem(main){
     // Catálogo obrigatório: cada item ligado a um produto ou marcado como avulso
     if(!validarCatalogoItensOs(tempItensHolder, itensApiNova)) return;
     if(!validarValorItensOs(tempItensHolder, itensApiNova)) return;   // R-170
+    if(!validarPesoEntradaOs(tempItensHolder, itensApiNova)) return;   // R-175
     if(tempPagHolder && tempPagHolder._excede > 0){ showToast('Os pagamentos passam do total da via em ' + fmtMoeda(tempPagHolder._excede) + '. Corrija os valores antes de salvar.'); return; }   // R-172
     const itensNova = itensOsParaSalvar(tempItensHolder);
     const planoNova = planoConsumoDaOrdem({ itens: itensNova, lojaId: loja, lojaSaidaId: tempPagHolder.lojaSaidaId || '' });
@@ -6181,6 +6203,7 @@ function renderNovaOrdem(main){
       observacoes: coletarObsNova(),
       fotos: tempFotoHolder.fotos,
       infoInterna: (document.getElementById('f_infoInterna')?.value||'').trim(),
+      pesoObrigatorio: true,   // 06/12 (R-175): via nova — pesos obrigatórios (entrada do serviço, saída da fábrica, conferência na loja)
       creditoUsado: totalCredOS,
       creditoGerado: creditoGeradoOS || 0,
       creditoGeradoAutorizadoPor: _sobraOuroPor || undefined,
@@ -6259,7 +6282,7 @@ function renderNovaOrdem(main){
       pendenciaReq.ordemId = novaOrdem.id; pendenciaReq.via.numeroVia = novaOrdem.via || pendenciaReq.via.numeroVia;
       const reqSalva = pendenciaReq;
       const okReq = await autorizacoesMut(l=>{ l.unshift(reqSalva); });
-      if(!okReq) showToast('Pedido lançado, mas não consegui avisar a Oficina. Avise por outro meio.');
+      if(!okReq) showToast('Pedido lançado, mas não consegui avisar a Fábrica. Avise por outro meio.');
     }
     await upsertClienteFromOrder(cli);
     await registrarOuroDaVia(novaOrdem);
@@ -6269,7 +6292,7 @@ function renderNovaOrdem(main){
     if(window.WhatsAuto) WhatsAuto.ultimo = null;
     if(novaOrdem.telefone){ try{ avisoEnviado = (await sendWhatsApp(novaOrdem)) === true; }catch(e){ console.error('mensagem de aprovado', e); } }
     const avisoNaFila = !!(window.WhatsAuto && WhatsAuto.ultimo && WhatsAuto.ultimo.fila);   // 10/11: salvar = APROVADO + mensagem na hora (sem fila)
-    showToast(pendenciaReq ? 'Pedido lançado com pendência de autorização. A Oficina foi avisada.' : (encaixe ? 'Pedido lançado como encaixe autorizado.' : 'Pedido lançado.'));
+    showToast(pendenciaReq ? 'Pedido lançado com pendência de autorização. A Fábrica foi avisada.' : (encaixe ? 'Pedido lançado como encaixe autorizado.' : 'Pedido lançado.'));
     await sincronizarReservasOrdem(novaOrdem, planoNova);
     if(orcamentoOrigem) await marcarOrcamentoConvertido(orcamentoOrigem, novaOrdem);
     novaOrdemPrefill = null;
@@ -6277,7 +6300,7 @@ function renderNovaOrdem(main){
     modoNovaOrdem = false;
     renderTabs(); renderView();
     renderAlerts();
-    try{ posSalvarPedido(novaOrdem); }catch(e){ console.error('vias do pedido', e); }   // 27/11: via da oficina automática + pergunta das outras
+    try{ posSalvarPedido(novaOrdem); }catch(e){ console.error('vias do pedido', e); }   // 27/11: via da fábrica automática + pergunta das outras
     if(!avisoEnviado && !avisoNaFila) openNotifyModal(novaOrdem, !!novaOrdem.telefone);   // só pergunta se a mensagem automática falhou (ou não há telefone)
     if(window.CadastroIncompleto) CadastroIncompleto.avisar({ ...cli, nome: cliente }, 'Pedido lançado.');   // 22/11
   }
@@ -6394,12 +6417,12 @@ function openEditModalCompleto(order, opts){
     <div class="field"><label for="e_data">Data agendada</label><input type="date" id="e_data" value="${order.data}"></div>
     </div>
     <div id="editSlotBanner"></div>
-    ${order.autorizacao && order.autorizacao.status==='pendente' && !somenteLeitura ? `<div class="slot-banner slot-bad" id="boxLiberarPend" style="margin-top:8px;display:block;"><b>Data pedida aguardando liberação.</b> Pedida ${order.autorizacao.dataSolicitada?fmtDate(order.autorizacao.dataSolicitada):'—'}; por enquanto vale ${fmtDate(order.data)}. Se a Oficina responder, a via se ajusta sozinha. Se você já tem o código, digite aqui:
+    ${order.autorizacao && order.autorizacao.status==='pendente' && !somenteLeitura ? `<div class="slot-banner slot-bad" id="boxLiberarPend" style="margin-top:8px;display:block;"><b>Data pedida aguardando liberação.</b> Pedida ${order.autorizacao.dataSolicitada?fmtDate(order.autorizacao.dataSolicitada):'—'}; por enquanto vale ${fmtDate(order.data)}. Se a Fábrica responder, a via se ajusta sozinha. Se você já tem o código, digite aqui:
       <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;"><input id="e_codigoPend" placeholder="Código de liberação" style="text-transform:uppercase;flex:1;min-width:150px;"><button type="button" class="btn btn-accent btn-sm" id="btnAplicarCodigoPend">Aplicar código</button></div></div>` : ''}
     <div id="editCodeArea" style="display:none;">
       <div class="field" style="margin-top:6px;">
         <label for="e_codigo">Código de autorização (encaixe)</label>
-        <input id="e_codigo" placeholder="Código de 6 letras da oficina ou diretoria" style="text-transform:uppercase;">
+        <input id="e_codigo" placeholder="Código de 6 letras da fábrica ou diretoria" style="text-transform:uppercase;">
         <div id="e_codigoHint" style="margin-top:4px;font-size:12.5px;"></div>
       </div>
     </div>
@@ -6438,7 +6461,7 @@ function openEditModalCompleto(order, opts){
   mountFotos(document.getElementById('fotoContainerEdit'), order, true, somenteLeitura);
   mountObservacoes(document.getElementById('obsContainerEdit'), order, !somenteLeitura);
   // ── ITENS EDITÁVEIS (igual Nova Ordem) ──
-  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
+  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, pesoLoja:it.pesoLoja, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
   if(!editItensHolder.itens.length) editItensHolder.itens.push({ id:uid('it'), produto:'', metal:'', quantidade:1, valorUnitario:'', produtoEstoqueId:'', precoOriginal:'', ajusteTipo:'nenhum', ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'', observacaoItem:'', _modo:'editar' });
   window.__itensHolder = editItensHolder;
   let itensApiEdit = null;
@@ -6558,9 +6581,9 @@ function openEditModalCompleto(order, opts){
         if(co.solicitacaoId && co.solicitacaoId!==(order.autorizacao&&order.autorizacao.solicitacaoId) && co.viaNumero!==String(viaTxt(order)||'')){ showToast('Este código foi liberado para outra via ('+(co.viaNumero||'—')+').'); return; }
         co.usado = true; co.usadoEm = Date.now(); await saveCodes();
         const dsol = order.autorizacao.dataSolicitada;
-        order.autorizacao = { ...order.autorizacao, status:'liberado', por: co.autorizadoPor||'OFICINA', em: Date.now() };
+        order.autorizacao = { ...order.autorizacao, status:'liberado', por: co.autorizadoPor||'FÁBRICA', em: Date.now() };
         if(dsol) order.data = dsol;
-        order.encaixe = true; order.autorizadoPor = co.autorizadoPor || 'OFICINA';
+        order.encaixe = true; order.autorizadoPor = co.autorizadoPor || 'FÁBRICA';
         const sid0 = order.autorizacao.solicitacaoId;
         if(sid0) await autorizacoesMut(l=>{ const r=l.find(x=>x.id===sid0); if(r && r.status==='pendente'){ r.status='liberado'; r.liberadoPor=co.autorizadoPor||''; r.respondidoEm=Date.now(); } });
         { const rr = await gatewayCall({ op:'upsert', table:'ordens_servico', params:{ row:{ id:order.id, payload:order, updated_at:new Date().toISOString() } } }); if(rr && rr.error){ showToast('Não consegui salvar a liberação. Tente de novo.'); return; } }
@@ -6728,6 +6751,8 @@ function openEditModalCompleto(order, opts){
     if(status !== 'rascunho' && status !== 'cancelado'){
       if(!validarCatalogoItensOs(editItensHolder, itensApiEdit)) return;
       if(!validarValorItensOs(editItensHolder, itensApiEdit)) return;   // R-170
+      if(order.pesoObrigatorio && !validarPesoEntradaOs(editItensHolder, itensApiEdit)) return;   // R-175
+      { const trP = status!==order.status ? bloqueioPesoStatus(Object.assign({}, order, { itens: itensOsParaSalvar(editItensHolder) }), status) : ''; if(trP){ showToast(trP); return; } }   // R-175
       if(editPagHolder && editPagHolder._excede > 0 && currentUser.nivel!=='oficina'){ showToast('Os pagamentos passam do total da via em ' + fmtMoeda(editPagHolder._excede) + '. Corrija os valores antes de salvar.'); return; }   // R-172
       if(!order.estoqueBaixadoEm){
         planoEdit = planoConsumoDaOrdem({ itens: itensOsParaSalvar(editItensHolder), lojaId: loja, lojaSaidaId: editPagHolder ? editPagHolder.lojaSaidaId : order.lojaSaidaId });
@@ -7002,7 +7027,7 @@ function renderPainel(main){
             const ob = obsOficinaVia(o), motivo = ob ? String(ob.descricao||'').replace(/^\[OFICINA\]\s*/,'').trim() : '';
             const falar = (window.RecadoCliente && ob && o.telefone) ? RecadoCliente.linhaHtml(o, ob, { rotulo:'Falar com cliente' }) : `<div class="rc-btns"><button type="button" class="rc-b sm" data-pend-wa="${escapeHtml(o.id)}">${ico('mensagem',14)} Falar com cliente</button></div>`;
             return `<article class="av-pend-card"><div class="av-pend-top"><span class="via">${escapeHtml(viaTxt(o)||'—')}</span><b>${escapeHtml(o.cliente||'Sem cliente')}</b>${siglaLojaHtml(o.lojaId, nomeLojaOrder(o))}<span class="muted">${o.vendedora?'Vendedora: '+escapeHtml(o.vendedora)+' · ':''}${o.serviceTypeName?escapeHtml(o.serviceTypeName)+' · ':''}agenda ${fmtDate(dataExibicaoVia(o.data))}</span></div>`
-              + (motivo ? `<div class="av-pend-motivo"><b>Oficina:</b> ${escapeHtml(motivo)}</div>` : '')
+              + (motivo ? `<div class="av-pend-motivo"><b>Fábrica:</b> ${escapeHtml(motivo)}</div>` : '')
               + `${falar}<div class="rc-btns" style="margin-top:6px;">${(window.RecadoCliente && ob) ? RecadoCliente.cienteHtml(o, ob) : ''}<button type="button" class="rc-b sm" data-pend-abrir="${escapeHtml(o.id)}">${ico('olho',14)} Abrir via</button></div></article>`;
           }).join('')}</div>` : `<div class="av-os-vazio">Nenhuma pendência aberta. Para achar uma via, use o Buscar pedido.</div>`)
         + `</section>`;
@@ -7042,9 +7067,9 @@ function renderPainel(main){
   }
   function motivoSemStatus(ord){
     if(ord.status==='rascunho') return 'Via em RASCUNHO: abra o pedido (lápis) e conclua o lançamento.';
-    if(currentUser.nivel==='oficina' && !STATUS_FABRICA_OFICINA.includes(ord.status)) return 'A Oficina só muda o status de via ENVIADA P/ FÁBRICA, EM PRODUÇÃO, PENDÊNCIA ou LIBERADO FÁBRICA.';
+    if(currentUser.nivel==='oficina' && !STATUS_FABRICA_OFICINA.includes(ord.status)) return 'A Fábrica só muda o status de via ENVIADA P/ FÁBRICA, EM PRODUÇÃO, PENDÊNCIA ou LIBERADO FÁBRICA.';
     if(!podeTrocarStatusDaVia(ord)) return 'Esta via é de outra loja: você pode ver e imprimir, mas não mudar o status.';
-    if(viaTravadaPorAutorizacao(ord)) return 'Via aguardando a Oficina liberar o encaixe: o status só muda depois da liberação.';
+    if(viaTravadaPorAutorizacao(ord)) return 'Via aguardando a Fábrica liberar o encaixe: o status só muda depois da liberação.';
     return motivoSemMudarStatus(ord.status, STATUS_ORDEM.find(st=> st!=='rascunho' && st!==ord.status && !podeMudarStatus(ord.status, st)) || 'pronto');
   }
   /* MUDAR STATUS (guiado): 1) acha a via (nome, código, telefone ou leitor)  2) toca no novo status. Volta sozinho para a próxima via.
@@ -7108,6 +7133,7 @@ function renderPainel(main){
     if(!podeMudarStatus(previous, novo)){ showToast(motivoSemMudarStatus(previous, novo)); desfazer(); return; }
     const travaAut = bloqueioAutorizacao(ord, novo);
     if(travaAut){ showToast(travaAut); desfazer(); return; }
+    { const trP = bloqueioPesoStatus(ord, novo); if(trP){ showToast(trP); desfazer(); return; } }   // R-175
     if(novo !== 'rascunho' && novo !== 'cancelado') await garantirCodigoVia(ord);   // saiu de rascunho: gera o código da via
     if(novo === 'entregue'){
       if(await bloqueioSaldoEntrega(ord)){ desfazer(); return; }
@@ -7422,7 +7448,7 @@ function renderPainel(main){
     const marcas = [
       isRascunho ? `<span class="badge rascunho-badge">Rascunho</span>` : '',
       (()=>{ const a = o.autorizacao; if(!a) return o.encaixe ? `<span class="badge badge-encaixe" title="Autorizado por ${escapeHtml(o.autorizadoPor||'')}">Encaixe</span>` : '';
-        if(a.status==='pendente') return `<span class="badge badge-aut-pend" title="Fora do padrão (${escapeHtml(a.motivo||'')}). Aguardando a Oficina liberar o encaixe.${a.dataSolicitada&&a.dataPadrao?' Data pedida '+fmtDate(a.dataSolicitada)+'; por enquanto vale '+fmtDate(a.dataPadrao)+'.':''}">${ico('cadeado',12)} Pendência de autorização${a.dataSolicitada&&a.dataPadrao?' · pedida '+fmtDate(a.dataSolicitada):''}</span>`;
+        if(a.status==='pendente') return `<span class="badge badge-aut-pend" title="Fora do padrão (${escapeHtml(a.motivo||'')}). Aguardando a Fábrica liberar o encaixe.${a.dataSolicitada&&a.dataPadrao?' Data pedida '+fmtDate(a.dataSolicitada)+'; por enquanto vale '+fmtDate(a.dataPadrao)+'.':''}">${ico('cadeado',12)} Pendência de autorização${a.dataSolicitada&&a.dataPadrao?' · pedida '+fmtDate(a.dataSolicitada):''}</span>`;
         if(a.status==='liberado') return `<span class="badge badge-aut-ok" title="Encaixe liberado por ${escapeHtml(a.por||o.autorizadoPor||'')}">${ico('check',12)} Encaixe autorizado${a.por?' por '+escapeHtml(a.por):''}</span>`;
         if(a.status==='recusado') return `<span class="badge badge-aut-rec" title="Recusado${a.por?' por '+escapeHtml(a.por):''}${a.motivoRecusa?': '+escapeHtml(a.motivoRecusa):''}. Data pedida ${a.dataAnterior?fmtDate(a.dataAnterior):''} não liberada: vale a data padrão.">${ico('alerta',12)} Autorização recusada · data ajustada</span>`;
         return o.encaixe ? `<span class="badge badge-encaixe">Encaixe</span>` : ''; })(),
@@ -7532,7 +7558,7 @@ function renderPainel(main){
   renderTable();
 }
 /** 06/12 (R-169): leitor de código do lote (Enviar para fábrica / Receber da fábrica) — cada via lida é marcada na lista. */
-function ligarLeitorLote(leitor, itens, atualiza){
+function ligarLeitorLote(leitor, itens, atualiza, aoMarcar){
   const chave = t => String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   leitor.addEventListener('keydown', e=>{
     if(e.key!=='Enter') return;
@@ -7542,7 +7568,7 @@ function ligarLeitorLote(leitor, itens, atualiza){
     const alvo = itens().find(i=>i.dataset.cod===cod);
     if(!alvo){ showToast('A via ' + cod + ' não está nesta lista — confira o status e a loja dela.'); return; }
     if(alvo.checked){ showToast('A via ' + cod + ' já estava marcada.'); return; }
-    alvo.checked = true; atualiza();
+    alvo.checked = true; atualiza(); if(aoMarcar) try{ aoMarcar(alvo); }catch(x){}
     const linha = alvo.closest('label');
     try{ linha.scrollIntoView({ block:'nearest' }); }catch(x){}
     linha.style.background = 'var(--ok-soft)';
@@ -7609,7 +7635,8 @@ function abrirReceberDaFabrica(aoConcluir){
     ${LEITOR_LOTE_HTML('rfLeitor')}
     <div class="muted" style="margin:6px 0;"><b><span id="rfQtd">0</span> de ${lista.length}</b> marcadas</div>
     <div style="max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:10px;">
-      ${lista.map(o=>`<label class="chk" style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);"><input type="checkbox" class="rfItem" data-id="${o.id}" data-cod="${escapeHtml(chave(o.codigoVia||viaTxt(o)||''))}"><span style="font-family:monospace;font-weight:700;min-width:72px;">${escapeHtml(o.codigoVia||viaTxt(o)||'—')}</span><span style="flex:1;">${escapeHtml(o.cliente||'')}</span></label>`).join('')}
+      ${lista.map(o=>`<label class="chk" style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);"><input type="checkbox" class="rfItem" data-id="${o.id}" data-cod="${escapeHtml(chave(o.codigoVia||viaTxt(o)||''))}"><span style="font-family:monospace;font-weight:700;min-width:72px;">${escapeHtml(o.codigoVia||viaTxt(o)||'—')}</span><span style="flex:1;">${escapeHtml(o.cliente||'')}</span></label>`
+        + (o.pesoObrigatorio && (o.itens||[]).some(itemDeMetal) ? `<div class="rfPesos" data-via="${o.id}" style="display:none;padding:6px 12px 10px 40px;border-bottom:1px solid var(--line);background:var(--surface-2);"><div class="muted" style="font-size:12.5px;margin-bottom:4px;">Pese cada item na balança da loja e digite o peso (obrigatório):</div>${(o.itens||[]).filter(itemDeMetal).map(it=>`<label style="display:flex;gap:8px;align-items:center;margin:4px 0;"><span style="flex:1;">${escapeHtml(nomeItemOs(it,0))} <span class="muted">· saiu da Fábrica com ${pesoTem(it.pesoSaida)?pesoFmt(it.pesoSaida):'—'}</span></span><input type="number" min="0" step="0.01" inputmode="decimal" data-rfpeso="${o.id}|${escapeHtml(it.id||'')}" placeholder="g" style="width:96px;min-height:36px;"></label>`).join('')}</div>` : '')).join('')}
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="rfCancel">Cancelar</button>
@@ -7620,16 +7647,35 @@ function abrirReceberDaFabrica(aoConcluir){
     const marcadas = itens().filter(i=>i.checked).length;
     document.getElementById('rfQtd').textContent = marcadas;
     document.getElementById('rfReceber').disabled = marcadas===0;
+    itens().forEach(i=>{ const d = document.querySelector('.rfPesos[data-via="'+i.dataset.id+'"]'); if(d) d.style.display = i.checked ? '' : 'none'; });   // R-175
   };
   itens().forEach(i=>i.addEventListener('change', atualiza));
-  ligarLeitorLote(document.getElementById('rfLeitor'), itens, atualiza);
+  ligarLeitorLote(document.getElementById('rfLeitor'), itens, atualiza, alvo=>{ const d = document.querySelector('.rfPesos[data-via="'+alvo.dataset.id+'"] input'); if(d) setTimeout(()=>{ try{ d.focus(); }catch(e){} }, 60); });
   document.getElementById('rfCancel').addEventListener('click', closeModal);
   document.getElementById('rfReceber').addEventListener('click', async ()=>{
     const ids = itens().filter(i=>i.checked).map(i=>i.dataset.id);
     if(!ids.length) return;
+    // 06/12 (R-175): via nova — conferência do peso de cada item na loja (obrigatória); diferença avisa a Fábrica (vale o peso da Fábrica)
+    const pesosL = {};
+    for(const id of ids){
+      const o = orders.find(x=>x.id===id); if(!o || !o.pesoObrigatorio) continue;
+      for(const it of (o.itens||[]).filter(itemDeMetal)){
+        const inp = document.querySelector('[data-rfpeso="'+id+'|'+(it.id||'')+'"]');
+        const v = inp ? parseFloat(String(inp.value).replace(',','.')) : NaN;
+        if(!(v > 0)){ showToast('Pese e digite o peso de ' + nomeItemOs(it,0) + ' (via ' + (viaTxt(o)||'') + ') antes de receber.'); if(inp) inp.focus(); return; }
+        pesosL[id+'|'+(it.id||'')] = Math.round(v*100)/100;
+      }
+    }
     const btn = document.getElementById('rfReceber'); btn.disabled = true;
     let n = 0;
-    ids.forEach(id=>{ const o = orders.find(x=>x.id===id); if(o && o.status==='oficina_pronto'){ o.status = 'pronto'; o.statusEm = Date.now(); sincronizarLocalPorStatus(o); n++; } });
+    const fabrica = ((config && config.users) || []).filter(u=> u && u.nivel==='oficina' && !u.bloqueado).map(u=>u.id);
+    ids.forEach(id=>{ const o = orders.find(x=>x.id===id); if(o && o.status==='oficina_pronto'){
+      if(o.pesoObrigatorio){
+        const difs = [];
+        (o.itens||[]).filter(itemDeMetal).forEach(it=>{ const L = pesosL[id+'|'+(it.id||'')]; if(L == null) return; it.pesoLoja = L; if(pesoTem(it.pesoSaida) && Math.abs(L - Number(it.pesoSaida)) > 0.0001) difs.push(nomeItemOs(it,0) + ': saiu da Fábrica com ' + pesoFmt(it.pesoSaida) + ' e chegou com ' + pesoFmt(L)); });
+        if(difs.length){ o.observacoes = o.observacoes || []; o.observacoes.push({ id: uid('obs'), nome: String(currentUser.nome||'LOJA').toUpperCase(), descricao: 'CONFERÊNCIA DE PESO NA LOJA — ' + difs.join(' · ').toUpperCase() + '. CONFIRA E CORRIJA SE PRECISAR (VALE O PESO DA FÁBRICA).', notificarPara: fabrica, criadoEm: Date.now(), ciente:false, cienteNome:null, cienteEm:null, fotos:[], origem:'loja' }); }
+      }
+      o.status = 'pronto'; o.statusEm = Date.now(); sincronizarLocalPorStatus(o); n++; } });
     try{ await saveOrders(); }catch(e){ console.error(e); showToast('Não foi possível salvar. Tente de novo.'); btn.disabled = false; return; }
     closeModal();
     showToast(n + (n===1 ? ' via recebida' : ' vias recebidas') + '. Já pode avisar o cliente para retirar.');
@@ -7651,7 +7697,7 @@ function renderAgenda(main){
     <div class="page-head">
       <div>
         ${(currentUser.nivel==='vendedora' || currentUser.nivel==='gerente') ? `<button type="button" class="btn btn-ghost btn-sm" id="btnVoltarLancados" style="margin-bottom:8px;">${ico('esquerda',14)} Lançados</button>` : ''}
-        <h1 class="page-title">Agenda da oficina</h1>
+        <h1 class="page-title">Agenda da fábrica</h1>
         <p class="page-sub">Pedidos agendados em cada dia e as vagas livres por tipo de serviço. Clique em um dia para ver os pedidos.</p>
       </div>
     </div>

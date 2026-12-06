@@ -1,7 +1,7 @@
 /* 06/12 (Felipe, REGRAS.md R-171/R-172) PENDÊNCIAS OBRIGATÓRIAS DE QUEM LANÇOU A VIA
  * 1) Lista fixa (painel_ordens_kv › 'pendencias_correcao_r171'): vias com item zerado sem cortesia/garantia, sem item,
  *    com valor e sem pagamento, pagas a mais que o total e vendas com nota "Sim" sem número.
- * 2) Pendência da Oficina sem ciente (via em PENDÊNCIA da vendedora): trava até ela dar o ciente (pode escrever ao cliente).
+ * 2) Pendência da Fábrica sem ciente (via em PENDÊNCIA da vendedora): trava até ela dar o ciente (pode escrever ao cliente).
  * - Ao abrir o app: tela firme com cada via, "Ir para a via", Ciente/Falar com cliente, "Preciso lançar uma via" (urgência, 2x/dia,
  *   o Vilaça é avisado) e "Sair". Tarja vermelha no rodapé enquanto houver pendência.
  * - Trava de Vendas/Pedidos: PendCorr.podeLancar(gatewayCall, user, alerta) → Promise<bool>.
@@ -102,7 +102,7 @@
     try{ st = await carregar(user); }catch(e){ console.error('PendCorr podeLancar', e); return true; }
     var n = total(st);
     if(!n) return true;
-    var vias = st.lista.map(function(x){ return x.e.via; }).concat(st.pendOficina.map(function(x){ return (x.p.codigoVia || '') + ' (pendência da Oficina)'; }));
+    var vias = st.lista.map(function(x){ return x.e.via; }).concat(st.pendOficina.map(function(x){ return (x.p.codigoVia || '') + ' (pendência da Fábrica)'; }));
     if(st.urg && st.urg.ativa){
       try{ await API.chamar(user, { op:'consumir', onde: onde || '' }); }catch(e){}
       (alerta || window.alert)('LIBERAÇÃO DE URGÊNCIA USADA. O ' + CHEFE + ' foi avisado. Volte agora e resolva as pendências: ' + vias.join(', ') + '.');
@@ -163,7 +163,7 @@
   function cardOficina(x){
     var p = Object.assign({ id:x.id }, x.p), ob = x.ob, motivo = String(ob.descricao || '').replace(/^\[OFICINA\]\s*/, '').trim();
     var html = '<div class="pc-card">' + topo({ via:p.codigoVia, cliente:p.cliente, lojaId:p.lojaId }, p.status)
-      + '<div class="pc-motivo"><b>Oficina:</b> ' + esc(motivo || 'pendência registrada') + '</div>'
+      + '<div class="pc-motivo"><b>Fábrica:</b> ' + esc(motivo || 'pendência registrada') + '</div>'
       + '<div class="pc-sub">Dê o ciente e, se precisar, fale com o cliente. Enquanto não der o ciente, você fica bloqueada.</div>';
     html += (window.RecadoCliente && p.telefone ? RecadoCliente.linhaHtml(p, ob, { rotulo:'Falar com cliente' }) : '');
     html += '<div class="pc-acoes">' + (window.RecadoCliente ? RecadoCliente.cienteHtml(p, ob) : '<button type="button" class="pc-b pri" data-ciente="' + esc(x.id) + '|' + esc(ob.id) + '">Ciente</button>')
@@ -178,7 +178,7 @@
     ov.innerHTML = '<div class="pc-box" role="dialog" aria-modal="true" aria-labelledby="pcTit"><h2 id="pcTit">PENDÊNCIAS OBRIGATÓRIAS — VOCÊ ESTÁ BLOQUEADA</h2>'
       + '<div class="pc-firme">Há ' + n + (n === 1 ? ' pendência em seu nome' : ' pendências em seu nome') + '. Enquanto houver pendência, você está BLOQUEADA para lançar VENDAS e PEDIDOS. '
       + 'Confira e resolva todas hoje. Tudo o que envolve dinheiro precisa de explicação ao ' + CHEFE + ', e cada alteração fica registrada.</div>'
-      + (st.pendOficina.length ? '<h3>Pendências da Oficina — dê o ciente</h3>' + st.pendOficina.map(cardOficina).join('') : '')
+      + (st.pendOficina.length ? '<h3>Pendências da Fábrica — dê o ciente</h3>' + st.pendOficina.map(cardOficina).join('') : '')
       + (st.lista.length ? '<h3>Vias com erro de valor, pagamento ou nota</h3>' + st.lista.map(cardLista).join('') : '')
       + '<div class="pc-rod"><div><button type="button" class="pc-b" id="pcUrg">Preciso lançar uma via</button><button type="button" class="pc-b" id="pcSair">Sair do login</button></div>'
       + '<div><button type="button" class="pc-b" id="pcAtualizar">Já corrigi — conferir de novo</button><button type="button" class="pc-b" id="pcFechar">Fechar e ir corrigir</button></div></div>'
@@ -207,7 +207,7 @@
       if(!r || !r.ok){ b.disabled = false; alert('Não foi possível gravar. Confira a internet e tente de novo.'); return; }
       refazer();
     }); });
-    // pendências da Oficina: ciente e recado ao cliente (recado-cliente.js)
+    // pendências da Fábrica: ciente e recado ao cliente (recado-cliente.js)
     var mapa = {}; st.pendOficina.forEach(function(x){ mapa[x.id] = x; });
     var ctxRec = { senha: opts.user.senha, nomeUsuario: opts.user.apelido || opts.user.nome || '',
       achar: function(oid, obid){ var x = mapa[oid]; if(!x) return null; var ob = (x.p.observacoes || []).filter(function(o){ return o && o.id === obid; })[0]; return ob ? { order: Object.assign({ id:x.id }, x.p), ob: ob } : null; },
