@@ -3,11 +3,11 @@ const fs = require('fs'), path = require('path');
 const { RAIZ } = require('../lib/harness');
 const ler = f => fs.readFileSync(path.join(RAIZ, f), 'utf8');
 module.exports = { casos: [
-  { nome: 'vercel.json tem as rotas /links e /c/:nome', rodar: async ({ t }) => {
+  { nome: 'vercel.json tem as rotas /cliente, /links e /:nome', rodar: async ({ t }) => {
     const v = JSON.parse(ler('vercel.json'));
     t.ok((v.rewrites || []).some(r => r.source === '/cliente' && r.destination === '/links.html'), 'rota /cliente');
     t.ok((v.rewrites || []).some(r => r.source === '/links' && r.destination === '/links.html'), 'rota /links');
-    t.ok((v.rewrites || []).some(r => r.source === '/c/:nome' && r.destination === '/cartao.html'), 'rota /c/:nome');
+    t.ok((v.rewrites || []).some(r => /^\/:nome/.test(r.source) && r.destination === '/cartao.html'), 'rota /:nome');
   } },
   { nome: 'cartao-publico não devolve dado interno', bug: 'cartão público não pode expor funcionário, e-mail, nível ou CPF', rodar: async ({ t }) => {
     const s = ler('cartao-publico.ts');

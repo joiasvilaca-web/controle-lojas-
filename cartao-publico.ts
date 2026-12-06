@@ -91,8 +91,10 @@ function pessoasComCartao(c: any) {
   const lojas: any[] = Array.isArray(c.cfg.lojas) ? c.cfg.lojas : [];
   const lista: any[] = [];
   for (const u of users) {
-    if (!u || !NIVEIS_CARTAO.includes(String(u.nivel)) || STATUS_FORA.includes(String(u.status))) continue;
+    if (!u || !NIVEIS_CARTAO.includes(String(u.nivel)) || STATUS_FORA.includes(String(u.status)) || u.bloqueado) continue;
     const f = funcs.find((x) => x && x.id === u.funcionarioId);
+    // Funcionário desligado no DP (status=desligado) → o cartão deixa de existir.
+    if (f && (STATUS_FORA.includes(String(f.status)) || f.dataDesligamento)) continue;
     const nome = bonito((f && f.apelido) || (f && f.nome ? String(f.nome).split(" ")[0] : "") || "");
     if (!nome) continue;
     const abrevs = (Array.isArray(u.lojas) ? u.lojas : []).map((id: string) => (lojas.find((l) => l && l.id === id) || {}).abreviacao).filter(Boolean);
