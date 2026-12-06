@@ -44,12 +44,28 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { id } = await req.json();
+    const { id, tipo, so } = await req.json();
     if (!id) {
       return new Response(JSON.stringify({ error: "id e obrigatorio" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    // v8 (06/12): { so:"google", tipo:"os"|"venda" } → só o link de avaliação no Google DA LOJA QUE GEROU A VIA
+    // (pedido logo depois de 5 estrelas no atendimento). Não devolve mais nada da via.
+    if (so === "google") {
+      const tabela = tipo === "venda" ? "vendas_pdv" : tipo === "os" || !tipo ? "ordens_servico" : null;
+      let google: string | null = null;
+      if (tabela) {
+        const { data: v } = await admin.from(tabela).select("lojaId:payload->>lojaId").eq("id", id).maybeSingle();
+        if (v && (v as any).lojaId) {
+          const { data: cfg } = await admin.from("gestao_config").select("lojas:payload->lojas").eq("id", "config").maybeSingle();
+          const l = ((cfg && (cfg as any).lojas) || []).find((x: any) => x && x.id === (v as any).lojaId);
+          google = (l && l.googleReviewUrl) || null;
+        }
+      }
+      return new Response(JSON.stringify({ google }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
     const { data, error } = await admin.from("ordens_servico").select("payload").eq("id", id).maybeSingle();

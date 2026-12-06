@@ -1,7 +1,7 @@
 /* "Ciente" — PORTÃO de entrada da via (08/11).
  * Em TODA abertura do link a via fica coberta por uma tela cheia com o botão Ciente; só abre depois do clique, e cada clique grava
  * um registro de acesso em `leituras` (função retirada-terceiro, ação `ciente`, sem deduplicar: é o log de acesso do cliente).
- * Na 1ª abertura de via nova, depois do Ciente vem a avaliação do atendente (estrelas). 22/11: o Google só aparece no PEDIDO ENTREGUE (venda: no pós-venda).
+ * Na 1ª abertura de via nova, depois do Ciente vem a avaliação do atendente (estrelas). 22/11: o Google aparece no PEDIDO ENTREGUE (venda: no pós-venda). 06/12: e também NA HORA, logo depois de 5 estrelas no atendimento (link da loja da via).
  * Uso: CienteVia.montar(elemento, { tipo:'os'|'venda'|'orc'|'res', id, client: supabaseClient })  (o elemento não é mais usado)
  */
 (function(){
@@ -36,7 +36,7 @@
       var AV=window.AvaliacaoVia;
       if(a && a.google && AV && AV.googleJaVisto && AV.googleJaVisto(o)) a.google=null;
       if(a && a.google && AV && AV.marcarGoogle) AV.marcarGoogle(o);
-      if(a && a.pendente && AV && AV.etapas) AV.etapas(ov, a, chamar, fim);
+      if(a && a.pendente && AV && AV.etapas) AV.etapas(ov, a, chamar, fim, false, o);
       else if(a && a.google && AV && AV.soGoogle) AV.soGoogle(ov, a, fim, chamar);
       else fim();
     };
