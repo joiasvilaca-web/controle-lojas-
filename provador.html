@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<script src="/supabase-config.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Provador de joias — Vilaça Joias</title>
+<meta name="description" content="Experimente nossas joias na sua foto: envie a foto ou o link da joia e uma foto sua.">
+<meta property="og:title" content="Provador de joias — Vilaça Joias">
+<meta property="og:description" content="Experimente a joia na sua foto antes de comprar.">
+<meta property="og:url" content="https://vilaca.app/provador">
+<meta property="og:image" content="https://vilaca.app/icon-512.png?v=6">
+<meta name="theme-color" content="#5A1633">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=6">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=6">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* PÁGINA PÚBLICA (sem login). Fala só com a função provador-api. A foto da pessoa nunca é guardada (R-182). */
+  :root{
+    --vinho:#5A1633; --vinho-esc:#3A0E21; --vinho-claro:#7A2147;
+    --ouro:#C9A24A; --ouro-claro:#F1E0B0; --esmeralda:#0B6B4F;
+    --papel:#FBF7F0; --tinta:#2B1A22; --suave:#6A5560; --linha:#E7DAC8;
+    --serif:"Cormorant Garamond",Georgia,serif; --sans:"Jost","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;} html,body{margin:0;}
+  body{font-family:var(--sans);font-size:16px;line-height:1.5;background:var(--papel);color:var(--tinta);-webkit-font-smoothing:antialiased;}
+  :focus-visible{outline:3px solid var(--esmeralda);outline-offset:3px;border-radius:12px;}
+  .topo{position:relative;text-align:center;color:#fff;padding:26px 20px 24px;padding-top:calc(26px + env(safe-area-inset-top,0));background:radial-gradient(120% 90% at 50% 0%,var(--vinho-claro) 0%,var(--vinho) 48%,var(--vinho-esc) 100%);}
+  .topo::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--ouro);}
+  .topo a.volta{position:absolute;left:14px;top:calc(14px + env(safe-area-inset-top,0));color:var(--ouro-claro);text-decoration:none;font-size:14px;}
+  .topo img{width:min(140px,40vw);display:block;margin:0 auto 10px;}
+  .topo h1{margin:0;font-family:var(--serif);font-style:italic;font-weight:600;font-size:clamp(24px,7vw,34px);color:var(--ouro-claro);}
+  .topo p{margin:6px 0 0;font-size:14px;color:#E9D7DF;}
+  .wrap{max-width:560px;margin:0 auto;padding:18px 16px calc(40px + env(safe-area-inset-bottom,0));}
+  .passo{background:#fff;border:1px solid var(--linha);border-radius:16px;padding:16px;margin:0 0 14px;}
+  .passo h2{margin:0 0 4px;font-family:var(--serif);font-size:23px;color:var(--vinho);display:flex;gap:10px;align-items:center;}
+  .passo h2 .n{flex:none;width:28px;height:28px;border-radius:50%;background:var(--vinho);color:var(--ouro);font:600 15px var(--sans);display:flex;align-items:center;justify-content:center;}
+  .passo .dica{margin:0 0 12px;color:var(--suave);font-size:14px;}
+  .linha{display:flex;gap:8px;flex-wrap:wrap;}
+  .bt{appearance:none;border:1px solid var(--linha);background:#fff;color:var(--tinta);border-radius:12px;min-height:48px;padding:10px 14px;font:500 15px var(--sans);cursor:pointer;flex:1;}
+  .bt:active{transform:scale(.98);} .bt:hover{border-color:var(--esmeralda);}
+  .bt.pri{background:var(--vinho);color:#fff;border-color:var(--vinho);font-weight:600;}
+  .bt.pri:disabled{opacity:.45;cursor:not-allowed;}
+  .bt.esm{background:var(--esmeralda);border-color:var(--esmeralda);color:#fff;}
+  input[type=url]{width:100%;min-height:48px;border:1px solid var(--linha);border-radius:12px;padding:10px 12px;font:15px var(--sans);margin:10px 0 8px;background:var(--papel);}
+  .prev{display:none;margin-top:12px;position:relative;}
+  .prev img{width:100%;max-height:340px;object-fit:contain;border-radius:12px;background:var(--papel);border:1px solid var(--linha);}
+  .prev .tit{font-size:13px;color:var(--suave);margin-top:4px;}
+  .prev .x{position:absolute;top:8px;right:8px;width:34px;height:34px;border-radius:50%;border:0;background:rgba(43,26,34,.75);color:#fff;font-size:18px;cursor:pointer;}
+  .tipos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+  .tipos button{min-height:52px;border:1px solid var(--linha);background:#fff;border-radius:12px;font:500 14px var(--sans);color:var(--tinta);cursor:pointer;}
+  .tipos button[aria-pressed=true]{background:var(--vinho);color:var(--ouro-claro);border-color:var(--vinho);}
+  .lgpd{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--suave);margin:4px 2px 14px;}
+  .lgpd input{width:20px;height:20px;flex:none;margin-top:1px;accent-color:var(--esmeralda);}
+  .msg{display:none;margin:10px 0;padding:12px 14px;border-radius:12px;font-size:14px;background:#FBEAEA;color:#7A1F1F;border:1px solid #EBC5C5;}
+  .msg.ok{background:#E8F3EE;color:var(--esmeralda);border-color:#BFDCCF;}
+  .carregando{display:none;text-align:center;padding:26px 10px;color:var(--vinho);}
+  .carregando .anel{width:54px;height:54px;margin:0 auto 12px;border-radius:50%;border:3px solid var(--linha);border-top-color:var(--ouro);animation:gira 1s linear infinite;}
+  @keyframes gira{to{transform:rotate(360deg);}}
+  @media (prefers-reduced-motion:reduce){.carregando .anel{animation-duration:3s;}}
+  #resultado{display:none;}
+  #resultado img{width:100%;border-radius:14px;border:1px solid var(--linha);}
+  .rodape{text-align:center;font-size:12px;color:var(--suave);margin-top:24px;}
+  .manut{display:none;text-align:center;padding:30px 16px;}
+  .manut h2{font-family:var(--serif);color:var(--vinho);font-size:26px;margin:0 0 6px;}
+</style>
+</head>
+<body>
+<header class="topo">
+  <a class="volta" href="/cliente">‹ Voltar</a>
+  <img src="/icon-512.png?v=6" alt="Vilaça Joias" width="140" height="140">
+  <h1>Provador de joias</h1>
+  <p>Veja a joia em você antes de comprar</p>
+</header>
+<main class="wrap">
+  <section class="manut" id="manut"><h2>Em manutenção</h2><p>O provador volta em breve. Enquanto isso, fale com a gente pelo WhatsApp.</p><a class="bt pri" href="/cliente" style="display:inline-block;text-decoration:none;flex:none">Voltar aos links</a></section>
+
+  <div id="app">
+    <section class="passo">
+      <h2><span class="n">1</span>A joia</h2>
+      <p class="dica">Envie a foto da joia ou cole o link do post do Instagram ou do produto no nosso site.</p>
+      <div class="linha">
+        <button class="bt" type="button" data-abrir="arqJoia">Enviar foto da joia</button>
+      </div>
+      <input type="url" id="linkJoia" inputmode="url" placeholder="Ou cole o link (Instagram ou site)" autocomplete="off">
+      <button class="bt" type="button" id="btLink" style="width:100%">Buscar joia pelo link</button>
+      <input type="file" id="arqJoia" accept="image/*" hidden>
+      <div class="prev" id="prevJoia"><img alt="Joia escolhida"><div class="tit"></div><button class="x" type="button" aria-label="Trocar joia" data-limpar="joia">×</button></div>
+    </section>
+
+    <section class="passo">
+      <h2><span class="n">2</span>Tipo da joia</h2>
+      <p class="dica">Assim a peça vai para o lugar certo do corpo.</p>
+      <div class="tipos" id="tipos">
+        <button type="button" data-t="colar" aria-pressed="false">Colar / pingente</button>
+        <button type="button" data-t="brinco" aria-pressed="false">Brinco</button>
+        <button type="button" data-t="anel" aria-pressed="false">Anel</button>
+        <button type="button" data-t="pulseira" aria-pressed="false">Pulseira</button>
+        <button type="button" data-t="piercing" aria-pressed="false">Piercing</button>
+        <button type="button" data-t="relogio" aria-pressed="false">Relógio</button>
+      </div>
+    </section>
+
+    <section class="passo">
+      <h2><span class="n">3</span>Sua foto</h2>
+      <p class="dica" id="dicaFoto">De frente, bem iluminada, mostrando o lugar onde vai a joia.</p>
+      <div class="linha">
+        <button class="bt" type="button" data-abrir="camPessoa">Tirar foto</button>
+        <button class="bt" type="button" data-abrir="arqPessoa">Escolher da galeria</button>
+      </div>
+      <input type="file" id="camPessoa" accept="image/*" capture="user" hidden>
+      <input type="file" id="arqPessoa" accept="image/*" hidden>
+      <div class="prev" id="prevPessoa"><img alt="Sua foto"><button class="x" type="button" aria-label="Trocar foto" data-limpar="pessoa">×</button></div>
+    </section>
+
+    <label class="lgpd"><input type="checkbox" id="aceite"> <span>Concordo em usar minha foto só para gerar esta prova. A Vilaça Joias <b>não guarda</b> a sua foto.</span></label>
+    <div class="msg" id="msg" role="alert"></div>
+    <button class="bt pri" type="button" id="btProvar" style="width:100%;min-height:56px;font-size:17px" disabled>Experimentar joia</button>
+
+    <div class="carregando" id="carregando" aria-live="polite"><div class="anel"></div>Colocando a joia em você… leva uns 20 segundos.</div>
+
+    <section class="passo" id="resultado" style="margin-top:14px">
+      <h2>Ficou assim</h2>
+      <p class="dica">Imagem criada por inteligência artificial: tamanho e brilho podem variar da peça real.</p>
+      <img id="imgRes" alt="Você usando a joia">
+      <div class="linha" style="margin-top:12px">
+        <button class="bt" type="button" id="btBaixar">Salvar foto</button>
+        <button class="bt" type="button" id="btCompart">Compartilhar</button>
+      </div>
+      <a class="bt esm" id="btQuero" target="_blank" rel="noopener" style="display:none;text-align:center;text-decoration:none;margin-top:8px;line-height:28px">Quero essa joia (WhatsApp)</a>
+      <button class="bt" type="button" id="btOutra" style="width:100%;margin-top:8px">Provar outra joia</button>
+      <p class="dica" id="restantes" style="margin-top:10px"></p>
+    </section>
+  </div>
+  <p class="rodape">Desenvolvido pelo Grupo Vilaça Joias</p>
+</main>
+<script>
+(function(){
+  var API = window.SUPABASE_URL + '/functions/v1/provador-api', KEY = window.SUPABASE_ANON_KEY;
+  var st = { joia:null, pessoa:null, tipo:'', titulo:'', link:'', whatsapp:'', res:null };
+  var $ = function(id){ return document.getElementById(id); };
+  function chamar(op, params){
+    return fetch(API, { method:'POST', headers:{ 'Content-Type':'application/json', apikey:KEY, Authorization:'Bearer '+KEY }, body: JSON.stringify({ op:op, params:params||{} }) })
+      .then(function(r){ return r.json().catch(function(){ return { error:'Erro de conexão.' }; }); })
+      .catch(function(){ return { error:'Sem conexão. Confira a internet e tente de novo.' }; });
+  }
+  function aviso(t, ok){ var m=$('msg'); m.textContent=t||''; m.className='msg'+(ok?' ok':''); m.style.display=t?'block':'none'; }
+  function pronto(){ $('btProvar').disabled = !(st.joia && st.pessoa && st.tipo && $('aceite').checked); }
+
+  // Reduz a foto no aparelho (até 1280 px, JPEG) — menos dados e menos custo.
+  function reduzir(arq){
+    return new Promise(function(ok, falha){
+      var img = new Image(), url = URL.createObjectURL(arq);
+      img.onload = function(){
+        var m = 1280, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, m/Math.max(w,h));
+        var c = document.createElement('canvas'); c.width = Math.round(w*k); c.height = Math.round(h*k);
+        var g = c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0,c.width,c.height);
+        URL.revokeObjectURL(url);
+        var d = c.toDataURL('image/jpeg', .86); ok({ mime:'image/jpeg', base64:d.split(',')[1], src:d });
+      };
+      img.onerror = function(){ URL.revokeObjectURL(url); falha(); };
+      img.src = url;
+    });
+  }
+  function mostrar(qual, foto, titulo){
+    var box = $(qual==='joia'?'prevJoia':'prevPessoa');
+    box.querySelector('img').src = foto ? (foto.src || ('data:'+foto.mime+';base64,'+foto.base64)) : '';
+    if (qual==='joia') box.querySelector('.tit').textContent = titulo || '';
+    box.style.display = foto ? 'block' : 'none';
+  }
+  function receberArquivo(qual){ return function(e){
+    var f = e.target.files && e.target.files[0]; e.target.value=''; if(!f) return;
+    reduzir(f).then(function(foto){ st[qual]=foto; if(qual==='joia'){ st.titulo=''; st.link=''; } mostrar(qual, foto); aviso(''); pronto(); })
+      .catch(function(){ aviso('Não conseguimos ler essa imagem. Tente outra foto.'); });
+  }; }
+  $('arqJoia').onchange = receberArquivo('joia');
+  $('arqPessoa').onchange = receberArquivo('pessoa');
+  $('camPessoa').onchange = receberArquivo('pessoa');
+  document.querySelectorAll('[data-abrir]').forEach(function(b){ b.onclick = function(){ $(b.dataset.abrir).click(); }; });
+  document.querySelectorAll('[data-limpar]').forEach(function(b){ b.onclick = function(){ st[b.dataset.limpar]=null; mostrar(b.dataset.limpar, null); pronto(); }; });
+
+  $('btLink').onclick = function(){
+    var u = $('linkJoia').value.trim(); if(!u){ aviso('Cole o link da joia.'); return; }
+    var b = this; b.disabled = true; b.textContent = 'Buscando…'; aviso('');
+    chamar('buscarLink', { url:u }).then(function(r){
+      b.disabled = false; b.textContent = 'Buscar joia pelo link';
+      if (!r.ok) { aviso(r.error || 'Não conseguimos abrir esse link.'); return; }
+      st.joia = r.foto; st.titulo = r.titulo || ''; st.link = u; mostrar('joia', r.foto, st.titulo); pronto();
+    });
+  };
+  var DICAS = { colar:'De frente, mostrando pescoço e colo.', brinco:'Rosto de frente ou de lado, com a orelha à mostra (cabelo preso).', anel:'Foto da mão, dedos abertos.', pulseira:'Foto do pulso e da mão.', piercing:'Foto de perto do lugar do piercing.', relogio:'Foto do pulso, de cima.' };
+  document.querySelectorAll('#tipos button').forEach(function(b){ b.onclick = function(){
+    document.querySelectorAll('#tipos button').forEach(function(x){ x.setAttribute('aria-pressed', x===b); });
+    st.tipo = b.dataset.t; $('dicaFoto').textContent = DICAS[st.tipo]; pronto();
+  }; });
+  $('aceite').onchange = pronto;
+
+  $('btProvar').onclick = function(){
+    aviso(''); $('btProvar').disabled = true; $('carregando').style.display='block'; $('resultado').style.display='none';
+    chamar('provar', { joia:{ base64:st.joia.base64, mime:st.joia.mime }, pessoa:{ base64:st.pessoa.base64, mime:st.pessoa.mime }, tipo:st.tipo }).then(function(r){
+      $('carregando').style.display='none'; pronto();
+      if (!r.ok) { aviso(r.error || 'Não conseguimos gerar a prova agora.'); return; }
+      st.res = r.foto; $('imgRes').src = 'data:'+r.foto.mime+';base64,'+r.foto.base64;
+      $('restantes').textContent = r.restantes != null ? ('Você ainda pode fazer '+r.restantes+' prova(s) hoje.') : '';
+      if (st.whatsapp) {
+        var t = 'Olá! Experimentei uma joia no provador e quero saber mais' + (st.titulo ? ': '+st.titulo : '') + (st.link ? ' ('+st.link+')' : '') + '.';
+        $('btQuero').href = 'https://wa.me/'+st.whatsapp+'?text='+encodeURIComponent(t); $('btQuero').style.display='block';
+      }
+      $('resultado').style.display='block'; $('resultado').scrollIntoView({ behavior:'smooth', block:'start' });
+    });
+  };
+  function arquivoRes(){
+    var bin = atob(st.res.base64), u = new Uint8Array(bin.length); for (var i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i);
+    return new File([u], 'provador-vilaca.'+(st.res.mime.indexOf('png')>-1?'png':'jpg'), { type: st.res.mime });
+  }
+  $('btBaixar').onclick = function(){ var a=document.createElement('a'); a.href=$('imgRes').src; a.download=arquivoRes().name; document.body.appendChild(a); a.click(); a.remove(); };
+  $('btCompart').onclick = function(){
+    var f = arquivoRes();
+    if (navigator.canShare && navigator.canShare({ files:[f] })) navigator.share({ files:[f], title:'Provador Vilaça Joias' }).catch(function(){});
+    else $('btBaixar').click();
+  };
+  $('btOutra').onclick = function(){ st.joia=null; mostrar('joia', null); $('linkJoia').value=''; $('resultado').style.display='none'; window.scrollTo({ top:0, behavior:'smooth' }); pronto(); };
+
+  chamar('config').then(function(r){
+    if (r && r.ok && !r.ligado) { $('app').style.display='none'; $('manut').style.display='block'; }
+    if (r && r.whatsapp) st.whatsapp = r.whatsapp;
+  });
+})();
+</script>
+</body>
+</html>

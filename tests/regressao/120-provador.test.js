@@ -1,0 +1,28 @@
+/* Provador de joias: foto do cliente nunca guardada, custo travado, página só fala com provador-api. */
+const fs = require('fs'), path = require('path');
+const { RAIZ } = require('../lib/harness');
+const ler = f => fs.readFileSync(path.join(RAIZ, f), 'utf8');
+module.exports = { casos: [
+  { nome: 'rota /provador antes do cartão /:nome', rodar: async ({ t }) => {
+    const rw = JSON.parse(ler('vercel.json')).rewrites || [];
+    const i = rw.findIndex(r => r.source === '/provador' && r.destination === '/provador.html');
+    const j = rw.findIndex(r => /^\/:nome/.test(r.source));
+    t.ok(i >= 0 && i < j, '/provador vem antes de /:nome');
+  } },
+  { nome: 'provador-api não guarda a foto e tem trava de custo', bug: 'foto do cliente não pode ser gravada; IA paga precisa de limite', rodar: async ({ t }) => {
+    const s = ler('provador-api.ts');
+    t.ok(/ligado:\s*false/.test(s), 'começa desligado');
+    t.ok(/limitePorIp/.test(s) && /tetoDia/.test(s), 'limite por IP e teto diário');
+    t.ok(!/storage|upload|drive\.google|googleapis\.com\/upload/i.test(s), 'não envia foto para storage/Drive');
+    t.ok(!/\.insert\(/.test(s), 'não grava linha com a foto');
+    t.ok(!/console\.(log|error)\([^)]*(pessoa|base64)/.test(s), 'não loga a foto');
+    t.ok(/GEMINI_API_KEY/.test(s) && !/AIza[0-9A-Za-z_-]{20,}/.test(s), 'chave só pelo ambiente');
+    t.ok(/protocol !== "https:"/.test(s) && /HOSTS_IMAGEM/.test(s), 'link: só https e hosts permitidos (sem SSRF)');
+  } },
+  { nome: 'página pública só fala com provador-api', rodar: async ({ t }) => {
+    const s = ler('provador.html');
+    t.ok(s.includes('/functions/v1/provador-api'), 'usa provador-api');
+    t.ok(!/db-gateway|gestao_config|localStorage|sessionStorage|generativelanguage|AIza/.test(s), 'sem área interna nem chave de IA');
+    t.ok(/id="aceite"/.test(s), 'tem aceite do uso da foto');
+  } },
+] };
