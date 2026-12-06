@@ -30,4 +30,10 @@ module.exports = { casos: [
       t.ok(!/db-gateway|gestao_config|localStorage|sessionStorage/.test(s), f + ' não toca em área interna');
     });
   } },
+  // 06/12 (R-176): Felipe pediu "Acompanhar meu pedido" logo abaixo do Instagram da loja (antes de Serviços).
+  { nome: 'Acompanhar meu pedido fica logo abaixo dos contatos (Instagram), antes de Serviços', rodar: async ({ t }) => {
+    const s = require('fs').readFileSync(require('path').join(require('../lib/harness').RAIZ, 'links.html'), 'utf8');
+    const a = s.indexOf('id="abrirAcomp"'), c = s.indexOf('d.contatos'), b = s.indexOf("<h2>Serviços</h2>");
+    t.ok(c > 0 && c < a && a < b, 'contatos → Acompanhar → Serviços');
+  } },
 ] };
