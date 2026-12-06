@@ -402,7 +402,11 @@
   function chave(k){ return 'copiloto_' + k + '_' + (S.user && S.user.id) + '_' + hojeISO(); }
 
   /** Saudação do dia (1x por dia, ao entrar). As outras dicas vêm por módulo (moduloAberto). */
+  /* 06/12 (Felipe, R-174): avisos automáticos do Vilacinha SUSPENSOS (saudação, dicas, bem-estar, recados/avisos de DP) enquanto as pendências são resolvidas.
+     Fica só o Vilacinha vigia das vias (vigia.js) e o chat quando a pessoa abre. Para voltar com tudo: PAUSA_AVISOS = false. */
+  var PAUSA_AVISOS = true;
   function talvezDica(){
+    if(PAUSA_AVISOS) return;
     if(!S.dia || S.aberto || document.hidden) return;
     if(ehAdm()){   // 23/11: saudação do administrativo = controles do dia (1x por dia)
       if(!S.ctrl || ls(chave('n')) || silenciado('assunto:controles')) return; ls(chave('n'), '1');
@@ -553,6 +557,7 @@
     return d;
   }
   function moduloAberto(mod, sub){
+    if(PAUSA_AVISOS) return;
     if(!S.dia || S.aberto || document.hidden) return;
     if(ehAdm()) return;   // 23/11: administrativo não recebe dica de venda por tela
     var k = chaveModulo(mod, sub);
@@ -1117,6 +1122,7 @@
   }
   /* ao entrar: aula nova aparece no balão (1x por aula) e a diretoria recebe aviso de destaque/baixa */
   async function avisosIniciais(){
+    if(PAUSA_AVISOS) return;
     await Promise.all([ carregarRecados(), carregarCientes() ]);
     /* 1º o recado do DIRETOR, 2º o aviso do SISTEMA. Urgente insiste a cada entrada até dar ciente; os demais aparecem 1x por dia. */
     var R = (S.recados || []).filter(function(x){ return !S.aberto; });
