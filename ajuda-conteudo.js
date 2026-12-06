@@ -15,7 +15,7 @@ window.AJUDA_MODULOS = [
   { grupo:'ADM', ico:'trocar', nome:'Transferências', oque:'Pedir peça de outra loja e reposição do escritório.', onde:'ADM → TRANSFERÊNCIAS', quem:'Lojas e escritório' },
   { grupo:'ADM', ico:'dinheiro', nome:'Gastos', oque:'Contas a pagar e despesas.', onde:'ADM → GASTOS', quem:'Gerência e diretoria' },
   { grupo:'ADM', ico:'check', nome:'Conciliação', oque:'Conferir cartão e PIX com o que foi vendido.', onde:'ADM → CONCILIAÇÃO', quem:'Gerência e diretoria' },
-  { grupo:'PDV', ico:'joia', nome:'Serviço on line', oque:'Serviço ou fabricação: você escolhe no início, orça, o cliente aprova pelo link e a vendedora dá o ciente (a via sai no nome dela).', onde:'PDV → SERVIÇO ON LINE', quem:'Equipe da Reforma' },
+  { grupo:'PDV', ico:'joia', nome:'Serviço On Line', oque:'Serviço ou fabricação: você escolhe no início, orça, o cliente aprova pelo link e a vendedora dá o ciente (a via sai no nome dela).', onde:'PDV → SERVIÇO ON LINE', quem:'Equipe da Reforma' },
   { grupo:'ADM', ico:'ferramenta', nome:'Fábrica', oque:'Vias de todas as lojas, pendência e material usado.', onde:'ADM → FÁBRICA', quem:'Fábrica' },
   { grupo:'ADM', ico:'relogio', nome:'Controle de horas', oque:'Registrar entrada, almoço e saída pelo celular da loja.', onde:'ADM → CONTROLE DE HORAS', quem:'Todos' },
   { grupo:'ADM', ico:'leitor', nome:'Inventário', oque:'Estoque por loja e contagem das peças com leitor.', onde:'ADM → INVENTÁRIO', quem:'Lojas, gerência e diretoria' },
@@ -599,10 +599,10 @@ window.AJUDA_TOPICOS = [
   `
 },
 {
-  cat:'Mensagens ao cliente', ico:'joia', tit:'Serviço on line: serviço e fabricação',
+  cat:'Mensagens ao cliente', ico:'joia', tit:'Serviço On Line: serviço e fabricação',
   chave:'servico on line orcamento on line fabricacao link cliente fotos orcamento ciente via rastreio reverso',
   body:`
-    <p>Em <span class="btn-ref">PDV</span> → <span class="btn-ref">SERVIÇO ON LINE</span>, escolha <b>Serviço</b> (conserto, reforma) ou <b>Fabricação</b> (joia nova). O cliente também pode pedir pelo link <b>Orçamento on line</b>.</p>
+    <p>Em <span class="btn-ref">PDV</span> → <span class="btn-ref">SERVIÇO ON LINE</span>, escolha <b>Serviço</b> (conserto, reforma) ou <b>Fabricação</b> (joia nova). O cliente também pode pedir pelo link <b>Orçamento On Line</b>.</p>
     <ol class="passos">
       <li>Lance o pedido (ou veja o que chegou pelo link) e mande o <b>orçamento</b>.</li>
       <li>O cliente <b>aprova pelo link</b> (ou você registra o aceite na loja).</li>

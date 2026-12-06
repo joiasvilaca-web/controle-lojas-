@@ -44,7 +44,7 @@ const SIGNED_CURTO = 60 * 60;
 const SIGNED_LONGO = 60 * 60 * 24 * 365 * 10;
 const CORREIOS_API = "https://api.correios.com.br";
 const LOJA_ENVIO = "loja_ec";                       // v6: pedido que vai/volta pelos Correios é do Ecommerce
-const LOJAS_FORA = ["loja_rj", "loja_of"];          // v6: Reforma Joias e Fábrica não participam do Serviço on line
+const LOJAS_FORA = ["loja_rj", "loja_of"];          // v6: Reforma Joias e Fábrica não participam do Serviço On Line
 const WHATS_OFICIAL = "5532988307617";              // v6: número oficial (API da Meta)
 const METAIS_FAB = ["Ouro amarelo 18k", "Ouro branco 18k", "Ouro rosé 18k", "Prata 925", "Ainda não sei"];
 function ehFab(p: any) { return !!p && p.tipo === "fabricacao"; }
@@ -560,7 +560,7 @@ Deno.serve(async (req: Request) => {
     if (op === "publicInit") {
       return json({ ok: true, lojas: lojasPublicas(config, rcfg), servicos: servicosCfg(rcfg), maxItens: MAX_ITENS, metais: METAIS_FAB, whatsapp: WHATS_OFICIAL,
         frete: { gratisAcima: fc.gratisAcima != null && Number(fc.gratisAcima) > 0 ? Number(fc.gratisAcima) : null, correiosDisponivel: rcfg.correiosAtivo !== false },
-        textos: { titulo: rcfg.tituloPublico || "Orçamento on line", subtitulo: rcfg.subtituloPublico || "Conserto, reforma ou fabricação: mande as fotos, receba o orçamento no WhatsApp e aprove só o que quiser.",
+        textos: { titulo: rcfg.tituloPublico || "Orçamento On Line", subtitulo: rcfg.subtituloPublico || "Conserto, reforma ou fabricação: mande as fotos, receba o orçamento no WhatsApp e aprove só o que quiser.",
           termo: "" } });
     }
     if (op === "publicCriar") {
