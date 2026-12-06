@@ -1,0 +1,26 @@
+/* Página pública de links e cartão virtual: nada interno pode vazar e as rotas precisam existir. */
+const fs = require('fs'), path = require('path');
+const { RAIZ } = require('../lib/harness');
+const ler = f => fs.readFileSync(path.join(RAIZ, f), 'utf8');
+module.exports = { casos: [
+  { nome: 'vercel.json tem as rotas /links e /c/:nome', rodar: async ({ t }) => {
+    const v = JSON.parse(ler('vercel.json'));
+    t.ok((v.rewrites || []).some(r => r.source === '/links' && r.destination === '/links.html'), 'rota /links');
+    t.ok((v.rewrites || []).some(r => r.source === '/c/:nome' && r.destination === '/cartao.html'), 'rota /c/:nome');
+  } },
+  { nome: 'cartao-publico não devolve dado interno', bug: 'cartão público não pode expor funcionário, e-mail, nível ou CPF', rodar: async ({ t }) => {
+    const s = ler('cartao-publico.ts');
+    ['funcionarioId', 'email', 'nivel', 'cpf', 'senha'].forEach(k => {
+      const dentroDeRetorno = new RegExp('json\\(\\{[^}]*\\b' + k + '\\b', 'i').test(s);
+      t.ok(!dentroDeRetorno, 'resposta pública não pode conter ' + k);
+    });
+    t.ok(/Não encontramos uma via com esses dados/.test(s), 'erro genérico do acompanhar');
+  } },
+  { nome: 'páginas públicas só falam com cartao-publico', rodar: async ({ t }) => {
+    ['links.html', 'cartao.html'].forEach(f => {
+      const s = ler(f);
+      t.ok(s.includes('/functions/v1/cartao-publico'), f + ' usa cartao-publico');
+      t.ok(!/db-gateway|gestao_config|localStorage|sessionStorage/.test(s), f + ' não toca em área interna');
+    });
+  } },
+] };

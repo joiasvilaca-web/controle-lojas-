@@ -177,6 +177,11 @@ Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Fel
 - **R-131** (29/11) Foto diária da configuração (sem senhas) em `config_historico`, guardada 90 dias — para restaurar configuração que "mudou sozinha" e ver o que mudou de um dia para o outro. **Onde:** sql/config-vigia.sql. **Teste:** —
 - Quem edita cada chave: lojas/formasPagamento/tiposServico/serviceTypes/fornecedores/tiposProduto → ADMINISTRAÇÃO › Cadastro; funcionarios/users/funcoesAcesso → DP; fator → Cadastro › Produto › Fator; statusOrcamento/orcamentoAcoes/orcamentoAutoMsgConfig → Orçamentos; posVendaAuto/pedidoAcoes/mensagens/mensagensWa → Modelos WhatsApp; metasMensais → Dashboard/Lançamentos; impressao/etiquetaJoia → Configurações de impressão; viaSequences → automático (numeração das vias, não editar à mão).
 
+## 12b. Links públicos e cartão virtual
+
+- **R-176** (06/12) `vilaca.app/links` (substitui o Linktree do Instagram) e `vilaca.app/c/<apelido>` (cartão por vendedora; contatos iguais, endereço da loja dela) são páginas públicas SEM login. Só falam com a função `cartao-publico` (leitura, nunca grava dado da loja) e nunca mostram dado interno: nada de funcionário, e-mail, nível, CPF, valores ou notas. A lista de vendedoras não aparece; o cartão só abre pelo apelido exato. Botões, grupos e lojas vêm de `site_config` id `links`. **Onde:** links.html, cartao.html, cartao-publico.ts, vercel.json. **Teste:** 119
+- **R-177** (06/12) "Acompanhar meu pedido" exige número da via + telefone cadastrado, os dois certos; erro sempre genérico (não revela se a via existe), com limite de tentativas; sem busca por nome ou CPF. Só leva à página pública `acompanhar.html`. Código por WhatsApp (nível 2) fica preparado, desligado até o Felipe aceitar o custo. **Onde:** cartao-publico.ts. **Teste:** 119
+
 ## 13. Publicação e trabalho (para a IA)
 
 - **R-900** (29/11) Publicar sozinho na oficial (vilaca.app, branch `main`), sem perguntar. Branch `teste` só quando o Felipe pedir "enviar para teste". (Substitui AGENTS.md §11 itens 8 e 10.)
