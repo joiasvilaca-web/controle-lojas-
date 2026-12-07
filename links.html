@@ -128,7 +128,10 @@
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function urlOk(u){ u=String(u||''); return /^https:\/\//i.test(u) || /^\/[A-Za-z0-9._\-\/?=&%]*$/.test(u) ? u : '#'; }
   function slug(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,''); }
-  function contar(chave){ try{ chamar('clique',{chave:chave},{keepalive:true}); }catch(e){} }
+  // 06/12 (R-184): estatística interna — conta a visita e cada clique, sem guardar nada de quem clicou (nem cookie, nem armazenamento)
+  var ORIGEM = { ref: (document.referrer||'').slice(0,300), utm: (new URLSearchParams(location.search).get('utm_source')||'').slice(0,60) };
+  function contar(chave){ try{ chamar('clique',{chave:chave, ref:ORIGEM.ref, utm:ORIGEM.utm},{keepalive:true}); }catch(e){} }
+  try{ chamar('visita',{pagina:'cliente', ref:ORIGEM.ref, utm:ORIGEM.utm},{keepalive:true}); }catch(e){}
 
   function ic(n){ return '<svg class="ico" aria-hidden="true"><use href="#i-'+n+'"/></svg>'; }
   var ESTRELA5 = [0,1,2,3,4].map(function(i){ return '<path transform="translate('+(i*18.5)+' 0)" d="m8.5 1 2.3 4.8 5.2.7-3.8 3.7.9 5.2-4.6-2.5-4.6 2.5.9-5.2L1 6.5l5.2-.7z"/>'; }).join('');
@@ -146,7 +149,7 @@
   // Reforma Joias: marca do mesmo grupo, com vida própria (só on line). Card abre o texto e leva ao Instagram.
   function reformaHtml(){
     return '<h2>Do mesmo grupo</h2>'
-      +'<button type="button" class="btn" id="abrirReforma" aria-expanded="false" aria-controls="painelReforma"><span class="ic">'+ic('spark')+'</span><span class="tx">Reforma Joias<small>Joias renovadas com perfeição, por muito menos</small></span>'+ic('chev').replace('class="ico"','class="ico seta"')+'</button>'
+      +'<button type="button" class="btn" id="abrirReforma" data-chave="abrir-reforma-joias" aria-expanded="false" aria-controls="painelReforma"><span class="ic">'+ic('spark')+'</span><span class="tx">Reforma Joias<small>Joias renovadas com perfeição, por muito menos</small></span>'+ic('chev').replace('class="ico"','class="ico seta"')+'</button>'
       +'<div class="form painel" id="painelReforma">'
       +'<h3>Joia de verdade, com preço que cabe</h3>'
       +'<p>A Reforma Joias dá uma segunda vida a joias de ouro e prata. Cada peça é recuperada e reformada com perfeição, cuidada nos pequenos detalhes, e chega até você por um preço bem mais acessível que o de uma peça nova.</p>'
@@ -176,7 +179,7 @@
     if(!d.ok) throw new Error('falha');
     var h = '';
     (d.contatos||[]).forEach(function(b,i){ h += botao(b, slug(b.titulo), ''); });
-    h += '<button type="button" class="btn" id="abrirAcomp" aria-expanded="false" aria-controls="formAcomp"><span class="ic">'+ic('search')+'</span><span class="tx">Acompanhar meu pedido<small>Veja em que etapa está a sua joia</small></span>'+ic('chev').replace('class="ico"','class="ico seta"')+'</button>'
+    h += '<button type="button" class="btn" id="abrirAcomp" data-chave="acompanhar-meu-pedido" aria-expanded="false" aria-controls="formAcomp"><span class="ic">'+ic('search')+'</span><span class="tx">Acompanhar meu pedido<small>Veja em que etapa está a sua joia</small></span>'+ic('chev').replace('class="ico"','class="ico seta"')+'</button>'
       +'<form class="form" id="formAcomp" autocomplete="off">'
       +'<label for="aBusca">Número da via ou nome completo</label><input id="aBusca" autocomplete="off" placeholder="Ex.: JN-399 ou Maria da Silva" maxlength="80">'
       +'<label for="aTel">Telefone cadastrado na loja</label><input id="aTel" inputmode="tel" placeholder="(32) 90000-0000" maxlength="20">'
@@ -190,7 +193,7 @@
     var c = document.getElementById('conteudo'); c.innerHTML = h;
     
 
-    c.addEventListener('click', function(e){ var a = e.target.closest('[data-chave]'); if(a) contar(a.getAttribute('data-chave')); });
+    c.addEventListener('click', function(e){ var a = e.target.closest('[data-chave]'); if(a && a.getAttribute('aria-expanded')!=='false') contar(a.getAttribute('data-chave'));   /* card que abre/fecha: conta só ao abrir */ });
     document.getElementById('abrirReforma').addEventListener('click', function(){ var p = document.getElementById('painelReforma'); p.classList.toggle('aberto'); this.setAttribute('aria-expanded', p.classList.contains('aberto')); });
     document.getElementById('abrirAcomp').addEventListener('click', function(){ var f = document.getElementById('formAcomp'); f.classList.toggle('aberto'); this.setAttribute('aria-expanded', f.classList.contains('aberto')); if(f.classList.contains('aberto')) document.getElementById('aBusca').focus(); });
     document.getElementById('formAcomp').addEventListener('submit', function(ev){
@@ -198,6 +201,7 @@
       var msg = document.getElementById('aMsg'), res = document.getElementById('aRes'); msg.className = 'msg'; res.innerHTML = '';
       var busca = document.getElementById('aBusca').value.trim(), tel = document.getElementById('aTel').value.trim();
       if(!busca || !tel){ msg.className = 'msg erro'; msg.textContent = 'Informe o número da via (ou o nome) e o telefone.'; return; }
+      contar('acompanhar-busca');
       // Tem número = é o número da via; só letras = é o nome.
       var p = /\d/.test(busca) ? { via: busca, telefone: tel } : { nome: busca, telefone: tel };
       msg.textContent = 'Buscando…';

@@ -4,7 +4,10 @@
 // REGRA: links/cartão só devolvem campo PÚBLICO (nunca id de funcionário, e-mail, nível, CPF, custo, lista de vendedoras).
 // "acompanhar" (06/12): devolve o mesmo card que o cliente recebe no WhatsApp (dados DELE, com nome + telefone), nunca o código de retirada.
 //
-// Ops: links · cartao { slug } · acompanhar { via ou nome (parecido), telefone } · clique { chave }
+// Ops: links · cartao { slug } · acompanhar { via ou nome (parecido), telefone } · clique { chave } · visita { pagina }
+// 06/12 (R-184) ESTATÍSTICA DOS LINKS: cada visita e cada clique vira uma linha em links_eventos (dia, hora, página, botão,
+//   origem, aparelho e um código ANÔNIMO do aparelho — nunca IP, nome ou telefone). A op interna "estatisticas"
+//   (só Diretoria/Gerente, com a sessão do app) devolve os totais; o cliente nunca vê nada disso.
 // Config editável: tabela site_config, id = "links" (payload). Lojas e vendedoras vêm de gestao_config (só leitura).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -35,6 +38,44 @@ function chaveTel(s: unknown): string {
   let d = soDigitos(s);
   if (d.length > 11 && d.startsWith("55")) d = d.slice(2);
   return d.length >= 10 ? d.slice(0, 2) + d.slice(-8) : "";
+}
+
+// ───── estatística dos links (R-184) ─────
+/** Código anônimo do aparelho: resumo (hash) de IP + navegador com um segredo do servidor. Não dá para voltar ao IP. */
+async function codigoAparelho(ip: string, ua: string) {
+  const sal = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "x").slice(-24);
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${ip}|${ua}|links|${sal}`));
+  return Array.from(new Uint8Array(d)).slice(0, 9).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const ehRobo = (ua: string) => /bot|crawl|spider|preview|facebookexternalhit|headless|lighthouse|monitor|curl|python|scrapy/i.test(ua) || !ua;
+const aparelhoDe = (ua: string) => /ipad|tablet/i.test(ua) ? "tablet" : (/mobi|android|iphone/i.test(ua) ? "celular" : "computador");
+/** De onde a pessoa veio: app do Instagram/Facebook (pelo navegador interno), ?utm_source, ou o site anterior. */
+function origemDe(ua: string, ref: string, utm: string) {
+  const u = String(utm || "").toLowerCase(), r = String(ref || "").toLowerCase();
+  const tem = (re: RegExp) => re.test(u) || re.test(r);
+  if (/instagram/i.test(ua) || tem(/instagram|(^|\.)ig\b/)) return "instagram";
+  if (/fban|fbav|fb_iab/i.test(ua) || tem(/facebook|fb\.com|(^|[^a-z])fb($|[^a-z])/)) return "facebook";
+  if (tem(/whatsapp|wa\.me/)) return "whatsapp";
+  if (tem(/google/)) return "google";
+  if (tem(/tiktok/)) return "tiktok";
+  if (tem(/vilaca\.app|vilacajoias/)) return "site ou app da vilaça";
+  if (u) return u.replace(/[^a-z0-9_-]/g, "").slice(0, 24) || "outro";
+  return r ? "outro site" : "direto (link digitado, QR ou app sem origem)";
+}
+async function registrarEvento(req: Request, ip: string, tipo: "visita" | "clique", pagina: string, chave: string | null, params: any) {
+  const ua = req.headers.get("user-agent") || "";
+  if (ehRobo(ua)) return;
+  const agora = new Date(Date.now() - 3 * 3600_000);   // horário de Brasília
+  await sb.from("links_eventos").insert({ dia: agora.toISOString().slice(0, 10), hora: agora.getUTCHours(), tipo, pagina, chave,
+    disp: await codigoAparelho(ip, ua), origem: origemDe(ua, txt(params.ref, 300), txt(params.utm, 60)), aparelho: aparelhoDe(ua) });
+}
+const CHAVES_FIXAS = ["acompanhar-meu-pedido", "acompanhar-busca", "abrir-reforma-joias", "reforma-joias"];
+const NOMES_FIXOS: Record<string, string> = { "acompanhar-meu-pedido": "Acompanhar meu pedido (abrir)", "acompanhar-busca": "Acompanhar meu pedido (buscou)", "abrir-reforma-joias": "Reforma Joias (abrir o card)", "reforma-joias": "Reforma Joias (Instagram)" };
+function sessaoOk(u: any, s: string): boolean {
+  if (!u || !s || typeof s !== "string" || !s.startsWith("sess_") || u.bloqueado) return false;
+  const agora = Date.now();
+  if (u.senha === s && (!u.sessaoExpiraEm || Number(u.sessaoExpiraEm) > agora)) return true;
+  return (Array.isArray(u.sessoes) ? u.sessoes : []).some((x: any) => x && x.token === s && (!x.exp || Number(x.exp) > agora));
 }
 
 // ───── cache de leitura (config muda pouco) ─────
@@ -236,7 +277,9 @@ Deno.serve(async (req: Request) => {
         ...(L.botoes || []).map((b: any) => slugDe(b.titulo)),
         ...lojasDaConfig(c).flatMap((l: any) => [`${l.id}-maps`, `${l.id}-avaliar`]),
       ]);
+      for (const k of CHAVES_FIXAS) validas.add(k);
       if (!chave || !validas.has(chave)) return json({ ok: true });
+      try { await registrarEvento(req, ip, "clique", "cliente", chave, params); } catch (e) { console.error("links_eventos", e); }   // R-184
       const { data: row } = await sb.from("site_config").select("payload").eq("id", "links_cliques").maybeSingle();
       const pl = (row && row.payload) || { total: {}, dias: {} };
       const dia = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
@@ -245,6 +288,72 @@ Deno.serve(async (req: Request) => {
       pl.dias[dia][chave] = (Number(pl.dias[dia][chave]) || 0) + 1;
       await sb.from("site_config").upsert({ id: "links_cliques", payload: pl, updated_at: new Date().toISOString() });
       return json({ ok: true });
+    }
+
+    if (op === "visita") {   // R-184: a pessoa abriu a página de links ou o cartão de uma vendedora
+      const pg = String(params.pagina) === "cartao" ? "cartao:" + (slugDe(txt(params.slug, 60)) || "?") : "cliente";
+      try { await registrarEvento(req, ip, "visita", pg, null, params); } catch (e) { console.error("links_eventos", e); }
+      return json({ ok: true });
+    }
+
+    if (op === "estatisticas") {   // R-184: INTERNO — só Diretoria/Gerente, com a sessão do app
+      const { data: g } = await sb.from("gestao_config").select("users:payload->users").eq("id", "config").single();
+      const quem = (Array.isArray(g?.users) ? g!.users : []).find((u: any) => sessaoOk(u, body.senha));
+      if (!quem) return json({ error: "Sessão inválida ou expirada." }, 401);
+      if (!["diretoria", "gerente"].includes(String(quem.nivel))) return json({ error: "Só Diretoria e Gerente veem a estatística dos links." }, 403);
+      const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+      const okData = (x: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ""));
+      const ate = okData(params.ate) ? String(params.ate) : hoje;
+      const de = okData(params.de) ? String(params.de) : new Date(Date.parse(ate + "T12:00:00Z") - 29 * 86400_000).toISOString().slice(0, 10);
+      // leitura paginada (R-904): o banco devolve no máximo 1000 linhas por consulta
+      const ev: any[] = [];
+      for (let ini = 0; ini < 200_000; ini += 1000) {
+        const { data, error } = await sb.from("links_eventos").select("dia,hora,tipo,pagina,chave,disp,origem,aparelho").gte("dia", de).lte("dia", ate).order("id", { ascending: true }).range(ini, ini + 999);
+        if (error) throw error;
+        ev.push(...(data || [])); if (!data || data.length < 1000) break;
+      }
+      const L = c.links; const nomes: Record<string, string> = { ...NOMES_FIXOS }; const grupoDe: Record<string, string> = {};
+      for (const b of (L.contatos || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Contato"; }
+      for (const b of (L.botoes || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Serviços"; }
+      for (const b of (L.grupos || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Grupos de ofertas"; }
+      for (const l of lojasDaConfig(c)) { nomes[`${l.id}-maps`] = `${l.nome}: Como chegar`; nomes[`${l.id}-avaliar`] = `${l.nome}: Avaliar`; grupoDe[`${l.id}-maps`] = "Lojas"; grupoDe[`${l.id}-avaliar`] = "Lojas"; }
+      for (const k of CHAVES_FIXAS) grupoDe[k] = k.includes("reforma") ? "Reforma Joias" : "Acompanhar pedido";
+      type G = { n: number; d: Set<string> }; const novo = (): G => ({ n: 0, d: new Set() });
+      const soma = (m: Map<string, G>, k: string, disp: string) => { let x = m.get(k); if (!x) { x = novo(); m.set(k, x); } x.n++; if (disp) x.d.add(disp); };
+      const vis = novo(), cli = novo(); const botao = new Map<string, G>(), aba = new Map<string, G>(), cart = new Map<string, G>();
+      const diaV = new Map<string, G>(), diaC = new Map<string, G>(), oriV = new Map<string, G>(), oriC = new Map<string, G>(), apV = new Map<string, G>(), apC = new Map<string, G>();
+      const horaV = Array(24).fill(0), horaC = Array(24).fill(0), semV = Array(7).fill(0), semC = Array(7).fill(0); const diasDoDisp = new Map<string, Set<string>>();
+      for (const e of ev) {
+        const dsp = String(e.disp || ""); const h = Math.min(23, Math.max(0, Number(e.hora) || 0)); const ds = new Date(e.dia + "T12:00:00Z").getUTCDay();
+        if (e.tipo === "visita") {
+          if (String(e.pagina).startsWith("cartao:")) { soma(cart, String(e.pagina).slice(7), dsp); continue; }
+          vis.n++; vis.d.add(dsp); soma(diaV, e.dia, dsp); soma(oriV, e.origem || "?", dsp); soma(apV, e.aparelho || "?", dsp); horaV[h]++; semV[ds]++;
+          let s = diasDoDisp.get(dsp); if (!s) { s = new Set(); diasDoDisp.set(dsp, s); } s.add(e.dia);
+        } else if (e.tipo === "clique") {
+          cli.n++; cli.d.add(dsp); soma(botao, String(e.chave || "?"), dsp); soma(aba, grupoDe[String(e.chave)] || "Outros", dsp);
+          soma(diaC, e.dia, dsp); soma(oriC, e.origem || "?", dsp); soma(apC, e.aparelho || "?", dsp); horaC[h]++; semC[ds]++;
+        }
+      }
+      const pct = (a: number, b: number) => b > 0 ? Math.round((a / b) * 1000) / 10 : 0;
+      const lista = (m: Map<string, G>, rot?: (k: string) => string) => Array.from(m.entries()).map(([k, x]) => ({ chave: k, nome: rot ? rot(k) : k, total: x.n, unicos: x.d.size, pct: pct(x.n, cli.n) })).sort((a, b) => b.total - a.total);
+      const juntar = (v: Map<string, G>, k: Map<string, G>) => Array.from(new Set([...v.keys(), ...k.keys()])).map((x) => ({ nome: x, visitas: v.get(x)?.n || 0, visitantes: v.get(x)?.d.size || 0, cliques: k.get(x)?.n || 0, clicaram: k.get(x)?.d.size || 0, taxa: pct(k.get(x)?.d.size || 0, v.get(x)?.d.size || 0) })).sort((a, b) => (b.visitas + b.cliques) - (a.visitas + a.cliques));
+      const voltaram = Array.from(diasDoDisp.values()).filter((s) => s.size > 1).length;
+      const clicaramQueVisitaram = Array.from(cli.d).filter((d) => vis.d.has(d)).length;
+      const { data: antigo } = await sb.from("site_config").select("payload").eq("id", "links_cliques").maybeSingle();
+      const { count: orcs } = await sb.from("reforma_pedidos").select("id", { count: "exact", head: true }).eq("payload->>origem", "cliente").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
+      const out = {
+        ok: true, de, ate,
+        resumo: { visitas: vis.n, visitantes: vis.d.size, cliques: cli.n, clicaram: cli.d.size, taxaClique: pct(clicaramQueVisitaram || cli.d.size, vis.d.size), cliquesPorVisitante: vis.d.size ? Math.round((cli.n / vis.d.size) * 100) / 100 : 0,
+          semClique: Math.max(0, vis.d.size - clicaramQueVisitaram), voltaram, visitasPorVisitante: vis.d.size ? Math.round((vis.n / vis.d.size) * 100) / 100 : 0, orcamentosPedidos: orcs || 0 },
+        porBotao: lista(botao, (k) => nomes[k] || k).map((x) => ({ ...x, aba: grupoDe[x.chave] || "Outros" })),
+        porAba: lista(aba),
+        porDia: Array.from(new Set([...diaV.keys(), ...diaC.keys()])).sort().map((d) => ({ dia: d, visitas: diaV.get(d)?.n || 0, visitantes: diaV.get(d)?.d.size || 0, cliques: diaC.get(d)?.n || 0, clicaram: diaC.get(d)?.d.size || 0 })),
+        porOrigem: juntar(oriV, oriC), porAparelho: juntar(apV, apC),
+        porHora: horaV.map((v, h) => ({ hora: h, visitas: v, cliques: horaC[h] })), porDiaSemana: semV.map((v, i) => ({ dia: i, visitas: v, cliques: semC[i] })),
+        cartoes: Array.from(cart.entries()).map(([k, x]) => ({ cartao: k, visitas: x.n, visitantes: x.d.size })).sort((a, b) => b.visitas - a.visitas),
+        contagemAntiga: (antigo && antigo.payload && antigo.payload.total) || {},
+      };
+      return json(out);
     }
 
     return json({ error: "Operação inválida." }, 400);
