@@ -490,6 +490,13 @@ function montarMsg(tipo, p){
 }
 // checagem de MARKETING OFF usa o gateway com a mesma sessão deste módulo
 MarketingOff.usarGateway(async body=>{ try{ const r = await fetch(SUPABASE_URL + '/functions/v1/db-gateway', { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __senha, ...body }) }); return await r.json(); }catch(e){ return { error:'offline' }; } });
+const VINCULO_URL = SUPABASE_URL + "/functions/v1/reforma-vinculo";
+async function apiVinculo(op, params){
+  const res = await fetch(VINCULO_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, params: params||{}, senha: __senha }) });
+  let j=null; try{ j = await res.json(); }catch(e){}
+  if(!res.ok || !j || j.error) throw new Error((j&&j.error) || 'Sem conexão.');
+  return j;
+}
 async function api(op, params){
   const res = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, params: params||{}, senha: __senha }) });
   let j=null; try{ j = await res.json(); }catch(e){}
@@ -573,7 +580,7 @@ function renderLista(){
       <div class="sub resumo" title="${escapeHtml(p.resumo||'')}">${escapeHtml((p.resumo||'').slice(0,80))}</div></div>
     <div class="log"><span>${ic('loja',14)} ${escapeHtml(lojaNome(p.lojaId))}</span>
       <span>${p.tipo==='fabricacao' ? `${ic(p.devolucao==='correios'?'caminhao':'loja',14)} ${p.devolucao==='correios'?'Entrega pelos Correios':'Retira na loja'}` : `${ic(p.entrega==='correios'?'caminhao':'loja',14)} ${p.entrega==='correios'?'Chega pelos Correios':'Traz na loja'} · ${p.devolucao==='correios'?'volta pelos Correios':'retira na loja'}`}</span>
-      <span class="tags">${p.aguardaCiente?`<span class="tag alerta">${ic('sino',12)} Aguardando ciente</span>`:''}${p.faltaEnvio?`<span class="tag alerta">${ic('alerta',12)} Falta código reverso / rastreio</span>`:''}${p.responsavel?`<span class="tag">${ic('usuario',12)} ${escapeHtml(String(p.responsavel).split(' ')[0])}</span>`:''}${p.origem==='balcao'?'<span class="tag">Pelo app</span>':''}${p.os?`<span class="tag">${ic('recibo',12)} Via ${escapeHtml(p.os.codigoVia)}</span>`:''}${p.rastreio?`<span class="tag">${ic('caminhao',12)} ${escapeHtml(p.rastreio)}</span>`:''}</span></div>
+      <span class="tags">${p.aguardaCiente?(p.entrega==='correios'||p.tipo==='fabricacao'?`<span class="tag alerta">${ic('sino',12)} Aguardando ciente</span>`:`<span class="tag">${ic('usuario',12)} Aguardando chegada na loja</span>`):''}${p.faltaEnvio?`<span class="tag alerta">${ic('alerta',12)} Falta código reverso / rastreio</span>`:''}${p.responsavel?`<span class="tag">${ic('usuario',12)} ${escapeHtml(String(p.responsavel).split(' ')[0])}</span>`:''}${p.origem==='balcao'?'<span class="tag">Pelo app</span>':''}${p.os?`<span class="tag">${ic('recibo',12)} Via ${escapeHtml(p.os.codigoVia)}</span>`:''}${p.rastreio?`<span class="tag">${ic('caminhao',12)} ${escapeHtml(p.rastreio)}</span>`:''}</span></div>
     <div class="dir">${badge(p.status)}<div class="val">${p.valor!=null?fmtMoney(p.valor):''}</div>${p.validadeAte&&p.status==='orcado'?`<div class="validade">válido até ${fmtDataISO(p.validadeAte)}</div>`:''}</div></div>`; }).join('');
   lista.querySelectorAll('.ped').forEach(el=>{ el.addEventListener('click', ()=>abrirPedido(el.dataset.id)); el.addEventListener('keydown', ev=>{ if(ev.key==='Enter'||ev.key===' '){ ev.preventDefault(); abrirPedido(el.dataset.id); } }); });
 }
@@ -866,9 +873,9 @@ document.getElementById('btnNovoDaLista').addEventListener('click', ()=>setTab(l
 async function carregarResumo(){
   const box = document.getElementById('inicioAvisos'); if(!box || MODO_FATOR) return;
   try{
-    const r = await api('resumo');
+    const r = await apiVinculo('resumoAvisos');
     const lin = (tab, st, n, txt)=>`<button type="button" class="aviso-lin ${n?'tem':''}" data-av-tab="${tab}" data-av-st="${st}"><span>${txt}</span><b>${n}</b></button>`;
-    const col = (tab, nome, x)=>`<div class="aviso-col"><h3>${nome}</h3>${lin(tab,'novo',x.novos,'Aguardando orçamento')}${lin(tab,'aprovado',x.ciente,'Aprovados: falta o ciente da vendedora')}${tab==='servicos'?lin(tab,'os_gerada',x.envio,'Falta código reverso / rastreio'):''}</div>`;
+    const col = (tab, nome, x)=>`<div class="aviso-col"><h3>${nome}</h3>${lin(tab,'novo',x.novos,'Aguardando orçamento')}${lin(tab,'aprovado',x.ciente,'Correios aprovados: falta o ciente da vendedora')}${x.chegada?`<div class="aviso-lin" style="opacity:.75"><span>Aprovados que vão à loja (ciente na chegada)</span><b>${x.chegada}</b></div>`:''}${tab==='servicos'?lin(tab,'os_gerada',x.envio,'Falta código reverso / rastreio'):''}</div>`;
     box.innerHTML = col('servicos','Serviços', r.servico) + col('fabricacoes','Fabricações', r.fabricacao);
     box.querySelectorAll('[data-av-tab]').forEach(b=>b.addEventListener('click', ()=>{ statusSel = new Set([b.dataset.avSt]); renderChips(); setTab(b.dataset.avTab); }));
     try{ parent.postMessage({ type:'reformaResumo', modulo:'reforma', total:r.total||0 }, '*'); }catch(e){}

@@ -1,3 +1,4 @@
+/* 07/12 (R-188): resumo de avisos passou para reforma-vinculo (op resumoAvisos); mock e asserção ajustados. */
 /* R-183 (06/12/2026): SERVIÇO ON LINE unificado — Serviço ou Fabricação no início (app e link do cliente), duas listas,
  * loja escolhida assume / envio = Ecommerce, Reforma Joias fora, ciente da vendedora gera a via no nome dela,
  * pendência de código reverso + rastreio e WhatsApp pelo número oficial. */
@@ -13,7 +14,7 @@ function servidorAdmin(estado) {
     if (body.op === 'init') return { ok: true, user: { id: 'u1', nome: 'ANA SOUZA', nivel: 'vendedora', lojas: ['loja_mc'] }, gestao: false, lojaEnvio: 'loja_ec', whatsappNumero: '5532988307617',
       lojas: [{ id: 'loja_mc', nome: 'MARECHAL' }, { id: 'loja_ec', nome: 'ECOMMERCE' }, { id: 'loja_rj', nome: 'REFORMA JOIAS' }], lojasPublicas: [{ id: 'loja_mc', nome: 'Vilaça · Marechal', endereco: 'Rua X', cep: '36010904' }],
       serviceTypes: [{ id: 'st1', nome: 'SERVIÇO' }], servicos: [{ id: 'solda', nome: 'Solda' }], config: {}, frete: {} };
-    if (body.op === 'resumo') return { ok: true, servico: { novos: 1, ciente: 2, envio: 1 }, fabricacao: { novos: 0, ciente: 3, envio: 0 }, total: 7 };
+    if (body.op === 'resumo' || body.op === 'resumoAvisos') return { ok: true, servico: { novos: 1, ciente: 2, envio: 1 }, fabricacao: { novos: 0, ciente: 3, envio: 0 }, total: 7 };
     if (body.op === 'listar') return { ok: true, pedidos: [{ id: 'ref_1', codigo: 'R00009', status: 'aprovado', lojaId: 'loja_ec', criadoEm: Date.now(), cliente: { nome: 'MARIA TESTE', telefone: '32999990000' }, tipo: body.params.tipo, aguardaCiente: true, faltaEnvio: false, responsavel: '', resumo: 'Solda', nItens: 1, nAprovados: 1, valor: 130, entrega: 'correios', devolucao: 'correios' }] };
     if (body.op === 'obter') return { ok: true, pedido: estado.pedido };
     if (body.op === 'sugerirData') return { ok: true, data: '2027-01-05', motivo: 'prazo' };
@@ -116,6 +117,6 @@ module.exports = { casos: [
   { nome: 'Card do PDV com aviso', rodar: async ({ t }) => {
     const i = ler('index.html');
     t.ok(/titulo:'SERVIÇO ON LINE', desc:'Serviço ou fabricação/.test(i), 'card reorganizado');
-    t.ok(/grupo==='pdvg' && sub==='reforma'\) return __badgeReforma/.test(i) && /op:'resumo'/.test(i), 'card mostra quantos pedidos esperam a loja');
+    t.ok(/grupo==='pdvg' && sub==='reforma'\) return __badgeReforma/.test(i) && /resumoAvisos/.test(i), 'card mostra quantos pedidos esperam a loja');
   } },
 ] };

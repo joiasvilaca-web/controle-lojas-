@@ -19,6 +19,13 @@ const STATUS = {
   ENTREGUE: "entregue", CANCELADO: "cancelado",
 };
 function ehFab(p: any) { return !!p && p.tipo === "fabricacao"; }
+/** v6: peça de serviço que o cliente manda pelos Correios — depois do ciente falta o código reverso e o rastreio. */
+function faltaEnvioCliente(p: any) {
+  return !ehFab(p) && p.entrega?.modo === "correios" && !!p.os && !p.custodia?.entrada && !["cancelado", "entregue"].includes(p.status) && !(p.envioCliente?.reverso && p.envioCliente?.rastreio);
+}
+/** R-188: só pede Ciente (notifica) quando a peça vem pelos Correios (ou é fabricação). Entrega na loja: o Ciente acontece na chegada, pelo Pedido (R-186). */
+function pedeCienteAgora(p: any) { return ehFab(p) || p.entrega?.modo === "correios"; }
+
 function json(obj: unknown, status = 200) {
   return new Response(JSON.stringify(obj), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
@@ -121,6 +128,18 @@ Deno.serve(async (req: Request) => {
     if (!moduloAtivo(user)) return json({ error: "Sem permissão." }, 403);
     const por = user.nome; const lojasUser: string[] = lojasDaSessao(user, senha);
     const podeVerLoja = (lojaId: string) => gestaoTotal(user) || !lojasUser.length || lojasUser.includes(lojaId) || lojaId === LOJA_ENVIO;
+    if (op === "resumoAvisos") {   // R-188: badge do PDV / aviso da tela on line — Ciente só para Correios (ou fabricação)
+      const { data, error } = await admin.from("reforma_pedidos").select("id,status,loja_id,payload").in("status", [STATUS.NOVO, STATUS.APROVADO, STATUS.OS_GERADA]).limit(500); if (error) throw error;
+      const out: any = { servico: { novos: 0, ciente: 0, envio: 0, chegada: 0 }, fabricacao: { novos: 0, ciente: 0, envio: 0, chegada: 0 } };
+      for (const r of (data || []).filter((x: any) => podeVerLoja(x.loja_id))) {
+        const p = normalizar(r.payload) || {}; const k = ehFab(p) ? "fabricacao" : "servico";
+        if (r.status === STATUS.NOVO) out[k].novos++;
+        if (r.status === STATUS.APROVADO && !p.os) { if (pedeCienteAgora(p)) out[k].ciente++; else out[k].chegada++; }
+        if (faltaEnvioCliente(p)) out[k].envio++;
+      }
+      out.total = out.servico.novos + out.servico.ciente + out.servico.envio + out.fabricacao.novos + out.fabricacao.ciente + out.fabricacao.envio;
+      return json({ ok: true, ...out });
+    }
     if (op === "abertosDoCliente") {   // v8 (R-186): orçamentos on line do cliente que está na loja (Pedido/Venda perguntam se vai converter)
       const dig = onlyDigits(params.telefone).slice(-11); const nome = String(params.nome || "").trim().toUpperCase();
       if (dig.length < 10 && nome.length < 4) return json({ ok: true, abertos: [], comVia: [] });
