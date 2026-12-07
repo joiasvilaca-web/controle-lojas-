@@ -22,6 +22,11 @@ module.exports = { casos: [
     t.ok(/OrcOnline\.sincronizar\(__gatewaySenha, o\.id\)/.test(po), 'status da via completa a linha do tempo');
     t.ok(/ehCodigoDeVia[\s\S]{0,200}PSVO/.test(ler('index.html')), 'busca por código aceita APP');
   } },
+  { nome: 'Via do Ciente (tela on line) segue o número da loja + letra + APP', bug: 'via do on line com numeração própria (APP12S)', rodar: async ({ t }) => {
+    const v = ler('reforma-vinculo.ts'), a = ler('reforma-admin.html');
+    t.ok(/renumerarViaCiente/.test(v) && /codigo_\$\{abrev\}_pedido/.test(v) && /\$\{abrev\}\$\{n\}\$\{letra\}APP/.test(v), 'servidor renumera: loja+número+letra+APP, mesma sequência do pedido');
+    t.ok(/renumerarViaCiente/.test(a) && /reforma-vinculo/.test(a), 'tela chama a renumeração logo após o Ciente');
+  } },
   { nome: 'Servidor: converterPresencial e sincronizarVia completam a linha do tempo', bug: 'linha do tempo do on line ficava parada', rodar: async ({ t }) => {
     const api = ler('reforma-vinculo.ts');
     t.ok(/abertosDoCliente/.test(api) && /converterPresencial/.test(api) && /sincronizarVia/.test(api), 'ops existem');

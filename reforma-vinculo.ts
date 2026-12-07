@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-/** reforma-vinculo — v1 (07/12/2026, R-186): orçamento do Serviço On Line vinculado à via presencial (Pedido/Venda). Ops: abertosDoCliente, converterPresencial, sincronizarVia. Mesma sessão (`senha`) e mesma tabela (reforma_pedidos) da reforma-api. */
+/** reforma-vinculo — v2 (07/12/2026, R-186): orçamento do Serviço On Line vinculado à via presencial (Pedido/Venda). Ops: abertosDoCliente, converterPresencial, sincronizarVia, renumerarViaCiente. Mesma sessão (`senha`) e mesma tabela (reforma_pedidos) da reforma-api. */
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -181,6 +181,22 @@ Deno.serve(async (req: Request) => {
       if (!row) return json({ ok: true, achou: false });
       const mudou = await espelharVia(row.payload); if (mudou) await salvarPedido(row, row.payload);
       return json({ ok: true, achou: true, mudou });
+    }
+    if (op === "renumerarViaCiente") {   // R-186: via gerada pelo Ciente passa a seguir o número da loja + letra (P/S) + APP
+      const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
+      const p = row.payload; if (!p.os?.id || p.convertido) return json({ ok: true, igual: true, codigo: p.os?.codigoVia || "" });
+      if (!/^APP\d+[FS]$/.test(String(p.os.codigoVia || ""))) return json({ ok: true, igual: true, codigo: p.os.codigoVia });   // já renumerada
+      const { data: o } = await admin.from("ordens_servico").select("payload").eq("id", p.os.id).maybeSingle(); const pl = o?.payload; if (!pl) return json({ error: "Via não encontrada." }, 404);
+      const loja = lojaDe(config, String(p.os.lojaId || p.lojaId)); const abrev = String(loja?.abreviacao || "").trim().toUpperCase(); if (!abrev) return json({ error: "Loja sem abreviação." }, 400);
+      const nome = String(p.os.serviceTypeName || pl.serviceTypeName || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
+      const letra = nome.startsWith("ALIANCA") || nome.startsWith("FABRICA") || ehFab(p) ? "P" : "S";
+      const { data: n, error: en } = await admin.rpc("incrementar_via_sequence", { p_chave: `codigo_${abrev}_pedido` }); if (en) throw en;
+      const antigo = p.os.codigoVia; const novo = `${abrev}${n}${letra}APP`;
+      pl.codigoVia = novo; pl.descricao = String(pl.descricao || "").split(antigo).join(novo);
+      await admin.from("ordens_servico").update({ payload: pl, updated_at: new Date().toISOString() }).eq("id", p.os.id);
+      p.os.codigoVia = novo; evento(p, "via_renumerada", por, `Via ${antigo} passou a ${novo} (numeração da loja)`);
+      await salvarPedido(row, p);
+      return json({ ok: true, codigo: novo, antigo });
     }
     return json({ error: "op desconhecida: " + op }, 400);
   } catch (e) {
