@@ -34,7 +34,7 @@ module.exports = { casos: [
     const s = ler('provador.html');
     t.ok(s.includes('/functions/v1/provador-api'), 'usa provador-api');
     t.ok(!/db-gateway|gestao_config|localStorage|sessionStorage|generativelanguage|AIza/.test(s), 'sem área interna nem chave de IA');
-    t.ok(/id="aceite"/.test(s), 'tem aceite do uso da foto');
+    t.ok(!/id="aceite"/.test(s), '07/12: sem pedido de autorização para usar a foto (Felipe não quer)');
     t.ok(/'detectar'/.test(s) && /escolherJoia/.test(s), 'foto com várias joias: a pessoa escolhe uma');
   } },
 ] };
