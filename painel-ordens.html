@@ -11,6 +11,7 @@
 <script src="icones.js"></script>
 <script src="foto-produto.js"></script>
 <script src="autorizacao.js"></script>
+<script src="orcamento-online.js"></script>
 <script src="caixa-regras.js"></script>
 <script src="pendencias-correcao.js"></script>
 <script src="credito-guardas.js"></script>
@@ -1513,6 +1514,23 @@ function orcamentoEhDePedido(o){
   if(!itens.length) return true;
   return itens.some(it=>!String(it.produto||'').trim().startsWith('9'));
 }
+/** 07/12 (R-186): primeiro o Serviço On Line (pergunta ao cliente se veio por causa dele e converte), depois os orçamentos físicos em aberto. */
+async function avisarOrcamentosAbertos(cliente){
+  try{
+    if(window.OrcOnline){
+      const r = await OrcOnline.abertos(__gatewaySenha, cliente);
+      if(r.abertos.length || r.comVia.length){
+        const esc = await OrcOnline.perguntar({ abertos:r.abertos, comVia:r.comVia, contexto:'pedido' });
+        if(esc && window.__novaOrdemCtx && typeof window.__novaOrdemCtx.vincularOrcamento==='function'){
+          window.__novaOrdemCtx.vincularOrcamento(OrcOnline.comoOrcamento(esc));
+          showToast('Itens do Serviço On Line carregados. Ajuste o que mudou; a via sai com o final APP e a linha do tempo do on line se completa sozinha.');
+          return;
+        }
+      }
+    }
+  }catch(e){ console.error('avisarOrcamentosAbertos', e); }
+  mostrarOrcamentosAbertosModal(cliente);
+}
 /**
  * Se o cliente tem orçamento(s) em aberto, mostra uma tela com a lista: dá pra ver
  * os itens, mudar o status, ou confirmar que um deles é exatamente o que está
@@ -1621,11 +1639,17 @@ function getLojaAbrev(lojaId){
   const l = (config.lojas||[]).find(x=>x.id===lojaId);
   return l && l.abreviacao ? String(l.abreviacao).toUpperCase().trim() : 'XX';
 }
-async function bumpCodigoVia(tipo, lojaId){
+/** 07/12 (R-186): Pedido = P (Fabricação/Aliança) ou S (serviço e demais) com a MESMA numeração; vindo do aplicativo ganha APP no fim (JN461SAPP). */
+function tipoNomeDoFormulario(){ try{ const sid = (document.getElementById('f_servico')||{}).value; const st = (config.serviceTypes||[]).find(x=>x.id===sid); return st ? st.nome : ''; }catch(e){ return ''; } }
+async function bumpCodigoVia(tipo, lojaId, opc){
   try{
     const lojaAbrev = getLojaAbrev(lojaId);
     const r = await gatewayCall({ op:'bumpCodigoViaSequence', params:{ tipo, lojaAbrev } });
-    if(r && r.ok && r.codigo) return r.codigo;
+    if(r && r.ok && r.codigo){
+      if(tipo==='pedido' && window.OrcOnline){ const o = opc||{}; return OrcOnline.codigo(r.codigo, OrcOnline.letraPedido(o.tipoNome!=null ? o.tipoNome : tipoNomeDoFormulario()), o.app!=null ? o.app : !!window.__orcOnlineApp); }
+      if(tipo==='venda' && window.OrcOnline && window.__orcOnlineApp) return OrcOnline.codigo(r.codigo, 'V', true);
+      return r.codigo;
+    }
     console.error('erro ao gerar código de via', r && r.error);
     return null;
   }catch(e){ console.error('erro ao gerar código de via', e); return null; }
@@ -1633,7 +1657,7 @@ async function bumpCodigoVia(tipo, lojaId){
 /** 06/11: pedido que nasceu como RASCUNHO não tem código de via; ao deixar de ser rascunho (pela edição ou pela troca de status na lista) o código tem que ser gerado. */
 async function garantirCodigoVia(ord, lojaId){
   if(!ord || ord.codigoVia || ord.status==='cancelado') return;
-  const cod = await bumpCodigoVia('pedido', lojaId || ord.lojaId || '');
+  const cod = await bumpCodigoVia('pedido', lojaId || ord.lojaId || '', { tipoNome: ord.serviceTypeName||'', app: !!ord.reformaId });
   if(cod) ord.codigoVia = cod;
 }
 /** Evita lançar o mesmo pedido 2-3 vezes com cliques repetidos (gerava vias duplicadas). */
@@ -1675,6 +1699,8 @@ async function saveOrders(){
     }));
   }
   for(const id of comPeso) await sincronizarPesoOficina(id);   // peso de entrada/saída → saldo de metal da Fábrica
+  /* 07/12 (R-186): via que veio do Serviço On Line mudou de status → completa a linha do tempo do on line (produção/pronto/entregue) */
+  if(window.OrcOnline){ window.__statusOnline = window.__statusOnline || new Map(); mudadas.forEach(o=>{ if(o && o.reformaId && window.__statusOnline.get(o.id)!==o.status){ window.__statusOnline.set(o.id, o.status); OrcOnline.sincronizar(__gatewaySenha, o.id); } }); }
 }
 
 /* ============================================================
@@ -2038,7 +2064,7 @@ async function excluirOrdemDefinitivo(order, motivo){
     catch(e){ console.error('erro ao reverter fiado/crédito na exclusão', e); avisoReversao = ' Atenção: não foi possível estornar fiado/crédito do cliente automaticamente — confira o cadastro do cliente.'; }
   }
   try{
-    const m = /^([A-Za-z]+)(\d+)P$/.exec(String(order.codigoVia||''));
+    const m = /^([A-Za-z]+)(\d+)[PS](APP)?$/.exec(String(order.codigoVia||''));
     if(m) await gatewayCall({ op:'liberarCodigoViaSequence', params:{ tipo:'pedido', lojaAbrev: m[1].toUpperCase(), numero: Number(m[2]) } });
   }catch(e){ /* melhor esforço: se não for o último número, a sequência segue normalmente */ }
   return avisoReversao;
@@ -4890,6 +4916,12 @@ async function processarConverterOrcamento(id){
 /** Depois de salvar o pedido: marca o orçamento como convertido (status aprovado). */
 async function marcarOrcamentoConvertido(orc, ordem){
   if(!orc || !ordem) return;
+  if(orc.online){   // 07/12 (R-186): orçamento do Serviço On Line → vínculo no servidor (presencial → convertido na linha do tempo)
+    const r = await OrcOnline.converter(__gatewaySenha, orc, { id: ordem.id, tabela:'ordens_servico', codigoVia: ordem.codigoVia, lojaId: ordem.lojaId, vendedora: ordem.vendedora, serviceTypeId: ordem.serviceTypeId, serviceTypeName: ordem.serviceTypeName, data: ordem.data, valorTotal: ordem.valorTotal });
+    if(r && r.ok) showToast('Serviço On Line '+(r.codigo||orc.codigoVia)+' convertido na via '+ordem.codigoVia+'.');
+    else showToast('Via lançada, mas o Serviço On Line não foi vinculado ('+((r&&r.error)||'sem conexão')+'). Avise o Vilaça.', 6000);
+    return;
+  }
   try{
     const atual = orcamentos.find(x=>x.id===orc.id) || orc;
     const st = statusOrcamentoConvertido();
@@ -5735,6 +5767,7 @@ function renderNovaOrdem(main){
   // Pedido vindo de um orçamento (converterOrcamento ou "✓ É este")
   const prefill = novaOrdemPrefill;
   let orcamentoOrigem = prefill && prefill.orcamento ? prefill.orcamento : null;
+  window.__orcOnlineApp = !!(orcamentoOrigem && orcamentoOrigem.online);   // 07/12 (R-186): via vinda do Serviço On Line ganha APP no fim do código
   function desenharBannerOrcamento(){
     const b = document.getElementById('bannerOrcamentoOrigem');
     if(!b) return;
@@ -5767,7 +5800,7 @@ function renderNovaOrdem(main){
           bairro:clienteFinal.bairro,cidade:clienteFinal.cidade,estado:clienteFinal.estado}
         :{cliente:'',telefone:'',email:'',cpf:'',nascimento:'',cep:'',endereco:'',numero:'',complemento:'',bairro:'',cidade:'',estado:''};
       Object.keys(map).forEach(c=>{const el=document.getElementById('f_'+c);if(el)el.value=map[c]||'';});
-      if(clienteFinal && !orcamentoOrigem) mostrarOrcamentosAbertosModal(clienteFinal);
+      if(clienteFinal && !orcamentoOrigem) avisarOrcamentosAbertos(clienteFinal);
     },
     clienteInicialPrefill
   );
@@ -5792,7 +5825,7 @@ function renderNovaOrdem(main){
   // Usado pelo "✓ É este" da lista de orçamentos em aberto do cliente
   window.__novaOrdemCtx = {
     vincularOrcamento(o){
-      orcamentoOrigem = o;
+      orcamentoOrigem = o; window.__orcOnlineApp = !!(o && o.online);
       if(novaOrdemPrefill) novaOrdemPrefill.orcamento = o;
       const novos = itensDoOrcamentoParaOS(o);
       if(novos.length){ tempItensHolder.itens.splice(0, tempItensHolder.itens.length, ...itensIniciais(novos)); }
@@ -6219,9 +6252,10 @@ function renderNovaOrdem(main){
     CondPag.fecharTotal(novaOrdem, config);   // 06/11: lançada com pagamento: o total passa a ser o que o cliente PAGOU (cartão/débito com os 20%); o à vista fica em valorAVista
     if(planoNova.itens.length) novaOrdem.reservaLojaId = planoNova.lojaId;
     if(orcamentoOrigem){ novaOrdem.orcamentoOrigemId = orcamentoOrigem.id; novaOrdem.orcamentoId = orcamentoOrigem.id; }
+    if(orcamentoOrigem && orcamentoOrigem.online){ novaOrdem.origem = 'reforma'; novaOrdem.reformaId = orcamentoOrigem.onlineId; novaOrdem.reformaCodigo = orcamentoOrigem.codigoVia; }   // 07/12 (R-186)
     // Código de barras da via, gerado só agora que a O.S. realmente vai ser lançada
     // (rascunho não gera código — só quando vira uma O.S. de verdade).
-    novaOrdem.codigoVia = tempPagHolder.codigoViaReservado || await bumpCodigoVia('pedido', novaOrdem.lojaId||'');
+    novaOrdem.codigoVia = tempPagHolder.codigoViaReservado || await bumpCodigoVia('pedido', novaOrdem.lojaId||'', { tipoNome: novaOrdem.serviceTypeName||'', app: !!(orcamentoOrigem && orcamentoOrigem.online) });
     addHistorico(novaOrdem, 'Pedido criado' + (novaOrdem.codigoVia?(' — via '+novaOrdem.codigoVia):''));
     // Cashback: confere o uso (saldo do dia e limite de 50%) antes de lançar
     const cbValO = await cashbackProcessar(novaOrdem, 'Pedido', (novaOrdem.valorAVista ?? novaOrdem.valorTotal), 'validar', null, window.__credCli.id || (window.__cbCli && window.__cbCli.id));

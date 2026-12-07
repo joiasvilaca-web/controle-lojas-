@@ -54,6 +54,7 @@
 </script>
 <script src="foto-produto.js"></script>
 <script src="autorizacao.js"></script>
+<script src="orcamento-online.js"></script>
 <script src="caixa-regras.js"></script>
 <script src="pendencias-correcao.js"></script>
 <script src="credito-guardas.js"></script>
@@ -3642,6 +3643,13 @@ async function processarConverterOrcamentoPendente(){
 }
 /** Depois de lançar a venda: orçamento vira "aprovado" e guarda em qual venda foi convertido. */
 async function marcarOrcamentoConvertidoEmVenda(orcamentoId, venda){
+  if(String(orcamentoId).indexOf('online:')===0){   // 07/12 (R-186): orçamento do Serviço On Line
+    const on = (__conversaoOrcamento && __conversaoOrcamento.orcamento) || { onlineId: String(orcamentoId).slice(7) };
+    const r = window.OrcOnline ? await OrcOnline.converter(__gatewaySenha, on, { id: venda.id, tabela:'vendas_pdv', codigoVia: venda.codigoVia, lojaId: venda.lojaId||'', vendedora: venda.vendedora||venda.criadoPor||'', data: venda.data, valorTotal: venda.valorTotal }) : null;
+    if(!r || !r.ok) showToast('Venda lançada, mas não consegui completar a linha do tempo do Serviço On Line. Avise o administrativo.');
+    else showToast('Serviço On Line marcado como convertido nesta venda.');
+    return;
+  }
   let o = orcamentos.find(x=>x.id===orcamentoId);
   if(!o){ const lista = await orcamentosGet(); if(Array.isArray(lista) && lista.length) orcamentos = lista; o = orcamentos.find(x=>x.id===orcamentoId); }
   if(!o){ console.error('orçamento de origem não encontrado', orcamentoId); return; }
@@ -4045,6 +4053,21 @@ function renderNovaVenda(main){
     document.getElementById('btnDesvincularOrc').addEventListener('click', ()=>{ __conversaoOrcamento = null; desenharBannerOrcamento(); });
   }
   desenharBannerOrcamento();
+  /** 07/12 (R-186): primeiro o Serviço On Line (pergunta ao cliente se veio por causa dele), depois os orçamentos físicos em aberto. */
+  async function avisarOnLineOuOrcamentos(cliente){
+    try{
+      if(window.OrcOnline){
+        const r = await OrcOnline.abertos(__gatewaySenha, cliente);
+        if(r.abertos.length || r.comVia.length){
+          const esc = await OrcOnline.perguntar({ abertos:r.abertos, comVia:r.comVia, contexto:'venda' });
+          if(esc){
+            if(carregarOrcamentoNoCarrinho(OrcOnline.comoOrcamento(esc)) !== false){ showToast('Itens do Serviço On Line carregados. A via sai com o final VAPP e a linha do tempo do on line se completa sozinha.'); return; }
+          }
+        }
+      }
+    }catch(e){ console.error('avisarOnLineOuOrcamentos', e); }
+    mostrarOrcamentosAbertosModal(cliente, carregarOrcamentoNoCarrinho);
+  }
   /** "✓ É este" no aviso de orçamentos em aberto: carrega os itens do orçamento no carrinho. */
   function carregarOrcamentoNoCarrinho(o){
     const temItens = tempItensHolder.itens.some(itemTemConteudo);
@@ -4083,7 +4106,7 @@ function renderNovaVenda(main){
         document.getElementById('v_cliente').value = clienteFinal.nome || '';
         document.getElementById('v_telefone').value = clienteFinal.telefone || '';
         window.__cliSelReserva = clienteFinal;
-        if(!MODO_RESERVA) mostrarOrcamentosAbertosModal(clienteFinal, carregarOrcamentoNoCarrinho);
+        if(!MODO_RESERVA) avisarOnLineOuOrcamentos(clienteFinal);
       } else {
         document.getElementById('v_cliente').value = '';
         document.getElementById('v_telefone').value = '';
@@ -4236,6 +4259,10 @@ function renderNovaVenda(main){
     // Código de barras da via, gerado só agora que a venda realmente vai ser salva
     // (pra não "queimar" números de vendas que a pessoa desistiu de lançar).
     venda.codigoVia = tempPagHolder.codigoViaReservado || await bumpCodigoVia('venda', venda.lojaId||'');
+    if(convOrc && convOrc.orcamento && convOrc.orcamento.online){   // 07/12 (R-186): veio do aplicativo → final APP; vínculo com o Serviço On Line
+      if(window.OrcOnline && venda.codigoVia && !/APP$/.test(venda.codigoVia)) venda.codigoVia = OrcOnline.codigo(venda.codigoVia, 'V', true);
+      venda.origem = 'reforma'; venda.reformaId = convOrc.orcamento.onlineId; venda.reformaCodigo = convOrc.orcamento.codigoVia || '';
+    }
     addHistorico(venda, 'Venda criada' + (venda.codigoVia?(' — via '+venda.codigoVia):''));
     // Cashback: confere o uso (saldo do dia e limite de 50%) antes de gravar a venda
     const cbVal = await cashbackProcessar(venda, 'Venda', (venda.valorAVista ?? venda.valorTotal), 'validar', null, window.__credCli.id || (window.__cbCli && window.__cbCli.id));

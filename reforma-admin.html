@@ -601,7 +601,7 @@ function renderPedido(){
   const ativo = !['entregue','cancelado'].includes(p.status);
   const podeOrcar = ['novo','orcado','recusado'].includes(p.status);
   const fab = ehFab(p);
-  const podeCheckin = ativo && !fab && !c.entrada && ['aprovado','os_gerada','em_custodia','novo','orcado'].includes(p.status);
+  const podeCheckin = ativo && !fab && !c.entrada && !p.convertido && ['aprovado','os_gerada','em_custodia','novo','orcado'].includes(p.status);
   const podeGerarOS = ativo && !p.os && p.aceite && ['aprovado','em_custodia'].includes(p.status);
   const podeCheckout = ativo && (fab ? !!p.os : !!c.entrada) && !c.saida && !['pronto','enviado'].includes(p.status);
   const podePostar = p.status==='pronto' && p.devolucao && p.devolucao.modo==='correios';
@@ -634,7 +634,7 @@ function renderPedido(){
         <button class="btn btn-wa" id="mWa">${ic('whatsapp')} WhatsApp</button>
       </div>
       <div class="grupo">
-        ${c.entrada ? `<button class="btn-icone" id="mRecibo" title="Imprimir recibo de custódia" aria-label="Imprimir recibo de custódia">${ic('impressora',18)}</button>` : ''}
+        ${c.entrada && !c.entrada.presencial ? `<button class="btn-icone" id="mRecibo" title="Imprimir recibo de custódia" aria-label="Imprimir recibo de custódia">${ic('impressora',18)}</button>` : ''}
         <button class="btn-icone" id="mCopiarLink" title="Copiar link do cliente" aria-label="Copiar link do cliente">${ic('link',18)}</button>
         ${ativo ? `<button class="btn-icone" id="mAnotar" title="Anotar (interno)" aria-label="Anotar (interno)">${ic('lapis',18)}</button>` : ''}
         ${ativo ? `<button class="btn btn-ghost btn-sm txt-perigo" id="mCancelar">${ic('cancelar',14)} Cancelar pedido</button>` : ''}
@@ -666,13 +666,13 @@ function renderPedido(){
         ${tot.reembolso?`<div class="kv"><span>Reembolso do envio (desconto)</span><b>${fmtMoney(-tot.reembolso)}</b></div>`:''}<div class="kv total"><span>Total</span><b>${fmtMoney(tot.total)}</b></div>`:''}
       ${o.obsGeral?`<div class="nota-pub" style="margin-top:8px;"><b>Para o cliente:</b> ${escapeHtml(o.obsGeral)}</div>`:''}${o.obsInterna?`<div class="nota-int"><b>Interno:</b> ${escapeHtml(o.obsInterna)}</div>`:''}
       ${p.recusa&&p.recusa.motivo?`<div class="nota-pub" style="color:var(--danger);"><b>Motivo da recusa:</b> ${escapeHtml(p.recusa.motivo)}</div>`:''}</div></div>` : ''}
-    ${c.entrada ? `<div class="det-sec"><h4>${ic('cadeado')} Custódia</h4><div class="kv"><span>Entrada</span><b>${fmtDataHora(c.entrada.em)} por ${escapeHtml(c.entrada.por)} · ${escapeHtml(lojaNome(c.entrada.lojaId))}${c.entrada.recebidoPelosCorreios?' · recebido pelos Correios':''}${c.entrada.observacoes?' · '+escapeHtml(c.entrada.observacoes):''}</b></div>${c.fotosPacote&&c.fotosPacote.length?`<div class="gal-rot">Pacote como chegou:</div>${galeria(c.fotosPacote)}`:''}
+    ${c.entrada ? `<div class="det-sec"><h4>${ic('cadeado')} Custódia</h4><div class="kv"><span>Entrada</span><b>${fmtDataHora(c.entrada.em)} por ${escapeHtml(c.entrada.por)} · ${escapeHtml(lojaNome(c.entrada.lojaId))}${c.entrada.presencial?' · <span style="color:var(--ok)">CLIENTE ESTEVE PRESENCIAL</span>':''}${c.entrada.recebidoPelosCorreios?' · recebido pelos Correios':''}${c.entrada.observacoes?' · '+escapeHtml(c.entrada.observacoes):''}</b></div>${c.fotosPacote&&c.fotosPacote.length?`<div class="gal-rot">Pacote como chegou:</div>${galeria(c.fotosPacote)}`:''}
       ${c.saida?`<div class="kv"><span>Pronta</span><b>${fmtDataHora(c.saida.em)} por ${escapeHtml(c.saida.por)}${c.saida.observacoes?' · '+escapeHtml(c.saida.observacoes):''}</b></div>`:''}
       ${p.postagem?`<div class="kv"><span>Postagem</span><b>${escapeHtml(p.postagem.servico)} · rastreio <a href="https://rastreamento.correios.com.br/app/index.php?objeto=${encodeURIComponent(p.postagem.rastreio)}" target="_blank" rel="noopener">${escapeHtml(p.postagem.rastreio)}</a>${p.postagem.valorPago?' · pago '+fmtMoney(p.postagem.valorPago):''} · ${fmtDataHora(p.postagem.em)}</b></div>${galeria(p.postagem.fotos)}`:''}
       ${c.entrega?`<div class="kv"><span>Entrega</span><b>${fmtDataHora(c.entrega.em)} · recebido por ${escapeHtml(c.entrega.recebidoPor)}</b></div>`:''}</div>` : ''}
     ${p.os ? `<div class="det-sec"><h4>${ic('recibo')} Via</h4><div class="kv"><span>Código</span><b>${escapeHtml(p.os.codigoVia)} · ${escapeHtml(p.os.serviceTypeName||'')} · previsão ${fmtDataISO(p.os.data)} · ${escapeHtml(lojaNome(p.os.lojaId))}${p.os.vendedora?' · vendedora '+escapeHtml(p.os.vendedora):''}</b></div><div class="acoes" style="margin-top:6px;"><button class="btn btn-ghost btn-sm" id="mAbrirOS">${ic('externo',14)} Abrir no PDV › Pedido</button></div></div>` : ''}
     <div class="det-sec"><h4>${ic('relogio')} Histórico</h4>
-    <ul class="timeline">${(p.historico||[]).slice().reverse().map(h=>`<li><span class="quando">${fmtDataHora(h.em)}</span><span><b>${escapeHtml(h.tipo)}</b> — ${escapeHtml(h.por||'')} ${h.detalhe?'· '+escapeHtml(h.detalhe):''}</span></li>`).join('')||'<li class="muted">Sem registros.</li>'}</ul></div>`;
+    <ul class="timeline">${(p.historico||[]).slice().reverse().map(h=>`<li><span class="quando">${fmtDataHora(h.em)}</span><span><b>${escapeHtml(({presencial:'Cliente presencial na loja',convertido:'Convertido',via_producao:'Via em produção',via_pronto:'Via pronta',entregue:'Entregue'})[h.tipo]||h.tipo)}</b> — ${escapeHtml(h.por||'')} ${h.detalhe?'· '+escapeHtml(h.detalhe):''}</span></li>`).join('')||'<li class="muted">Sem registros.</li>'}</ul></div>`;
   openModal(html);
   { const at = document.querySelector('#modalBox .etapas li.atual'); if(at) at.parentElement.scrollLeft = Math.max(0, at.offsetLeft - at.parentElement.clientWidth/2); }
   const on = (id, fn)=>{ const el=document.getElementById(id); if(el) el.addEventListener('click', fn); };
