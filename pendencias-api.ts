@@ -1,6 +1,6 @@
-// pendencias-api v1 (06/12/2026, Felipe — REGRAS.md R-171/R-172). Pendências obrigatórias de quem lançou a via.
+// pendencias-api v2 (07/12/2026, Felipe — REGRAS.md R-171/R-172/R-185). Pendências obrigatórias de quem lançou a via.
 // Ops (POST { senha, op, ... }):
-//   minhas        → { vias:[{e, p}], pendOficina:[{id, p}], urg:{ usadas, restantes, ativa } }   (lista fixa + pendências da Oficina sem ciente)
+//   minhas        → { vias:[{e, p}], pendOficina:[{id, p}], pendEncaixe:[{id, p, desde}], urg:{ usadas, restantes, ativa } }   (lista fixa + pendências da Fábrica sem Ciente + encaixe sem resposta da Fábrica de dia anterior)
 //   urgencia      → libera 1 lançamento de urgência (máx. 2 por dia); fica registrado para a diretoria
 //   consumir      → usa a liberação ativa (chamado ao salvar a venda/pedido)
 //   ciente {id, obId}            → ciente na observação da Oficina
@@ -34,7 +34,7 @@ async function payloads(tabela: string, ids: string[]) {
 function obOficinaAberta(p: any) {
   const ob = (p.observacoes || []).filter((x: any) => x && x.origem === "oficina").sort((a: any, b: any) => (b.criadoEm || 0) - (a.criadoEm || 0))[0];
   if (!ob) return null;
-  return (ob.ciente === true || (ob.recado && ob.recado.enviadoEm)) ? null : ob;
+  return ob.ciente === true ? null : ob;   // 07/12 (R-185): só o Ciente destrava (recado ao cliente não)
 }
 
 Deno.serve(async (req: Request) => {
@@ -59,7 +59,7 @@ Deno.serve(async (req: Request) => {
     };
 
     if (op === "minhas") {
-      if (nivel === "diretoria" || nivel === "oficina") return json({ ok: true, vias: [], pendOficina: [], urg: { usadas: 0, restantes: 2, ativa: false } });
+      if (nivel === "diretoria" || nivel === "oficina") return json({ ok: true, vias: [], pendOficina: [], pendEncaixe: [], urg: { usadas: 0, restantes: 2, ativa: false } });
       const reg: any = (await kv(KEY)) || { vias: [] };
       const minhas = (reg.vias || []).filter((e: any) => minha(e.vendedoraId));
       const vias: any[] = [];
@@ -74,8 +74,26 @@ Deno.serve(async (req: Request) => {
         if (error) throw error;
         (data || []).forEach((r: any) => { if (obOficinaAberta(r.payload)) pendOficina.push({ id: r.id, p: r.payload }); });
       }
+      /* 07/12 (R-185): encaixe pedido e SEM resposta da Fábrica depois da abertura do caixa seguinte trava a vendedora responsável pela via */
+      const pendEncaixe: any[] = [];
+      if (fid) {
+        const { data, error } = await admin.from("ordens_servico").select("id,payload").eq("payload->autorizacao->>status", "pendente").eq("payload->>vendedoraId", fid).limit(200);
+        if (error) throw error;
+        const sols: any[] = (await kv("autorizacoes")) || [];
+        const hoje = hojeBR();
+        (data || []).forEach((r: any) => {
+          const p = r.payload || {};
+          if (["cancelado", "abandonada", "rascunho", "entregue"].includes(String(p.status))) return;
+          const sol = sols.find((x: any) => x && x.id === p.autorizacao?.solicitacaoId);
+          if (!sol || sol.status !== "pendente") return;   // já respondida (a via se acerta sozinha) ou cancelada
+          const ms = Number(sol.criadoEm || p.autorizacao?.em || 0);
+          if (!ms) return;
+          const dia = new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+          if (dia < hoje) pendEncaixe.push({ id: r.id, p, desde: ms });
+        });
+      }
       const u = await urgHoje();
-      return json({ ok: true, vias, pendOficina, urg: { usadas: u.usadas, restantes: u.restantes, ativa: u.ativa } });
+      return json({ ok: true, vias, pendOficina, pendEncaixe, urg: { usadas: u.usadas, restantes: u.restantes, ativa: u.ativa } });
     }
 
     if (op === "urgencia") {

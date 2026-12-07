@@ -1,7 +1,8 @@
 /* 06/12 (Felipe, REGRAS.md R-171/R-172) PENDÊNCIAS OBRIGATÓRIAS DE QUEM LANÇOU A VIA
  * 1) Lista fixa (painel_ordens_kv › 'pendencias_correcao_r171'): vias com item zerado sem cortesia/garantia, sem item,
  *    com valor e sem pagamento, pagas a mais que o total e vendas com nota "Sim" sem número.
- * 2) Pendência da Fábrica sem ciente (via em PENDÊNCIA da vendedora): trava até ela dar o ciente (pode escrever ao cliente).
+ * 2) Pendência da Fábrica sem ciente (via em PENDÊNCIA da vendedora): trava até ela dar o CIENTE (07/12: recado ao cliente não destrava).
+ *    3) 07/12 (R-185): encaixe pedido que a Fábrica não respondeu até a abertura do caixa do dia seguinte: trava a vendedora da via até a Fábrica liberar/recusar.
  * - Ao abrir o app: tela firme com cada via, "Ir para a via", Ciente/Falar com cliente, "Preciso lançar uma via" (urgência, 2x/dia,
  *   o Vilaça é avisado) e "Sair". Tarja vermelha no rodapé enquanto houver pendência.
  * - Trava de Vendas/Pedidos: PendCorr.podeLancar(gatewayCall, user, alerta) → Promise<bool>.
@@ -87,14 +88,15 @@
   function obOficina(p){ return (p.observacoes || []).filter(function(x){ return x && x.origem === 'oficina'; }).sort(function(a, b){ return (b.criadoEm || 0) - (a.criadoEm || 0); })[0] || null; }
 
   async function carregar(user){
-    if(!user || user.nivel === 'diretoria' || user.nivel === 'oficina') return { lista:[], pendOficina:[], urg:{ restantes:2, ativa:false } };
+    if(!user || user.nivel === 'diretoria' || user.nivel === 'oficina') return { lista:[], pendOficina:[], pendEncaixe:[], urg:{ restantes:2, ativa:false } };
     var r = await API.chamar(user, { op:'minhas' });
     if(!r || !r.ok) throw new Error((r && r.error) || 'sem resposta');
     var lista = (r.vias || []).map(function(x){ return { e:x.e, p:x.p, a: x.p ? avaliar(x.e, x.p) : { problemas:['Não foi possível carregar a via agora.'], acoes:[], alertas:[], etapa:'corrigir', resolvida:false } }; }).filter(function(x){ return !x.a.resolvida; });
     var pendOficina = (r.pendOficina || []).map(function(x){ return { id:x.id, p:x.p, ob: obOficina(x.p) }; }).filter(function(x){ return x.ob; });
-    return { lista:lista, pendOficina:pendOficina, urg: r.urg || { restantes:0, ativa:false } };
+    var pendEncaixe = (r.pendEncaixe || []).filter(function(x){ return x && x.p; });
+    return { lista:lista, pendOficina:pendOficina, pendEncaixe:pendEncaixe, urg: r.urg || { restantes:0, ativa:false } };
   }
-  function total(st){ return st.lista.length + st.pendOficina.length; }
+  function total(st){ return st.lista.length + st.pendOficina.length + (st.pendEncaixe || []).length; }
 
   /** Trava de Vendas e Pedidos: false = bloqueada. Com liberação de urgência ativa, usa e deixa passar. */
   async function podeLancar(gw, user, alerta, onde){
@@ -102,7 +104,7 @@
     try{ st = await carregar(user); }catch(e){ console.error('PendCorr podeLancar', e); return true; }
     var n = total(st);
     if(!n) return true;
-    var vias = st.lista.map(function(x){ return x.e.via; }).concat(st.pendOficina.map(function(x){ return (x.p.codigoVia || '') + ' (pendência da Fábrica)'; }));
+    var vias = st.lista.map(function(x){ return x.e.via; }).concat(st.pendOficina.map(function(x){ return (x.p.codigoVia || '') + ' (pendência da Fábrica)'; }), (st.pendEncaixe || []).map(function(x){ return (x.p.codigoVia || '') + ' (encaixe sem resposta da Fábrica)'; }));
     if(st.urg && st.urg.ativa){
       try{ await API.chamar(user, { op:'consumir', onde: onde || '' }); }catch(e){}
       (alerta || window.alert)('LIBERAÇÃO DE URGÊNCIA USADA. O ' + CHEFE + ' foi avisado. Volte agora e resolva as pendências: ' + vias.join(', ') + '.');
@@ -164,11 +166,20 @@
     var p = Object.assign({ id:x.id }, x.p), ob = x.ob, motivo = String(ob.descricao || '').replace(/^\[OFICINA\]\s*/, '').trim();
     var html = '<div class="pc-card">' + topo({ via:p.codigoVia, cliente:p.cliente, lojaId:p.lojaId }, p.status)
       + '<div class="pc-motivo"><b>Fábrica:</b> ' + esc(motivo || 'pendência registrada') + '</div>'
-      + '<div class="pc-sub">Dê o ciente e, se precisar, fale com o cliente. Enquanto não der o ciente, você fica bloqueada.</div>';
+      + '<div class="pc-sub">Dê o CIENTE para destravar (falar com o cliente é bom, mas não destrava). Enquanto não der o ciente, você fica bloqueada.</div>';
     html += (window.RecadoCliente && p.telefone ? RecadoCliente.linhaHtml(p, ob, { rotulo:'Falar com cliente' }) : '');
     html += '<div class="pc-acoes">' + (window.RecadoCliente ? RecadoCliente.cienteHtml(p, ob) : '<button type="button" class="pc-b pri" data-ciente="' + esc(x.id) + '|' + esc(ob.id) + '">Ciente</button>')
       + '<button type="button" class="pc-b" data-ir="' + esc(x.id) + '" data-tab="ordens_servico">Ir para a via</button></div></div>';
     return html;
+  }
+
+  function cardEncaixe(x){
+    var p = Object.assign({ id:x.id }, x.p), a = p.autorizacao || {}, d = new Date(x.desde);
+    var desde = ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2);
+    return '<div class="pc-card">' + topo({ via:p.codigoVia, cliente:p.cliente, lojaId:p.lojaId }, p.status)
+      + '<div class="pc-motivo"><b>Encaixe pedido em ' + desde + ' e a Fábrica ainda não respondeu.</b>' + (a.motivo ? ' Motivo: ' + esc(a.motivo) : '') + '</div>'
+      + '<div class="pc-sub">A via é sua: cobre a Fábrica (ligue, vá até lá) para liberar ou recusar o encaixe. Você fica bloqueada até a Fábrica responder.</div>'
+      + '<div class="pc-acoes"><button type="button" class="pc-b" data-ir="' + esc(x.id) + '" data-tab="ordens_servico">Ir para a via</button></div></div>';
   }
 
   async function abrirVendedora(opts, st){
@@ -179,6 +190,7 @@
       + '<div class="pc-firme">Há ' + n + (n === 1 ? ' pendência em seu nome' : ' pendências em seu nome') + '. Enquanto houver pendência, você está BLOQUEADA para lançar VENDAS e PEDIDOS. '
       + 'Confira e resolva todas hoje. Tudo o que envolve dinheiro precisa de explicação ao ' + CHEFE + ', e cada alteração fica registrada.</div>'
       + (st.pendOficina.length ? '<h3>Pendências da Fábrica — dê o ciente</h3>' + st.pendOficina.map(cardOficina).join('') : '')
+      + ((st.pendEncaixe || []).length ? '<h3>Encaixe sem resposta da Fábrica — cobre a Fábrica</h3>' + st.pendEncaixe.map(cardEncaixe).join('') : '')
       + (st.lista.length ? '<h3>Vias com erro de valor, pagamento ou nota</h3>' + st.lista.map(cardLista).join('') : '')
       + '<div class="pc-rod"><div><button type="button" class="pc-b" id="pcUrg">Preciso lançar uma via</button><button type="button" class="pc-b" id="pcSair">Sair do login</button></div>'
       + '<div><button type="button" class="pc-b" id="pcAtualizar">Já corrigi — conferir de novo</button><button type="button" class="pc-b" id="pcFechar">Fechar e ir corrigir</button></div></div>'

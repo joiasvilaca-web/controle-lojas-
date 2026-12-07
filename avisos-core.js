@@ -38,7 +38,7 @@
     DIAS_ORCAMENTO_ABERTO: DIAS_ORCAMENTO_ABERTO, DIAS_PRONTO_SEM_RETIRADA: DIAS_PRONTO_SEM_RETIRADA, STATUS_ORC_FECHADOS: STATUS_ORC_FECHADOS,
     hoje: hoje, diasDesde: diasDesde, diaUltimaMudancaOrc: diaUltimaMudancaOrc, obsOficina: obsOficina,
     /* R-082: pendência com Ciente some para todos, menos a Fábrica */
-    pendenciaResolvida: function(ob){ return !!(ob && (ob.ciente===true || (ob.recado && ob.recado.enviadoEm))); },   // 01/12 (R-149): Ciente OU recado enviado ao cliente encerra
+    pendenciaResolvida: function(ob){ return !!(ob && ob.ciente===true); },   // 07/12 (R-185): SÓ o Ciente encerra (recado ao cliente não destrava mais; antes R-149 aceitava o recado)
     pendenciaVisivel: function(o, user){ if(o.status!=='pendencia') return false; var ob = obsOficina(o); return (user && user.nivel==='oficina') || !R.pendenciaResolvida(ob); },
     osVencida: function(o, hj){ return o.status==='aguardando' && !!o.data && o.data < (hj||hoje()); },
     orcAberto: function(o){ return STATUS_ORC_FECHADOS.indexOf(o.status) < 0 && !o.rascunho && !o.convertidoEm; },
