@@ -7,7 +7,7 @@
 //   Conferência da loja dá ENTRADA SOZINHA no estoque (REPOSICAO_ENTRADA). A Fábrica (nível oficina) também cria a ordem (nasce APROVADA).
 // 08/12 (R-194): 1 item por ordem; vagas por dia (padrão 1); cliente interessado (tarefa p/ a vendedora ao distribuir); a VENDEDORA solicita e a gerente de cada loja pedida libera
 //   (a loja que pede não precisa; loja recusada sai do pedido, sem mexer em estoque); ordem da FÁBRICA ou com data cheia só nasce com a liberação da DIRETORIA. Tarefas na Agenda.
-// Ops: init, listar, obter, buscar, produtoBuscar, clientesBuscar, proximaData, salvarConfig, aprovarLoja, aprovarDiretoria, salvar, status, conferir, obs, excluir
+// Ops: init, listar, agendaMes, obter, buscar, produtoBuscar, clientesBuscar, proximaData, salvarConfig, aprovarLoja, aprovarDiretoria, salvar, status, conferir, obs, excluir
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -239,6 +239,14 @@ Deno.serve(async (req: Request) => {
       const t = texto(p.busca, 60).replace(/[%,()]/g, " ").trim(); if (t.length < 2) return json({ ok: true, clientes: [] });
       const { data } = await admin.from("clientes_cadastro").select("id,payload").or(`payload->>nome.ilike.%${t}%,payload->>telefone.ilike.%${t}%`).limit(15);
       return json({ ok: true, clientes: (data || []).map((r: any) => ({ id: r.id, nome: String(r.payload.nome || ""), telefone: String(r.payload.telefone || "") })) });
+    }
+    /** R-194: ordens que ocupam vaga, para a Agenda da fábrica (painel-ordens) mostrar ao lado das vias. Só o essencial; vale para quem tem o módulo. */
+    if (op === "agendaMes") {
+      const de = texto(p.de, 10), ate = texto(p.ate, 10); const cfg = await lerCfgProd();
+      const { data, error } = await admin.from("ordens_producao").select("id,payload").order("updated_at", { ascending: false }).limit(1000); if (error) throw error;
+      const lista = (data || []).filter((r: any) => STATUS_OCUPA.includes(String(r.payload.status)) && r.payload.dataPrevista && (!de || r.payload.dataPrevista >= de) && (!ate || r.payload.dataPrevista <= ate))
+        .map((r: any) => ({ id: r.id, codigo: r.payload.codigo, data: r.payload.dataPrevista, status: r.payload.status, statusRotulo: STATUS_ROTULO[r.payload.status] || r.payload.status, descricao: String((r.payload.itens && r.payload.itens[0] && r.payload.itens[0].descricao) || ""), criadoPor: r.payload.criadoPor || "" }));
+      return json({ ok: true, ordens: lista, vagasPorDia: cfg.vagasPorDia });
     }
     if (op === "proximaData") { const cfg = await lerCfgProd(); return json({ ok: true, data: await proximaLivre(texto(p.a, 10) || hojeStr(), texto(p.excetoId, 80)), vagasPorDia: cfg.vagasPorDia }); }
     if (op === "salvarConfig") {

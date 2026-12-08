@@ -842,6 +842,14 @@ let modoNovaOrdem = false;
 let agendaYear, agendaMonth;
 let agendaEscopo = 'todas';   // 19/11: 'minhas' (vendedora = eu) | 'loja' (loja selecionada) | 'todas' (todas que posso ver)
 let agendaFiltroTipo = '';    // 23/11: '' (todos) | id do tipo de ordem — separa a agenda por serviço (Aliança, Fabricação, Serviço, Conserto…)
+let agendaProducao = { ordens: [], vagasPorDia: 1 };   // 08/12 (R-194): Ordens de Produção que ocupam vaga na agenda (producao-api › agendaMes)
+async function carregarAgendaProducao(){
+  try{
+    if(!window.SUPABASE_URL || !__gatewaySenha) return;
+    const res = await fetch(window.SUPABASE_URL + '/functions/v1/producao-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ senha:__gatewaySenha, op:'agendaMes', params:{} }) });
+    const j = await res.json().catch(()=>({})); if(res.ok && j.ok) agendaProducao = { ordens: j.ordens||[], vagasPorDia: j.vagasPorDia||1 };
+  }catch(e){ /* sem acesso à Ordem de Produção: a agenda segue só com as vias */ }
+}
 let agendaFiltroStatus = '';  // 23/11: '' (todos) | status da via — separa a agenda por etapa (em produção, pendência, liberado fábrica…)
 function ordemEhMinha(o){ const eu=[currentUser&&currentUser.nome,currentUser&&currentUser.apelido].map(x=>String(x||'').trim().toLowerCase()).filter(Boolean); return eu.includes(String(o.vendedora||'').trim().toLowerCase()); }
 function ordensDaAgenda(){
@@ -7922,12 +7930,14 @@ function renderAgenda(main){
           <span>${escapeHtml(String(rotulo||'—').slice(0,10))}</span><span>${porStatus ? info.total : (agendaEscopo==='todas' ? (()=>{ const l=Math.max(0,max-info.aguardando); return l===0?'lotado':String(l).padStart(2,'0')+(l===1?' vaga':' vagas'); })() : info.aguardando)}</span>
         </span>`;
       }).join('');
+      const opsDia = (agendaFiltroTipo || agendaFiltroStatus) ? [] : agendaProducao.ordens.filter(x=>x.data===iso);
+      const chipProd = opsDia.length ? `<span class="cal-chip" style="background:#6b4b8a" title="Ordem de Produção: ${opsDia.length} de ${agendaProducao.vagasPorDia} ${agendaProducao.vagasPorDia===1?'vaga':'vagas'} no dia"><span>PRODUÇÃO</span><span>${opsDia.length}/${agendaProducao.vagasPorDia}</span></span>` : '';
       const extra = Object.keys(byService).length > 3 ? `<div class="cal-more">+${Object.keys(byService).length-3} ${Object.keys(byService).length-3===1?'serviço':'serviços'}</div>` : '';
 
       html += `
         <div class="cal-cell ${iso===todayIso?'today':''} ${iso<todayIso?'passado':''}" data-day="${iso}" role="button" tabindex="0" aria-label="${fmtDate(iso)}: ${dayOrders.length} ${dayOrders.length===1?'pedido':'pedidos'}">
           <div class="cal-daynum">${d}</div>
-          ${chips}
+          ${chipProd}${chips}
           ${extra}
         </div>
       `;
@@ -7940,6 +7950,7 @@ function renderAgenda(main){
     });
   }
   drawCalendar();
+  carregarAgendaProducao().then(()=>{ if(document.getElementById('calGrid')) drawCalendar(); });
 }
 
 function openDayModal(iso){
@@ -7964,6 +7975,7 @@ function openDayModal(iso){
     <p>${dayOrders.length===0 ? 'Nenhum pedido agendado neste dia.' : dayOrders.length + (dayOrders.length===1?' pedido agendado':' pedidos agendados') + ' neste dia (sem contar os entregues).'}${filtrosAtivos ? ` <span class="muted">— filtrando por ${escapeHtml(filtrosAtivos)}</span>` : ''}</p>
     <div class="section-label">Vagas por serviço</div>
     <div class="ocupacao-lista">${capacityRows || '<span class="muted">Nenhum tipo de serviço cadastrado.</span>'}</div>
+    ${(agendaFiltroTipo||agendaFiltroStatus) ? '' : (()=>{ const ops = agendaProducao.ordens.filter(x=>x.data===iso); return `<div class="section-label">Ordem de Produção (fábrica) — ${ops.length}/${agendaProducao.vagasPorDia} ${agendaProducao.vagasPorDia===1?'vaga':'vagas'}</div>` + (ops.length ? ops.map(x=>`<div class="day-order-item"><b style="font-family:var(--mono);">${escapeHtml(x.codigo||'')}</b> ${escapeHtml(x.descricao||'')} <span class="muted">· ${escapeHtml(x.statusRotulo||'')}${x.criadoPor?' · '+escapeHtml(x.criadoPor):''}</span></div>`).join('') : '<div class="muted" style="font-size:13px;">Nenhuma ordem de produção neste dia.</div>'); })()}
     <div class="section-label">Pedidos do dia</div>
     ${dayOrders.length===0 ? '<div class="empty" style="padding:20px;">Nenhum pedido agendado.</div>' : dayOrders.map(o=>`
       <div class="day-order-item">
