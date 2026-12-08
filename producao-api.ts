@@ -3,7 +3,9 @@
 // O peso de saída BAIXA o insumo (metal) em poder da Oficina de cada loja (peso do item ÷ peças × peças da loja): lançamento PECA_SAIDA (os_id = id da OP), igual ao peso das vias.
 // Status: aprovado → enviado_fabrica → em_producao ⇄ pendencia → liberado_fabrica → distribuido. Distribuído exige a conferência de cada loja.
 // Sessão (sess_…) validada contra gestao_config, igual ao insumos-api. Quem vê: diretoria, gerente, oficina (ou módulo "producao" ligado no acesso).
-// Ops: init, listar, obter, buscar, salvar, status, conferir, obs, excluir
+// 08/12 (R-193): item = PRODUTO do cadastro (os "8": 8 TIPO Ffator METAL + complemento). Não existe → é criado na hora. Peso de saída ÷ peças vira o peso do cadastro.
+//   Conferência da loja dá ENTRADA SOZINHA no estoque (REPOSICAO_ENTRADA). A Fábrica (nível oficina) também cria a ordem (nasce APROVADA).
+// Ops: init, listar, obter, buscar, produtoBuscar, salvar, status, conferir, obs, excluir
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -28,6 +30,10 @@ const STATUS_COM_PESO = ["enviado_fabrica", "em_producao", "pendencia", "liberad
 /** A Oficina só mexe nestes (ela não cria nem aprova). */
 const STATUS_OFICINA = ["em_producao", "pendencia", "liberado_fabrica"];
 const TIPO_ORDEM = "REPOSIÇÃO LOJAS";
+/** R-193: joias de reposição ("8 …"): metal → texto do nome, insumo que baixa o peso. */
+const METAL_JOIA: Record<string, { rotulo: string; insumo: string }> = { ouro: { rotulo: "OURO 18K", insumo: "ins_ouro750" }, prata: { rotulo: "PRATA 925", insumo: "ins_prata925" } };
+const fatorTxt = (n: number) => (Math.round(n * 10) / 10).toFixed(1).replace(".", ",");
+const nomeJoia8 = (tipo: string, metal: string, fator: number, compl: string) => `8 ${tipo} F${fatorTxt(fator)} ${METAL_JOIA[metal].rotulo}${compl ? " " + compl : ""}`.toUpperCase();
 
 function permissoes(user: any) {
   const nivel = user.nivel || "vendedora";
@@ -35,7 +41,7 @@ function permissoes(user: any) {
   const m = user.permissoes && user.permissoes.producao;
   const ativo = m && typeof m.ativo === "boolean" ? m.ativo : padrao;
   const gestao = ativo && (nivel === "diretoria" || nivel === "gerente");
-  return { ativo, criar: gestao, editar: gestao, excluir: ativo && nivel === "diretoria", oficina: ativo && nivel === "oficina", conferirTodas: ativo && nivel === "diretoria" };
+  return { ativo, criar: gestao || (ativo && nivel === "oficina"), editar: gestao, excluir: ativo && nivel === "diretoria", oficina: ativo && nivel === "oficina", conferirTodas: ativo && nivel === "diretoria" };
 }
 
 const resumo = (row: any) => {
@@ -125,11 +131,71 @@ Deno.serve(async (req: Request) => {
       return out;
     };
 
+    /* ---- R-193: produto do cadastro ---- */
+    const proximoCodigoProduto = async () => {
+      const { data } = await admin.from("produtos_estoque").select("c:payload->>codigoInterno").like("payload->>codigoInterno", "PRD%").order("payload->>codigoInterno", { ascending: false }).limit(1);
+      const m = data && data[0] && /^PRD(\d+)$/.exec(String(data[0].c)); return "PRD" + String((m ? Number(m[1]) : 0) + 1).padStart(6, "0");
+    };
+    const pedidoProduto = (x: any) => {
+      const tipo = texto(x && x.tipo, 30).toUpperCase(); const metal = String((x && x.metal) || "").toLowerCase();
+      const fator = Math.round(num(x && x.fator) * 10) / 10; const compl = texto(x && x.complemento, 60).toUpperCase().replace(/\s+/g, " ");
+      if (!tipo || !METAL_JOIA[metal]) throw nega("Escolha o tipo da joia e o metal (ouro ou prata).", 400);
+      if (!(fator > 0 && fator < 1000)) throw nega("Informe o fator (ex.: 2,8).", 400);
+      return { tipo, metal, fator, compl, nome: nomeJoia8(tipo, metal, fator, compl) };
+    };
+    const precoDe = (tv: string, fator: number) => { const v = Number(((config.fator || {}).venda || {})[tv]); return v > 0 ? Math.ceil(Math.round(fator * v * 100) / 100 - 0.000001) : null; };
+    const acharProduto = async (nome: string) => { const { data } = await admin.from("produtos_estoque").select("id,payload").eq("payload->>nome", nome).limit(1); return (data && data[0]) || null; };
+    /** Acha o produto pelo nome; se não existe, cria clonando um "8" do mesmo tipo e metal (categoria, fiscal, tipo de venda). */
+    const garantirProduto = async (x: any) => {
+      const q = pedidoProduto(x);
+      const ja = await acharProduto(q.nome); if (ja) return { id: ja.id, nome: q.nome, metal: q.metal, criado: false };
+      const { data: mod } = await admin.from("produtos_estoque").select("payload").like("payload->>nome", `8 ${q.tipo} F%`).ilike("payload->>nome", `% ${METAL_JOIA[q.metal].rotulo}`).limit(1);
+      if (!mod || !mod[0]) throw nega(`Não há modelo "8 ${q.tipo}" de ${q.metal} no cadastro para copiar. Cadastre um uma vez.`, 400);
+      const base = mod[0].payload; const id = uid("prodest_op"); const zero: Record<string, number> = {}; for (const l of Object.keys(base.estoquePorLoja || {})) zero[l] = 0;
+      const novo = { ...base, id, nome: q.nome, codigoInterno: await proximoCodigoProduto(), fator: String(q.fator), precoVenda: precoDe(String(base.tipoVenda || ""), q.fator) ?? base.precoVenda ?? null,
+        custoCompra: null, custo: null, peso: null, estoquePorLoja: zero, variacoes: [], fotos: [], vendavel: true, origemOrdemProducao: true };
+      const { error } = await admin.from("produtos_estoque").insert({ id, payload: novo }); if (error) throw error;
+      return { id, nome: q.nome, metal: q.metal, criado: true };
+    };
+    const metalDoProduto = (nome: string) => /PRATA/i.test(nome) ? "prata" : /OURO/i.test(nome) ? "ouro" : "";
+    /** Peso de saída do item ÷ peças = peso do cadastro do produto (só o peso; o fator não muda). A cada ordem vale o último produzido. */
+    const pesoNoCadastro = async (o: any) => {
+      if (!STATUS_COM_PESO.includes(o.status)) return 0; let n = 0;
+      for (const it of (o.itens || [])) {
+        const g = r4(Number(it.pesoSaida) || 0); const pecas = Object.values(it.qtdPorLoja || {}).reduce((t: number, q: any) => t + (Number(q) || 0), 0);
+        if (!it.produtoId || !(g > 0) || !pecas) continue; const un = r4(g / pecas);
+        const { data: pr } = await admin.from("produtos_estoque").select("payload").eq("id", it.produtoId).maybeSingle(); if (!pr) continue;
+        if (Number(pr.payload.peso) === un) continue; pr.payload.peso = un;
+        const { error } = await admin.from("produtos_estoque").update({ payload: pr.payload, updated_at: new Date().toISOString() }).eq("id", it.produtoId); if (error) throw error; n++;
+      }
+      return n;
+    };
+    /** Conferência da loja = entrada no estoque, sozinha. Só lança a diferença do que já entrou (conferir de novo não duplica). */
+    const entradaEstoque = async (o: any, opId: string, lojaId: string) => {
+      let n = 0;
+      for (const it of (o.itens || [])) {
+        if (!it.produtoId) continue; const rec = Number((it.recebidoPorLoja || {})[lojaId]) || 0; const ja = Number((it.estoqueEntrada || {})[lojaId]) || 0; const delta = rec - ja; if (!delta) continue;
+        const { data: pr } = await admin.from("produtos_estoque").select("payload").eq("id", it.produtoId).maybeSingle(); if (!pr) continue;
+        const est = (pr.payload.estoquePorLoja ||= {}); const ant = Number(est[lojaId]) || 0; est[lojaId] = ant + delta;
+        const { error } = await admin.from("produtos_estoque").update({ payload: pr.payload, updated_at: new Date().toISOString() }).eq("id", it.produtoId); if (error) throw error;
+        await admin.from("estoque_movimentos").insert({ id: uid("mov"), produto_id: it.produtoId, loja_id: lojaId, tipo_movimento: "REPOSICAO_ENTRADA", quantidade: delta, saldo_anterior: ant, saldo_novo: ant + delta, usuario: quem.nome, referencia_id: opId, observacao: "Ordem de produção " + (o.codigo || "") });
+        (it.estoqueEntrada ||= {})[lojaId] = rec; n++;
+      }
+      return n;
+    };
+
     if (op === "init") {
+      const { data: nomes8 } = await admin.from("produtos_estoque").select("n:payload->>nome").like("payload->>nome", "8 %").limit(3000);
+      const tiposJoia = [...new Set((nomes8 || []).map((r: any) => String(r.n).split(" ")[1]).filter(Boolean))].sort();
       const { data: ins } = await admin.from("insumos").select("id,payload,ativo").neq("id", "_config");
       const metais = (ins || []).filter((i: any) => i.payload && i.payload.categoria === "metal" && i.ativo !== false && i.payload.ativo !== false)
         .map((i: any) => ({ id: i.id, nome: i.payload.nome, unidade: i.payload.unidade || "g" }));
-      return json({ ok: true, perm, quem, lojas, metais, minhasLojas, status: STATUS.map((s) => ({ id: s, nome: STATUS_ROTULO[s] })), tipoOrdem: TIPO_ORDEM });
+      return json({ ok: true, perm, quem, lojas, metais, tiposJoia, minhasLojas, status: STATUS.map((s) => ({ id: s, nome: STATUS_ROTULO[s] })), tipoOrdem: TIPO_ORDEM });
+    }
+
+    if (op === "produtoBuscar") {
+      const q = pedidoProduto(p); const ja = await acharProduto(q.nome);
+      return json({ ok: true, nome: q.nome, existe: !!ja, produtoId: ja ? ja.id : null, peso: ja && ja.payload.peso != null ? ja.payload.peso : null });
     }
 
     if (op === "listar") {
@@ -167,15 +233,25 @@ Deno.serve(async (req: Request) => {
 
     if (op === "salvar") {
       const d = p.dados || {};
-      const itens = (Array.isArray(d.itens) ? d.itens : []).slice(0, 60).map((it: any) => {
-        const descricao = texto(it && it.descricao, 600).toUpperCase();
-        if (!descricao) return null;
+      const antigoRow = p.id ? await carregar(texto(p.id, 80)) : null;
+      const itens: any[] = [];
+      for (const it of (Array.isArray(d.itens) ? d.itens : []).slice(0, 60)) {
+        const antigo = antigoRow ? (antigoRow.payload.itens || []).find((x: any) => x.id === (it && it.id)) : null;
+        let descricao = texto(it && it.descricao, 600).toUpperCase(); let produtoId = texto(it && it.produtoId, 80); let insumoId = texto(it && it.insumoId, 60);
+        let produto: any = it && it.produto && typeof it.produto === "object" ? { tipo: texto(it.produto.tipo, 30).toUpperCase(), metal: texto(it.produto.metal, 10).toLowerCase(), fator: it.produto.fator, complemento: texto(it.produto.complemento, 60).toUpperCase() } : (antigo && antigo.produto) || null;
+        if (it && it.produto && typeof it.produto === "object") {   // R-193: produto do cadastro (acha ou cria)
+          const g = await garantirProduto(it.produto); produtoId = g.id; descricao = g.nome; insumoId = METAL_JOIA[g.metal].insumo;
+        } else if (produtoId) {
+          const { data: pr } = await admin.from("produtos_estoque").select("payload").eq("id", produtoId).maybeSingle(); if (!pr) throw nega("Produto do cadastro não encontrado.", 400);
+          descricao = String(pr.payload.nome || descricao).toUpperCase(); const mt = metalDoProduto(descricao); if (mt) insumoId = METAL_JOIA[mt].insumo;
+        } else if (!(antigo && !antigo.produtoId && descricao)) { if (descricao || (it && it.produto)) throw nega("Escolha o produto: tipo, metal e fator (o item vem do cadastro).", 400); }
+        if (!descricao) continue;
         const peso = num(it && it.pesoSaida), prev = num(it && it.pesoPrevisto), rec = num(it && it.pesoRecebido);
         if ((it && it.pesoSaida !== "" && it.pesoSaida != null && !(peso >= 0)) || (it && it.pesoPrevisto !== "" && it.pesoPrevisto != null && !(prev >= 0))) throw nega("Peso inválido. Use só números, em gramas (ex.: 3,25).", 400);
-        return { id: texto(it.id, 40) || uid("i"), descricao, qtdPorLoja: qtdLimpa(it.qtdPorLoja), fotos: anexosLimpos(it.fotos, 20),
-          insumoId: texto(it.insumoId, 60), pesoPrevisto: prev > 0 ? r4(prev) : "", pesoSaida: peso > 0 ? r4(peso) : "", pesoRecebido: rec > 0 ? r4(rec) : "",
-          recebidoPorLoja: it.recebidoPorLoja && typeof it.recebidoPorLoja === "object" ? qtdLimpa(it.recebidoPorLoja) : {}, obs: texto(it.obs, 600).toUpperCase() };
-      }).filter(Boolean);
+        itens.push({ id: texto(it.id, 40) || uid("i"), descricao, produtoId, produto, qtdPorLoja: qtdLimpa(it.qtdPorLoja), fotos: anexosLimpos(it.fotos, 20),
+          insumoId, pesoPrevisto: prev > 0 ? r4(prev) : "", pesoSaida: peso > 0 ? r4(peso) : "", pesoRecebido: rec > 0 ? r4(rec) : "",
+          recebidoPorLoja: it.recebidoPorLoja && typeof it.recebidoPorLoja === "object" ? qtdLimpa(it.recebidoPorLoja) : {}, estoqueEntrada: (antigo && antigo.estoqueEntrada) || {}, obs: texto(it.obs, 600).toUpperCase() });
+      }
       if (!itens.length) throw nega("Informe ao menos um item com descrição.", 400);
       if (itens.some((i: any) => !Object.keys(i.qtdPorLoja).length)) throw nega("Cada item precisa de quantidade em pelo menos uma loja.", 400);
       if (itens.some((i: any) => i.pesoSaida && !i.insumoId)) throw nega("Escolha o metal (insumo) dos itens com peso de saída — é dele que o peso é baixado.", 400);
@@ -187,8 +263,8 @@ Deno.serve(async (req: Request) => {
         if (!perm.editar && !perm.oficina) throw nega("Seu acesso não permite editar a ordem de produção.");
         row = await carregar(texto(p.id, 80));
         const o = row.payload;
-        if (perm.oficina) {
-          // Oficina: só pesos (previsto, saída, recebido) e observação do item — nada de itens, lojas ou quantidades
+        if (perm.oficina && o.status !== "aprovado") {
+          // Fábrica (depois de aprovada/iniciada): só pesos (previsto, saída, recebido) e observação do item — nada de itens, lojas ou quantidades
           for (const it of (o.itens || [])) { const n = itens.find((x: any) => x.id === it.id); if (!n) continue;
             it.pesoSaida = n.pesoSaida; it.pesoRecebido = n.pesoRecebido; it.pesoPrevisto = n.pesoPrevisto; if (n.insumoId) it.insumoId = n.insumoId; }
         } else {
@@ -215,7 +291,7 @@ Deno.serve(async (req: Request) => {
         if (error) throw error;
         row = { id, payload: o, updated_at: new Date().toISOString() };
       }
-      const peso = await reconciliarPeso(row);
+      const peso = await reconciliarPeso(row); await pesoNoCadastro(row.payload);
       return json({ ok: true, ordem: resumo(row), peso });
     }
 
@@ -225,7 +301,7 @@ Deno.serve(async (req: Request) => {
       const novo = String(p.status || "");
       if (!STATUS.includes(novo)) throw nega("Status inválido.", 400);
       if (novo === o.status) return json({ ok: true, ordem: resumo(row), nada: true });
-      if (perm.oficina) { if (!STATUS_OFICINA.includes(novo) || !["enviado_fabrica", "em_producao", "pendencia", "liberado_fabrica"].includes(o.status)) throw nega("Pela Oficina, a ordem só muda entre EM PRODUÇÃO, PENDÊNCIA e LIBERADO FÁBRICA (a partir de ENVIADO PARA FÁBRICA)."); }
+      if (perm.oficina) { if (!STATUS_OFICINA.includes(novo) || !["aprovado", "enviado_fabrica", "em_producao", "pendencia", "liberado_fabrica"].includes(o.status)) throw nega("Pela Fábrica, a ordem só muda entre EM PRODUÇÃO, PENDÊNCIA e LIBERADO FÁBRICA (a partir de APROVADO)."); }
       else if (!perm.editar) throw nega("Seu acesso não permite mudar o status.");
       if (novo === "distribuido") {
         const lojasQtd = new Set<string>(); for (const it of (o.itens || [])) for (const lj of Object.keys(it.qtdPorLoja || {})) lojasQtd.add(lj);
@@ -239,7 +315,7 @@ Deno.serve(async (req: Request) => {
       const txt = texto(p.obs, 600).toUpperCase();
       if (txt) (o.observacoes ||= []).push({ id: uid("obs"), nome: quem.nome, descricao: txt, criadoEm: agora, origem: perm.oficina ? "oficina" : "gestao" });
       await gravar(row);
-      const peso = await reconciliarPeso(row);
+      const peso = await reconciliarPeso(row); await pesoNoCadastro(o);
       return json({ ok: true, ordem: resumo(row), peso });
     }
 
@@ -262,8 +338,9 @@ Deno.serve(async (req: Request) => {
       }
       (o.conferencia ||= {})[lojaId] = { em: Date.now(), por: quem.nome, obs: texto(p.obs, 400).toUpperCase(), divergencia: dif };
       o.historico = (Array.isArray(o.historico) ? o.historico : []).concat([{ em: Date.now(), por: quem.nome, acao: "conferiu " + ((lojas.find((l: any) => l.id === lojaId) || {}).nome || lojaId) + (dif.length ? " (com diferença)" : "") }]).slice(-80);
+      const entradas = await entradaEstoque(o, row.id, lojaId);
       await gravar(row);
-      return json({ ok: true, ordem: resumo(row) });
+      return json({ ok: true, ordem: resumo(row), entradas });
     }
 
     if (op === "obs") {
@@ -278,6 +355,7 @@ Deno.serve(async (req: Request) => {
     if (op === "excluir") {
       if (!perm.excluir) throw nega("Só a diretoria exclui uma ordem de produção.");
       const row = await carregar(texto(p.id, 80));
+      if ((row.payload.itens || []).some((i: any) => Object.values(i.estoqueEntrada || {}).some((q: any) => Number(q) > 0))) throw nega("Esta ordem já deu entrada no estoque das lojas; não dá para excluir.", 409);
       row.payload.status = "aprovado";   // desfaz o peso baixado antes de apagar
       await reconciliarPeso(row);
       const { error } = await admin.from("ordens_producao").delete().eq("id", row.id);
