@@ -10,15 +10,17 @@ const pegaCol = (linha, col) => {
 function criar(tabelas, opts){
   const db = tabelas; let seq = 1000;
   const consulta = (nome) => {
-    const st = { acao: 'select', filtros: [], linhas: null, ord: null, lim: null, faixa: null, valores: null, retornar: false, unico: null };
+    const st = { acao: 'select', alias: null, filtros: [], linhas: null, ord: null, lim: null, faixa: null, valores: null, retornar: false, unico: null };
     const q = {
-      select(){ if(st.acao === 'insert' || st.acao === 'update') st.retornar = true; return q; },
+      select(c){ if(st.acao === 'insert' || st.acao === 'update') st.retornar = true; if(typeof c === 'string'){ const m = /^(\w+):(.+)$/.exec(c.trim()); if(m) st.alias = [m[1], m[2]]; } return q; },
       insert(v){ st.acao = 'insert'; st.valores = Array.isArray(v) ? v : [v]; return q; },
       update(v){ st.acao = 'update'; st.valores = v; return q; },
       delete(){ st.acao = 'delete'; return q; },
       upsert(v){ st.acao = 'insert'; st.valores = Array.isArray(v) ? v : [v]; return q; },
       eq(c, v){ st.filtros.push(l => String(pegaCol(l, c)) === String(v)); return q; },
       neq(c, v){ st.filtros.push(l => String(pegaCol(l, c)) !== String(v)); return q; },
+      like(c, p){ const re = new RegExp('^' + String(p).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$'); st.filtros.push(l => re.test(String(pegaCol(l, c)))); return q; },
+      ilike(c, p){ const re = new RegExp('^' + String(p).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$', 'i'); st.filtros.push(l => re.test(String(pegaCol(l, c)))); return q; },
       in(c, arr){ st.filtros.push(l => arr.map(String).includes(String(pegaCol(l, c)))); return q; },
       order(c, o){ st.ord = [c, !(o && o.ascending === false)]; return q; },
       limit(n){ st.lim = n; return q; },
@@ -42,6 +44,7 @@ function criar(tabelas, opts){
       if(st.faixa) r = r.slice(st.faixa[0], st.faixa[1] + 1);
       if(st.lim != null) r = r.slice(0, st.lim);
       r = JSON.parse(JSON.stringify(r));
+      if(st.alias) r = r.map(l => ({ [st.alias[0]]: pegaCol(l, st.alias[1]) }));
       if(st.unico) return { data: r[0] || null, error: null };
       return { data: r, error: null };
     }
