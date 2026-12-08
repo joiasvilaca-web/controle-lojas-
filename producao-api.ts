@@ -5,7 +5,9 @@
 // Sessão (sess_…) validada contra gestao_config, igual ao insumos-api. Quem vê: diretoria, gerente, oficina (ou módulo "producao" ligado no acesso).
 // 08/12 (R-193): item = PRODUTO do cadastro (os "8": 8 TIPO Ffator METAL + complemento). Não existe → é criado na hora. Peso de saída ÷ peças vira o peso do cadastro.
 //   Conferência da loja dá ENTRADA SOZINHA no estoque (REPOSICAO_ENTRADA). A Fábrica (nível oficina) também cria a ordem (nasce APROVADA).
-// Ops: init, listar, obter, buscar, produtoBuscar, salvar, status, conferir, obs, excluir
+// 08/12 (R-194): 1 item por ordem; vagas por dia (padrão 1); cliente interessado (tarefa p/ a vendedora ao distribuir); a VENDEDORA solicita e a gerente de cada loja pedida libera
+//   (a loja que pede não precisa; loja recusada sai do pedido, sem mexer em estoque); ordem da FÁBRICA ou com data cheia só nasce com a liberação da DIRETORIA. Tarefas na Agenda.
+// Ops: init, listar, obter, buscar, produtoBuscar, clientesBuscar, proximaData, salvarConfig, aprovarLoja, aprovarDiretoria, salvar, status, conferir, obs, excluir
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -23,8 +25,11 @@ const num = (v: unknown) => { const n = Number(String(v ?? "").replace(",", ".")
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
 const uid = (p: string) => p + "_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 
-const STATUS = ["aprovado", "enviado_fabrica", "em_producao", "pendencia", "liberado_fabrica", "distribuido"];
-const STATUS_ROTULO: Record<string, string> = { aprovado: "Aprovado", enviado_fabrica: "Enviado para fábrica", em_producao: "Em produção", pendencia: "Pendência", liberado_fabrica: "Liberado fábrica", distribuido: "Distribuído" };
+const STATUS = ["aguardando_lojas", "aguardando_diretoria", "aprovado", "enviado_fabrica", "em_producao", "pendencia", "liberado_fabrica", "distribuido", "recusado"];
+/** Status que ocupam a vaga do dia na agenda de produção. */
+const STATUS_OCUPA = ["aguardando_lojas", "aguardando_diretoria", "aprovado", "enviado_fabrica", "em_producao", "pendencia"];
+const STATUS_ESPERA = ["aguardando_lojas", "aguardando_diretoria", "recusado"];
+const STATUS_ROTULO: Record<string, string> = { aguardando_lojas: "Aguardando lojas", aguardando_diretoria: "Aguardando diretoria", recusado: "Recusada", aprovado: "Aprovado", enviado_fabrica: "Enviado para fábrica", em_producao: "Em produção", pendencia: "Pendência", liberado_fabrica: "Liberado fábrica", distribuido: "Distribuído" };
 /** Do envio para a fábrica em diante o peso de saída já saiu do estoque de insumo. */
 const STATUS_COM_PESO = ["enviado_fabrica", "em_producao", "pendencia", "liberado_fabrica", "distribuido"];
 /** A Oficina só mexe nestes (ela não cria nem aprova). */
@@ -37,11 +42,11 @@ const nomeJoia8 = (tipo: string, metal: string, fator: number, compl: string) =>
 
 function permissoes(user: any) {
   const nivel = user.nivel || "vendedora";
-  const padrao = nivel === "diretoria" || nivel === "gerente" || nivel === "oficina";
+  const padrao = nivel === "diretoria" || nivel === "gerente" || nivel === "oficina" || nivel === "vendedora";
   const m = user.permissoes && user.permissoes.producao;
   const ativo = m && typeof m.ativo === "boolean" ? m.ativo : padrao;
   const gestao = ativo && (nivel === "diretoria" || nivel === "gerente");
-  return { ativo, criar: gestao || (ativo && nivel === "oficina"), editar: gestao, excluir: ativo && nivel === "diretoria", oficina: ativo && nivel === "oficina", conferirTodas: ativo && nivel === "diretoria" };
+  return { ativo, solicitar: ativo && nivel === "vendedora", criar: gestao || (ativo && nivel === "oficina"), editar: gestao, excluir: ativo && nivel === "diretoria", oficina: ativo && nivel === "oficina", conferirTodas: ativo && nivel === "diretoria" };
 }
 
 const resumo = (row: any) => {
@@ -184,18 +189,79 @@ Deno.serve(async (req: Request) => {
       return n;
     };
 
+    /* ---- R-194: agenda (vagas por dia), aprovações e tarefas ---- */
+    const donoVe = perm.solicitar;   // vendedora só enxerga as ordens que ela mesma pediu
+    const meu = (o: any) => !donoVe || o.criadoPorId === quem.id;
+    const hojeStr = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+    const lerCfgProd = async () => { const { data } = await admin.from("painel_ordens_kv").select("value").eq("key", "producao_config").maybeSingle(); const v = (data && data.value) || {}; return { vagasPorDia: Math.max(1, Math.floor(Number(v.vagasPorDia) || 1)) }; };
+    const diaFechado = (d: string) => { const x = new Date(d + "T12:00:00"); return x.getDay() === 0 || ((config.feriados || []) as string[]).includes(d); };
+    const ocupacao = async (dia: string, excetoId: string) => {
+      const { data } = await admin.from("ordens_producao").select("id,payload").eq("payload->>dataPrevista", dia).limit(200);
+      return (data || []).filter((r: any) => r.id !== excetoId && STATUS_OCUPA.includes(String(r.payload.status))).length;
+    };
+    const proximaLivre = async (a: string, excetoId: string) => {
+      const cfg = await lerCfgProd(); const d = new Date((a || hojeStr()) + "T12:00:00");
+      for (let k = 0; k < 120; k++) { const dia = d.toISOString().slice(0, 10); if (!diaFechado(dia) && (await ocupacao(dia, excetoId)) < cfg.vagasPorDia) return dia; d.setDate(d.getDate() + 1); }
+      return a;
+    };
+    const usuariosDe = (f: (u: any) => boolean) => (config.users || []).filter((u: any) => u && !u.bloqueado && f(u)).map((u: any) => String(u.funcionarioId || u.id));
+    const gerentesDa = (lojaId: string) => usuariosDe((u) => u.nivel === "gerente" && Array.isArray(u.lojas) && u.lojas.includes(lojaId));
+    const diretoriaIds = () => usuariosDe((u) => u.nivel === "diretoria");
+    const criarTarefa = async (t: { titulo: string; descricao: string; tipo: "privada" | "loja" | "compartilhada"; criadorId: string; criadorNome: string; lojaId?: string; participantes?: string[]; classificacao?: string }) => {
+      try {
+        const agoraIso = new Date().toISOString(); const parts = [...new Set(t.participantes || [])].filter((id) => id !== t.criadorId);
+        if (t.tipo === "compartilhada" && !parts.length) return;
+        const { data: ult } = await admin.from("agenda_tarefas").select("ordem").eq("coluna", "a_fazer").order("ordem", { ascending: false }).limit(1);
+        await admin.from("agenda_tarefas").insert({ id: uid("tar"), titulo: t.titulo.slice(0, 200), descricao: t.descricao.slice(0, 4000), tipo: t.tipo, loja_id: t.tipo === "loja" ? t.lojaId || null : null, participantes: parts,
+          classificacao: t.classificacao || "importante", coluna: "a_fazer", ordem: ((ult && ult[0] && Number(ult[0].ordem)) || 0) + 1, data: hojeStr(), hora: null, updated_at: agoraIso,
+          participantes_em: Object.fromEntries(parts.map((id) => [id, agoraIso])), cientes: {}, baixada_por: {}, criador_id: t.criadorId, criador_nome: t.criadorNome });
+      } catch (e) { console.error("tarefa não criada", e); }
+    };
+    const nomeLoja = (id: string) => (lojas.find((l: any) => l.id === id) || { nome: id }).nome;
+    const totalQtd = (o: any) => (o.itens || []).reduce((t: number, i: any) => t + Object.values(i.qtdPorLoja || {}).reduce((a: number, q: any) => a + (Number(q) || 0), 0), 0);
+    /** Depois de cada resposta: tira as lojas recusadas, e decide o próximo passo (diretoria / aprovada / recusada). */
+    const avancar = async (row: any) => {
+      const o = row.payload; const ap = o.aprovacoes || {};
+      if (Object.values(ap).some((a: any) => a && a.estado === "pendente")) { o.status = "aguardando_lojas"; return; }
+      for (const [lj, a] of Object.entries(ap) as [string, any][]) if (a && a.estado === "recusada") for (const it of (o.itens || [])) delete (it.qtdPorLoja || {})[lj];
+      if (!totalQtd(o)) { o.status = "recusado"; o.statusEm = Date.now(); return; }
+      if (o.exigeDiretoria && !o.diretoriaOk) {
+        if (o.status !== "aguardando_diretoria") {
+          o.status = "aguardando_diretoria"; o.statusEm = Date.now();
+          await criarTarefa({ titulo: `Liberar ordem de produção ${o.codigo}`, descricao: `${o.criadoPor || ""} pediu ${o.itens[0] ? o.itens[0].descricao : ""}. ${o.motivoDiretoria || "Precisa da liberação da diretoria."} Abra em ADM › Ordem de produção e libere ou recuse.`, tipo: "compartilhada", criadorId: quem.id, criadorNome: quem.nome, participantes: diretoriaIds(), classificacao: "urgente" });
+        }
+        return;
+      }
+      o.status = "aprovado"; o.statusEm = Date.now();
+    };
+
+    if (op === "clientesBuscar") {
+      const t = texto(p.busca, 60).replace(/[%,()]/g, " ").trim(); if (t.length < 2) return json({ ok: true, clientes: [] });
+      const { data } = await admin.from("clientes_cadastro").select("id,payload").or(`payload->>nome.ilike.%${t}%,payload->>telefone.ilike.%${t}%`).limit(15);
+      return json({ ok: true, clientes: (data || []).map((r: any) => ({ id: r.id, nome: String(r.payload.nome || ""), telefone: String(r.payload.telefone || "") })) });
+    }
+    if (op === "proximaData") { const cfg = await lerCfgProd(); return json({ ok: true, data: await proximaLivre(texto(p.a, 10) || hojeStr(), texto(p.excetoId, 80)), vagasPorDia: cfg.vagasPorDia }); }
+    if (op === "salvarConfig") {
+      if (user.nivel !== "diretoria") throw nega("Só a diretoria muda as vagas por dia.");
+      const v = Math.max(1, Math.min(20, Math.floor(num(p.vagasPorDia) || 1)));
+      const { error } = await admin.from("painel_ordens_kv").upsert({ key: "producao_config", value: { vagasPorDia: v }, updated_at: new Date().toISOString() }); if (error) throw error;
+      return json({ ok: true, vagasPorDia: v });
+    }
+
     if (op === "init") {
+      const cfgProd = await lerCfgProd();
       const { data: nomes8 } = await admin.from("produtos_estoque").select("n:payload->>nome").like("payload->>nome", "8 %").limit(3000);
       const tiposJoia = [...new Set((nomes8 || []).map((r: any) => String(r.n).split(" ")[1]).filter(Boolean))].sort();
       const { data: ins } = await admin.from("insumos").select("id,payload,ativo").neq("id", "_config");
       const metais = (ins || []).filter((i: any) => i.payload && i.payload.categoria === "metal" && i.ativo !== false && i.payload.ativo !== false)
         .map((i: any) => ({ id: i.id, nome: i.payload.nome, unidade: i.payload.unidade || "g" }));
-      return json({ ok: true, perm, quem, lojas, metais, tiposJoia, minhasLojas, status: STATUS.map((s) => ({ id: s, nome: STATUS_ROTULO[s] })), tipoOrdem: TIPO_ORDEM });
+      return json({ ok: true, perm, nivel: user.nivel, quem, lojas, metais, tiposJoia, vagasPorDia: cfgProd.vagasPorDia, minhasLojas, status: STATUS.map((s) => ({ id: s, nome: STATUS_ROTULO[s] })), tipoOrdem: TIPO_ORDEM });
     }
 
     if (op === "produtoBuscar") {
       const q = pedidoProduto(p); const ja = await acharProduto(q.nome);
-      return json({ ok: true, nome: q.nome, existe: !!ja, produtoId: ja ? ja.id : null, peso: ja && ja.payload.peso != null ? ja.payload.peso : null });
+      const est = ja ? lojas.map((l: any) => ({ lojaId: l.id, nome: l.abreviacao || l.nome, qtd: Number(((ja.payload.estoquePorLoja || {})[l.id]) || 0) })) : [];
+      return json({ ok: true, nome: q.nome, existe: !!ja, produtoId: ja ? ja.id : null, peso: ja && ja.payload.peso != null ? ja.payload.peso : null, estoque: est });
     }
 
     if (op === "listar") {
@@ -203,7 +269,7 @@ Deno.serve(async (req: Request) => {
       if (Array.isArray(p.status) && p.status.length) q = q.in("payload->>status", p.status.filter((s: string) => STATUS.includes(s)));
       const { data, error } = await q;
       if (error) throw error;
-      let lista = (data || []).map(resumo);
+      let lista = (data || []).map(resumo).filter(meu);
       const busca = texto(p.busca, 60).toUpperCase();
       if (busca) lista = lista.filter((x: any) => [x.codigo, x.titulo, x.observacao, ...(x.itens || []).map((i: any) => i.descricao)].join(" ").toUpperCase().includes(busca));
       return json({ ok: true, ordens: lista });
@@ -217,7 +283,7 @@ Deno.serve(async (req: Request) => {
         const { data } = await admin.from("ordens_producao").select("id,payload,updated_at").eq("payload->>codigo", cod).limit(1);
         row = data && data[0];
       }
-      if (!row) return json({ error: "Ordem de produção não encontrada." }, 404);
+      if (!row || !meu(row.payload)) return json({ error: "Ordem de produção não encontrada." }, 404);
       return json({ ok: true, ordem: resumo(row) });
     }
 
@@ -226,9 +292,33 @@ Deno.serve(async (req: Request) => {
       const busca = texto(p.busca, 60).toUpperCase();
       const { data, error } = await admin.from("ordens_producao").select("id,payload,updated_at").order("updated_at", { ascending: false }).limit(300);
       if (error) throw error;
-      let lista = (data || []).map(resumo);
+      let lista = (data || []).map(resumo).filter(meu);
       if (busca) lista = lista.filter((x: any) => [x.codigo, x.titulo, x.statusRotulo, ...(x.itens || []).map((i: any) => i.descricao)].join(" ").toUpperCase().includes(busca));
       return json({ ok: true, ordens: lista.slice(0, 60) });
+    }
+
+    if (op === "aprovarLoja") {
+      const row = await carregar(texto(p.id, 80)); const o = row.payload; const lj = texto(p.lojaId, 60);
+      if (o.status !== "aguardando_lojas" || !o.aprovacoes || !o.aprovacoes[lj] || o.aprovacoes[lj].estado !== "pendente") throw nega("Esta loja não tem liberação pendente nesta ordem.", 409);
+      const gerenteDaLoja = user.nivel === "gerente" && Array.isArray(user.lojas) && user.lojas.includes(lj);
+      if (!(user.nivel === "diretoria" || gerenteDaLoja)) throw nega("Só a gerente da loja (ou a diretoria) libera o pedido para esta loja.");
+      const aprovar = p.aprovar === true || p.aprovar === "true"; const motivo = texto(p.motivo, 400).toUpperCase();
+      if (!aprovar && !motivo) throw nega("Explique por que rejeitou.", 400);
+      o.aprovacoes[lj] = { estado: aprovar ? "aprovada" : "recusada", por: quem.nome, em: Date.now(), motivo };
+      o.historico = (Array.isArray(o.historico) ? o.historico : []).concat([{ em: Date.now(), por: quem.nome, acao: (aprovar ? "liberou" : "rejeitou") + " para " + nomeLoja(lj) + (motivo ? " — " + motivo : "") }]).slice(-80);
+      await avancar(row); await gravar(row);
+      return json({ ok: true, ordem: resumo(row) });
+    }
+    if (op === "aprovarDiretoria") {
+      if (user.nivel !== "diretoria") throw nega("Só a diretoria libera.");
+      const row = await carregar(texto(p.id, 80)); const o = row.payload;
+      if (o.status !== "aguardando_diretoria") throw nega("Esta ordem não está esperando a diretoria.", 409);
+      const aprovar = p.aprovar === true || p.aprovar === "true"; const motivo = texto(p.motivo, 400).toUpperCase();
+      if (!aprovar && !motivo) throw nega("Explique por que recusou.", 400);
+      o.historico = (Array.isArray(o.historico) ? o.historico : []).concat([{ em: Date.now(), por: quem.nome, acao: (aprovar ? "diretoria liberou" : "diretoria recusou") + (motivo ? " — " + motivo : "") }]).slice(-80);
+      if (aprovar) { o.diretoriaOk = true; o.status = "aprovado"; if (o.motivoDiretoria && /data/i.test(o.motivoDiretoria)) o.dataLiberadaPor = quem.nome; } else { o.status = "recusado"; o.recusadaMotivo = motivo; }
+      o.statusEm = Date.now(); await gravar(row);
+      return json({ ok: true, ordem: resumo(row) });
     }
 
     if (op === "salvar") {
@@ -253,10 +343,12 @@ Deno.serve(async (req: Request) => {
           recebidoPorLoja: it.recebidoPorLoja && typeof it.recebidoPorLoja === "object" ? qtdLimpa(it.recebidoPorLoja) : {}, estoqueEntrada: (antigo && antigo.estoqueEntrada) || {}, obs: texto(it.obs, 600).toUpperCase() });
       }
       if (!itens.length) throw nega("Informe ao menos um item com descrição.", 400);
+      if (!p.id && itens.length > 1) throw nega("Cada ordem de produção tem 1 item. Faça uma ordem para cada produto.", 400);
       if (itens.some((i: any) => !Object.keys(i.qtdPorLoja).length)) throw nega("Cada item precisa de quantidade em pelo menos uma loja.", 400);
       if (itens.some((i: any) => i.pesoSaida && !i.insumoId)) throw nega("Escolha o metal (insumo) dos itens com peso de saída — é dele que o peso é baixado.", 400);
       const lojaOrigemId = "";
-      const dataPrevista = /^\d{4}-\d{2}-\d{2}$/.test(String(d.dataPrevista || "")) ? String(d.dataPrevista) : "";
+      let dataPrevista = /^\d{4}-\d{2}-\d{2}$/.test(String(d.dataPrevista || "")) ? String(d.dataPrevista) : "";
+      const cli = d.cliente && typeof d.cliente === "object" && texto(d.cliente.nome, 120) ? { id: texto(d.cliente.id, 80), nome: texto(d.cliente.nome, 120).toUpperCase(), telefone: texto(d.cliente.telefone, 40) } : null;
       const agora = Date.now();
       let row: any;
       if (p.id) {
@@ -268,28 +360,44 @@ Deno.serve(async (req: Request) => {
           for (const it of (o.itens || [])) { const n = itens.find((x: any) => x.id === it.id); if (!n) continue;
             it.pesoSaida = n.pesoSaida; it.pesoRecebido = n.pesoRecebido; it.pesoPrevisto = n.pesoPrevisto; if (n.insumoId) it.insumoId = n.insumoId; }
         } else {
+          if (dataPrevista && dataPrevista !== o.dataPrevista && user.nivel !== "diretoria" && (diaFechado(dataPrevista) || (await ocupacao(dataPrevista, row.id)) >= (await lerCfgProd()).vagasPorDia)) throw nega("Esse dia não tem vaga na agenda de produção. Escolha outro dia (a diretoria pode liberar).", 409);
           // itens que já tinham conferência mantêm o que foi conferido
           for (const n of itens) { const antigo = (o.itens || []).find((x: any) => x.id === n.id); if (antigo) n.recebidoPorLoja = antigo.recebidoPorLoja || {}; }
           o.itens = itens; o.titulo = texto(d.titulo, 120).toUpperCase(); o.observacao = texto(d.observacao, 1500).toUpperCase();
-          o.anexos = anexosLimpos(d.anexos, 40); o.lojaOrigemId = lojaOrigemId; o.dataPrevista = dataPrevista;
+          o.anexos = anexosLimpos(d.anexos, 40); o.lojaOrigemId = lojaOrigemId; o.dataPrevista = dataPrevista; o.cliente = cli;
+          if (donoVe) throw nega("A vendedora não edita a solicitação depois de enviada.");
         }
         o.historico = (Array.isArray(o.historico) ? o.historico : []).concat([{ em: agora, por: quem.nome, acao: "editou" }]).slice(-80);
         await gravar(row);
       } else {
-        if (!perm.criar) throw nega("Seu acesso não permite criar ordem de produção.");
+        if (!perm.criar && !perm.solicitar) throw nega("Seu acesso não permite criar ordem de produção.");
         let codigo = "";
         for (let t = 0; t < 5 && !codigo; t++) {
           const { data: seq, error: es } = await admin.rpc("proximo_codigo_op");
           if (es) throw es;
           codigo = "OP-" + String(seq).padStart(3, "0");
         }
-        const o = { codigo, tipoOrdem: TIPO_ORDEM, status: "aprovado", titulo: texto(d.titulo, 120).toUpperCase(), observacao: texto(d.observacao, 1500).toUpperCase(),
-          lojaOrigemId, dataPrevista, itens, anexos: anexosLimpos(d.anexos, 40), conferencia: {}, observacoes: [], criadoEm: agora, criadoPor: quem.nome,
-          historico: [{ em: agora, por: quem.nome, acao: "criou", para: "aprovado" }] };
-        const id = uid("op");
+        const cfgP = await lerCfgProd();
+        if (!dataPrevista) dataPrevista = await proximaLivre(hojeStr(), "");
+        const conflito = diaFechado(dataPrevista) || (await ocupacao(dataPrevista, "")) >= cfgP.vagasPorDia;
+        const meusLojas: string[] = Array.isArray(user.lojas) ? user.lojas : [];
+        const lojasPedidas = [...new Set(itens.flatMap((i: any) => Object.keys(i.qtdPorLoja)))] as string[];
+        const outras = donoVe ? lojasPedidas.filter((lj) => !meusLojas.includes(lj)) : [];
+        const exigeDiretoria = perm.oficina || (conflito && user.nivel !== "diretoria");
+        const motivoDiretoria = perm.oficina ? "Ordem criada pela Fábrica: a diretoria decide se pode gerar." : conflito ? `A data ${dataPrevista.split("-").reverse().join("/")} ${diaFechado(dataPrevista) ? "não tem produção (domingo/feriado)" : "já está com as vagas cheias"}: a diretoria precisa liberar a data.` : "";
+        const aprovacoes: Record<string, any> = {}; for (const lj of outras) aprovacoes[lj] = { estado: "pendente" };
+        const o: any = { codigo, tipoOrdem: TIPO_ORDEM, status: "aprovado", titulo: texto(d.titulo, 120).toUpperCase(), observacao: texto(d.observacao, 1500).toUpperCase(),
+          lojaOrigemId, dataPrevista, itens, anexos: anexosLimpos(d.anexos, 40), conferencia: {}, observacoes: [], criadoEm: agora, criadoPor: quem.nome, criadoPorId: quem.id, criadoPorNivel: user.nivel, criadoPorLojas: meusLojas,
+          cliente: cli, aprovacoes, exigeDiretoria, motivoDiretoria, historico: [{ em: agora, por: quem.nome, acao: "criou" }] };
+        const row0 = { id: uid("op"), payload: o, updated_at: new Date().toISOString() };
+        if (outras.length) {
+          o.status = "aguardando_lojas";
+          for (const lj of outras) await criarTarefa({ titulo: `Liberar ordem de produção ${codigo} (${nomeLoja(lj)})`, descricao: `${quem.nome} pediu ${itens[0].descricao} para a loja ${nomeLoja(lj)}. Abra em ADM › Ordem de produção e aprove ou rejeite. Se rejeitar, sua loja sai do pedido e nada muda no seu estoque.`, tipo: "compartilhada", criadorId: quem.id, criadorNome: quem.nome, participantes: gerentesDa(lj).concat(diretoriaIds()), classificacao: "importante" });
+        } else await avancar(row0);
+        const id = row0.id;
         const { error } = await admin.from("ordens_producao").insert({ id, payload: o });
         if (error) throw error;
-        row = { id, payload: o, updated_at: new Date().toISOString() };
+        row = row0;
       }
       const peso = await reconciliarPeso(row); await pesoNoCadastro(row.payload);
       return json({ ok: true, ordem: resumo(row), peso });
@@ -301,6 +409,8 @@ Deno.serve(async (req: Request) => {
       const novo = String(p.status || "");
       if (!STATUS.includes(novo)) throw nega("Status inválido.", 400);
       if (novo === o.status) return json({ ok: true, ordem: resumo(row), nada: true });
+      if (STATUS_ESPERA.includes(o.status)) throw nega(o.status === "recusado" ? "Esta ordem foi recusada." : "Esta ordem está esperando a liberação (lojas ou diretoria).", 409);
+      if (STATUS_ESPERA.includes(novo)) throw nega("Status inválido.", 400);
       if (perm.oficina) { if (!STATUS_OFICINA.includes(novo) || !["aprovado", "enviado_fabrica", "em_producao", "pendencia", "liberado_fabrica"].includes(o.status)) throw nega("Pela Fábrica, a ordem só muda entre EM PRODUÇÃO, PENDÊNCIA e LIBERADO FÁBRICA (a partir de APROVADO)."); }
       else if (!perm.editar) throw nega("Seu acesso não permite mudar o status.");
       if (novo === "distribuido") {
@@ -312,6 +422,13 @@ Deno.serve(async (req: Request) => {
       const agora = Date.now();
       o.historico = (Array.isArray(o.historico) ? o.historico : []).concat([{ em: agora, por: quem.nome, de: o.status, para: novo, obs: texto(p.obs, 600) }]).slice(-80);
       o.status = novo; o.statusEm = agora;
+      if (novo === "distribuido" && o.cliente && !o.tarefaClienteCriada) {   // R-194: avisa a vendedora para chamar o cliente interessado
+        o.tarefaClienteCriada = true; const prod = o.itens && o.itens[0] ? o.itens[0].descricao : "o produto";
+        const tel = o.cliente.telefone ? ` Telefone: ${o.cliente.telefone}.` : "";
+        const dono = o.criadoPorId && ["vendedora", "gerente"].includes(String(o.criadoPorNivel));
+        if (dono) await criarTarefa({ titulo: `Chamar ${o.cliente.nome}: já temos o produto`, descricao: `Entrar em contato com a cliente ${o.cliente.nome} e informar que temos o produto (${prod}). Ordem ${o.codigo}.${tel}`, tipo: "privada", criadorId: o.criadoPorId, criadorNome: o.criadoPor || "", classificacao: "urgente" });
+        else for (const lj of new Set((o.itens || []).flatMap((i: any) => Object.keys(i.qtdPorLoja || {})))) await criarTarefa({ titulo: `Chamar ${o.cliente.nome}: já temos o produto`, descricao: `Entrar em contato com a cliente ${o.cliente.nome} e informar que temos o produto (${prod}). Ordem ${o.codigo}.${tel}`, tipo: "loja", lojaId: String(lj), criadorId: quem.id, criadorNome: quem.nome, classificacao: "urgente" });
+      }
       const txt = texto(p.obs, 600).toUpperCase();
       if (txt) (o.observacoes ||= []).push({ id: uid("obs"), nome: quem.nome, descricao: txt, criadoEm: agora, origem: perm.oficina ? "oficina" : "gestao" });
       await gravar(row);

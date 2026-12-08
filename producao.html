@@ -76,7 +76,8 @@
     <div class="page-head">
       <div>
         <h1 class="page-title">Ordem de produção</h1>
-        <p class="page-sub">Reposição de joias para as lojas, feita pela fábrica. Sem valores: só descrição, quantidade para cada loja e peso. O peso de saída baixa o estoque de insumo. Não entra em caixa, gráficos nem descontos.</p>
+        <p class="page-sub">Reposição de joias para as lojas, feita pela fábrica. 1 item por ordem, sem valores. A vendedora solicita, a gerente de cada loja pedida libera e a diretoria libera ordem da Fábrica ou data cheia. Não entra em caixa, gráficos nem descontos.</p>
+        <div id="cfgVagas" class="small muted" style="display:none;margin-top:6px;">Vagas por dia na agenda de produção: <input type="number" id="vagasDia" min="1" max="20" style="width:64px;padding:4px 6px;"> <button class="btn btn-sm" type="button" id="btnVagas">Salvar</button></div>
       </div>
       <button class="btn btn-accent" id="btnNova" type="button" style="display:none;">+ Nova ordem</button>
     </div>
@@ -167,7 +168,7 @@ function cardOrdem(o){
 }
 function pintarLista(){
   const l = $('lista');
-  if(!ORDENS.length){ l.innerHTML = `<div class="empty"><b>Nenhuma ordem de produção</b>${INIT.perm.criar ? 'Use "Nova ordem" para criar a primeira.' : 'Quando a diretoria criar, ela aparece aqui.'}</div>`; return; }
+  if(!ORDENS.length){ l.innerHTML = `<div class="empty"><b>Nenhuma ordem de produção</b>${INIT.perm.criar ? 'Use "Nova ordem" para criar a primeira.' : 'Solicite uma produção ou aguarde a diretoria criar.'}</div>`; return; }
   l.innerHTML = ORDENS.map(cardOrdem).join('');
 }
 async function carregar(){
@@ -178,7 +179,15 @@ async function carregar(){
 $('busca').addEventListener('input', ()=>{ clearTimeout(timerBusca); timerBusca = setTimeout(carregar, 300); });
 $('chips').addEventListener('click', e=>{ const b = e.target.closest('[data-st]'); if(!b) return; filtroStatus = b.dataset.st; pintarChips(); carregar(); });
 $('lista').addEventListener('click', e=>{ const c = e.target.closest('[data-op]'); if(c) abrirOrdem(c.dataset.op); });
-$('btnNova').addEventListener('click', ()=> formulario(null));
+function popupVerificou(){
+  abrirModal(`<div class="mod-cab"><div class="op-cod">Antes de pedir a produção</div></div>
+    <div class="aviso" style="font-size:14.5px;"><b>Você já verificou nas lojas se tem esse produto?</b><br>Se já existe peça parada em outra loja, é melhor transferir do que produzir de novo.</div>
+    <div class="acoes"><button class="btn" type="button" id="pvNao">Ainda não</button><button class="btn btn-accent" type="button" id="pvSim">Sim, já verifiquei</button></div>`);
+  $('pvSim').addEventListener('click', ()=>{ fecharModal(); formulario(null); });
+  $('pvNao').addEventListener('click', ()=>{ fecharModal(); toast('Veja o estoque nas lojas antes de pedir. Ao escolher o produto, o estoque de cada loja aparece na tela.', 6000); });
+}
+$('btnNova').addEventListener('click', ()=>{ if(INIT.perm.oficina) formulario(null); else popupVerificou(); });
+$('btnVagas').addEventListener('click', async ()=>{ try{ const r = await api('salvarConfig', { vagasPorDia: $('vagasDia').value }); INIT.vagasPorDia = r.vagasPorDia; toast('Vagas por dia: ' + r.vagasPorDia); }catch(e){ toast(e.message, 5000); } });
 
 /* ---------- modal ---------- */
 function abrirModal(html){ $('mod').innerHTML = html; $('ov').style.display = 'block'; $('ov').scrollTop = 0; }
@@ -216,9 +225,10 @@ async function abrirOrdem(id){
   try{ const r = await api('obter', { id }); detalhe(r.ordem); }
   catch(e){ toast(e.message, 5000); }
 }
+const STATUS_ESP = ['aguardando_lojas','aguardando_diretoria','recusado'];
 function statusPermitidos(o){
-  if(INIT.perm.oficina) return ['em_producao','pendencia','liberado_fabrica'].filter(s=>s!==o.status);
-  return INIT.status.map(s=>s.id).filter(s=>s!==o.status);
+  if(INIT.perm.oficina) return ['em_producao','pendencia','liberado_fabrica'].filter(s=>s!==o.status);   // da APROVADA a Fábrica já pode começar
+  return INIT.status.map(s=>s.id).filter(s=>s!==o.status && !STATUS_ESP.includes(s));
 }
 function detalhe(o){
   const P = INIT.perm;
@@ -240,7 +250,15 @@ function detalhe(o){
           ${c && c.divergencia && c.divergencia.length ? `<div class="aviso">Diferença: ${c.divergencia.map(esc).join(' · ')}</div>`:''}
           ${podeConf?`<div style="margin-top:8px;"><button class="btn btn-accent btn-sm" type="button" data-conferir="${esc(lj)}">${c?'Conferir de novo':'Confirmar recebimento'}</button></div>`:''}</div>`;
       }).join('')}</div>` : '';
-  const perm = statusPermitidos(o);
+  const nomeLj = id => ((INIT.lojas||[]).find(l=>l.id===id)||{}).nome || id;
+  const minhas = INIT.minhasLojas || [];
+  const aprovHtml = (o.status === 'aguardando_lojas' || o.status === 'aguardando_diretoria' || o.status === 'recusado') ? `<div class="bloco"><div class="bloco-tit">Liberação</div>
+      ${Object.entries(o.aprovacoes||{}).map(([lj,a])=>`<div class="conf ${a.estado==='aprovada'?'ok':''}"><div><b>${esc(nomeLj(lj))}</b> · ${a.estado==='pendente'?'<span class="small">aguardando a gerente da loja</span>':a.estado==='aprovada'?`<span class="small">liberou — ${esc(a.por||'')}</span>`:`<span class="small">rejeitou — ${esc(a.por||'')}${a.motivo?': '+esc(a.motivo):''} (a loja saiu do pedido; sem mexer no estoque)</span>`}</div>
+        ${a.estado==='pendente' && (INIT.nivel==='diretoria' || (INIT.nivel==='gerente' && minhas.includes(lj))) ? `<div style="margin-top:6px;display:flex;gap:8px;"><button class="btn btn-accent btn-sm" type="button" data-aprl="${esc(lj)}">Aprovar</button><button class="btn btn-sm" type="button" data-rejl="${esc(lj)}">Rejeitar</button></div>`:''}</div>`).join('')}
+      ${o.status==='aguardando_diretoria' ? `<div class="aviso">${esc(o.motivoDiretoria||'Precisa da liberação da diretoria.')}</div>${INIT.nivel==='diretoria'?`<div class="acoes" style="border:0;padding-top:4px;"><button class="btn btn-sm" type="button" id="btnRecDir">Recusar</button><button class="btn btn-accent btn-sm" type="button" id="btnLibDir">Liberar</button></div>`:''}`:''}
+      ${o.status==='recusado' ? `<div class="aviso">Ordem recusada${o.recusadaMotivo?': '+esc(o.recusadaMotivo):' (nenhuma loja liberou)'}.</div>`:''}</div>` : '';
+  const clienteHtml = o.cliente ? `<div class="aviso">Cliente interessado: <b>${esc(o.cliente.nome)}</b>${o.cliente.telefone?' · '+esc(o.cliente.telefone):''}. Quando for distribuída, a vendedora recebe uma tarefa para avisar.</div>` : '';
+  const perm = (STATUS_ESP.includes(o.status)) ? [] : statusPermitidos(o);
   const statusHtml = (P.editar || P.oficina) && perm.length ? `<div class="bloco"><div class="bloco-tit">Mudar status</div>
       <div class="grid"><div class="field"><label for="novoSt">Novo status</label><select id="novoSt">${perm.map(s=>`<option value="${s}">${esc((INIT.status.find(x=>x.id===s)||{}).nome)}</option>`).join('')}</select></div>
       <div class="field" style="grid-column:1/-1;"><label for="stObs">Observação (obrigatória na pendência)</label><textarea id="stObs"></textarea></div></div>
@@ -257,7 +275,7 @@ function detalhe(o){
     ${o.observacao?`<div class="aviso" style="white-space:pre-wrap;">${esc(o.observacao)}</div>`:''}
     ${(o.anexos||[]).length?`<div class="bloco"><div class="bloco-tit">Anexos</div>${htmlAnexos(o.anexos)}</div>`:''}
     <div class="bloco"><div class="bloco-tit">Itens (${(o.itens||[]).length}) · ${o.totalPecas} peça(s) · peso de saída ${gramas(o.pesoSaidaTotal||'')}</div>${itensHtml}</div>
-    ${pesoOficinaHtml}${statusHtml}${conferenciaHtml}
+    ${clienteHtml}${aprovHtml}${pesoOficinaHtml}${statusHtml}${conferenciaHtml}
     <div class="bloco"><div class="bloco-tit">Observações</div>
       ${(o.observacoes||[]).map(x=>`<div class="obs"><b>${esc(x.nome)}</b> <span class="muted small">${quando(x.criadoEm)}${x.origem==='oficina'?' · Fábrica':''}</span><div style="white-space:pre-wrap;">${esc(x.descricao)}</div></div>`).join('') || '<div class="small muted">Nenhuma.</div>'}
       <div class="field" style="margin-top:8px;"><textarea id="obsNova" placeholder="Escrever observação"></textarea></div>
@@ -271,6 +289,10 @@ function detalhe(o){
   on('btnViaFabrica', ()=> imprimirViaFabricaOP(o));
   on('btnExcluir', async ()=>{ if(!confirm('Excluir a ' + o.codigo + '? O peso baixado do insumo é devolvido. Não dá para desfazer.')) return;
     try{ await api('excluir', { id:o.id }); toast('Ordem excluída.'); fecharModal(); carregar(); }catch(e){ toast(e.message, 5000); } });
+  m.querySelectorAll('[data-aprl]').forEach(b=>b.addEventListener('click', async ()=>{ try{ const r = await api('aprovarLoja', { id:o.id, lojaId:b.dataset.aprl, aprovar:true }); toast('Liberado.'); detalhe(r.ordem); carregar(); }catch(e){ toast(e.message, 6000); } }));
+  m.querySelectorAll('[data-rejl]').forEach(b=>b.addEventListener('click', async ()=>{ const motivo = prompt('Por que está rejeitando? (a sua loja sai do pedido e o estoque não muda)'); if(!motivo) return; try{ const r = await api('aprovarLoja', { id:o.id, lojaId:b.dataset.rejl, aprovar:false, motivo }); toast('Rejeitado.'); detalhe(r.ordem); carregar(); }catch(e){ toast(e.message, 6000); } }));
+  on('btnLibDir', async ()=>{ try{ const r = await api('aprovarDiretoria', { id:o.id, aprovar:true }); toast('Liberada.'); detalhe(r.ordem); carregar(); }catch(e){ toast(e.message, 6000); } });
+  on('btnRecDir', async ()=>{ const motivo = prompt('Por que está recusando?'); if(!motivo) return; try{ const r = await api('aprovarDiretoria', { id:o.id, aprovar:false, motivo }); toast('Recusada.'); detalhe(r.ordem); carregar(); }catch(e){ toast(e.message, 6000); } });
   on('btnStatus', async ()=>{ try{ const r = await api('status', { id:o.id, status:$('novoSt').value, obs:$('stObs').value });
       toast('Status atualizado.' + (r.peso && r.peso.lancados ? ' Estoque de insumo acertado.' : '') + (r.peso && r.peso.semInsumo && r.peso.semInsumo.length ? ' Atenção: insumo não encontrado.' : '')); detalhe(r.ordem); }catch(e){ toast(e.message, 6000); } });
   on('btnObs', async ()=>{ const t = $('obsNova').value; if(!t.trim()) return; try{ const r = await api('obs', { id:o.id, texto:t }); detalhe(r.ordem); }catch(e){ toast(e.message, 5000); } });
@@ -286,6 +308,7 @@ function detalhe(o){
 /* ---------- formulário (criar / editar) ---------- */
 function formulario(o){
   const E = { id: o ? o.id : null, titulo: o ? o.titulo : '', dataPrevista: o ? o.dataPrevista : '', anexos: o ? (o.anexos||[]).slice() : [],
+    cliente: o ? (o.cliente||null) : null, estoque: [], vagaInfo: '',
     itens: o ? (o.itens||[]).map(i=>({ ...i, qtdPorLoja:{ ...(i.qtdPorLoja||{}) }, fotos:(i.fotos||[]).slice() })) : [novoItem()] };
   function novoItem(){ return { id: uid('i'), descricao:'', produto:{ tipo:'', metal:'', fator:'', complemento:'' }, qtdPorLoja:{}, fotos:[], insumoId:'', pesoPrevisto:'', pesoSaida:'', pesoRecebido:'', obs:'' }; }
   const lojas = INIT.lojas || [];
@@ -294,12 +317,15 @@ function formulario(o){
       <div class="muted small">Tipo de ordem: ${esc(INIT.tipoOrdem)}. O item vem do cadastro (produtos "8"): escolha tipo, metal e fator; se não existir, é criado com o complemento que você digitar. Sem valores.</div>
       <div class="grid" style="margin-top:12px;">
         <div class="field"><label for="fTit">Título (opcional)</label><input id="fTit" maxlength="120" value="${esc(E.titulo)}" placeholder="Ex.: Reposição de natal"></div>
-        <div class="field"><label for="fData">Data prevista</label><input type="date" id="fData" value="${esc(E.dataPrevista)}"></div>
+        <div class="field"><label for="fData">Data prevista</label><input type="date" id="fData" value="${esc(E.dataPrevista)}"><div class="muted small" id="vagaInfo">${esc(E.vagaInfo)}</div></div>
       </div>
+      <div class="bloco"><div class="bloco-tit">Cliente interessado (opcional)</div>
+        ${E.cliente ? `<div class="conf"><b>${esc(E.cliente.nome)}</b>${E.cliente.telefone?' · '+esc(E.cliente.telefone):''} <button class="btn btn-sm" type="button" id="cliTirar">Tirar</button></div><div class="muted small">Quando a ordem for distribuída, a vendedora recebe uma tarefa para avisar este cliente.</div>`
+        : `<input id="cliBusca" placeholder="Buscar cliente por nome ou telefone…" autocomplete="off"><div id="cliRes" class="small" style="margin-top:6px;"></div>`}</div>
       <div class="bloco"><div class="bloco-tit">Anexos da ordem (fotos ou arquivos)</div>${htmlAnexos(E.anexos, true, 'o')}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"><button class="btn btn-sm" type="button" data-add="o">+ Foto / arquivo</button><button class="btn btn-sm" type="button" data-cam="o">Tirar foto</button></div></div>
       ${E.itens.map((i,n)=>`<div class="item" data-i="${n}">
-        <div style="display:flex;justify-content:space-between;align-items:center;"><b>Item ${n+1}</b>${E.itens.length>1?`<button class="btn btn-sm" type="button" data-del="${n}">Remover item</button>`:''}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;"><b>Item (1 por ordem)</b></div>
         ${i.produtoId && !i.produto ? `<div class="field" style="margin-top:8px;"><label>Produto do cadastro</label><input value="${esc(i.descricao)}" disabled></div>` : (i.descricao && !i.produtoId && !i.produto ? `<div class="field" style="margin-top:8px;"><label>Descrição (ordem antiga)</label><input value="${esc(i.descricao)}" disabled></div>` : `
         <div class="grid" style="margin-top:8px;">
           <div class="field"><label>Tipo</label><select data-p="tipo"><option value="">Escolha…</option>${(INIT.tiposJoia||[]).map(t=>`<option value="${esc(t)}" ${(i.produto||{}).tipo===t?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
@@ -316,7 +342,6 @@ function formulario(o){
           <div class="field"><label>Peso previsto (g)</label><input data-f="pesoPrevisto" inputmode="decimal" value="${esc(i.pesoPrevisto===''?'':String(i.pesoPrevisto).replace('.',','))}"></div>
           <div class="field"><label>Peso de saída (g)</label><input data-f="pesoSaida" inputmode="decimal" value="${esc(i.pesoSaida===''?'':String(i.pesoSaida).replace('.',','))}"></div></div>
         <div class="field" style="margin-top:8px;"><label>Observação do item</label><input data-f="obs" maxlength="600" value="${esc(i.obs||'')}"></div></div>`).join('')}
-      <div style="margin-top:12px;"><button class="btn" type="button" id="btnAddItem">+ Adicionar item</button></div>
       <div class="acoes"><button class="btn" type="button" data-cancelar>Cancelar</button><button class="btn btn-accent" type="button" id="btnSalvar">Salvar ordem</button></div>`);
     ligar();
   }
@@ -338,12 +363,15 @@ function formulario(o){
       const i = E.itens[Number(box.dataset.i)]; const alvo = box.querySelector('[data-prev]'); if(!alvo || !i.produto) return;
       const q = i.produto; if(!q.tipo || !q.metal || !(fatorNum(q.fator) > 0)){ alvo.textContent = 'Escolha tipo, metal e fator.'; return; }
       const nome = nomeAoVivo(q).toUpperCase(); alvo.innerHTML = '<b>' + esc(nome) + '</b> · verificando no cadastro…';
-      clearTimeout(tPrev); tPrev = setTimeout(async ()=>{ try{ const r = await api('produtoBuscar', { ...q, fator: fatorNum(q.fator) }); alvo.innerHTML = '<b>' + esc(r.nome) + '</b> · ' + (r.existe ? 'já está no cadastro' + (r.peso ? ' (peso atual ' + String(r.peso).replace('.', ',') + ' g)' : '') : 'será criado no cadastro ao salvar'); }catch(e){ alvo.textContent = e.message; } }, 350);
+      clearTimeout(tPrev); tPrev = setTimeout(async ()=>{ try{ const r = await api('produtoBuscar', { ...q, fator: fatorNum(q.fator) }); alvo.innerHTML = '<b>' + esc(r.nome) + '</b> · ' + (r.existe ? 'já está no cadastro' + (r.peso ? ' (peso atual ' + String(r.peso).replace('.', ',') + ' g)' : '') + '<br>Estoque: ' + (r.estoque||[]).map(x=>esc(x.nome) + ' ' + x.qtd).join(' · ') : 'será criado no cadastro ao salvar'); }catch(e){ alvo.textContent = e.message; } }, 350);
     };
     m.querySelectorAll('.item[data-i]').forEach(box=>{ box.querySelectorAll('[data-p]').forEach(el=>{ const ev = el.tagName==='SELECT' ? 'change' : 'input'; el.addEventListener(ev, ()=>{ ler(); atualizarPrev(box); }); }); ler(); atualizarPrev(box); });
     m.querySelectorAll('[data-cancelar]').forEach(b=>b.addEventListener('click', ()=>{ if(o) detalhe(o); else fecharModal(); }));
-    $('btnAddItem').addEventListener('click', ()=>{ ler(); E.itens.push(novoItem()); desenhar(); });
-    m.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click', ()=>{ ler(); E.itens.splice(Number(b.dataset.del), 1); desenhar(); }));
+    /* R-194: cliente interessado, vaga na agenda e estoque das lojas. */
+    if($('cliTirar')) $('cliTirar').addEventListener('click', ()=>{ ler(); E.cliente = null; desenhar(); });
+    if($('cliBusca')){ let tc = null; $('cliBusca').addEventListener('input', ()=>{ clearTimeout(tc); tc = setTimeout(async ()=>{ const t = $('cliBusca').value.trim(); if(t.length < 2){ $('cliRes').innerHTML = ''; return; } try{ const r = await api('clientesBuscar', { busca:t }); $('cliRes').innerHTML = r.clientes.length ? r.clientes.map((c,k)=>`<div><button class="btn btn-sm" type="button" data-cli="${k}">${esc(c.nome)}${c.telefone?' · '+esc(c.telefone):''}</button></div>`).join('') : 'Nenhum cliente encontrado.'; $('cliRes').querySelectorAll('[data-cli]').forEach(b=>b.addEventListener('click', ()=>{ ler(); E.cliente = r.clientes[Number(b.dataset.cli)]; desenhar(); })); }catch(e){ $('cliRes').textContent = e.message; } }, 300); }); }
+    const vaga = async ()=>{ const el = $('vagaInfo'); if(!el) return; try{ if(!$('fData').value && !E.id){ const r = await api('proximaData', { a:'' }); $('fData').value = r.data; E.dataPrevista = r.data; el.textContent = 'Primeira data livre na agenda de produção (' + r.vagasPorDia + ' vaga(s) por dia).'; } else el.textContent = 'Se o dia já estiver cheio, a ordem espera a liberação da diretoria.'; }catch(e){} };
+    vaga();
     const alvoDe = chave => chave === 'o' ? E.anexos : E.itens[Number(chave.slice(1))].fotos;
     const preparar = (chave, input) => { ler(); alvoArq = { lista: alvoDe(chave), repintar: ()=>{ ler(); desenhar(); } }; input.click(); };
     m.querySelectorAll('[data-add]').forEach(b=>b.addEventListener('click', ()=> preparar(b.dataset.add, $('arqGeral'))));
@@ -357,10 +385,10 @@ function formulario(o){
         for(const k of ['pesoPrevisto','pesoSaida']){ if(String(i[k]).trim() !== '' && !(numBR(i[k]) >= 0)){ toast('Item ' + (n+1) + ': peso inválido (use gramas, ex.: 3,25).', 4000); return; } }
         if(String(i.pesoSaida).trim() !== '' && !i.insumoId && !(i.produto && i.produto.metal) && !i.produtoId){ toast('Item ' + (n+1) + ': escolha o metal para baixar o peso de saída do insumo.', 4500); return; }
       }
-      const dados = { titulo:E.titulo, dataPrevista:E.dataPrevista, anexos:E.anexos,
+      const dados = { titulo:E.titulo, dataPrevista:E.dataPrevista, anexos:E.anexos, cliente:E.cliente,
         itens: E.itens.map(i=>({ ...i, produto: (i.produtoId && !(i.produto&&i.produto.tipo)) ? null : (i.produto&&i.produto.tipo ? { ...i.produto, fator: fatorNum(i.produto.fator) } : null), pesoPrevisto: String(i.pesoPrevisto).trim()===''?'':numBR(i.pesoPrevisto), pesoSaida: String(i.pesoSaida).trim()===''?'':numBR(i.pesoSaida), pesoRecebido: i.pesoRecebido })) };
       const btn = $('btnSalvar'); btn.disabled = true;
-      try{ const r = await api('salvar', { id:E.id, dados }); toast('Ordem salva.' + (r.peso && r.peso.lancados ? ' Estoque de insumo acertado.' : '')); detalhe(r.ordem); carregar(); }
+      try{ const r = await api('salvar', { id:E.id, dados }); toast((r.ordem && r.ordem.status === 'aguardando_lojas' ? 'Pedido enviado para as gerentes liberarem.' : r.ordem && r.ordem.status === 'aguardando_diretoria' ? 'Aguardando a liberação da diretoria.' : 'Ordem salva.') + (r.peso && r.peso.lancados ? ' Estoque de insumo acertado.' : '')); detalhe(r.ordem); carregar(); }
       catch(e){ btn.disabled = false; toast(e.message, 6000); }
     });
   }
@@ -375,7 +403,8 @@ window.addEventListener('message', async ev=>{
     try{ INIT = await api('init'); }
     catch(e){ $('semAcesso').innerHTML = `<div class="empty"><b>Sem acesso à Ordem de produção</b>${esc(e.message)}</div>`; return; }
     $('semAcesso').innerHTML = ''; $('app').style.display = 'block';
-    $('btnNova').style.display = INIT.perm.criar ? '' : 'none';
+    $('btnNova').style.display = (INIT.perm.criar || INIT.perm.solicitar) ? '' : 'none'; $('btnNova').textContent = INIT.perm.solicitar ? '+ Solicitar produção' : '+ Nova ordem';
+    if(INIT.quem && INIT.nivel === 'diretoria'){ $('cfgVagas').style.display = ''; $('vagasDia').value = INIT.vagasPorDia || 1; }
     if(EMBEDDED) parent.postMessage({ type:'tabs', modulo:'producao', tabs:[], active:null }, '*');
     pintarChips(); carregar();
   }
