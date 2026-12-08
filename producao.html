@@ -314,7 +314,7 @@ function formulario(o){
   const lojas = INIT.lojas || [];
   function desenhar(){
     abrirModal(`<span data-sujo style="display:none"></span><div class="mod-cab"><div class="op-cod">${E.id ? 'Editar ' + esc(o.codigo) : 'Nova ordem de produção'}</div><button class="btn btn-sm" type="button" data-cancelar>Cancelar</button></div>
-      <div class="muted small">Tipo de ordem: ${esc(INIT.tipoOrdem)}. O item vem do cadastro (produtos "8"): escolha tipo, metal e fator; se não existir, é criado com o complemento que você digitar. Sem valores.</div>
+      <div class="muted small">Tipo de ordem: ${esc(INIT.tipoOrdem)}. 1º busque o produto "8" que já existe; se não houver, cadastre um novo (tipo, metal, fator e complemento). Os dados e o fator do produto ficam como estão; só o peso é atualizado ao lançar o peso de saída. Sem valores.</div>
       <div class="grid" style="margin-top:12px;">
         <div class="field"><label for="fTit">Título (opcional)</label><input id="fTit" maxlength="120" value="${esc(E.titulo)}" placeholder="Ex.: Reposição de natal"></div>
         <div class="field"><label for="fData">Data prevista</label><input type="date" id="fData" value="${esc(E.dataPrevista)}"><div class="muted small" id="vagaInfo">${esc(E.vagaInfo)}</div></div>
@@ -326,14 +326,19 @@ function formulario(o){
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"><button class="btn btn-sm" type="button" data-add="o">+ Foto / arquivo</button><button class="btn btn-sm" type="button" data-cam="o">Tirar foto</button></div></div>
       ${E.itens.map((i,n)=>`<div class="item" data-i="${n}">
         <div style="display:flex;justify-content:space-between;align-items:center;"><b>Item (1 por ordem)</b></div>
-        ${i.produtoId && !i.produto ? `<div class="field" style="margin-top:8px;"><label>Produto do cadastro</label><input value="${esc(i.descricao)}" disabled></div>` : (i.descricao && !i.produtoId && !i.produto ? `<div class="field" style="margin-top:8px;"><label>Descrição (ordem antiga)</label><input value="${esc(i.descricao)}" disabled></div>` : `
+        ${(i.produtoId && !i._novo) ? `<div class="conf" style="margin-top:8px;"><div><b>${esc(i.descricao)}</b><div class="small muted">Produto já cadastrado${i._info&&i._info.codigo?' · '+esc(i._info.codigo):''}${i._info&&i._info.peso?' · peso atual '+String(i._info.peso).replace('.',',')+' g':''}. Os dados e o fator ficam como estão; só o peso é atualizado quando você lançar o peso de saída.${i._info?'<br>Estoque: '+(i._info.estoque||[]).map(x=>esc(x.nome)+' '+x.qtd).join(' · '):''}</div></div>${(!E.id || (o&&o.status==='aprovado')) ? `<button class="btn btn-sm" type="button" data-trocar="${n}" style="margin-top:6px;">Trocar produto</button>`:''}</div>`
+        : (i.descricao && !i.produtoId && !i.produto) ? `<div class="field" style="margin-top:8px;"><label>Descrição (ordem antiga)</label><input value="${esc(i.descricao)}" disabled></div>`
+        : i._novo ? `<div class="aviso" style="margin-top:8px;">Cadastrar produto novo: preencha tipo, metal, fator e o complemento do nome. <button class="btn btn-sm" type="button" data-buscar="${n}">Voltar e buscar um que já existe</button></div>
         <div class="grid" style="margin-top:8px;">
           <div class="field"><label>Tipo</label><select data-p="tipo"><option value="">Escolha…</option>${(INIT.tiposJoia||[]).map(t=>`<option value="${esc(t)}" ${(i.produto||{}).tipo===t?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
           <div class="field"><label>Metal</label><select data-p="metal"><option value="">Escolha…</option><option value="ouro" ${(i.produto||{}).metal==='ouro'?'selected':''}>Ouro 18K</option><option value="prata" ${(i.produto||{}).metal==='prata'?'selected':''}>Prata 925</option></select></div>
           <div class="field"><label>Fator</label><input data-p="fator" inputmode="decimal" placeholder="Ex.: 2,8" value="${esc((i.produto||{}).fator===''||(i.produto||{}).fator==null?'':String((i.produto||{}).fator).replace('.',','))}"></div>
           <div class="field"><label>Complemento do nome (opcional)</label><input data-p="complemento" maxlength="60" placeholder="Ex.: CORAÇÃO, COM PEDRA…" value="${esc((i.produto||{}).complemento||'')}"></div>
         </div>
-        <div class="muted small" data-prev style="margin-top:6px;">Escolha tipo, metal e fator.</div>`)}
+        <div class="muted small" data-prev style="margin-top:6px;">Escolha tipo, metal e fator.</div>`
+        : `<div class="field" style="margin-top:8px;"><label>1º Buscar o produto que já existe (nome ou código)</label><input data-busca="${n}" placeholder="Ex.: brinco f2,8 ouro" autocomplete="off"></div>
+        <div data-achados="${n}" class="small" style="margin-top:6px;"></div>
+        <div style="margin-top:6px;"><button class="btn btn-sm" type="button" data-novo="${n}">Não existe: cadastrar produto novo</button></div>`}
         ${htmlAnexos(i.fotos, true, 'i'+n)}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;"><button class="btn btn-sm" type="button" data-add="i${n}">+ Foto / arquivo</button><button class="btn btn-sm" type="button" data-cam="i${n}">Tirar foto</button></div>
         <div class="bloco-tit" style="margin-top:12px;">Quantidade para cada loja</div>
@@ -367,6 +372,14 @@ function formulario(o){
     };
     m.querySelectorAll('.item[data-i]').forEach(box=>{ box.querySelectorAll('[data-p]').forEach(el=>{ const ev = el.tagName==='SELECT' ? 'change' : 'input'; el.addEventListener(ev, ()=>{ ler(); atualizarPrev(box); }); }); ler(); atualizarPrev(box); });
     m.querySelectorAll('[data-cancelar]').forEach(b=>b.addEventListener('click', ()=>{ if(o) detalhe(o); else fecharModal(); }));
+    /* R-196: 1º buscar o produto que já existe; só depois, se não houver, cadastrar novo. */
+    m.querySelectorAll('[data-busca]').forEach(inp=>{ let tb = null; const n = Number(inp.dataset.busca); const alvo = m.querySelector('[data-achados="'+n+'"]');
+      const buscar = ()=>{ clearTimeout(tb); tb = setTimeout(async ()=>{ try{ const r = await api('produtoLista', { busca: inp.value }); alvo.innerHTML = r.produtos.length ? r.produtos.map((x,k)=>`<div style="margin-bottom:4px;"><button class="btn btn-sm" type="button" data-pick="${k}">${esc(x.nome)}</button> <span class="muted">${esc(x.codigo)} · ${(x.estoque||[]).map(e=>esc(e.nome)+' '+e.qtd).join(' · ')}</span></div>`).join('') : '<span class="muted">Nenhum produto encontrado com esse nome. Use "cadastrar produto novo".</span>';
+        alvo.querySelectorAll('[data-pick]').forEach(b=>b.addEventListener('click', ()=>{ ler(); const x = r.produtos[Number(b.dataset.pick)]; const it = E.itens[n]; it.produtoId = x.id; it.descricao = x.nome; it.produto = null; it._novo = false; it._info = x; desenhar(); })); }catch(e){ alvo.textContent = e.message; } }, 300); };
+      inp.addEventListener('input', buscar); buscar(); });
+    m.querySelectorAll('[data-novo]').forEach(b=>b.addEventListener('click', ()=>{ ler(); const it = E.itens[Number(b.dataset.novo)]; it._novo = true; it.produtoId = ''; it.produto = it.produto || { tipo:'', metal:'', fator:'', complemento:'' }; desenhar(); }));
+    m.querySelectorAll('[data-buscar]').forEach(b=>b.addEventListener('click', ()=>{ ler(); const it = E.itens[Number(b.dataset.buscar)]; it._novo = false; it.produto = null; desenhar(); }));
+    m.querySelectorAll('[data-trocar]').forEach(b=>b.addEventListener('click', ()=>{ ler(); const it = E.itens[Number(b.dataset.trocar)]; it.produtoId = ''; it.descricao = ''; it.produto = null; it._novo = false; it._info = null; desenhar(); }));
     /* R-194: cliente interessado, vaga na agenda e estoque das lojas. */
     if($('cliTirar')) $('cliTirar').addEventListener('click', ()=>{ ler(); E.cliente = null; desenhar(); });
     if($('cliBusca')){ let tc = null; $('cliBusca').addEventListener('input', ()=>{ clearTimeout(tc); tc = setTimeout(async ()=>{ const t = $('cliBusca').value.trim(); if(t.length < 2){ $('cliRes').innerHTML = ''; return; } try{ const r = await api('clientesBuscar', { busca:t }); $('cliRes').innerHTML = r.clientes.length ? r.clientes.map((c,k)=>`<div><button class="btn btn-sm" type="button" data-cli="${k}">${esc(c.nome)}${c.telefone?' · '+esc(c.telefone):''}</button></div>`).join('') : 'Nenhum cliente encontrado.'; $('cliRes').querySelectorAll('[data-cli]').forEach(b=>b.addEventListener('click', ()=>{ ler(); E.cliente = r.clientes[Number(b.dataset.cli)]; desenhar(); })); }catch(e){ $('cliRes').textContent = e.message; } }, 300); }); }
@@ -380,13 +393,13 @@ function formulario(o){
     $('btnSalvar').addEventListener('click', async ()=>{
       ler();
       for(const [n,i] of E.itens.entries()){
-        if(!i.produtoId && !(i.descricao && !i.produto)){ const q = i.produto||{}; if(!q.tipo || !q.metal || !(fatorNum(q.fator) > 0)){ toast('Item ' + (n+1) + ': escolha tipo, metal e fator do produto.', 4000); return; } }
+        if(!i.produtoId && !(i.descricao && !i.produto)){ const q = i.produto||{}; if(!i._novo && !q.tipo){ toast('Item ' + (n+1) + ': busque o produto que já existe ou escolha "cadastrar produto novo".', 4500); return; } if(!q.tipo || !q.metal || !(fatorNum(q.fator) > 0)){ toast('Item ' + (n+1) + ': escolha tipo, metal e fator do produto.', 4000); return; } }
         if(!Object.keys(i.qtdPorLoja).length){ toast('Item ' + (n+1) + ': informe a quantidade de pelo menos uma loja.', 4000); return; }
         for(const k of ['pesoPrevisto','pesoSaida']){ if(String(i[k]).trim() !== '' && !(numBR(i[k]) >= 0)){ toast('Item ' + (n+1) + ': peso inválido (use gramas, ex.: 3,25).', 4000); return; } }
         if(String(i.pesoSaida).trim() !== '' && !i.insumoId && !(i.produto && i.produto.metal) && !i.produtoId){ toast('Item ' + (n+1) + ': escolha o metal para baixar o peso de saída do insumo.', 4500); return; }
       }
       const dados = { titulo:E.titulo, dataPrevista:E.dataPrevista, anexos:E.anexos, cliente:E.cliente,
-        itens: E.itens.map(i=>({ ...i, produto: (i.produtoId && !(i.produto&&i.produto.tipo)) ? null : (i.produto&&i.produto.tipo ? { ...i.produto, fator: fatorNum(i.produto.fator) } : null), pesoPrevisto: String(i.pesoPrevisto).trim()===''?'':numBR(i.pesoPrevisto), pesoSaida: String(i.pesoSaida).trim()===''?'':numBR(i.pesoSaida), pesoRecebido: i.pesoRecebido })) };
+        itens: E.itens.map(i=>({ ...i, produto: (i.produtoId && !i._novo) ? null : (i.produto&&i.produto.tipo ? { ...i.produto, fator: fatorNum(i.produto.fator) } : null), pesoPrevisto: String(i.pesoPrevisto).trim()===''?'':numBR(i.pesoPrevisto), pesoSaida: String(i.pesoSaida).trim()===''?'':numBR(i.pesoSaida), pesoRecebido: i.pesoRecebido })) };
       const btn = $('btnSalvar'); btn.disabled = true;
       try{ const r = await api('salvar', { id:E.id, dados }); toast((r.ordem && r.ordem.status === 'aguardando_lojas' ? 'Pedido enviado para as gerentes liberarem.' : r.ordem && r.ordem.status === 'aguardando_diretoria' ? 'Aguardando a liberação da diretoria.' : 'Ordem salva.') + (r.peso && r.peso.lancados ? ' Estoque de insumo acertado.' : '')); detalhe(r.ordem); carregar(); }
       catch(e){ btn.disabled = false; toast(e.message, 6000); }

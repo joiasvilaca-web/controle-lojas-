@@ -7,7 +7,7 @@
 //   Conferência da loja dá ENTRADA SOZINHA no estoque (REPOSICAO_ENTRADA). A Fábrica (nível oficina) também cria a ordem (nasce APROVADA).
 // 08/12 (R-194): 1 item por ordem; vagas por dia (padrão 1); cliente interessado (tarefa p/ a vendedora ao distribuir); a VENDEDORA solicita e a gerente de cada loja pedida libera
 //   (a loja que pede não precisa; loja recusada sai do pedido, sem mexer em estoque); ordem da FÁBRICA ou com data cheia só nasce com a liberação da DIRETORIA. Tarefas na Agenda.
-// Ops: init, listar, agendaMes, obter, buscar, produtoBuscar, clientesBuscar, proximaData, salvarConfig, aprovarLoja, aprovarDiretoria, salvar, status, conferir, obs, excluir
+// Ops: init, listar, produtoLista, agendaMes, obter, buscar, produtoBuscar, clientesBuscar, proximaData, salvarConfig, aprovarLoja, aprovarDiretoria, salvar, status, conferir, obs, excluir
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -266,6 +266,18 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, perm, nivel: user.nivel, quem, lojas, metais, tiposJoia, vagasPorDia: cfgProd.vagasPorDia, minhasLojas, status: STATUS.map((s) => ({ id: s, nome: STATUS_ROTULO[s] })), tipoOrdem: TIPO_ORDEM });
     }
 
+    /** R-196: 1º passo do item — procurar entre os produtos "8" que já existem (nome, código ou parte). */
+    if (op === "produtoLista") {
+      const t = texto(p.busca, 60).replace(/[%,()]/g, " ").trim().toUpperCase();
+      let q = admin.from("produtos_estoque").select("id,payload").ilike("payload->>nome", "8 %").limit(400);
+      const { data, error } = await q; if (error) throw error;
+      const termos = t.split(/\s+/).filter(Boolean);
+      const lista = (data || []).filter((r: any) => { const n = String(r.payload.nome || "").toUpperCase() + " " + String(r.payload.codigoInterno || "").toUpperCase(); return termos.every((x) => n.includes(x)); })
+        .sort((a: any, b: any) => String(a.payload.nome).localeCompare(String(b.payload.nome))).slice(0, 25)
+        .map((r: any) => ({ id: r.id, nome: String(r.payload.nome || ""), codigo: r.payload.codigoInterno || "", fator: r.payload.fator != null ? r.payload.fator : "", peso: r.payload.peso != null ? r.payload.peso : null,
+          estoque: lojas.map((l: any) => ({ lojaId: l.id, nome: l.abreviacao || l.nome, qtd: Number(((r.payload.estoquePorLoja || {})[l.id]) || 0) })) }));
+      return json({ ok: true, produtos: lista });
+    }
     if (op === "produtoBuscar") {
       const q = pedidoProduto(p); const ja = await acharProduto(q.nome);
       const est = ja ? lojas.map((l: any) => ({ lojaId: l.id, nome: l.abreviacao || l.nome, qtd: Number(((ja.payload.estoquePorLoja || {})[l.id]) || 0) })) : [];
