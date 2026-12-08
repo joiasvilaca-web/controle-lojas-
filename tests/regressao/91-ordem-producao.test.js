@@ -1,4 +1,4 @@
-/* 01/12 (Felipe, REGRAS.md R-144): ORDEM DE PRODUÇÃO (fábrica, tipo REPOSIÇÃO LOJAS). Sem valor; fora de caixa/gráficos/descontos; peso de saída baixa o insumo;
+/* 01/12 (Felipe, REGRAS.md R-144; 08/12 R-193 troca descrição livre por produto do cadastro e deixa a Fábrica criar): ORDEM DE PRODUÇÃO (fábrica, tipo REPOSIÇÃO LOJAS). Sem valor; fora de caixa/gráficos/descontos; peso de saída baixa o insumo;
  * status aprovado → enviado p/ fábrica → em produção/pendência → liberado fábrica → distribuído (exige conferência das lojas); achada pelo código na busca do Pedido e na Oficina. */
 const { carregarFuncao } = require('../lib/fake-supabase');
 
@@ -11,7 +11,11 @@ function cenario(){
         { id: 'u2', nome: 'Ger', nivel: 'gerente', senha: 'sess_ger', lojas: ['loja_a'] },
         { id: 'u3', nome: 'Ofi', nivel: 'oficina', senha: 'sess_ofi' },
         { id: 'u4', nome: 'Ven', nivel: 'vendedora', senha: 'sess_ven', lojas: ['loja_a'] },
-      ], funcionarios: [] } }],
+      ], funcionarios: [], fator: { venda: { joiaVilacaOuro: 2600, joiaVilacaPrata: 180 } } } }],
+    produtos_estoque: [
+      { id: 'm1', payload: { id: 'm1', nome: '8 BRINCO F1,0 OURO 18K', codigoInterno: 'PRD000010', tipoVenda: 'joiaVilacaOuro', categoriaId: 'cat_b', subcategoriaId: 'sub_o', fator: '1', precoVenda: 2600, estoquePorLoja: { loja_a: 5, loja_b: 5 } } },
+      { id: 'm2', payload: { id: 'm2', nome: '8 PINGENTE F1,0 PRATA 925', codigoInterno: 'PRD000011', tipoVenda: 'joiaVilacaPrata', categoriaId: 'cat_p', subcategoriaId: 'sub_p', fator: '1', precoVenda: 180, estoquePorLoja: { loja_a: 5, loja_b: 5 } } },
+    ], estoque_movimentos: [],
     ordens_producao: [], insumos_movimentos: [],
     insumos: [{ id: 'ins_ouro750', ativo: true, payload: { categoria: 'metal', nome: 'OURO 18K', unidade: 'g' } }],
   };
@@ -21,8 +25,8 @@ function cenario(){
   return { T, ch };
 }
 const dados = (extra) => Object.assign({ titulo: 'Natal', dataPrevista: '2026-12-20', itens: [
-  { descricao: 'Brinco argola ouro, 2 cm', qtdPorLoja: { loja_a: 3, loja_b: 2 }, insumoId: 'ins_ouro750', pesoSaida: 12.5 },
-  { descricao: 'Pingente coração', qtdPorLoja: { loja_b: 4 } }] }, extra || {});
+  { produto: { tipo: 'BRINCO', metal: 'ouro', fator: 2.8, complemento: 'ARGOLA' }, qtdPorLoja: { loja_a: 3, loja_b: 2 }, pesoSaida: 12.5 },
+  { produto: { tipo: 'PINGENTE', metal: 'prata', fator: 1.5 }, qtdPorLoja: { loja_b: 4 } }] }, extra || {});
 
 module.exports = { casos: [
   { nome: 'Cria OP-001 sem valor; só diretoria/gerente criam; vendedora não entra', bug: 'módulo novo precisa de acesso certo', rodar: async ({ t }) => {
@@ -31,7 +35,7 @@ module.exports = { casos: [
     t.igual(c.status, 200, 'diretoria cria'); t.igual(c.corpo.ordem.codigo, 'OP-001', 'código OP-001'); t.igual(c.corpo.ordem.status, 'aprovado', 'nasce aprovada');
     t.igual(c.corpo.ordem.totalPecas, 9, '3+2+4 peças'); t.ok(!('valor' in c.corpo.ordem) && !JSON.stringify(c.corpo.ordem).match(/valor|preco|desconto/i), 'sem campo de valor/preço/desconto');
     t.igual((await ch('sess_ger', 'salvar', { dados: dados() })).status, 200, 'gerente cria');
-    t.igual((await ch('sess_ofi', 'salvar', { dados: dados() })).status, 403, 'oficina não cria');
+    t.igual((await ch('sess_ofi', 'salvar', { dados: dados() })).status, 200, 'Fábrica cria (R-193)');
     t.igual((await ch('sess_ven', 'listar', {})).status, 403, 'vendedora não vê');
     t.igual((await ch('sess_ofi', 'listar', {})).status, 200, 'oficina vê');
     t.igual(T.insumos_movimentos.length, 0, 'aprovada não baixa insumo');
@@ -66,7 +70,7 @@ module.exports = { casos: [
   { nome: 'Fluxo de status: Oficina só mexe em produção/pendência/liberado; DISTRIBUÍDO exige conferência de cada loja', bug: 'fluxo da fábrica', rodar: async ({ t }) => {
     const { ch } = cenario();
     const id = (await ch('sess_dir', 'salvar', { dados: dados() })).corpo.ordem.id;
-    t.igual((await ch('sess_ofi', 'status', { id, status: 'em_producao' })).status, 403, 'Oficina não mexe em ordem só aprovada');
+    t.igual((await ch('sess_ofi', 'status', { id, status: 'distribuido' })).status, 403, 'Fábrica não distribui ordem aprovada'); t.igual((await ch('sess_ofi', 'status', { id, status: 'em_producao' })).status, 200, 'Fábrica começa a produzir direto da ordem aprovada (R-193)');
     await ch('sess_dir', 'status', { id, status: 'enviado_fabrica' });
     t.igual((await ch('sess_ofi', 'status', { id, status: 'distribuido' })).status, 403, 'Oficina não distribui');
     t.igual((await ch('sess_ofi', 'status', { id, status: 'pendencia' })).status, 400, 'pendência pede explicação');
