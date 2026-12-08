@@ -160,6 +160,30 @@ Deno.serve(async (req: Request) => {
       }
       return json({ ok: true, abertos, comVia });
     }
+    if (op === "historicoCliente") {   // R-195: orçamentos do Serviço On Line (e estimativas) do cliente, para o histórico do cadastro
+      const dig = onlyDigits(params.telefone).slice(-11); const nome = String(params.nome || "").trim().toUpperCase(); const cid = String(params.clienteId || "");
+      if (dig.length < 10 && nome.length < 4 && !cid) return json({ ok: true, itens: [] });
+      const ROT: Record<string, string> = { novo: "Novo", orcado: "Orçado", aprovado: "Aprovado", recusado: "Recusado", expirado: "Expirado", em_custodia: "Em custódia", os_gerada: "Via gerada", pronto: "Pronto", enviado: "Enviado", entregue: "Entregue", cancelado: "Cancelado" };
+      const { data, error } = await admin.from("reforma_pedidos").select("id,numero,status,loja_id,created_at,payload").order("created_at", { ascending: false }).limit(1000); if (error) throw error;
+      const itens: any[] = [];
+      for (const r of (data || []).filter((x: any) => podeVerLoja(x.loja_id))) {
+        const p = normalizar(r.payload) || {};
+        const tel = onlyDigits(p.cliente?.telefone).slice(-11);
+        const igual = (dig.length >= 10 && tel === dig) || (nome.length >= 4 && String(p.cliente?.nome || "").trim().toUpperCase() === nome) || (cid && p.cliente?.id === cid);
+        if (!igual) continue;
+        const valor = p.aceite?.totais?.total ?? (p.orcamento ? calcularTotais(p, (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel)).total : null);
+        const st = orcamentoExpirado(p) ? "expirado" : r.status;
+        itens.push({ origem: "online", id: r.id, codigo: codigoDe(r.numero, p), data: p.criadoEm ? new Date(p.criadoEm).toISOString().slice(0, 10) : String(r.created_at || "").slice(0, 10), valor, status: st, statusRotulo: ROT[st] || st, lojaId: r.loja_id, tipo: ehFab(p) ? "Fabricação" : "Serviço", produto: (p.itens || []).map((it: any) => it.servicoNome || it.servico || "").filter(Boolean).join("; "), via: p.os?.codigoVia || "" });
+      }
+      const { data: est } = await admin.from("reforma_estimativas").select("id,numero,cliente_id,loja_id,created_at,payload").order("created_at", { ascending: false }).limit(1000);
+      for (const r of (est || []).filter((x: any) => podeVerLoja(x.loja_id))) {
+        const p = r.payload || {}; const tel = onlyDigits(p.cliente?.telefone).slice(-11);
+        const igual = (cid && r.cliente_id === cid) || (dig.length >= 10 && tel === dig) || (nome.length >= 4 && String(p.cliente?.nome || "").trim().toUpperCase() === nome);
+        if (!igual) continue;
+        itens.push({ origem: "estimativa", id: r.id, codigo: p.codigo || "E" + String(r.numero || ""), data: p.criadoEm ? new Date(p.criadoEm).toISOString().slice(0, 10) : String(r.created_at || "").slice(0, 10), valor: p.valorOrc != null && p.valorOrc !== "" ? Number(p.valorOrc) : null, status: "estimativa", statusRotulo: "Estimativa", lojaId: r.loja_id, tipo: "Estimativa", produto: [p.modeloNome, p.tipoNome].filter(Boolean).join(" — "), via: "" });
+      }
+      return json({ ok: true, itens });
+    }
     if (op === "converterPresencial") {   // v8 (R-186): o cliente veio à loja e a vendedora converteu o orçamento on line na via dela
       const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
       const p = row.payload; const v = params.via || {};

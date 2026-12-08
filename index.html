@@ -5103,7 +5103,7 @@ function abrirReceberFiado(cli, idx){
   });
 }
 async function abrirHistoricoCliente(cli){
-  openModal(`<h3>Histórico de compras e O.S.</h3><p class="muted" style="margin:-8px 0 12px;">${escapeHtml(cli.nome)}</p><div id="histCliBody"><div class="cad-carregando">Carregando o histórico…</div></div>
+  openModal(`<h3>Histórico de compras, O.S. e orçamentos</h3><p class="muted" style="margin:-8px 0 12px;">${escapeHtml(cli.nome)}</p><div id="histCliBody"><div class="cad-carregando">Carregando o histórico…</div></div>
     <div class="modal-actions"><button class="btn btn-ghost" id="histFechar">Fechar</button></div>`);
   document.getElementById('histFechar').addEventListener('click', ()=>{ closeModal(); openClienteModalCadastro(cli); });
   const tel=onlyDigitsCli(cli.telefone||'');
@@ -5139,18 +5139,37 @@ async function abrirHistoricoCliente(cli){
       linhas.push({ tipo:'O.S.', abre:'pedido', id:o.id, numero:String(o.codigoVia||o.via||o.id||'').slice(0,12), data:o.data||'', valor:Number(o.valorTotal)||0, produto:prodTxt(o.itens)||o.descricao||o.produtoNome||'Serviço', pagto:pagTxt(o.pagamentos), cb:cbTxt(o), loja:(lj?lj.nome:'')||o.loja||o.lojaNome||'—', cancelada:/cancel/i.test(o.status||'') });
     }
   }catch(e){}
+  /* 08/12 (R-195, Felipe): orçamentos do cliente — da loja física e do Serviço On Line — também entram no histórico do cadastro (não somam no total). */
+  const lojaNomeId=(id)=>{ const lj=(config.lojas||[]).find(x=>x.id===id); return lj?(lj.abreviacao||lj.nome):'—'; };
+  const statusOrcNome=(id)=>{ const st=(config.statusOrcamento||[]).find(x=>x.id===id); return st?st.nome:(id||''); };
+  try{
+    const rQ = await gatewayCall({ op:'selectAll', table:'orcamentos' });
+    for(const q of ((rQ&&rQ.data)||[]).map(r=>r.payload).filter(Boolean).filter(bate)){
+      linhas.push({ tipo:'Orçamento', orc:true, abre:'orcamento', id:q.id, numero:String(q.codigoVia||q.codigo||String(q.id||'').slice(-8)), data:q.data||'', valor:Number(q.valorTotal)||0, produto:prodTxt(q.itens)||'Orçamento', pagto:'Status: '+(statusOrcNome(q.status)||'—')+(q.convertidoEm?' · virou via':''), cb:'', loja:q.loja||lojaNomeId(q.lojaId), cancelada:false });
+    }
+  }catch(e){}
+  try{
+    if(__gatewaySenha){
+      const rr = await fetch(SUPABASE_URL + '/functions/v1/reforma-vinculo', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op:'historicoCliente', params:{ telefone:cli.telefone||'', nome:cli.nome||'', clienteId:cli.id||'' }, senha:__gatewaySenha }) });
+      const jj = await rr.json().catch(()=>({}));
+      for(const q of ((jj&&jj.ok&&jj.itens)||[])){
+        linhas.push({ tipo:q.origem==='estimativa'?'Estimativa On Line':'Orç. On Line', orc:true, abre:null, id:null, numero:String(q.codigo||''), data:q.data||'', valor:Number(q.valor)||0, produto:(q.tipo&&q.origem!=='estimativa'?q.tipo+': ':'')+(q.produto||'—'), pagto:'Status: '+(q.statusRotulo||'—')+(q.via?' · via '+q.via:''), cb:'', loja:lojaNomeId(q.lojaId), cancelada:/cancel|recus/i.test(q.status||'') });
+      }
+    }
+  }catch(e){}
   linhas.sort((a,b)=>(b.data||'').localeCompare(a.data||''));
-  const total=linhas.filter(l=>!l.cancelada).reduce((a,l)=>a+l.valor,0);
+  const total=linhas.filter(l=>!l.cancelada && !l.orc).reduce((a,l)=>a+l.valor,0);
+  const nOrc=linhas.filter(l=>l.orc).length;
   const body=document.getElementById('histCliBody');
   if(!body) return;
-  if(linhas.length===0){ body.innerHTML=cadVazio('Nenhuma compra ou O.S. encontrada','A busca usa o celular, o CPF e o nome do cliente. Se ele comprou com outro número, atualize o cadastro.'); return; }
+  if(linhas.length===0){ body.innerHTML=cadVazio('Nenhuma compra, O.S. ou orçamento encontrado','A busca usa o celular, o CPF e o nome do cliente. Se ele comprou com outro número, atualize o cadastro.'); return; }
   body.innerHTML=`
-    <div class="muted" style="font-size:12.5px;margin-bottom:8px;">${linhas.length} movimentação(ões) · total <b style="color:var(--ink);">${cadBrl(total)}</b> · clique na linha para abrir a via</div>
+    <div class="muted" style="font-size:12.5px;margin-bottom:8px;">${linhas.length-nOrc} movimentação(ões) · total <b style="color:var(--ink);">${cadBrl(total)}</b>${nOrc?` · ${nOrc} orçamento(s) (não somam no total)`:''} · clique na linha para abrir a via</div>
     <div class="cad-card" style="max-height:360px;overflow:auto;margin:0;">
       <table class="cad-tab cartoes">
         <thead><tr><th>Tipo</th><th>Via</th><th>Data</th><th>Produto</th><th>Pagamento</th><th>Cashback / crédito</th><th>Loja</th><th class="r">Valor</th></tr></thead>
-        <tbody>${linhas.map((l,i)=>`<tr data-abrir="${i}" style="cursor:pointer;" title="Abrir a via">
-          <td class="cel-principal"><span class="selo ${l.cancelada?'':(l.tipo==='O.S.'?'info':l.tipo==='Venda'?'ok':'')}">${escapeHtml(l.tipo)}${l.cancelada?' · cancelada':''}</span></td>
+        <tbody>${linhas.map((l,i)=>`<tr ${l.id?`data-abrir="${i}" style="cursor:pointer;" title="Abrir"`:''}>
+          <td class="cel-principal"><span class="selo ${l.cancelada?'':(l.tipo==='O.S.'?'info':l.tipo==='Venda'?'ok':'')}" ${l.orc?'style="opacity:.85"':''}>${escapeHtml(l.tipo)}${l.cancelada?' · cancelada':''}</span></td>
           <td data-r="Via" class="nowrap cad-cod">${escapeHtml(l.numero)}</td>
           <td data-r="Data" class="nowrap">${cadData(l.data)}</td>
           <td data-r="Produto">${escapeHtml(l.produto)}</td>
