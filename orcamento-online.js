@@ -43,10 +43,17 @@
   function nomeItem(it){ return [it.nome, it.descricao].filter(Boolean).join(' — ') + (it.metal ? ' · ' + it.metal : '') + (it.medida ? ' · medida ' + it.medida : ''); }
 
   /** Objeto no formato do orçamento físico: o Pedido já sabe vincular (itens, banner, marcar como convertido). */
+  /** R-191: texto do cliente (nome + descrição de cada peça) para a observação travada da via. */
+  function obsCliente(on){
+    var fab = on.tipo === 'fabricacao';
+    return ('DESCRIÇÃO DO CLIENTE (' + (on.codigo || '') + '): ' + (on.itens || []).map(function(it, i){
+      return 'PEÇA ' + (i + 1) + ' — ' + (fab ? '' : (it.nome ? it.nome + ': ' : '')) + (it.descricao || it.nome || '') + (it.metal ? ' · ' + it.metal : '') + (it.medida ? ' · medida ' + it.medida : '');
+    }).join(' | ')).toUpperCase().slice(0, 1500);
+  }
   function comoOrcamento(on){
     var fab = on.tipo === 'fabricacao';
-    return { id:'online:' + on.id, online:true, onlineId:on.id, codigoVia:on.codigo, cliente:(on.cliente && on.cliente.nome) || '', telefone:(on.cliente && on.cliente.telefone) || '', status:'online', valorTotal:on.valor,
-      itens:(on.itens || []).map(function(it){ return { produto: (fab ? 'FABRICAÇÃO - ' : 'SERVIÇO - ') + String(fab ? (it.descricao || it.nome) : (it.nome || it.descricao)).toUpperCase().slice(0, 80), metal:'', quantidade:1, valorUnitario:(it.valor != null ? it.valor : ''), avulso:true, observacaoItem:[it.descricao && !fab ? it.descricao : '', it.metal, it.medida ? 'medida ' + it.medida : ''].filter(Boolean).join(' · ').toUpperCase() }; }) };
+    return { id:'online:' + on.id, online:true, onlineId:on.id, codigoVia:on.codigo, cliente:(on.cliente && on.cliente.nome) || '', telefone:(on.cliente && on.cliente.telefone) || '', status:'online', valorTotal:on.valor, obsCliente:obsCliente(on),
+      itens:(on.itens || []).map(function(it){ return { produto: (fab ? 'FABRICAÇÃO - ' : 'SERVIÇO - ') + String(fab ? (it.descricao || it.nome) : (it.nome || it.descricao)).toUpperCase().slice(0, 80), metal:'', quantidade:1, valorUnitario:(it.valor != null ? it.valor : ''), avulso:false, trocarPeloPadrao:true, nomeCliente:String(fab ? (it.descricao || it.nome) : [it.nome, it.descricao].filter(Boolean).join(': ')).toUpperCase().slice(0, 200), observacaoItem:[it.descricao && !fab ? it.descricao : '', it.metal, it.medida ? 'medida ' + it.medida : ''].filter(Boolean).join(' · ').toUpperCase() }; }) };
   }
 
   var CSS = '.oo-ov{position:fixed;inset:0;z-index:9700;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:20px 12px;}'

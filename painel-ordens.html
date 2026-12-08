@@ -3672,8 +3672,8 @@ function mountObservacoes(container, orderLike, persisted){
         <div style="display:flex; justify-content:space-between; gap:8px;">
           <div><b>${escapeHtml(o.nome)}</b> <span class="muted">${Fmt.dataHora(o.criadoEm)}</span></div>
           <div style="display:flex; gap:2px; flex-shrink:0;">
-            <button type="button" class="icon-btn" data-obsedit="${o.id}" title="Editar observação" aria-label="Editar observação">${ico('lapis')}</button>
-            <button type="button" class="icon-btn perigo" data-obsdel="${o.id}" title="Excluir observação" aria-label="Excluir observação">${ico('lixeira')}</button>
+            ${o.travada ? `<span class="muted" title="Texto do cliente: não se edita nem se exclui (você pode escrever outra observação)" style="font-size:12px;">${ico('cadeado',13)} travada</span>` : `<button type="button" class="icon-btn" data-obsedit="${o.id}" title="Editar observação" aria-label="Editar observação">${ico('lapis')}</button>
+            <button type="button" class="icon-btn perigo" data-obsdel="${o.id}" title="Excluir observação" aria-label="Excluir observação">${ico('lixeira')}</button>`}
           </div>
         </div>
         <div style="margin:6px 0; font-size:13.5px; line-height:1.5;">${escapeHtml(o.descricao)}</div>
@@ -4598,6 +4598,7 @@ function itensOsInvalidos(itens){
 function nomeItemOs(it, idx){
   const nome = String(it.produto||'').trim();
   if(nome) return nome;
+  if(it.trocarPeloPadrao && it.nomeCliente) return 'item do cliente "' + String(it.nomeCliente).slice(0,40) + '" (troque pelo nome padrão da loja)';
   return 'item ' + (idx+1) + (it.valorUnitario!=='' && it.valorUnitario!=null ? ' (R$ '+Number(it.valorUnitario).toFixed(2)+')' : ' (sem descrição)');
 }
 /** Valida o catálogo obrigatório. Retorna true se ok; senão mostra o aviso, abre as linhas para correção e retorna false. */
@@ -4886,7 +4887,8 @@ function itensDoOrcamentoParaOS(o){
   return (o && o.itens ? o.itens : []).map(it=>{
     const vinculado = !!it.produtoEstoqueId && !it.avulso;
     const avulso = !!it.avulso;
-    return { id: uid('it'), produto: it.produto||'', metal: it.metal||'', quantidade: Number(it.quantidade)||1,
+    const trocar = !!it.trocarPeloPadrao && !vinculado;   // 07/12 (R-191): item do Serviço On Line — a vendedora troca pelo nome padrão da loja
+    return { id: uid('it'), produto: trocar ? '' : (it.produto||''), metal: it.metal||'', quantidade: Number(it.quantidade)||1, trocarPeloPadrao: trocar, nomeCliente: trocar ? (it.nomeCliente||it.produto||'') : '',
       valorUnitario: (it.valorUnitario!=null ? it.valorUnitario : ''), produtoEstoqueId: vinculado ? it.produtoEstoqueId : '', avulso,
       precoOriginal: it.precoOriginal!=null && it.precoOriginal!=='' ? it.precoOriginal : (it.valorUnitario!=null ? it.valorUnitario : ''),
       ajusteTipo:'nenhum', ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'', observacaoItem: it.observacaoItem||'',
@@ -5072,6 +5074,12 @@ function validarPesoEntradaOs(holder, itensApi){
   if(itensApi && typeof itensApi.refreshEstoque==='function'){ try{ itensApi.refreshEstoque(); }catch(e){} }
   showToast('Peso de entrada obrigatório no serviço: ' + itens.map(it=> nomeItemOs(it, 0)).join(', ') + '. Pese a peça do cliente e digite o peso em gramas.');
   return false;
+}
+/** 07/12 (R-191): item do Serviço On Line ainda com o nome do cliente — a vendedora precisa trocar pelo nome padrão da loja antes de seguir. */
+function bloqueioTrocaItemOnline(o, novo){
+  if(!o || !Array.isArray(o.itens) || ['cancelado','rascunho','abandonada'].includes(novo) || o.status!=='aguardando') return '';
+  const f = o.itens.filter(it=> it && it.trocarPeloPadrao && !it.produtoEstoqueId && !it.devolvido);
+  return f.length ? 'Via ' + (viaTxt(o)||'') + ': troque o item do cliente pelo nome padrão da loja (abra a via e escolha o produto/serviço) antes de mudar o status.' : '';
 }
 /** Bloqueio de status pelos pesos (via nova): saída da fábrica exige peso de saída; PRONTO exige a conferência na loja. */
 function bloqueioPesoStatus(o, novo){
@@ -5283,7 +5291,7 @@ function recalcularValorAjustado(it){
                      <button type="button" class="pa-clr" data-paclear="${i}" title="Trocar produto" aria-label="Trocar produto">${ico('x',14)}</button>
                    </div>`
                 :`<input class="prod-ac-input" id="pacInp_${i}" placeholder="${it.tipoItem==='servico'?'Serviço: digite o nome':'Produto: digite o nome (começam com 8, ou pedras)'}" aria-label="Produto" autocomplete="off" spellcheck="false" data-pac="${i}" value="${escapeHtml(it.produto||'')}">
-                   <div class="prod-ac-drop" id="pacDrop_${i}" style="display:none;"></div>`}
+                   <div class="prod-ac-drop" id="pacDrop_${i}" style="display:none;"></div>${it.trocarPeloPadrao ? `<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4d6;border:1px solid #e6c36a;color:#5a3d00;font-size:12.5px;font-weight:600;">Serviço On Line: troque pelo nome padrão da loja. O cliente pediu: ${escapeHtml(it.nomeCliente||'')} (o texto dele fica nas observações).</div>` : ''}`}
             </div>
             ${_grav ? '' : _valDescHtml}
             ${itemEhGravacaoDisparo(it) ? '' : `<button type="button" class="btn-add-item" data-itadd="${i}" title="Confirmar este item e abrir uma linha para o próximo">${ico('check',14)} Adicionar</button>`}
@@ -5606,7 +5614,7 @@ function recalcularValorAjustado(it){
   // Seleciona produto pelo autocomplete
   function selecionarProduto(idx, produto){
     const it=holder.itens[idx];
-    it.produtoEstoqueId=produto.id; it.produto=produto.nome; it.avulso=false;
+    it.produtoEstoqueId=produto.id; it.produto=produto.nome; it.avulso=false; it.trocarPeloPadrao=false;   // 07/12 (R-191)
     it.precoOriginal=produto.precoVenda!=null?produto.precoVenda:'';
     if(it.valorUnitario===''||it.valorUnitario==null) it.valorUnitario=it.precoOriginal||'';
     it.pesoMetal = pesoMetalDoItem(it) || '';
@@ -6252,7 +6260,8 @@ function renderNovaOrdem(main){
     CondPag.fecharTotal(novaOrdem, config);   // 06/11: lançada com pagamento: o total passa a ser o que o cliente PAGOU (cartão/débito com os 20%); o à vista fica em valorAVista
     if(planoNova.itens.length) novaOrdem.reservaLojaId = planoNova.lojaId;
     if(orcamentoOrigem){ novaOrdem.orcamentoOrigemId = orcamentoOrigem.id; novaOrdem.orcamentoId = orcamentoOrigem.id; }
-    if(orcamentoOrigem && orcamentoOrigem.online){ novaOrdem.origem = 'reforma'; novaOrdem.reformaId = orcamentoOrigem.onlineId; novaOrdem.reformaCodigo = orcamentoOrigem.codigoVia; }   // 07/12 (R-186)
+    if(orcamentoOrigem && orcamentoOrigem.online){ novaOrdem.origem = 'reforma'; novaOrdem.reformaId = orcamentoOrigem.onlineId; novaOrdem.reformaCodigo = orcamentoOrigem.codigoVia;   // 07/12 (R-186)
+      if(orcamentoOrigem.obsCliente) novaOrdem.observacoes = (novaOrdem.observacoes||[]).concat([{ id: uid('obs'), nome:'SERVIÇO ON LINE', descricao: orcamentoOrigem.obsCliente, criadoEm: Date.now(), notificarPara:[], fotos:[], travada:true }]); }   // 07/12 (R-191): texto do cliente, travado
     // Código de barras da via, gerado só agora que a O.S. realmente vai ser lançada
     // (rascunho não gera código — só quando vira uma O.S. de verdade).
     novaOrdem.codigoVia = tempPagHolder.codigoViaReservado || await bumpCodigoVia('pedido', novaOrdem.lojaId||'', { tipoNome: novaOrdem.serviceTypeName||'', app: !!(orcamentoOrigem && orcamentoOrigem.online) });
@@ -6497,6 +6506,7 @@ function openEditModalCompleto(order, opts){
   // ── ITENS EDITÁVEIS (igual Nova Ordem) ──
   const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, pesoLoja:it.pesoLoja, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
   if(!editItensHolder.itens.length) editItensHolder.itens.push({ id:uid('it'), produto:'', metal:'', quantidade:1, valorUnitario:'', produtoEstoqueId:'', precoOriginal:'', ajusteTipo:'nenhum', ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'', observacaoItem:'', _modo:'editar' });
+  (order.itens||[]).forEach((src, i)=>{ const h = editItensHolder.itens[i]; if(h && src && src.trocarPeloPadrao && !src.produtoEstoqueId){ h.trocarPeloPadrao = true; h.nomeCliente = src.nomeCliente || src.produto || ''; h.produto = ''; h.avulso = false; h._modo = 'editar'; } });   // 07/12 (R-191)
   window.__itensHolder = editItensHolder;
   let itensApiEdit = null;
   if(!somenteLeitura){
@@ -6941,7 +6951,7 @@ function renderPainel(main){
           <button type="button" data-modo-os="quadro" class="${modoListaOS()==='quadro'?'ativo':''}">${ico('grade',15)} Quadro</button>
         </div>
       </div>
-      ${currentUser.nivel!=='oficina' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost" id="btnEnviarFabrica">${ico('ferramenta')} ENVIAR PARA FÁBRICA</button>${podeColocarStatus('pronto') ? `<button class="btn btn-ghost" id="btnReceberFabrica">${ico('pacote')} RECEBER DA FÁBRICA</button>` : ''}${ehVG ? `<button class="btn btn-ghost" id="btnAgendaPainel">${ico('calendario')} Agenda</button>` : ''}<button class="btn btn-danger" id="btnCancelarPedidoPainel" title="Cancelar pedido: um pedido inteiro ou um item">${ico('cancelar')} Cancelar</button><button class="btn btn-accent" id="btnNovoPedidoPainel">${ico('mais')} Novo pedido</button></div>` : ''}
+      ${currentUser.nivel!=='oficina' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost" id="btnEnviarFabrica">${ico('ferramenta')} ENVIAR PARA FÁBRICA</button>${podeColocarStatus('pronto') ? `<button class="btn btn-ghost" id="btnReceberFabrica">${ico('pacote')} RECEBER DA FÁBRICA</button>` : ''}${ehVG ? `<button class="btn btn-ghost" id="btnAgendaPainel">${ico('calendario')} Agenda</button>` : ''}<button class="btn btn-danger" id="btnCancelarPedidoPainel" title="Cancelar pedido: um pedido inteiro ou um item">${ico('cancelar')} Cancelar</button><button class="btn btn-accent" id="btnNovoPedidoPainel">${ico('mais')} Novo pedido</button></div>` : `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent" id="btnFabReceber">${ico('pacote')} RECEBER DAS LOJAS</button><button class="btn btn-accent" id="btnFabEnviar">${ico('ferramenta')} ENVIAR PARA A LOJA</button><button class="btn btn-ghost" id="btnFabPendencia">${ico('alerta')} PENDÊNCIA</button></div>`}
     </div>
     <div id="prontosCard"></div>
     <div id="bvSecaoPedidos"></div>
@@ -7168,6 +7178,7 @@ function renderPainel(main){
     const travaAut = bloqueioAutorizacao(ord, novo);
     if(travaAut){ showToast(travaAut); desfazer(); return; }
     { const trP = bloqueioPesoStatus(ord, novo); if(trP){ showToast(trP); desfazer(); return; } }   // R-175
+    { const trT = bloqueioTrocaItemOnline(ord, novo); if(trT){ showToast(trT); desfazer(); return; } }   // R-191
     if(novo !== 'rascunho' && novo !== 'cancelado') await garantirCodigoVia(ord);   // saiu de rascunho: gera o código da via
     if(novo === 'entregue'){
       if(await bloqueioSaldoEntrega(ord)){ desfazer(); return; }
@@ -7555,6 +7566,8 @@ function renderPainel(main){
   if(btnEnvFab) btnEnvFab.addEventListener('click', ()=> abrirEnviarParaFabrica(()=>renderTable()));
   const btnRecFab = document.getElementById('btnReceberFabrica');
   if(btnRecFab) btnRecFab.addEventListener('click', ()=> abrirReceberDaFabrica(()=>renderTable()));
+  /* 07/12 (R-190): Fábrica — três botões; bipou a via, o status muda na hora */
+  [['btnFabReceber','receber'],['btnFabEnviar','enviar'],['btnFabPendencia','pendencia']].forEach(([id,modo])=>{ const bt = document.getElementById(id); if(bt) bt.addEventListener('click', ()=> abrirBipagemFabrica(modo, ()=>renderTable())); });
   /* 01/12 (R-141): vendedora/gerente — Buscar + filtros numa seção só; a ficha da via traz Editar, Ver, Imprimir e Mudar status (a troca passa por trocarStatusOrdem: as obrigações de cada status continuam). */
   const mudarStatusViaBusca = x=>{
     const ord = orders.find(o=> o.id===x.id);
@@ -7612,6 +7625,90 @@ function ligarLeitorLote(leitor, itens, atualiza, aoMarcar){
   setTimeout(()=>{ try{ leitor.focus(); }catch(e){} }, 80);
 }
 const LEITOR_LOTE_HTML = (id)=> `<input id="${id}" placeholder="Leia ou digite o código da via e tecle Enter" autocomplete="off" autocapitalize="characters" spellcheck="false" style="width:100%;min-height:44px;font-size:16px;font-weight:700;letter-spacing:.04em;padding:10px 12px;border:2px solid var(--accent);border-radius:10px;margin-bottom:10px;">`;
+/** 07/12 (R-190): FÁBRICA bipa as vias — a cada código lido o status muda na hora (sem botão OK).
+ *  receber: ENVIADO P/ FÁBRICA → EM PRODUÇÃO (lista as vias esperadas) · enviar: EM PRODUÇÃO → LIBERADO FÁBRICA (lista; pede o peso de saída da via nova) · pendencia: → PENDÊNCIA (sem lista, só o leitor). */
+function abrirBipagemFabrica(modo, aoConcluir){
+  const CFG = {
+    receber:  { titulo:'RECEBER DAS LOJAS', de:['enviado_fabrica'], para:'em_producao', txt:'Leia o código de cada via que chegou das lojas. Ao ler, a via passa para EM PRODUÇÃO.', vazio:'Nenhuma via ENVIADA P/ FÁBRICA esperando.' },
+    enviar:   { titulo:'ENVIAR PARA A LOJA', de:['em_producao'], para:'oficina_pronto', txt:'Leia o código de cada via que está pronta para voltar à loja. Ao ler, a via passa para LIBERADO FÁBRICA.', vazio:'Nenhuma via EM PRODUÇÃO para enviar.' },
+    pendencia:{ titulo:'PENDÊNCIA', de:['enviado_fabrica','em_producao'], para:'pendencia', txt:'Leia o código da via que precisa ficar em PENDÊNCIA. Ao ler, o status muda na hora.', vazio:'' }
+  }[modo];
+  const chave = t => String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const lista = modo==='pendencia' ? [] : orders.filter(o=> o && CFG.de.includes(o.status)).sort((a,b)=>String(viaTxt(a)).localeCompare(String(viaTxt(b)), 'pt-BR', {numeric:true}));
+  const lojaNome = o=> String(nomeLojaOrder(o)||'').toUpperCase();
+  const linhaHtml = o=>`<div class="fbLinha" data-id="${escapeHtml(o.id)}" data-cod="${escapeHtml(chave(o.codigoVia||viaTxt(o)||''))}" style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);"><span style="font-family:var(--mono);font-weight:700;min-width:84px;">${escapeHtml(viaTxt(o)||'—')}</span><span style="flex:1;">${escapeHtml(o.cliente||'')}</span><span class="muted" style="font-size:12.5px;">${escapeHtml(lojaNome(o))}</span><span class="fbRes" style="font-weight:700;"></span></div>`;
+  openModal(`
+    <h3>${CFG.titulo}</h3>
+    <p class="muted">${CFG.txt}</p>
+    ${LEITOR_LOTE_HTML('fbLeitor')}
+    <div id="fbPesoBox" style="display:none;border:2px solid var(--accent);border-radius:10px;padding:10px 12px;margin-bottom:10px;"></div>
+    <div class="muted" style="margin:6px 0;"><b><span id="fbQtd">0</span></b> ${modo==='pendencia'?'via(s) em pendência':'feita(s)'}${modo==='pendencia'?'':' de '+lista.length}</div>
+    ${modo==='pendencia' ? '<div id="fbLog" style="max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:10px;"></div>' : (lista.length ? `<div id="fbLista" style="max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:10px;">${lista.map(linhaHtml).join('')}</div>` : `<p class="muted">${CFG.vazio}</p>`)}
+    <div class="modal-actions"><button class="btn btn-accent" id="fbFechar">Concluir</button></div>`);
+  const leitor = document.getElementById('fbLeitor'); let feitas = 0, ocupado = false;
+  const qtd = ()=>{ document.getElementById('fbQtd').textContent = feitas; };
+  const resultado = (o, cod, ok, msg)=>{
+    showToast(msg);
+    const linha = o && document.querySelector('.fbLinha[data-id="'+(window.CSS&&CSS.escape?CSS.escape(o.id):o.id)+'"]');
+    if(linha){ if(ok){ linha.style.background = 'var(--ok-soft)'; linha.querySelector('.fbRes').textContent = '✓ ' + statusLabel(CFG.para); linha.style.opacity = '.6'; } else { linha.style.background = 'var(--warn-soft, #fff3cd)'; } try{ linha.scrollIntoView({ block:'nearest' }); }catch(x){} }
+    if(modo==='pendencia'){ const log = document.getElementById('fbLog'); if(log) log.insertAdjacentHTML('afterbegin', `<div style="padding:8px 12px;border-bottom:1px solid var(--line);"><b style="font-family:var(--mono);">${escapeHtml(cod)}</b> — ${ok?'✓ ':''}${escapeHtml(msg)}</div>`); }
+    try{ leitor.focus(); }catch(x){}
+  };
+  const aplicar = async (o, cod)=>{
+    const anterior = o.status;
+    if(!podeMudarStatus(anterior, CFG.para)){ resultado(o, cod, false, motivoSemMudarStatus(anterior, CFG.para)); return; }
+    const trA = bloqueioAutorizacao(o, CFG.para); if(trA){ resultado(o, cod, false, trA); return; }
+    const trP = bloqueioPesoStatus(o, CFG.para); if(trP){ resultado(o, cod, false, trP); return; }
+    o.status = CFG.para; o.statusEm = Date.now(); sincronizarLocalPorStatus(o);
+    addHistorico(o, 'Status: ' + statusLabel(anterior) + ' → ' + statusLabel(CFG.para) + ' (leitor da Fábrica)');
+    try{ await saveOrders(); }catch(e){ console.error(e); o.status = anterior; resultado(o, cod, false, 'Não foi possível salvar a via ' + cod + '. Leia de novo.'); return; }
+    feitas++; qtd();
+    resultado(o, cod, true, 'Via ' + cod + ' → ' + statusLabel(CFG.para) + '.');
+    if(aoConcluir) try{ aoConcluir(); }catch(x){}
+  };
+  const pedirPeso = (o, cod, itens)=> new Promise(resolve=>{
+    const box = document.getElementById('fbPesoBox');
+    box.style.display = '';
+    box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Via ${escapeHtml(cod)} — pese e digite o peso de saída (g) de cada item:</div>`
+      + itens.map(it=>`<div style="display:flex;gap:8px;align-items:center;margin:4px 0;"><span style="flex:1;">${escapeHtml(nomeItemOs(it,0))}</span><input type="number" min="0" step="0.01" inputmode="decimal" data-fbpeso="${escapeHtml(it.id||'')}" style="width:110px;min-height:40px;font-size:16px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:8px;"></div>`).join('')
+      + `<div style="display:flex;gap:8px;margin-top:8px;"><button class="btn btn-accent" id="fbPesoOk">Confirmar peso</button><button class="btn btn-ghost" id="fbPesoCancel">Cancelar</button></div>`;
+    const inputs = [...box.querySelectorAll('[data-fbpeso]')];
+    setTimeout(()=>{ try{ inputs[0].focus(); }catch(x){} }, 40);
+    const fim = ok=>{ box.style.display='none'; box.innerHTML=''; resolve(ok); };
+    const confirmar = ()=>{
+      for(const inp of inputs){ const v = parseFloat(String(inp.value).replace(',','.')); if(!(v>0)){ showToast('Digite o peso de saída de cada item.'); inp.focus(); return; } }
+      itens.forEach((it,i)=>{ const v = parseFloat(String(inputs[i].value).replace(',','.')); it.pesoSaida = Math.round(v*10000)/10000; it.pesoMetal = pesoMetalDoItem(it) || ''; });
+      fim(true);
+    };
+    document.getElementById('fbPesoOk').addEventListener('click', confirmar);
+    document.getElementById('fbPesoCancel').addEventListener('click', ()=> fim(false));
+    inputs.forEach((inp,i)=> inp.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); if(i<inputs.length-1) inputs[i+1].focus(); else confirmar(); } }));
+  });
+  const processar = async ()=>{
+    if(ocupado) return;
+    const cod = chave(leitor.value); leitor.value = '';
+    if(!cod) return;
+    ocupado = true;
+    try{
+      const o = orders.find(x=> x && chave(x.codigoVia||viaTxt(x)||'')===cod);
+      if(!o){ resultado(null, cod, false, 'A via ' + cod + ' não foi encontrada.'); return; }
+      if(!CFG.de.includes(o.status)){
+        const ja = o.status===CFG.para;
+        resultado(o, cod, false, ja ? 'A via ' + cod + ' já está ' + statusLabel(CFG.para) + '.' : 'A via ' + cod + ' está ' + statusLabel(o.status) + ' e não pode ir para ' + statusLabel(CFG.para) + ' por aqui.');
+        return;
+      }
+      if(modo==='enviar' && o.pesoObrigatorio){
+        const falta = (o.itens||[]).filter(it=> itemDeMetal(it) && !pesoTem(it.pesoSaida));
+        if(falta.length){ if(!(await pedirPeso(o, cod, falta))) { resultado(o, cod, false, 'Via ' + cod + ' não liberada: falta o peso de saída.'); return; } }
+      }
+      await aplicar(o, cod);
+    } finally { ocupado = false; try{ leitor.focus(); }catch(x){} }
+  };
+  leitor.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); processar(); } });
+  if(window.Leitor) Leitor.ligar(leitor, processar);
+  document.getElementById('fbFechar').addEventListener('click', ()=>{ closeModal(); if(aoConcluir) aoConcluir(); });
+  setTimeout(()=>{ try{ leitor.focus(); }catch(e){} }, 80);
+}
 /** Lote: pedidos APROVADOS da loja → ENVIADO P/ FÁBRICA (só número da via e nome). */
 function abrirEnviarParaFabrica(aoConcluir){
   const filtroLoja = (document.getElementById('filtroLoja')||{}).value || (window.__lojaAtual && window.__lojaAtual.id) || '';
@@ -7642,6 +7739,7 @@ function abrirEnviarParaFabrica(aoConcluir){
   document.getElementById('efEnviar').addEventListener('click', async ()=>{
     const ids = itens().filter(i=>i.checked).map(i=>i.dataset.id);
     if(!ids.length) return;
+    { const trT = ids.map(id=> bloqueioTrocaItemOnline(orders.find(x=>x.id===id), 'enviado_fabrica')).find(Boolean); if(trT){ showToast(trT); return; } }   // R-191
     const btn = document.getElementById('efEnviar'); btn.disabled = true;
     let n = 0;
     ids.forEach(id=>{ const o = orders.find(x=>x.id===id); if(o && o.status==='aguardando'){ o.status = 'enviado_fabrica'; o.statusEm = Date.now(); sincronizarLocalPorStatus(o); n++; } });

@@ -2767,7 +2767,7 @@ function recalcularValorAjustado(it){
   // Seleciona produto pelo autocomplete
   function selecionarProduto(idx, produto){
     const it=holder.itens[idx];
-    it.produtoEstoqueId=produto.id; it.produto=produto.nome; it.avulso=false;
+    it.produtoEstoqueId=produto.id; it.produto=produto.nome; it.avulso=false; it.trocarPeloPadrao=false;   // 07/12 (R-191)
     it.precoOriginal=produto.precoVenda!=null?produto.precoVenda:'';
     if(it.valorUnitario===''||it.valorUnitario==null) it.valorUnitario=it.precoOriginal||'';
 
@@ -3601,16 +3601,17 @@ function statusAprovadoOrcamento(){
   return lista.find(s=>s.id==='aprovado') || lista.find(s=>s.encerra && s.id!=='recusado') || lista.find(s=>s.encerra) || lista[0];
 }
 function itensDoOrcamentoParaVenda(o){
-  return (o.itens||[]).filter(it=>it && (it.produto || it.produtoEstoqueId)).map(it=>{
+  return (o.itens||[]).filter(it=>it && (it.produto || it.produtoEstoqueId || it.trocarPeloPadrao)).map(it=>{
     const vinculado = it.produtoEstoqueId && produtosEstoque.some(p=>p.id===it.produtoEstoqueId) ? it.produtoEstoqueId : '';
+    const trocar = !!it.trocarPeloPadrao && !vinculado;   // 07/12 (R-191): Serviço On Line — troca pelo nome padrão da loja (o texto do cliente fica na observação do item)
     return {
-      id: uid('it'), produto: it.produto||'', metal: it.metal||'', quantidade: Number(it.quantidade)||1,
+      id: uid('it'), produto: trocar ? '' : (it.produto||''), trocarPeloPadrao: trocar, nomeCliente: trocar ? (it.nomeCliente||'') : '', metal: it.metal||'', quantidade: Number(it.quantidade)||1,
       valorUnitario: it.valorUnitario!==undefined && it.valorUnitario!==null ? it.valorUnitario : '',
       produtoEstoqueId: vinculado, avulso: !vinculado && !!it.avulso,
       precoOriginal: it.precoOriginal!==undefined && it.precoOriginal!=='' ? it.precoOriginal : (it.valorUnitario!==undefined ? it.valorUnitario : ''),
       ajusteTipo: it.ajusteTipo||'nenhum', ajusteModo: it.ajusteModo||'percentual', ajusteQtd: it.ajusteQtd!==undefined ? it.ajusteQtd : '',
       ajustePerc: it.ajustePerc!==undefined ? it.ajustePerc : '', ajusteValR: it.ajusteValR!==undefined ? it.ajusteValR : '',
-      observacaoItem: it.observacaoItem||'', _modo:'ok'
+      observacaoItem: trocar ? ('DESCRIÇÃO DO CLIENTE: ' + (it.nomeCliente||'') + (it.observacaoItem ? ' · ' + it.observacaoItem : '')).slice(0, 400) : (it.observacaoItem||''), _modo: trocar ? 'editar' : 'ok'
     };
   });
 }
