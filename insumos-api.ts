@@ -59,6 +59,7 @@ const pesoNum = (v: unknown) => { const n = num(v); return Number.isFinite(n) &&
 function metalDoItem(it: any): string {
   const m = String((it && it.pesoMetal) || "").toLowerCase();
   if (m === "ouro" || m === "prata") return m;
+  if (it && it.semMetal) return ""; // R-192: cadastro "Não controla metal"
   const n = String((it && (it.produto || it.descricao)) || "").toUpperCase();
   if (/(^|[^A-ZÀ-Ú])OURO([^A-ZÀ-Ú]|$)/.test(n)) return "ouro";
   if (/(^|[^A-ZÀ-Ú])PRATA([^A-ZÀ-Ú]|$)/.test(n)) return "prata";

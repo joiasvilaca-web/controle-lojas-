@@ -5930,7 +5930,7 @@ async function renderProdutoUnificadoTab(main, opts){
         nome:p.nome, unidade:p.unidade, categoriaId:p.categoriaId, subcategoriaId:p.subcategoriaId,
         comprimento:p.comprimento, altura:p.altura, espessura:p.espessura, peso:p.peso, vendavel:p.vendavel, observacao:p.observacao,
         ncm:p.ncm, cfop:p.cfop, cstCsosn:p.cstCsosn, fornecedor:p.fornecedor, fator:p.fator, referenciaCompra:p.referenciaCompra,
-        tipoVenda:p.tipoVenda, relogioKit:p.relogioKit, relogioKitObs:p.relogioKitObs, relogioMostrador:p.relogioMostrador, gtin:p.gtin,
+        tipoVenda:p.tipoVenda, controleMetal:p.controleMetal, relogioKit:p.relogioKit, relogioKitObs:p.relogioKitObs, relogioMostrador:p.relogioMostrador, gtin:p.gtin,
         estoquePorLoja:{...(p.estoquePorLoja||{})}, custo:p.custo, precoVenda:p.precoVenda,
         numerosAro:cp(p.numerosAro||[]), pedras:cp(p.pedras||[]), variacoes:cp(p.variacoes||[]), composicao:cp(p.composicao||[]), fotos:cp(p.fotos||[])
       });
@@ -6445,6 +6445,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     referenciaCompra: base ? (base.referenciaCompra||'') : '',
     custoCompra: base && base.custoCompra!=null ? base.custoCompra : null,
     tipoVenda: base ? (base.tipoVenda||'') : '',
+    controleMetal: base ? (base.controleMetal||'') : '',   // R-192: ouro | prata | nenhum
     relogioKit: base ? (base.relogioKit||'sem') : 'sem', // 'com' ou 'sem' kit (só relevante p/ categoria Relógio)
     relogioKitObs: base ? (base.relogioKitObs||'') : '',
     relogioMostrador: base ? (base.relogioMostrador||'') : '', // Ponteiro/Digital/Smart/Misto (só relevante p/ categoria Relógio)
@@ -6878,6 +6879,12 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
         </div>
         <p class="cad-dica" style="margin:-6px 0 10px;">O tipo liga o produto aos valores de Fator › Venda: ao escolher, aparecem o valor de tabela e o de venda.</p>
         <div id="pe_tipoVendaCamposWrap"></div>
+        <div class="grid-2">
+          <div class="field"><label>Controle de metal *</label>
+            <select id="pe_controleMetal"><option value="">Escolha…</option><option value="ouro" ${d.controleMetal==='ouro'?'selected':''}>Ouro</option><option value="prata" ${d.controleMetal==='prata'?'selected':''}>Prata</option><option value="nenhum" ${d.controleMetal==='nenhum'?'selected':''}>Não controla metal</option></select>
+          </div>
+        </div>
+        <p class="cad-dica" style="margin:-6px 0 10px;">Ouro ou Prata: ao lançar o item na via pede o peso e movimenta o estoque desse metal. Não controla metal (ex.: gravação em copo, relógio): nunca pede peso.</p>
 
         <div class="section-label" style="margin-top:18px;">Disponibilidade</div>
         <div class="field" style="max-width:220px;">
@@ -6962,7 +6969,8 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
         aplicarAutoPontoDecimal(document.getElementById('pe_precoVenda'));
         document.getElementById('pe_precoVenda').addEventListener('input', e=> d.precoVenda=e.target.value);
       }
-      document.getElementById('pe_tipoVenda').addEventListener('change', e=>{ d.tipoVenda = e.target.value; recalcularTipoVenda(); sincronizarCfop(); sincronizarFiscalTipo(); });
+      document.getElementById('pe_controleMetal').addEventListener('change', e=>{ d.controleMetal = e.target.value; });
+      document.getElementById('pe_tipoVenda').addEventListener('change', e=>{ d.tipoVenda = e.target.value; if(!d.controleMetal){ const a = metalAutoDoCadastro(d); if(a){ d.controleMetal = a; const sm=document.getElementById('pe_controleMetal'); if(sm) sm.value=a; } } recalcularTipoVenda(); sincronizarCfop(); sincronizarFiscalTipo(); });
       recalcularTipoVenda();
       sincronizarCfop();
       document.getElementById('pe_vendavel').addEventListener('change', e=> d.vendavel=(e.target.value==='pdv'));
@@ -7487,9 +7495,18 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     });
   }
 
+  /* R-192: sugestão do controle de metal pelo tipo (joia de ouro/prata) ou relógio; o resto a pessoa escolhe. */
+  function metalAutoDoCadastro(x){
+    const tv = String(x.tipoVenda||'');
+    if(/ouro/i.test(tv)) return 'ouro'; if(/prata/i.test(tv)) return 'prata';
+    if(tv==='relogio' || ehCategoriaRelogio(x.categoriaId)) return 'nenhum';
+    return '';
+  }
   async function handleSalvarProdutoEstoque(){
+    if(!d.controleMetal){ const a = metalAutoDoCadastro(d); if(a) d.controleMetal = a; }
     const nome = (d.nome||'').trim();
     if(!nome){ showToast('Informe o nome do produto (aba Descrições).'); peTabAtiva='nomenclatura'; renderPeTabBody(); renderPeTabs(); return; }
+    if(!d.controleMetal){ showToast('Escolha o Controle de metal: Ouro, Prata ou Não controla metal.'); peTabAtiva='nomenclatura'; renderPeTabBody(); renderPeTabs(); return; }
     // Se tem variação cadastrada, o estoque por loja SEMPRE é a soma delas — recalcula
     // aqui de novo (não só quando a aba Estoque é visitada) pra nunca salvar dessincronizado.
     if(variacoes.length > 0){
@@ -7541,6 +7558,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
       referenciaCompra: d.referenciaCompra||'',
       custoCompra: d.custoCompra==null ? null : Number(d.custoCompra),
       tipoVenda: d.tipoVenda||'',
+      controleMetal: d.controleMetal||'',
       relogioKit: d.relogioKit==='com' ? 'com' : 'sem',
       relogioKitObs: d.relogioKit==='com' ? (d.relogioKitObs||'').trim() : '',
       relogioMostrador: d.relogioMostrador||'',
@@ -7635,7 +7653,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
           nome: d.nome, unidade: d.unidade, categoriaId: d.categoriaId, subcategoriaId: d.subcategoriaId,
           comprimento: d.comprimento, altura: d.altura, espessura: d.espessura,
           peso: d.peso, vendavel: d.vendavel, observacao: d.observacao,
-          ncm: d.ncm, cfop: d.cfop, cstCsosn: d.cstCsosn, fornecedor: d.fornecedor, fator: d.fator, referenciaCompra: d.referenciaCompra, tipoVenda: d.tipoVenda, relogioKit: d.relogioKit, relogioKitObs: d.relogioKitObs, relogioMostrador: d.relogioMostrador, gtin: d.gtin,
+          ncm: d.ncm, cfop: d.cfop, cstCsosn: d.cstCsosn, fornecedor: d.fornecedor, fator: d.fator, referenciaCompra: d.referenciaCompra, tipoVenda: d.tipoVenda, controleMetal: d.controleMetal, relogioKit: d.relogioKit, relogioKitObs: d.relogioKitObs, relogioMostrador: d.relogioMostrador, gtin: d.gtin,
           estoquePorLoja: {...d.estoquePorLoja}, custo: d.custo, precoVenda: d.precoVenda,
           numerosAro: JSON.parse(JSON.stringify(numerosAro)),
           pedras: JSON.parse(JSON.stringify(pedras)),

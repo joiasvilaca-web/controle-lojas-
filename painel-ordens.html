@@ -5053,6 +5053,9 @@ function gravSecaoHtml(it, i){
 const PESO_METAL_NOME = { ouro:'OURO 18K', prata:'PRATA 925' };
 function pesoMetalDoItem(it){
   const p = it && it.produtoEstoqueId ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null;
+  const cm = String((p && p.controleMetal) || '');   // R-192: o cadastro manda
+  if(cm==='ouro' || cm==='prata') return cm;
+  if(cm==='nenhum') return '';
   const tv = String((p && p.tipoVenda) || '');
   if(/ouro/i.test(tv)) return 'ouro'; if(/prata/i.test(tv)) return 'prata';
   const n = String((it && it.produto) || (p && p.nome) || '').toUpperCase();
@@ -5060,6 +5063,8 @@ function pesoMetalDoItem(it){
   if(/(^|[^A-ZÀ-Ú])PRATA([^A-ZÀ-Ú]|$)/.test(n)) return 'prata';
   return '';
 }
+/* R-192: item cujo cadastro é "Não controla metal" leva semMetal=true (o servidor respeita, mesmo com OURO/PRATA no nome). */
+function semMetalDoItem(it){ const p = it && it.produtoEstoqueId ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null; return !!(p && p.controleMetal==='nenhum'); }
 const pesoTem = v => v!=='' && v!=null && Number(v)>0;
 const pesoFmt = v => String(Math.round(Number(v)*1000)/1000).replace('.', ',') + ' g';
 function pesoResumoItem(it){ const a=[]; if(pesoTem(it.pesoEntrada)) a.push('Entrada '+pesoFmt(it.pesoEntrada)); if(pesoTem(it.pesoSaida)) a.push('Saída '+pesoFmt(it.pesoSaida)); if(pesoTem(it.pesoLoja)) a.push('Conferido na loja '+pesoFmt(it.pesoLoja)); if(it.quebraServico && it.quebraServico.tipo==='quebra_extra') a.push('Quebra acima do esperado '+pesoFmt(-it.quebraServico.ajuste)); else if(it.quebraServico && it.quebraServico.tipo==='metal_colocado') a.push('Metal colocado '+pesoFmt(it.quebraServico.ajuste)); return a.join(' · '); }
@@ -5601,7 +5606,7 @@ function recalcularValorAjustado(it){
           recalcularAjusteNovo(it, idx, row); return;
         }
         if(field==='observacaoItem'){ it.observacaoItem=el.value; return; }
-        if(field==='pesoEntrada' || field==='pesoSaida'){ const n = el.value==='' ? '' : parseFloat(el.value); it[field] = (n==='' || !(n>0)) ? '' : Math.round(n*10000)/10000; it.pesoMetal = pesoMetalDoItem(it) || ''; return; }
+        if(field==='pesoEntrada' || field==='pesoSaida'){ const n = el.value==='' ? '' : parseFloat(el.value); it[field] = (n==='' || !(n>0)) ? '' : Math.round(n*10000)/10000; it.pesoMetal = pesoMetalDoItem(it) || ''; it.semMetal = semMetalDoItem(it); return; }
         it[field]=el.value; updateTotalHint();
       });
     });
@@ -5617,7 +5622,7 @@ function recalcularValorAjustado(it){
     it.produtoEstoqueId=produto.id; it.produto=produto.nome; it.avulso=false; it.trocarPeloPadrao=false;   // 07/12 (R-191)
     it.precoOriginal=produto.precoVenda!=null?produto.precoVenda:'';
     if(it.valorUnitario===''||it.valorUnitario==null) it.valorUnitario=it.precoOriginal||'';
-    it.pesoMetal = pesoMetalDoItem(it) || '';
+    it.pesoMetal = pesoMetalDoItem(it) || ''; it.semMetal = semMetalDoItem(it);
     if(itemEhGravacaoDisparo(it)){ it.tipoItem='servico'; if(!it.gravacao) it.gravacao = { tipo:'', nome:'', orientacao:'', observacoes:'' }; }
 
     /* Desconto padrão do tipo (Cadastro → Fator → Venda, o "Desconto atual" do produto): aplicado sozinho ao incluir o item.
@@ -6504,7 +6509,7 @@ function openEditModalCompleto(order, opts){
   mountFotos(document.getElementById('fotoContainerEdit'), order, true, somenteLeitura);
   mountObservacoes(document.getElementById('obsContainerEdit'), order, !somenteLeitura);
   // ── ITENS EDITÁVEIS (igual Nova Ordem) ──
-  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, pesoLoja:it.pesoLoja, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
+  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, semMetal:it.semMetal, pesoLoja:it.pesoLoja, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
   if(!editItensHolder.itens.length) editItensHolder.itens.push({ id:uid('it'), produto:'', metal:'', quantidade:1, valorUnitario:'', produtoEstoqueId:'', precoOriginal:'', ajusteTipo:'nenhum', ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'', observacaoItem:'', _modo:'editar' });
   (order.itens||[]).forEach((src, i)=>{ const h = editItensHolder.itens[i]; if(h && src && src.trocarPeloPadrao && !src.produtoEstoqueId){ h.trocarPeloPadrao = true; h.nomeCliente = src.nomeCliente || src.produto || ''; h.produto = ''; h.avulso = false; h._modo = 'editar'; } });   // 07/12 (R-191)
   window.__itensHolder = editItensHolder;
@@ -7677,7 +7682,7 @@ function abrirBipagemFabrica(modo, aoConcluir){
     const fim = ok=>{ box.style.display='none'; box.innerHTML=''; resolve(ok); };
     const confirmar = ()=>{
       for(const inp of inputs){ const v = parseFloat(String(inp.value).replace(',','.')); if(!(v>0)){ showToast('Digite o peso de saída de cada item.'); inp.focus(); return; } }
-      itens.forEach((it,i)=>{ const v = parseFloat(String(inputs[i].value).replace(',','.')); it.pesoSaida = Math.round(v*10000)/10000; it.pesoMetal = pesoMetalDoItem(it) || ''; });
+      itens.forEach((it,i)=>{ const v = parseFloat(String(inputs[i].value).replace(',','.')); it.pesoSaida = Math.round(v*10000)/10000; it.pesoMetal = pesoMetalDoItem(it) || ''; it.semMetal = semMetalDoItem(it); });
       fim(true);
     };
     document.getElementById('fbPesoOk').addEventListener('click', confirmar);
