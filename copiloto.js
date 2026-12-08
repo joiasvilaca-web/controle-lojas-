@@ -405,6 +405,22 @@
   /* 06/12 (R-174, diretoria): avisos automáticos do Vilacinha SUSPENSOS (saudação, dicas, bem-estar, recados/avisos de DP) enquanto as pendências são resolvidas.
      Fica só o Vilacinha vigia das vias (vigia.js) e o chat quando a pessoa abre. Para voltar com tudo: PAUSA_AVISOS = false. */
   var PAUSA_AVISOS = true;
+  /* 08/12 (R-197): EXCEÇÃO à pausa — o Vilacinha avisa só das PENDÊNCIAS que bloqueiam a vendedora (nota sem número, Fábrica sem Ciente, vias com erro), no máximo 1x por hora. */
+  function avisarPendencias(d, tent){
+    try{
+      if(!d || !(d.n > 0)) return;
+      if(!S.user){ if((tent||0) < 4) setTimeout(function(){ avisarPendencias(d, (tent||0)+1); }, 4000); return; }
+      var k = 'copiloto_pend_' + S.user.id, ult = Number(ls(k) || 0);
+      if(Date.now() - ult < 3600000) return;
+      ls(k, String(Date.now()));
+      var partes = [];
+      if(d.notas) partes.push(d.notas + (d.notas === 1 ? ' via com nota fiscal sem número' : ' vias com nota fiscal sem número'));
+      if(d.fabrica) partes.push(d.fabrica + (d.fabrica === 1 ? ' pendência da Fábrica sem Ciente' : ' pendências da Fábrica sem Ciente'));
+      if(d.outras) partes.push(d.outras + (d.outras === 1 ? ' via com erro para corrigir' : ' vias com erro para corrigir'));
+      balao('<div class="cp-txt">Você tem <b>' + d.n + (d.n === 1 ? ' pendência' : ' pendências') + '</b> que bloqueia' + (d.n === 1 ? '' : 'm') + ' seus lançamentos: ' + esc(partes.join(', ')) + '. Toque em <b>Ver pendências</b> na barra vermelha e resolva para liberar Vendas e Pedidos.</div>', '', true, 0, { prio:1, key:'pendcorr' });
+    }catch(e){ console.error('copiloto pendências', e); }
+  }
+  window.addEventListener('pendcorr:total', function(ev){ avisarPendencias(ev && ev.detail, 0); });
   function talvezDica(){
     if(PAUSA_AVISOS) return;
     if(!S.dia || S.aberto || document.hidden) return;

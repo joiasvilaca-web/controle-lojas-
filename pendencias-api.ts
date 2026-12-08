@@ -1,6 +1,6 @@
-// pendencias-api v2 (07/12/2026, Felipe — REGRAS.md R-171/R-172/R-185). Pendências obrigatórias de quem lançou a via.
+// pendencias-api v3 (08/12/2026, Felipe — REGRAS.md R-171/R-172/R-185/R-197). Pendências obrigatórias de quem lançou a via.
 // Ops (POST { senha, op, ... }):
-//   minhas        → { vias:[{e, p}], pendOficina:[{id, p}], pendEncaixe:[{id, p, desde}], urg:{ usadas, restantes, ativa } }   (lista fixa + pendências da Fábrica sem Ciente + encaixe sem resposta da Fábrica de dia anterior)
+//   minhas        → { vias:[{e, p}], pendOficina:[{id, p}], pendEncaixe:[{id, p, desde}], pendNota:[{id, tabela, p}], urg:{ usadas, restantes, ativa } }   (lista fixa + pendências da Fábrica sem Ciente + encaixe sem resposta da Fábrica de dia anterior)
 //   urgencia      → libera 1 lançamento de urgência (máx. 2 por dia); fica registrado para a diretoria
 //   consumir      → usa a liberação ativa (chamado ao salvar a venda/pedido)
 //   ciente {id, obId}            → ciente na observação da Oficina
@@ -59,7 +59,7 @@ Deno.serve(async (req: Request) => {
     };
 
     if (op === "minhas") {
-      if (nivel === "diretoria" || nivel === "oficina") return json({ ok: true, vias: [], pendOficina: [], pendEncaixe: [], urg: { usadas: 0, restantes: 2, ativa: false } });
+      if (nivel === "diretoria" || nivel === "oficina") return json({ ok: true, vias: [], pendOficina: [], pendEncaixe: [], pendNota: [], urg: { usadas: 0, restantes: 2, ativa: false } });
       const reg: any = (await kv(KEY)) || { vias: [] };
       const minhas = (reg.vias || []).filter((e: any) => minha(e.vendedoraId));
       const vias: any[] = [];
@@ -92,8 +92,28 @@ Deno.serve(async (req: Request) => {
           if (dia < hoje) pendEncaixe.push({ id: r.id, p, desde: ms });
         });
       }
+      /* 08/12 (R-197): nota fiscal "Sim" com pagamento e SEM número, de dia anterior, trava a vendedora da via (pedido ou venda) */
+      const pendNota: any[] = [];
+      if (fid) {
+        const hojeN = hojeBR(), RJ_CORTE = 1796170904003;
+        const jaNaLista = new Set((reg.vias || []).map((e: any) => e.id));
+        for (const t of TABELAS) {
+          const { data, error } = await admin.from(t).select("id,payload").eq("payload->>emissaoNota", "sim").eq("payload->>vendedoraId", fid).limit(300);
+          if (error) throw error;
+          (data || []).forEach((r: any) => {
+            const p = r.payload || {};
+            if (jaNaLista.has(r.id) || String(p.numeroNota || "").trim()) return;
+            if (["cancelada", "cancelado", "abandonada", "rascunho"].includes(String(p.status))) return;
+            if (p.tipo === "recargaCredito" || p.tipo === "recebimentoFiado") return;
+            if (p.lojaId === "loja_rj" && !(Number(p.criadoEm) > RJ_CORTE)) return;
+            if (!(p.pagamentos || []).some((x: any) => Number(x && x.valor) > 0)) return;
+            if (!(String(p.data || "").slice(0, 10) < hojeN)) return;   // dia da venda: dá tempo de emitir a nota
+            pendNota.push({ id: r.id, tabela: t, p });
+          });
+        }
+      }
       const u = await urgHoje();
-      return json({ ok: true, vias, pendOficina, pendEncaixe, urg: { usadas: u.usadas, restantes: u.restantes, ativa: u.ativa } });
+      return json({ ok: true, vias, pendOficina, pendEncaixe, pendNota, urg: { usadas: u.usadas, restantes: u.restantes, ativa: u.ativa } });
     }
 
     if (op === "urgencia") {

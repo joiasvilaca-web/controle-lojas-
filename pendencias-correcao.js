@@ -88,15 +88,16 @@
   function obOficina(p){ return (p.observacoes || []).filter(function(x){ return x && x.origem === 'oficina'; }).sort(function(a, b){ return (b.criadoEm || 0) - (a.criadoEm || 0); })[0] || null; }
 
   async function carregar(user){
-    if(!user || user.nivel === 'diretoria' || user.nivel === 'oficina') return { lista:[], pendOficina:[], pendEncaixe:[], urg:{ restantes:2, ativa:false } };
+    if(!user || user.nivel === 'diretoria' || user.nivel === 'oficina') return { lista:[], pendOficina:[], pendEncaixe:[], pendNota:[], urg:{ restantes:2, ativa:false } };
     var r = await API.chamar(user, { op:'minhas' });
     if(!r || !r.ok) throw new Error((r && r.error) || 'sem resposta');
     var lista = (r.vias || []).map(function(x){ return { e:x.e, p:x.p, a: x.p ? avaliar(x.e, x.p) : { problemas:['Não foi possível carregar a via agora.'], acoes:[], alertas:[], etapa:'corrigir', resolvida:false } }; }).filter(function(x){ return !x.a.resolvida; });
     var pendOficina = (r.pendOficina || []).map(function(x){ return { id:x.id, p:x.p, ob: obOficina(x.p) }; }).filter(function(x){ return x.ob; });
     var pendEncaixe = (r.pendEncaixe || []).filter(function(x){ return x && x.p; });
-    return { lista:lista, pendOficina:pendOficina, pendEncaixe:pendEncaixe, urg: r.urg || { restantes:0, ativa:false } };
+    var pendNota = (r.pendNota || []).filter(function(x){ return x && x.p; });   // 08/12 (R-197)
+    return { lista:lista, pendOficina:pendOficina, pendEncaixe:pendEncaixe, pendNota:pendNota, urg: r.urg || { restantes:0, ativa:false } };
   }
-  function total(st){ return st.lista.length + st.pendOficina.length + (st.pendEncaixe || []).length; }
+  function total(st){ return st.lista.length + st.pendOficina.length + (st.pendEncaixe || []).length + (st.pendNota || []).length; }
 
   /** Trava de Vendas e Pedidos: false = bloqueada. Com liberação de urgência ativa, usa e deixa passar. */
   async function podeLancar(gw, user, alerta, onde){
@@ -104,7 +105,7 @@
     try{ st = await carregar(user); }catch(e){ console.error('PendCorr podeLancar', e); return true; }
     var n = total(st);
     if(!n) return true;
-    var vias = st.lista.map(function(x){ return x.e.via; }).concat(st.pendOficina.map(function(x){ return (x.p.codigoVia || '') + ' (pendência da Fábrica)'; }), (st.pendEncaixe || []).map(function(x){ return (x.p.codigoVia || '') + ' (encaixe sem resposta da Fábrica)'; }));
+    var vias = st.lista.map(function(x){ return x.e.via; }).concat(st.pendOficina.map(function(x){ return (x.p.codigoVia || '') + ' (pendência da Fábrica)'; }), (st.pendEncaixe || []).map(function(x){ return (x.p.codigoVia || '') + ' (encaixe sem resposta da Fábrica)'; })).concat((st.pendNota || []).map(function(x){ return (x.p.codigoVia || '') + ' (nota fiscal sem número)'; }));
     if(st.urg && st.urg.ativa){
       try{ await API.chamar(user, { op:'consumir', onde: onde || '' }); }catch(e){}
       (alerta || window.alert)('LIBERAÇÃO DE URGÊNCIA USADA. O ' + CHEFE + ' foi avisado. Volte agora e resolva as pendências: ' + vias.join(', ') + '.');
@@ -173,6 +174,15 @@
     return html;
   }
 
+  /* 08/12 (R-197): nota fiscal marcada "Sim" sem número, de dia anterior — trava até informar o número */
+  function cardNota(x){
+    var p = Object.assign({ id:x.id }, x.p);
+    return '<div class="pc-card">' + topo({ via:p.codigoVia, cliente:p.cliente, lojaId:p.lojaId, tabela:x.tabela }, p.status)
+      + '<div class="pc-motivo"><b>Nota fiscal marcada "Sim" e sem o número da nota.</b></div>'
+      + '<div class="pc-sub">Abra a via, informe o número da nota fiscal emitida e salve. Você fica bloqueada até informar.</div>'
+      + '<div class="pc-acoes"><button type="button" class="pc-b" data-ir="' + esc(x.id) + '" data-tab="' + esc(x.tabela || 'ordens_servico') + '">Ir para a via</button></div></div>';
+  }
+
   function cardEncaixe(x){
     var p = Object.assign({ id:x.id }, x.p), a = p.autorizacao || {}, d = new Date(x.desde);
     var desde = ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2);
@@ -191,6 +201,7 @@
       + 'Confira e resolva todas hoje. Tudo o que envolve dinheiro precisa de explicação ao ' + CHEFE + ', e cada alteração fica registrada.</div>'
       + (st.pendOficina.length ? '<h3>Pendências da Fábrica — dê o ciente</h3>' + st.pendOficina.map(cardOficina).join('') : '')
       + ((st.pendEncaixe || []).length ? '<h3>Encaixe sem resposta da Fábrica — cobre a Fábrica</h3>' + st.pendEncaixe.map(cardEncaixe).join('') : '')
+      + ((st.pendNota || []).length ? '<h3>Nota fiscal sem número — informe o número</h3>' + st.pendNota.map(cardNota).join('') : '')
       + (st.lista.length ? '<h3>Vias com erro de valor, pagamento ou nota</h3>' + st.lista.map(cardLista).join('') : '')
       + '<div class="pc-rod"><div><button type="button" class="pc-b" id="pcUrg">Preciso lançar uma via</button><button type="button" class="pc-b" id="pcSair">Sair do login</button></div>'
       + '<div><button type="button" class="pc-b" id="pcAtualizar">Já corrigi — conferir de novo</button><button type="button" class="pc-b" id="pcFechar">Fechar e ir corrigir</button></div></div>'
@@ -244,6 +255,7 @@
     var st = await carregar(opts.user);
     var n = total(st);
     barra(opts, n);
+    try{ window.dispatchEvent(new CustomEvent('pendcorr:total', { detail:{ n:n, notas:(st.pendNota || []).length, fabrica:st.pendOficina.length, outras:st.lista.length + (st.pendEncaixe || []).length } })); }catch(e){}   // 08/12 (R-197): o Vilacinha avisa
     var aberto = !!document.getElementById('pcOv');
     if(!n){ if(aberto){ fechar(); alert('Pendências resolvidas. Vendas e pedidos liberados.'); } return st; }
     if(abrir || aberto || !opts._mostrou){ opts._mostrou = true; abrirVendedora(opts, st); }
