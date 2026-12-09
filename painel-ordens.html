@@ -6366,6 +6366,8 @@ function renderNovaOrdem(main){
 /* ============================================================
    EDITAR ORDEM (modal)
    ============================================================ */
+/* 08/12 (R-198): quem tenta trocar o status pela edição da via e é barrada recebe o caminho certo */
+const DICA_MUDAR_STATUS = ' Para mudar o status, use o botão MUDAR STATUS ao lado de Buscar pedido (ou o seletor de status na lista).';
 async function openEditModal(orderId, somenteLeitura, soPagamento){
   // Recarrega SÓ essa ordem direto do banco (uma linha, não a lista inteira): o
   // cliente pode ter confirmado uma leitura (ou o status pode ter mudado em outra
@@ -6501,11 +6503,19 @@ function openEditModalCompleto(order, opts){
       <button class="btn btn-ghost" id="printBtnCompleto">${ico('impressora')} Imprimir via</button>
       ${(order.ouroTermo && (order.ouroTermo.status || order.ouroTermo.viaCodigo)) ? `<button class="btn btn-ghost" id="btnVerTermoOS">Ver termo de ouro</button>` : ''}
       <span class="espaco"></span>
+      ${(somenteLeitura && !opts.soPagamento && order.emissaoNota==='sim' && !String(order.numeroNota||'').trim() && order.status!=='cancelada') ? `<button class="btn btn-accent" id="btnSoNota">Informar nº da nota</button>` : ''}
       <button class="btn btn-ghost" id="editCancel">${somenteLeitura ? 'Fechar' : 'Cancelar'}</button>
       ${somenteLeitura ? '' : `<button class="btn btn-accent" id="editSave">${opts.soPagamento ? 'Salvar pagamento' : 'Salvar alterações'}</button>`}
     </div>
   `);
   { const ovTc = document.getElementById('modalOverlay'); ovTc.classList.add('tela-cheia'); ovTc.scrollTop = 0; }   // 04/11: a via de verdade, em tela cheia
+  /* 09/12 (R-200): via paga com caixa fechado abre só para ver, mas a vendedora pode INFORMAR O Nº DA NOTA (só esse campo) — R-045 segue valendo para o resto. */
+  { const bn = document.getElementById('btnSoNota'); if(bn) bn.addEventListener('click', async ()=>{
+    const n = String(prompt('Número da nota fiscal desta via (só números):')||'').replace(/\D/g,'');
+    if(!n){ showToast('Informe só números.'); return; }
+    order.numeroNota = n; addHistorico(order, 'Nº da nota informado: '+n);
+    try{ await saveOrders(); showToast('Nº da nota salvo.'); closeModal(); }catch(e){ showToast('Não consegui salvar. Tente de novo.'); }
+  }); }
   if(opts.soPagamento && !somenteLeitura){   // acesso rápido "Pagar": mostra só o pagamento (o resto continua na tela, escondido, e o salvar é o mesmo da edição)
     const _bx = document.getElementById('modalBox');
     Array.from(_bx.children).forEach(el=>{
@@ -6740,7 +6750,7 @@ function openEditModalCompleto(order, opts){
     }
     if(status !== order.status){
       const travaEd = bloqueioAutorizacao(order, status);
-      if(travaEd){ showToast(travaEd); return; }
+      if(travaEd){ showToast(travaEd + DICA_MUDAR_STATUS); return; }
     }
     if(status === 'rascunho' && !cliente){
       showToast('Informe ao menos o nome do cliente.');
@@ -6767,7 +6777,7 @@ function openEditModalCompleto(order, opts){
         return;
       }
     }
-    if(status !== order.status && !podeMudarStatus(order.status, status)){ showToast(motivoSemMudarStatus(order.status, status)); return; }
+    if(status !== order.status && !podeMudarStatus(order.status, status)){ showToast(motivoSemMudarStatus(order.status, status) + DICA_MUDAR_STATUS); return; }
     // Cancelamento pedido pelo dropdown de status desta tela (via alternativa ao
     // botão "Cancelar O.S." da lista): exige motivo e reverte fiado/crédito igual.
     if(status === 'abandonada' && order.status !== 'abandonada'){
@@ -6795,7 +6805,7 @@ function openEditModalCompleto(order, opts){
       if(await bloqueioSaldoEntrega({ fiadoDebitoId: order.fiadoDebitoId, telefone: order.telefone, cliente: order.cliente, valorTotal: editPagHolder ? editPagHolder.valorTotal : order.valorTotal, pagamentos: editPagHolder ? editPagHolder.pagamentos : order.pagamentos })) return;
       if(order.status !== 'entregue'){
         const ret = await entregarComCodigo(order, true);
-        if(!ret){ showToast('Entrega não confirmada: falta conferir o código do cliente.'); return; }
+        if(!ret){ showToast('Entrega não confirmada: falta conferir o código do cliente.' + DICA_MUDAR_STATUS); return; }
         recebidoPor = ret.recebidoPor;
         recebidoEm = Date.now();
         order.retirada = { metodo: ret.metodo || '', recebidoPor: ret.recebidoPor || '', portadorAutorizado: ret.portador || '', conferidoPor: ret.usadoPor || '', em: ret.usadoEm || new Date().toISOString(), loja: ret.loja || '', motivoSemCodigo: ret.metodo==='sem_codigo' ? (ret.motivo||'') : '' };
@@ -6809,7 +6819,7 @@ function openEditModalCompleto(order, opts){
       if(!validarCatalogoItensOs(editItensHolder, itensApiEdit)) return;
       if(!validarValorItensOs(editItensHolder, itensApiEdit)) return;   // R-170
       if(order.pesoObrigatorio && !validarPesoEntradaOs(editItensHolder, itensApiEdit)) return;   // R-175
-      { const trP = status!==order.status ? bloqueioPesoStatus(Object.assign({}, order, { itens: itensOsParaSalvar(editItensHolder) }), status) : ''; if(trP){ showToast(trP); return; } }   // R-175
+      { const trP = status!==order.status ? bloqueioPesoStatus(Object.assign({}, order, { itens: itensOsParaSalvar(editItensHolder) }), status) : ''; if(trP){ showToast(trP + DICA_MUDAR_STATUS); return; } }   // R-175
       if(editPagHolder && editPagHolder._excede > 0 && currentUser.nivel!=='oficina'){ showToast('Os pagamentos passam do total da via em ' + fmtMoeda(editPagHolder._excede) + '. Corrija os valores antes de salvar.'); return; }   // R-172
       if(!order.estoqueBaixadoEm){
         planoEdit = planoConsumoDaOrdem({ itens: itensOsParaSalvar(editItensHolder), lojaId: loja, lojaSaidaId: editPagHolder ? editPagHolder.lojaSaidaId : order.lojaSaidaId });
@@ -7597,7 +7607,7 @@ function renderPainel(main){
     registros: ()=> orders.filter(o=> o && (currentUser.nivel!=='oficina' || o.status!=='rascunho')),
     aoDigitar: t=>{ t = String(t||'').trim(); const novo = t.length>=2 ? t : ''; if(novo === fBusca.value) return; fBusca.value = novo; renderTable(); },
     botaoExtra: { rotulo:'Mudar status', fn: ()=> abrirMudarStatusGuiado() },
-    dica: 'Digite e a lista abaixo já mostra o pedido, de qualquer data, loja e status. Só trocar o status? Toque em “Mudar status”. Com o leitor de código, a via abre sozinha.',
+    dica: 'Digite e a lista abaixo já mostra o pedido, de qualquer data, loja e status. Só trocar o status? Use o seletor de status na linha da via ou o botão “Mudar status”. O código só mostra a via na lista (não abre a edição).',
     acoesExtra: ehVG ? (x=>[{ rotulo:'Imprimir', fn:()=>{ const o = orders.find(r=> r.id===x.id); if(o) escolherViaEImprimir(o); else showToast('Via não carregada nesta tela.'); } }, { rotulo:'Mudar status', fn: mudarStatusViaBusca }]) : null });
   if(ehVG){
     const secBv = document.querySelector('#bvSecaoPedidos .bv-secao'), flt = document.querySelector('.filtros-os');

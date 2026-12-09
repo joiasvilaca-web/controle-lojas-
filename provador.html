@@ -119,6 +119,7 @@
         <button class="bt" type="button" data-abrir="camPessoa">Tirar foto</button>
         <button class="bt" type="button" data-abrir="arqPessoa">Escolher da galeria</button>
       </div>
+      <button class="bt pri" type="button" id="btVivo" style="width:100%;margin-top:8px;display:none">Espelho ao vivo (ver na hora)</button>
       <input type="file" id="camPessoa" accept="image/*" capture="user" hidden>
       <input type="file" id="arqPessoa" accept="image/*" hidden>
       <div class="prev" id="prevPessoa"><img alt="Sua foto"><button class="x" type="button" aria-label="Trocar foto" data-limpar="pessoa">×</button></div>
@@ -154,7 +155,7 @@
       .catch(function(){ return { error:'Sem conexão. Confira a internet e tente de novo.' }; });
   }
   function aviso(t, ok){ var m=$('msg'); m.textContent=t||''; m.className='msg'+(ok?' ok':''); m.style.display=t?'block':'none'; }
-  function pronto(){ $('btProvar').disabled = !(st.joia && st.pessoa && st.tipo); }
+  function pronto(){ $('btProvar').disabled = !(st.joia && st.pessoa && st.tipo); if (window.vivoBotao) window.vivoBotao(); }
 
   // Reduz a foto no aparelho (até 1280 px, JPEG) — menos dados e menos custo.
   function reduzir(arq){
@@ -264,9 +265,27 @@
   var DICAS = { colar:'De frente, mostrando pescoço e colo.', brinco:'Rosto de frente ou de lado, com a orelha à mostra (cabelo preso).', anel:'Foto da mão, dedos abertos.', pulseira:'Foto do pulso e da mão.', piercing:'Foto de perto do lugar do piercing.', relogio:'Foto do pulso, de cima.' };
   document.querySelectorAll('#tipos button').forEach(function(b){ b.onclick = function(){
     document.querySelectorAll('#tipos button').forEach(function(x){ x.setAttribute('aria-pressed', x===b); });
-    st.tipo = b.dataset.t; $('dicaFoto').textContent = DICAS[st.tipo]; pronto();
+    st.tipo = b.dataset.t; $('dicaFoto').textContent = DICAS[st.tipo]; pronto(); vivoBotao();
   }; });
 
+  // 09/12 (R-199): espelho ao vivo — a joia aparece na câmera na hora; tudo no aparelho, nada é enviado nem guardado.
+  function vivoOk(){ return !!(st.joia && st.tipo && window.ProvadorVivo && window.ProvadorVivo.suportado(st.tipo) && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+  window.vivoBotao = vivoBotao;
+  function vivoBotao(){ $('btVivo').style.display = vivoOk() ? 'block' : 'none'; }
+  function mostrarResultado(foto, restantes){
+    st.res = foto; $('imgRes').src = foto.src || ('data:'+foto.mime+';base64,'+foto.base64);
+    $('restantes').textContent = restantes != null ? ('Você ainda pode fazer '+restantes+' prova(s) hoje.') : '';
+    if (st.whatsapp) {
+      var t = 'Olá! Experimentei uma joia no provador e quero saber mais' + (st.titulo ? ': '+st.titulo : '') + (st.link ? ' ('+st.link+')' : '') + '.';
+      $('btQuero').href = 'https://wa.me/'+st.whatsapp+'?text='+encodeURIComponent(t); $('btQuero').style.display='block';
+    }
+    $('resultado').style.display='block'; $('resultado').scrollIntoView({ behavior:'smooth', block:'start' });
+  }
+  $('btVivo').onclick = function(){
+    aviso('');
+    window.ProvadorVivo.abrir({ joia: st.joia.src || ('data:'+st.joia.mime+';base64,'+st.joia.base64), tipo: st.tipo, aoCapturar: function(f){ mostrarResultado(f, null); } })
+      .catch(function(e){ aviso(e && e.message ? e.message : 'Não consegui abrir o espelho. Use a foto.'); });
+  };
   $('btProvar').onclick = function(){
     aviso(''); $('btProvar').disabled = true; $('carregando').style.display='block'; $('resultado').style.display='none';
     chamar('provar', { joia:{ base64:st.joia.base64, mime:st.joia.mime }, pessoa:{ base64:st.pessoa.base64, mime:st.pessoa.mime }, tipo:st.tipo }).then(function(r){
@@ -304,5 +323,6 @@
   }
 })();
 </script>
+<script src="/provador-ao-vivo.js" defer></script>
 </body>
 </html>

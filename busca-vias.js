@@ -109,7 +109,7 @@
       var opExato = ops.filter(function(x){ return semEspaco(x.cod) === semEspaco(texto); });
       if (opExato.length === 1 && (viaLeitor || pareceCodigo(texto))) { mostrar(''); campo.value = ''; if (naTela) { clearTimeout(tDig); opts.aoDigitar(''); } abrirOP(opExato[0]); return; }
       // leitor (ou código digitado) que bate com UMA via: abre direto, sem ação do usuário
-      if (viaLeitor || pareceCodigo(texto)) {
+      if (!naTela && (viaLeitor || pareceCodigo(texto))) {   // 08/12 (R-198): na lista de Pedidos o código só LISTA a via (não abre a edição)
         var exatos = achados.filter(function(x){ return semEspaco(x.cod) === semEspaco(texto); });
         if (exatos.length === 1 || (viaLeitor && achados.length === 1)) { var alvo = exatos[0] || achados[0]; mostrar(''); campo.value = ''; if (naTela) { clearTimeout(tDig); opts.aoDigitar(''); } opts.abrirVia(alvo, false); return; }
       }
