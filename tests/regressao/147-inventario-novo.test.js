@@ -15,6 +15,11 @@ module.exports = { casos: [
     t.ok(/STATUS_FABRICA = \[[^\]]*"pendencia"/.test(f), 'pendência é situação da Fábrica');
     t.ok(/local_id === LOJA_FABRICA && st === "pendencia" && ct\.status !== "pendencia"/.test(f) && /so === "pendencia" \? "pendencia"/.test(f), 'via e ordem em pendência bipadas na Fábrica continuam em pendência');
   } },
+  { nome: 'R-209: problemas do inventário têm baixa (resolvido) pela gestão', bug: 'problemas ficavam para sempre sem baixa', rodar: async ({ t, ler }) => {
+    const f = ler('inventario-vias.ts'), p = ler('inventario-os.html');
+    t.ok(/op === "resolverProblema"/.test(f) && /!c\.gestao/.test(f) && /resolvido: l\.resolvido/.test(f), 'função: só gestão dá baixa e o resultado traz o resolvido');
+    t.ok(/op:'resolverProblema'/.test(p) && /Dar como resolvido/.test(p) && /data-resolv/.test(p), 'tela: botão Dar como resolvido / Reabrir');
+  } },
   { nome: 'R-209: bipar de novo vale o último; desfazer volta a via', bug: 'via bipada em dois lugares travava', rodar: async ({ t, ler }) => {
     const f = ler('inventario-vias.ts');
     t.ok(/marcarSubstituida/.test(f) && /"substituida"/.test(f) && /vale esta última/.test(f), 'a última leitura vale e a anterior fica como substituída');
