@@ -468,11 +468,15 @@ Deno.serve(async (req: Request) => {
     }
     if (op === "resolverProblema") {
       if (!c.gestao) return json({ error: "Só a gestão dá baixa nos problemas do inventário." }, 403);
-      const { data: l } = await admin.from("inventario_vias_leituras").select("seq,desfeita,problemas").eq("rodada_id", String(body.rodadaId || "")).eq("seq", Number(body.seq)).maybeSingle();
+      const { data: l } = await admin.from("inventario_vias_leituras").select("seq,desfeita,problemas,via_id,codigo_via").eq("rodada_id", String(body.rodadaId || "")).eq("seq", Number(body.seq)).maybeSingle();
       if (!l || l.desfeita) return json({ error: "Leitura não encontrada." }, 404);
       if (!Array.isArray(l.problemas) || !l.problemas.length) return json({ error: "Esta leitura não tem problema." }, 400);
       const resolvido = body.acao === "reabrir" ? null : { por: user.nome, em: new Date().toISOString(), nota: String(body.nota || "").trim().slice(0, 300) };
       const { error } = await admin.from("inventario_vias_leituras").update({ resolvido }).eq("seq", l.seq); if (error) throw error;
+      if (l.via_id && !String(l.via_id).startsWith("op_")) {
+        const { data: row } = await admin.from("ordens_servico").select("id,payload").eq("id", l.via_id).maybeSingle();
+        if (row) { const pl = row.payload || {}; pl.historico = Array.isArray(pl.historico) ? pl.historico : []; const nota = resolvido && resolvido.nota ? ` — ${resolvido.nota}` : ""; pl.historico.push({ em: new Date().toISOString(), por: user.nome, acao: resolvido ? `Inventário de vias: problema dado como resolvido${nota}` : "Inventário de vias: baixa do problema reaberta" }); await admin.from("ordens_servico").update({ payload: pl, updated_at: new Date().toISOString() }).eq("id", row.id); }
+      }
       return json({ ok: true, resolvido });
     }
     if (op === "fecharRodada") {
