@@ -49,11 +49,11 @@ module.exports = { casos: [
     const av = await page.locator('#inicioAvisos').innerText();
     t.ok(/falta o ciente/i.test(av) && /Fabricações/i.test(av), 'mostra o que espera a vendedora');
     await page.locator('#inicioAvisos .aviso-col').nth(1).locator('.aviso-lin').nth(1).click(); await page.waitForTimeout(500);
-    t.igual(await page.locator('#filaTitulo').innerText(), 'Fabricações', 'lista de Fabricações');
+    t.igual(await page.locator('#filaTitulo').innerText(), 'Pedidos', 'aba única Pedidos (R-202)'); t.igual(await page.locator('#flTipo').inputValue(), 'fabricacao', 'aviso de Fabricações pré-filtra o tipo');
     const l1 = estado.chamadas.filter(c => c.op === 'listar').pop();
     t.ok(l1 && l1.params.tipo === 'fabricacao' && l1.params.status.join() === 'aprovado', 'lista pede só fabricação (e o status do aviso)');
     await page.evaluate(() => setTab('servicos')); await page.waitForTimeout(400);
-    t.igual(await page.locator('#filaTitulo').innerText(), 'Serviços', 'lista de Serviços');
+    t.igual(await page.locator('#flTipo').inputValue(), 'servico', 'aviso de Serviços pré-filtra o tipo');
     t.ok(estado.chamadas.filter(c => c.op === 'listar').pop().params.tipo === 'servico', 'lista pede só serviço');
     t.ok(/Aguardando ciente/.test(await page.locator('#lista').innerText()), 'pedido aprovado mostra "Aguardando ciente"');
     await page.locator('#escServico').evaluate(b => b.click()); await page.waitForTimeout(200);
