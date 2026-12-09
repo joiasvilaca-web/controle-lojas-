@@ -22,7 +22,11 @@ module.exports = { casos: [
     t.igual(await page.locator('#filaTitulo').innerText(), 'Pedidos', 'aba única');
     t.ok(estado.chamadas.filter(c => c.op === 'listar').pop().params.tipo === '', 'sem filtro: serviço e fabricação juntos');
     const cols = await page.locator('.qcol h3').allInnerTexts();
+    t.ok(await page.evaluate(() => document.getElementById('lista').scrollWidth <= document.getElementById('lista').clientWidth + 1), 'quadro cabe na tela, sem rolagem lateral');
     t.ok(cols.some(c => /Novo/.test(c)) && cols.some(c => /Aguardando aprovação/.test(c)), 'colunas por status: ' + cols.join(' | '));
+    t.ok(await page.locator('.qcol.aberta').count() === 0 && await page.locator('.qcard:visible').count() === 0, 'colunas começam recolhidas');
+    await page.locator('[data-colbtn="orcado"]').click(); await page.waitForTimeout(200);
+    t.ok(await page.locator('.qcol.aberta').count() === 1 && await page.locator('.qcard:visible').count() === 2, 'clicar expande a coluna');
     const aguard = page.locator('.qcol', { hasText: 'Aguardando aprovação' });
     t.igual(await aguard.locator('.qcard').count(), 2, 'dois pedidos aguardando aprovação');
     t.ok(await aguard.locator('.tp-f').count() === 1 && await aguard.locator('.tp-s').count() === 1, 'indicador F e S no cartão');

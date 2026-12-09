@@ -55,6 +55,7 @@ module.exports = { casos: [
     await page.evaluate(() => setTab('servicos')); await page.waitForTimeout(400);
     t.igual(await page.locator('#flTipo').inputValue(), 'servico', 'aviso de Serviços pré-filtra o tipo');
     t.ok(estado.chamadas.filter(c => c.op === 'listar').pop().params.tipo === 'servico', 'lista pede só serviço');
+    await page.locator('[data-colbtn="aprovado"]').click(); await page.waitForTimeout(200);   // R-202: colunas começam recolhidas
     t.ok(/Aguardando ciente/.test(await page.locator('#lista').innerText()), 'pedido aprovado mostra "Aguardando ciente"');
     await page.locator('#escServico').evaluate(b => b.click()); await page.waitForTimeout(200);
     t.ok(await page.locator('#tab-balcao.active #bNome').isVisible(), 'Serviço abre o lançamento pelo app (sem link do cliente)');
