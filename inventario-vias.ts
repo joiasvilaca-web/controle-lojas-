@@ -25,7 +25,7 @@ const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: 
 const LOJA_FABRICA = "loja_of";
 const STATUS_EM_ABERTO = ["aguardando", "enviado_fabrica", "em_producao", "pendencia", "oficina_pronto", "pronto"];
 const STATUS_NOME: Record<string, string> = { aguardando: "APROVADO", enviado_fabrica: "ENVIADO P/ FÁBRICA", em_producao: "EM PRODUÇÃO", pendencia: "PENDÊNCIA", oficina_pronto: "LIBERADO PELA FÁBRICA", pronto: "PRONTO", entregue: "ENTREGUE", cancelado: "CANCELADO", abandonada: "ABANDONADA", rascunho: "RASCUNHO" };
-const STATUS_FABRICA = ["enviado_fabrica", "em_producao", "oficina_pronto"];   // o que se conta na Fábrica
+const STATUS_FABRICA = ["enviado_fabrica", "em_producao", "pendencia", "oficina_pronto"];   // o que se conta na Fábrica (R-209: pendência também; via em pendência bipada na Fábrica fica em pendência)
 const STATUS_LOJA = ["aguardando", "pronto"];                                   // o que se conta numa loja
 const STATUS_NA_FABRICA_SISTEMA = ["enviado_fabrica", "em_producao", "pendencia", "oficina_pronto"];   // onde o sistema acha que a via está na Fábrica
 // espelho de LOCAL_POR_STATUS (painel-ordens.html) — o local que o app deduz de cada status
@@ -92,7 +92,7 @@ async function acharVia(cod: string): Promise<{ id: string; payload: any } | nul
   return null;
 }
 /** Ordem de Produção (tabela ordens_producao, código OP-001…). A troca passa pela producao-api (op status), que cuida de peso/estoque. */
-const INV_PARA_OP: Record<string, string> = { enviado_fabrica: "enviado_fabrica", em_producao: "em_producao", oficina_pronto: "liberado_fabrica" };
+const INV_PARA_OP: Record<string, string> = { enviado_fabrica: "enviado_fabrica", em_producao: "em_producao", pendencia: "pendencia", oficina_pronto: "liberado_fabrica" };
 const STATUS_OP_PARA_INV: Record<string, string> = { aprovado: "aguardando", enviado_fabrica: "enviado_fabrica", em_producao: "em_producao", pendencia: "pendencia", liberado_fabrica: "oficina_pronto" };
 const STATUS_OP_NOME: Record<string, string> = { aguardando_lojas: "AGUARDANDO LOJAS", aguardando_diretoria: "AGUARDANDO DIRETORIA", aprovado: "APROVADA", enviado_fabrica: "ENVIADA P/ FÁBRICA", em_producao: "EM PRODUÇÃO", pendencia: "PENDÊNCIA", liberado_fabrica: "LIBERADA PELA FÁBRICA", distribuido: "DISTRIBUÍDA", recusado: "RECUSADA" };
 async function acharOP(cod: string): Promise<{ id: string; payload: any } | null> {
@@ -214,7 +214,8 @@ async function resumoContagens(rodadaId: string) {
   return (cts || []).map((c: any) => ({ ...c, lidas: (cont[c.id]?.ok || 0) + (cont[c.id]?.problemas || 0), problemas: cont[c.id]?.problemas || 0 }));
 }
 
-async function lerUma(c: Ctx, ct: any, l: any) {
+async function lerUma(c: Ctx, ct0: any, l: any) {
+  let ct = ct0;
   const cid = String(l.cid || "").slice(0, 80); if (!cid) return { erro: "Leitura sem identificador." };
   const { data: ja } = await admin.from("inventario_vias_leituras").select("*").eq("contagem_id", ct.id).eq("cid", cid).maybeSingle();
   if (ja) return { leitura: ja, repetida: true };
@@ -238,7 +239,7 @@ async function lerUma(c: Ctx, ct: any, l: any) {
     }
     const ant = await vistaAnterior(op.id);
     if (ant && ant.contagem_id === ct.id) return gravar({ ...ident, situacao: "repetida", antes: antesOp, aviso: "Esta ordem já foi bipada nesta contagem." });
-    const alvo = INV_PARA_OP[ct.status];
+    const alvo = so === "pendencia" ? "pendencia" : INV_PARA_OP[ct.status];   // R-209: ordem em pendência bipada na Fábrica continua em pendência
     const problemas: any[] = []; let aviso = ""; let mudou = false;
     if (so !== alvo) {
       const t = await trocarStatusOP(op.id, alvo, c.senha);
@@ -263,6 +264,7 @@ async function lerUma(c: Ctx, ct: any, l: any) {
   const ident = { via_id: via.id, codigo_via: String(pl.codigoVia || cod) };
   const ant = await vistaAnterior(via.id);
   if (ant && ant.contagem_id === ct.id) return gravar({ ...ident, situacao: "repetida", antes: { tipo: "via", status: st, cliente: String(pl.cliente || "") }, aviso: "Esta via já foi bipada nesta contagem." });
+  if (ct.local_id === LOJA_FABRICA && st === "pendencia" && ct.status !== "pendencia") ct = { ...ct, status: "pendencia" };   // R-209: na Fábrica, via em pendência continua em pendência (o que importa é onde ela está)
   const antes: any = snapshotAntes(pl);
   if (ant) antes.substituiu = { seq: ant.seq };
   const problemas = problemasDaVia(pl, ct.status);
