@@ -1,3 +1,4 @@
+// provador-api v4 — v4: detectar devolve usada (joia na pessoa x solta) e config devolve videos de orientação (R-201)
 // provador-api v3 — v3: limite 5 por pessoa/dia, teto 50/dia, config devolve as provas restantes da pessoa
 // provador-api v2 — v2: link do Instagram (embed + agente do Facebook), op detectar (acha as joias da foto; a pessoa escolhe uma)
 // provador-api v1 — API PÚBLICA do Provador de joias (vilaca.app/provador). Sem login; chamada com a chave anônima (verify_jwt ligado).
@@ -167,7 +168,7 @@ async function detectarJoias(foto: any) {
   const modelo = Deno.env.get("GEMINI_VISION_MODEL") || Deno.env.get("GEMINI_TEXT_MODEL") || "gemini-flash-latest";
   const prompt = `Esta é a foto (ou capa de vídeo) de um anúncio de joalheria. Liste cada JOIA diferente que aparece (colar/pingente/corrente, brinco, anel, pulseira, piercing, relógio). ` +
     `Para cada uma devolva: "tipo" (um de: ${TIPOS_ENUM.join(", ")}), "nome" (curto, em português, ex.: "Brinco argola dourado"), "box" [ymin,xmin,ymax,xmax] em escala 0-1000 ao redor da joia. ` +
-    `Se a joia estiver sendo usada por uma pessoa, a caixa deve cobrir só a joia (com pequena margem). Se um par de brincos aparece, é UM item. Máximo 8 itens. Se não houver joia, devolva lista vazia. Responda só o JSON: [{"tipo":"","nome":"","box":[0,0,0,0]}]`;
+    `Se a joia estiver sendo usada por uma pessoa, a caixa deve cobrir só a joia (com pequena margem). Se um par de brincos aparece, é UM item. Máximo 8 itens. Se não houver joia, devolva lista vazia. Também devolva "usada": true se a joia está sendo usada por uma pessoa (no dedo, na orelha, no pescoço, no pulso) ou false se está solta/sozinha (produto, fundo liso ou fundo de vitrine). Responda só o JSON: [{"tipo":"","nome":"","box":[0,0,0,0],"usada":false}]`;
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
     method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: foto.mime, data: foto.base64 } }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.1 } }),
@@ -180,10 +181,16 @@ async function detectarJoias(foto: any) {
   return (Array.isArray(lista) ? lista : []).slice(0, 8).map((x: any) => {
     const b = Array.isArray(x.box) ? x.box.map((n: any) => Math.max(0, Math.min(1000, Number(n) || 0))) : [0, 0, 1000, 1000];
     const tipo = TIPOS[String(x.tipo)] ? String(x.tipo) : "";
-    return { tipo, nome: String(x.nome || "Joia").slice(0, 50), box: b.length === 4 && b[2] > b[0] && b[3] > b[1] ? b : [0, 0, 1000, 1000] };
+    return { tipo, usada: x.usada === true, nome: String(x.nome || "Joia").slice(0, 50), box: b.length === 4 && b[2] > b[0] && b[3] > b[1] ? b : [0, 0, 1000, 1000] };
   });
 }
 
+// R-201: vídeos de orientação (um por tipo + "geral"), colados na config (site_config "provador" → videos). Só https.
+const videosSeguros = (c: any) => {
+  const o: Record<string, string> = {}, v = (c && c.videos) || {};
+  for (const k of ["geral", ...Object.keys(TIPOS)]) { const u = String(v[k] || ""); if (/^https:\/\/[^\s"'<>]+$/i.test(u)) o[k] = u; }
+  return o;
+};
 const fotoValida = (f: any) =>
   f && typeof f.base64 === "string" && /^image\/(jpeg|png|webp)$/.test(String(f.mime)) &&
   f.base64.length > 1000 && f.base64.length < 5_500_000; // ~4 MB (o navegador já reduz para 1280 px)
@@ -199,7 +206,7 @@ Deno.serve(async (req) => {
 
     if (op === "config") {
       const u = await lerUsos(); const hh = await hashIp(req); const lim = Number(cfg.limitePorIp);
-      return json({ ok: true, ligado: !!cfg.ligado, whatsapp: String(cfg.whatsapp || "").replace(/\D/g, ""), tipos: Object.keys(TIPOS), limite: lim, restantes: Math.max(0, lim - (u.porIp[hh] || 0)), esgotadoHoje: u.total >= Number(cfg.tetoDia) });
+      return json({ ok: true, ligado: !!cfg.ligado, whatsapp: String(cfg.whatsapp || "").replace(/\D/g, ""), tipos: Object.keys(TIPOS), limite: lim, restantes: Math.max(0, lim - (u.porIp[hh] || 0)), esgotadoHoje: u.total >= Number(cfg.tetoDia), videos: videosSeguros(cfg) });
     }
 
     if (op === "buscarLink") {

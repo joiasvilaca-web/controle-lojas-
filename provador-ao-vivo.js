@@ -11,6 +11,7 @@
   var MODELO_ROSTO = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
   var MODELO_MAO = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
+  var MODELO_RECORTE = 'https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite';
   var TIPOS_ROSTO = { colar: 1, brinco: 1 };
   var TIPOS_MAO = { anel: 1, pulseira: 1, relogio: 1 };
   function suportado(tipo) { return !!(TIPOS_ROSTO[tipo] || TIPOS_MAO[tipo]); }
@@ -103,7 +104,49 @@
     if (x1 < 0) return { ok: false, x0: 0, y0: 0, x1: w - 1, y1: h - 1 };
     return { ok: ok, x0: x0, y0: y0, x1: x1, y1: y1 };
   }
-  function recortar(src) {            // navegador: devolve Promise<canvas com a joia sem fundo e justa à caixa>
+  // R-201: aplica a máscara da IA (quem tem o mesmo valor do ponto tocado é a joia). Puro, em RGBA.
+  function aplicarMascara(d, w, h, mask, mw, mh, px, py) {
+    var mx = Math.min(mw - 1, Math.max(0, Math.round(px * (mw - 1)))), my = Math.min(mh - 1, Math.max(0, Math.round(py * (mh - 1))));
+    var fg = mask[my * mw + mx], x, y, dentro = 0;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var m = mask[Math.min(mh - 1, Math.floor(y * mh / h)) * mw + Math.min(mw - 1, Math.floor(x * mw / w))] === fg;
+      d[(y * w + x) * 4 + 3] = m ? 255 : 0; if (m) dentro++;
+    }
+    var cob = dentro / (w * h);
+    if (cob < 0.02 || cob > 0.92) return { ok: false, cob: cob, x0: 0, y0: 0, x1: w - 1, y1: h - 1 };   // pegou nada ou a foto toda
+    var c = caixa(d, w, h, true); c.cob = cob; return c;
+  }
+  function segmentadorIA() {
+    if (!cache.seg) cache.seg = carregarMP().then(function (o) {
+      var opc = function (del) { return { baseOptions: { modelAssetPath: MODELO_RECORTE, delegate: del }, outputCategoryMask: true, outputConfidenceMasks: false }; };
+      return o.m.InteractiveSegmenter.createFromOptions(o.f, opc('GPU')).catch(function () { return o.m.InteractiveSegmenter.createFromOptions(o.f, opc('CPU')); });
+    });
+    return cache.seg;
+  }
+  function recortarIA(canvas, w, h, ponto) {      // → máscara aplicada no canvas, ou null
+    return segmentadorIA().then(function (seg) {
+      return new Promise(function (ok) {
+        var feito = false, fim = function (v) { if (!feito) { feito = true; ok(v); } };
+        setTimeout(function () { fim(null); }, 12000);
+        try {
+          seg.segment(canvas, { keypoint: { x: ponto.x, y: ponto.y } }, function (r) {
+            try {
+              var m = r && r.categoryMask; if (!m) return fim(null);
+              var arr = m.getAsUint8Array(), g = canvas.getContext('2d'), im = g.getImageData(0, 0, w, h);
+              var c = aplicarMascara(im.data, w, h, arr, m.width, m.height, ponto.x, ponto.y);
+              if (c.ok) g.putImageData(im, 0, 0);
+              try { m.close(); } catch (e) {}
+              fim(c.ok ? c : null);
+            } catch (e) { fim(null); }
+          });
+        } catch (e) { fim(null); }
+      });
+    }).catch(function () { return null; });
+  }
+  // navegador: Promise<canvas com a joia sem fundo, justa à caixa>. ponto = onde a pessoa tocou na joia (padrão: centro).
+  // _semFundo = true quando recortou (IA ou fundo liso); false = não deu: NÃO desenhar quadrado.
+  function recortar(src, ponto) {
+    ponto = ponto || { x: 0.5, y: 0.5 };
     return new Promise(function (ok, falha) {
       var img = new Image();
       img.onload = function () {
@@ -111,12 +154,19 @@
         var w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
         var c = document.createElement('canvas'); c.width = w; c.height = h;
         var g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
-        var im = g.getImageData(0, 0, w, h), r = removerFundo(im.data, w, h);
-        g.putImageData(im, 0, 0);
-        var bw = r.x1 - r.x0 + 1, bh = r.y1 - r.y0 + 1;
-        var c2 = document.createElement('canvas'); c2.width = bw; c2.height = bh;
-        c2.getContext('2d').drawImage(c, r.x0, r.y0, bw, bh, 0, 0, bw, bh);
-        c2._semFundo = r.ok; ok(c2);
+        function fecha(r, via) {
+          var bw = r.x1 - r.x0 + 1, bh = r.y1 - r.y0 + 1;
+          var c2 = document.createElement('canvas'); c2.width = bw; c2.height = bh;
+          c2.getContext('2d').drawImage(c, r.x0, r.y0, bw, bh, 0, 0, bw, bh);
+          c2._semFundo = !!r.ok; c2._via = via; ok(c2);
+        }
+        recortarIA(c, w, h, ponto).then(function (r) {
+          if (r) return fecha(r, 'ia');
+          g.drawImage(img, 0, 0, w, h);                       // IA falhou: volta à foto original e tenta fundo liso
+          var im = g.getImageData(0, 0, w, h), r2 = removerFundo(im.data, w, h);
+          if (r2.ok) g.putImageData(im, 0, 0);
+          fecha(r2, r2.ok ? 'cor' : 'nenhum');
+        });
       };
       img.onerror = falha; img.src = src;
     });
@@ -152,6 +202,9 @@
     '.pva .dica{position:absolute;left:12px;right:12px;bottom:10px;text-align:center;font-size:14px;background:rgba(0,0,0,.55);border-radius:12px;padding:8px 10px}' +
     '.pva .base{display:flex;justify-content:center;align-items:center;gap:14px;padding:12px 14px calc(14px + env(safe-area-inset-bottom))}' +
     '.pva .foto{width:72px;height:72px;min-width:72px;background:#fff;border:5px solid #c9a24a;padding:0}' +
+    '.pva .mini{position:absolute;z-index:3;top:64px;left:12px;width:84px;background:rgba(255,255,255,.92);border-radius:12px;padding:4px;line-height:0;touch-action:none}' +
+    '.pva .mini img{width:100%;max-height:96px;object-fit:contain;border-radius:8px}' +
+    '.pva .mini i{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border:2px solid #0b6b4f;border-radius:50%;background:rgba(11,107,79,.25);pointer-events:none}' +
     '.pva video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}';
 
   function abrir(o) {
@@ -161,7 +214,7 @@
     if (!document.getElementById('pva-css')) { var s = document.createElement('style'); s.id = 'pva-css'; s.textContent = CSS; document.head.appendChild(s); }
     var raizEl = document.createElement('div'); raizEl.className = 'pva';
     raizEl.innerHTML = '<div class="topo"><button type="button" data-x aria-label="Fechar">✕</button><b>Espelho ao vivo</b><button type="button" data-vira aria-label="Virar câmera">⟲</button></div>' +
-      '<div class="pal"><video playsinline muted autoplay></video><canvas></canvas><div class="dica" data-dica>Abrindo a câmera…</div></div>' +
+      '<div class="mini" data-mini title="Toque na joia para o recorte"><img alt="Sua joia"><i data-mira></i></div><div class="pal"><video playsinline muted autoplay></video><canvas></canvas><div class="dica" data-dica>Abrindo a câmera…</div></div>' +
       '<div class="base"><button type="button" data-menos aria-label="Diminuir">−</button><button type="button" class="foto" data-foto aria-label="Tirar foto"></button><button type="button" data-mais aria-label="Aumentar">+</button></div>';
     document.body.appendChild(raizEl);
     var $ = function (q) { return raizEl.querySelector(q); };
@@ -205,8 +258,8 @@
           estado.semRosto = nov.length ? 0 : (estado.semRosto || 0) + 1;
         } catch (e) { estado.pecas = null; }
       }
-      if (estado.pecas && estado.joia) {
-        msg(estado.tocou ? '' : 'Arraste para mover · pinça ou +/− muda o tamanho');
+      if (estado.pecas && estado.joia && !estado.semCorte) {
+        msg(estado.tocou ? '' : 'Fique na mesma posição da foto da joia · arraste para mover · pinça ou +/− muda o tamanho');
         estado.pecas.forEach(function (p) { peca(p, vw, esp); });
       } else if (estado.det) {
         msg(TIPOS_MAO[o.tipo] ? 'Mostre a mão para a câmera, com os dedos abertos.' : 'Mostre o rosto de frente, com boa luz.');
@@ -252,17 +305,31 @@
     };
 
     msg('Abrindo a câmera…');
-    var pronta = recortar(o.joia).then(function (c) { estado.joia = c; });
+    var mini = $('[data-mini]'), miniImg = mini.querySelector('img'), mira = mini.querySelector('[data-mira]');
+    miniImg.src = o.joia;
+    function posMira(p) { var r = miniImg.getBoundingClientRect(), m = mini.getBoundingClientRect(); mira.style.left = (r.left - m.left + p.x * r.width) + 'px'; mira.style.top = (r.top - m.top + p.y * r.height) + 'px'; }
+    function refazer(p) {
+      estado.joia = null; estado.semCorte = false; msg('Recortando a joia…');
+      return recortar(o.joia, p).then(function (c) { estado.joia = c; estado.semCorte = !c._semFundo; posMira(p); if (estado.semCorte) msg('Não consegui separar a joia. Toque nela na miniatura ao lado, ou use uma foto da joia solta.'); });
+    }
+    miniImg.addEventListener('load', function () { posMira(estado.ponto || { x: .5, y: .5 }); });
+    mini.addEventListener('click', function (e) {
+      var r = miniImg.getBoundingClientRect(); if (!r.width) return;
+      var p = { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+      estado.ponto = p; refazer(p);
+    });
+    estado.ponto = { x: .5, y: .5 };
+    var pronta = recortar(o.joia, estado.ponto).then(function (c) { estado.joia = c; estado.semCorte = !c._semFundo; posMira(estado.ponto); });
     return ligarCamera().then(function () {
       desenhar(); msg('Preparando o espelho…');
       return Promise.all([pronta, criar(o.tipo).then(function (det) { estado.det = det; })]);
-    }).then(function () { msg(''); }).catch(function (e) {
+    }).then(function () { msg(estado.semCorte ? 'Não consegui separar a joia. Toque nela na miniatura ao lado, ou use uma foto da joia solta.' : ''); }).catch(function (e) {
       var m = (e && e.name === 'NotAllowedError') ? 'Permita o uso da câmera para usar o espelho.' : 'Não consegui abrir o espelho agora. Use a foto.';
       fim(); throw new Error(m);
     });
   }
 
-  var API = { abrir: abrir, suportado: suportado, geometria: geometria, suavizar: suavizar, removerFundo: removerFundo, recortar: recortar };
+  var API = { aplicarMascara: aplicarMascara, abrir: abrir, suportado: suportado, geometria: geometria, suavizar: suavizar, removerFundo: removerFundo, recortar: recortar };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   raiz.ProvadorVivo = API;
 })(typeof window !== 'undefined' ? window : globalThis);
