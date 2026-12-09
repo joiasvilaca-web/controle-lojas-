@@ -13,6 +13,7 @@
 //   op:'naoBipadas'     { rodadaId, localId } → { naoBipadas }   (ao vivo)
 //   op:'resultado'      { rodadaId } → { resultado }   (gestão: por loja, não bipadas, problemas, decisões de crédito)
 //   op:'decidirCredito' { rodadaId, seq, acao:'tirar'|'manter' }   (só diretoria; via cancelada que foi reaberta)
+//   op:'resolverProblema' { rodadaId, seq, acao?:'reabrir', nota? }   (gestão: dá baixa num problema do resultado)
 //   op:'fecharRodada'   { id }   (só diretoria; sem loja em andamento)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -332,10 +333,10 @@ async function montarResultado(rodada: any, config: any) {
     if (!(Array.isArray(l.problemas) && l.problemas.length)) continue;
     const ct = ctMap[l.contagem_id] || {}; const a = l.antes || {};
     const cred = l.problemas.find((p: any) => p.tipo === "credito");
-    problemas.push({ seq: l.seq, local_id: l.local_id || ct.local_id, local: rotuloLocal(config, l.local_id || ct.local_id), codigo: l.codigo_via || l.codigo_lido, cliente: a.cliente || "", antes: STATUS_NOME[a.status] || a.status || "", depois: STATUS_NOME[ct.status] || ct.status || "", textos: l.problemas.filter((p: any) => p.tipo !== "credito").map((p: any) => p.texto), credito: cred ? { valor: cred.valor, texto: cred.texto, decisao: l.decisao || null } : null, por: l.lido_por, em: l.lido_em });
+    problemas.push({ seq: l.seq, local_id: l.local_id || ct.local_id, local: rotuloLocal(config, l.local_id || ct.local_id), codigo: l.codigo_via || l.codigo_lido, cliente: a.cliente || "", antes: STATUS_NOME[a.status] || a.status || "", depois: STATUS_NOME[ct.status] || ct.status || "", textos: l.problemas.filter((p: any) => p.tipo !== "credito").map((p: any) => p.texto), credito: cred ? { valor: cred.valor, texto: cred.texto, decisao: l.decisao || null } : null, por: l.lido_por, em: l.lido_em, resolvido: l.resolvido || null });
   }
   const todasFinalizadas = (lojas || []).length > 0 && (lojas || []).every((x: any) => x.estado === "finalizada");
-  return { geradoEm: new Date().toISOString(), rodada: { id: rodada.id, nome: rodada.nome, estado: rodada.estado }, lojas: porLoja, problemas, todasFinalizadas, creditosPendentes: problemas.filter((p) => p.credito && !p.credito.decisao).length };
+  return { geradoEm: new Date().toISOString(), rodada: { id: rodada.id, nome: rodada.nome, estado: rodada.estado }, lojas: porLoja, problemas, todasFinalizadas, creditosPendentes: problemas.filter((p) => p.credito && !p.credito.decisao).length, problemasAbertos: problemas.filter((p) => !p.resolvido).length };
 }
 
 Deno.serve(async (req: Request) => {
@@ -464,6 +465,15 @@ Deno.serve(async (req: Request) => {
       const { data: row } = await admin.from("ordens_servico").select("id,payload").eq("id", l.via_id).maybeSingle();
       if (row) { const pl = row.payload || {}; pl.historico = Array.isArray(pl.historico) ? pl.historico : []; pl.historico.push({ em: new Date().toISOString(), por: user.nome, acao: acao === "tirar" ? `Inventário de vias: crédito do cancelamento retirado do cliente (${moeda(decisao.valor)})` : "Inventário de vias: crédito do cancelamento mantido para o cliente" }); await admin.from("ordens_servico").update({ payload: pl, updated_at: new Date().toISOString() }).eq("id", row.id); }
       return json({ ok: true, decisao });
+    }
+    if (op === "resolverProblema") {
+      if (!c.gestao) return json({ error: "Só a gestão dá baixa nos problemas do inventário." }, 403);
+      const { data: l } = await admin.from("inventario_vias_leituras").select("seq,desfeita,problemas").eq("rodada_id", String(body.rodadaId || "")).eq("seq", Number(body.seq)).maybeSingle();
+      if (!l || l.desfeita) return json({ error: "Leitura não encontrada." }, 404);
+      if (!Array.isArray(l.problemas) || !l.problemas.length) return json({ error: "Esta leitura não tem problema." }, 400);
+      const resolvido = body.acao === "reabrir" ? null : { por: user.nome, em: new Date().toISOString(), nota: String(body.nota || "").trim().slice(0, 300) };
+      const { error } = await admin.from("inventario_vias_leituras").update({ resolvido }).eq("seq", l.seq); if (error) throw error;
+      return json({ ok: true, resolvido });
     }
     if (op === "fecharRodada") {
       if (!c.diretoria) return json({ error: "Só a diretoria fecha o inventário." }, 403);
