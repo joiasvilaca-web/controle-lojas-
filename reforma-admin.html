@@ -82,9 +82,14 @@
   /* lista de pedidos / estimativas */
   .lista{display:grid;gap:8px;}
   /* 09/12 (R-202): Pedidos = serviço + fabricação juntos, em quadro por status */
-  .quadro{display:flex;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:10px;}
-  .qcol{flex:0 0 280px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius);padding:8px;min-height:90px;}
-  .qcol h3{font-size:13px;margin:2px 4px 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--ink);} .qcol h3 b{font-weight:600;font-size:12px;color:var(--ink-faint);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:1px 8px;}
+  .quadro{display:flex;gap:8px;align-items:flex-start;padding-bottom:10px;}
+  .qcol{flex:1 1 0;min-width:0;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius);padding:6px;} .qcol.aberta{flex:3.2 1 0;}
+  .qcol h3{margin:0;font-size:13px;} .qcol h3 button{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:flex;flex-direction:column;gap:6px;align-items:flex-start;padding:6px 6px;border-radius:8px;color:var(--ink);line-height:1.2;font-size:12.5px;font-weight:600;}
+  .qcol h3 button:hover{background:var(--surface);} .qcol h3 button:focus-visible{outline:none;box-shadow:var(--t-ring);}
+  .qcol.aberta h3 button{flex-direction:row;align-items:center;justify-content:space-between;font-size:13px;gap:8px;margin-bottom:6px;}
+  .qcol h3 .qn{font-weight:700;font-size:12px;color:var(--ink-soft);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:1px 8px;} .qcol h3 .qn.tem{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);}
+  .qcol h3 .qs{font-size:11px;color:var(--ink-faint);} .qcol:not(.aberta) .qcorpo{display:none;}
+  .qcol h3 .qt{overflow-wrap:anywhere;hyphens:auto;}
   .qcol .vazio{font-size:12.5px;color:var(--ink-faint);padding:8px 4px;}
   .qcard{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 11px;margin-bottom:8px;cursor:pointer;display:block;box-shadow:var(--t-shadow-sm);}
   .qcard:hover{border-color:var(--line-strong);} .qcard:focus-visible{outline:none;box-shadow:var(--t-ring);}
@@ -94,7 +99,7 @@
   .qcard .resumo{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .qcard .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;}
   .qcard .pe{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:12.5px;color:var(--ink-soft);}
   .qcard .pe .btn{min-height:34px;padding:4px 10px;}
-  @media (max-width:760px){ .quadro{flex-direction:column;overflow:visible;} .qcol{flex:1 1 auto;width:100%;box-sizing:border-box;} }
+  @media (max-width:760px){ .quadro{flex-direction:column;} .qcol,.qcol.aberta{flex:1 1 auto;width:100%;box-sizing:border-box;} .qcol:not(.aberta) h3 button{flex-direction:row;align-items:center;justify-content:space-between;} }
   .ped{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px;cursor:pointer;display:grid;grid-template-columns:110px minmax(0,1.5fr) minmax(0,1.2fr) auto;gap:6px 18px;align-items:center;box-shadow:var(--t-shadow-sm);transition:border-color .15s,box-shadow .15s;}
   .ped:hover{border-color:var(--line-strong);box-shadow:var(--t-shadow);} .ped:focus-visible{outline:none;box-shadow:var(--t-ring);}
   .ped .cod{font-weight:700;font-size:15px;color:var(--accent);font-variant-numeric:tabular-nums;}
@@ -600,13 +605,16 @@ function cardPedido(p){
       ${tel?`<button type="button" class="btn btn-wa btn-sm" data-wa="${escapeHtml(p.id)}" aria-label="Enviar WhatsApp para ${escapeHtml(p.cliente&&p.cliente.nome||'')}" title="Enviar WhatsApp">${ic('whatsapp',16)}</button>`:''}</div>
     <div class="sub">${fmtDataHora(p.criadoEm)}</div></div>`;
 }
+const colsAbertas = new Set();   // 09/12 (R-202): colunas começam recolhidas; clicar no título abre/fecha
 function renderLista(){
   const lista = document.getElementById('lista'); document.getElementById('resumoFila').textContent = pedidos.length ? (pedidos.length===1 ? '1 pedido' : `${pedidos.length} pedidos`) : '';
   if(!pedidos.length){ lista.classList.remove('quadro'); lista.innerHTML = estadoHtml('busca', 'Nenhum pedido encontrado', 'Confira a busca ou abra “Filtros” e marque outros status, outra loja ou outro período.'); return; }
   lista.classList.add('quadro');
   const cols = COLUNAS.filter(([st])=> statusSel.has(st) || pedidos.some(p=>p.status===st));
   lista.innerHTML = cols.map(([st, nome])=>{ const doSt = pedidos.filter(p=>p.status===st);
-    return `<section class="qcol" aria-label="${escapeHtml(nome)}"><h3>${escapeHtml(nome)} <b>${doSt.length}</b></h3>${doSt.map(cardPedido).join('') || '<div class="vazio">Nenhum pedido.</div>'}</section>`; }).join('');
+    const ab = colsAbertas.has(st);
+    return `<section class="qcol${ab?' aberta':''}" data-col="${st}"><h3><button type="button" aria-expanded="${ab}" data-colbtn="${st}"><span class="qt">${escapeHtml(nome)}</span><span class="qn${doSt.length?' tem':''}">${doSt.length}</span></button></h3><div class="qcorpo">${doSt.map(cardPedido).join('') || '<div class="vazio">Nenhum pedido.</div>'}</div></section>`; }).join('');
+  lista.querySelectorAll('[data-colbtn]').forEach(b=>b.addEventListener('click', ()=>{ const st=b.dataset.colbtn; if(colsAbertas.has(st)) colsAbertas.delete(st); else colsAbertas.add(st); renderLista(); }));
   lista.querySelectorAll('.qcard').forEach(el=>{
     el.addEventListener('click', ev=>{ if(ev.target.closest('[data-wa]')) return; abrirPedido(el.dataset.id); });
     el.addEventListener('keydown', ev=>{ if(ev.target!==el) return; if(ev.key==='Enter'||ev.key===' '){ ev.preventDefault(); abrirPedido(el.dataset.id); } });
