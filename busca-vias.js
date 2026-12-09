@@ -68,6 +68,8 @@
       + '.bv-acoes{display:flex;gap:8px;justify-content:flex-end;padding:0 14px 14px;flex-wrap:wrap;}'
       + '.bv-b{min-height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--line-strong,#b8c0c8);background:var(--surface,#fff);color:inherit;font:inherit;font-weight:600;cursor:pointer;}'
       + '.bv-b.pri{background:var(--t-primary-strong,#1f5f7a);border-color:var(--t-primary-strong,#1f5f7a);color:#fff;}'
+      + '.bv-b.dest{background:#c2410c;border-color:#9a3412;color:#fff;font-weight:800;letter-spacing:.02em;text-transform:uppercase;box-shadow:0 0 0 3px rgba(194,65,12,.28),0 6px 14px -6px rgba(154,52,18,.7);}'
+      + '.bv-b.dest:hover,.bv-b.dest:active{background:#9a3412;}'
       + '@media(max-width:760px){.bv-campo,.bv-b{min-height:44px;}}';
     document.head.appendChild(s);
   }
@@ -91,7 +93,7 @@
     el.innerHTML = '<div class="bv-secao"><div class="bv-linha"><span class="bv-rot">' + esc(titulo) + '</span>'
       + '<input class="bv-campo" type="search" autocomplete="off" placeholder="Nome, código da via, telefone, vendedora, produto…" aria-label="' + esc(titulo) + '">'
       + '<button type="button" class="bv-b pri" data-bv-buscar>Buscar</button>'
-      + (opts.botaoExtra ? '<button type="button" class="bv-b" data-bv-topo>' + esc(opts.botaoExtra.rotulo) + '</button>' : '') + '</div>'
+      + (opts.botaoExtra ? '<button type="button" class="bv-b' + (opts.botaoExtra.destaque ? ' dest' : '') + '" data-bv-topo>' + esc(opts.botaoExtra.rotulo) + '</button>' : '') + '</div>'
       + '<div class="bv-dica">' + esc(opts.dica || 'Sem filtro de data. Partes do nome, juntas ou separadas. Com o leitor de código, a via abre sozinha.') + '</div>'
       + '<div class="bv-lista" style="display:none;"></div></div>';
     var campo = el.querySelector('.bv-campo'), lista = el.querySelector('.bv-lista'), seq = 0, naTela = typeof opts.aoDigitar === 'function', tDig = null;
