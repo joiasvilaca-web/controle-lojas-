@@ -1,4 +1,4 @@
-// inventario-vias v1 (07/12/2026, R-189) — Inventário de O.S. (vias de pedido): rodada aberta pela diretoria, contagens por LOCAL + STATUS, bip, peso na hora, Sincronizar vias, rescaldo no fim da rodada.
+// inventario-vias v2 (09/12/2026, R-189 + R-208: ORDENS DE PRODUÇÃO também se bipam — só conferem, nunca mudam status) — v1 (07/12/2026, R-189) — Inventário de O.S. (vias de pedido): rodada aberta pela diretoria, contagens por LOCAL + STATUS, bip, peso na hora, Sincronizar vias, rescaldo no fim da rodada.
 // POST { senha, op, ... }  (senha = token de sessão sess_…). Só mexe em ordens_servico (pedidos); nunca em vendas. Tabelas: inventario_vias_rodadas / _contagens / _leituras (RLS, sem grant: só esta função).
 //   op:'init'             {} → { usuario, locais, statusPorLocal, statusNomes, rodada (aberta ou última), contagens, rodadas }
 //   op:'abrirRodada'      { nome? }                 (só diretoria)
@@ -90,6 +90,19 @@ async function acharVia(cod: string): Promise<{ id: string; payload: any } | nul
   }
   return null;
 }
+/** R-208: Ordem de Produção (tabela ordens_producao, código OP-001…). O inventário só CONFERE a ordem (onde está); status e pesos seguem o fluxo da Produção. */
+const STATUS_OP_PARA_INV: Record<string, string> = { aprovado: "aguardando", enviado_fabrica: "enviado_fabrica", em_producao: "em_producao", pendencia: "pendencia", liberado_fabrica: "oficina_pronto" };
+const STATUS_OP_NOME: Record<string, string> = { aguardando_lojas: "AGUARDANDO LOJAS", aguardando_diretoria: "AGUARDANDO DIRETORIA", aprovado: "APROVADA", enviado_fabrica: "ENVIADA P/ FÁBRICA", em_producao: "EM PRODUÇÃO", pendencia: "PENDÊNCIA", liberado_fabrica: "LIBERADA PELA FÁBRICA", distribuido: "DISTRIBUÍDA", recusado: "RECUSADA" };
+async function acharOP(cod: string): Promise<{ id: string; payload: any } | null> {
+  const m = /^OP-?(\d{1,6})$/.exec(cod); if (!m) return null;
+  const tentativas = Array.from(new Set([`OP-${m[1]}`, `OP-${m[1].padStart(3, "0")}`]));
+  for (const t of tentativas) {
+    const { data, error } = await admin.from("ordens_producao").select("id,payload").eq("payload->>codigo", t).limit(1);
+    if (error) throw error;
+    if (data && data.length) return data[0];
+  }
+  return null;
+}
 function snapshotAntes(pl: any) {
   return {
     status: pl.status || "", statusEm: pl.statusEm || null, localAtual: pl.localAtual || null, localFisico: pl.localFisico || null,
@@ -130,6 +143,12 @@ async function calcularRescaldo(rodadaId: string, config: any) {
     for (const r of data || []) if (!vistas.has(r.id)) lista.push({ id: r.id, codigo: r.codigo || "", status: r.status, cliente: r.cliente || "", lojaId: r.lojaId || "", local: r.local || "", data: r.data || "" });
     if (!data || data.length < 1000) break;
   }
+  // R-208: ordens de produção em aberto que ninguém bipou (entram como Fábrica)
+  {
+    const { data: ops, error: eop } = await admin.from("ordens_producao").select("id,codigo:payload->>codigo,status:payload->>status,titulo:payload->>titulo,data:payload->>dataPrevista").in("payload->>status", Object.keys(STATUS_OP_PARA_INV)).limit(5000);
+    if (eop) throw eop;
+    for (const o of ops || []) if (!vistas.has(o.id)) lista.push({ id: o.id, codigo: o.codigo || "", status: STATUS_OP_PARA_INV[o.status] || o.status, cliente: "ORDEM DE PRODUÇÃO · " + (o.titulo || ""), lojaId: LOJA_FABRICA, local: "fabrica", data: o.data || "" });
+  }
   const porLoja: Record<string, Record<string, number>> = {};
   for (const v of lista) { const lj = v.lojaId || "?"; (porLoja[lj] = porLoja[lj] || {}); porLoja[lj][v.status] = (porLoja[lj][v.status] || 0) + 1; }
   lista.sort((a, b) => (a.lojaId + a.status + a.codigo).localeCompare(b.lojaId + b.status + b.codigo));
@@ -144,6 +163,23 @@ async function lerUma(c: Ctx, ct: any, l: any) {
   const base: any = { contagem_id: ct.id, rodada_id: ct.rodada_id, cid, codigo_lido: lido.slice(0, 80), como: ["leitor", "camera", "digitado"].includes(l.como) ? l.como : "digitado", lido_por: c.user.nome };
   const gravar = async (extra: any) => { const { data, error } = await admin.from("inventario_vias_leituras").insert({ ...base, ...extra }).select("*").single(); if (error) throw error; return { leitura: data }; };
   if (!cod) return { erro: "Código vazio." };
+  const op = await acharOP(cod);
+  if (op) {
+    const po = op.payload || {}; const so = String(po.status || "");
+    const identOp = { via_id: op.id, codigo_via: String(po.codigo || cod), antes: { tipo: "producao", status: so, cliente: String(po.titulo || ""), lojaId: LOJA_FABRICA } };
+    if (["distribuido", "recusado"].includes(so)) return gravar({ ...identOp, situacao: "cancelada", aviso: `Esta ordem de produção consta como ${STATUS_OP_NOME[so] || so}. Nada será alterado.` });
+    const { data: dupOp } = await admin.from("inventario_vias_leituras").select("seq,contagem_id").eq("rodada_id", ct.rodada_id).eq("via_id", op.id).eq("desfeita", false).in("situacao", ["ok", "pendencia"]).limit(1);
+    if (dupOp && dupOp.length) {
+      const { data: ctd } = await admin.from("inventario_vias_contagens").select("local_id,status").eq("id", dupOp[0].contagem_id).maybeSingle();
+      const onde = ctd ? `${rotuloLocal(c.config, ctd.local_id)} · ${STATUS_NOME[ctd.status] || ctd.status}` : "outra contagem";
+      return gravar({ ...identOp, situacao: "duplicada", aviso: `Esta ordem de produção já foi bipada nesta rodada (${onde}).` });
+    }
+    if (so === "pendencia") return gravar({ ...identOp, situacao: "pendencia", aviso: "Ordem de produção em PENDÊNCIA. Status não será alterado." });
+    const esperado = STATUS_OP_PARA_INV[so];
+    const avOp = ["ORDEM DE PRODUÇÃO: o inventário só confere onde ela está; o status não muda."];
+    if (esperado && esperado !== ct.status) avOp.push(`No sistema está ${STATUS_OP_NOME[so] || so} (contagem em ${STATUS_NOME[ct.status] || ct.status}).`);
+    return gravar({ ...identOp, situacao: "ok", aviso: avOp.join(" ") });
+  }
   const via = await acharVia(cod);
   if (!via) return gravar({ situacao: "inexistente", aviso: "Via não encontrada no sistema. Confira o código." });
   const pl = via.payload || {}; const st = String(pl.status || "");
@@ -299,6 +335,19 @@ Deno.serve(async (req: Request) => {
       const r = { lidas: (ls || []).length, mudaramStatus: 0, jaEstavam: 0, ignoradas: [] as any[], espelhos: 0 };
       const espelhar: string[] = [];
       for (const l of ls || []) {
+        if (String(l.via_id).startsWith("op_")) {
+          const { data: orow } = await admin.from("ordens_producao").select("id,payload").eq("id", l.via_id).maybeSingle();
+          if (!orow) { r.ignoradas.push({ codigo: l.codigo_via, motivo: "ordem de produção não encontrada" }); continue; }
+          const po = orow.payload || {};
+          if (["distribuido", "recusado"].includes(String(po.status))) { r.ignoradas.push({ codigo: l.codigo_via, motivo: `mudou para ${STATUS_OP_NOME[po.status] || po.status} depois do bip` }); continue; }
+          po.localFisico = { lojaId: ct.local_id, em: Date.now(), por: user.nome, rodadaId: ct.rodada_id };
+          po.historico = Array.isArray(po.historico) ? po.historico : [];
+          po.historico.push({ em: Date.now(), por: user.nome, acao: `Inventário de vias: ordem conferida em ${rotuloLocal(config, ct.local_id)} (status não alterado)` });
+          const { error: eo } = await admin.from("ordens_producao").update({ payload: po, updated_at: new Date().toISOString() }).eq("id", orow.id);
+          if (eo) { r.ignoradas.push({ codigo: l.codigo_via, motivo: "erro ao gravar: " + eo.message }); continue; }
+          await admin.from("inventario_vias_leituras").update({ aplicada: true }).eq("seq", l.seq);
+          r.jaEstavam++; continue;
+        }
         const { data: row } = await admin.from("ordens_servico").select("id,payload").eq("id", l.via_id).maybeSingle();
         if (!row) { r.ignoradas.push({ codigo: l.codigo_via, motivo: "via não encontrada" }); continue; }
         const pl = row.payload || {}; const st = String(pl.status || "");
