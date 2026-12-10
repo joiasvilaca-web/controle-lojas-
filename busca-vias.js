@@ -30,7 +30,7 @@
   async function lerTudo(tabela){
     var linhas = [];
     for (var pg = 0; pg < 200; pg++) {
-      var r = await gatewayCall({ op: 'selectPage', table: tabela, params: { from: linhas.length, tamanho: 1000 } });
+      var r = await gatewayCall({ op: 'selectPage', table: tabela, params: { from: pg * 1000, tamanho: 1000 } });
       if (!r || r.error) break;
       var lote = r.data || [];
       linhas.push.apply(linhas, lote);
