@@ -13,4 +13,8 @@ module.exports = { casos: [
     t.ok(/yapay_token_loja_\[a-z0-9_\]\+/.test(f), 'token Yapay só diretoria (lista de chaves)');
     t.ok(/data-cg="\$\{l\.id\}"/.test(a), 'seletor de gateway na tela');
   } },
+  { nome: 'R-212: Correios da Promoção usam as credenciais do Serviço On Line', bug: 'credenciais salvas no Serviço On Line não valiam na Promoção', rodar: async ({ t, ler }) => {
+    const f = ler('promo-api.ts');
+    t.ok(/CORREIOS_REFORMA/.test(f) && /from\("reforma_config"\)\.select\("payload"\)\.eq\("id", "segredos"\)/.test(f) && /correiosCodigoAcesso/.test(f), 'segredo() cai nas credenciais da Reforma');
+  } },
 ] };
