@@ -93,7 +93,8 @@
     el.innerHTML = '<div class="bv-secao"><div class="bv-linha"><span class="bv-rot">' + esc(titulo) + '</span>'
       + '<input class="bv-campo" type="search" autocomplete="off" placeholder="Nome, código da via, telefone, vendedora, produto…" aria-label="' + esc(titulo) + '">'
       + '<button type="button" class="bv-b pri" data-bv-buscar>Buscar</button>'
-      + (opts.botaoExtra ? '<button type="button" class="bv-b' + (opts.botaoExtra.destaque ? ' dest' : '') + '" data-bv-topo>' + esc(opts.botaoExtra.rotulo) + '</button>' : '') + '</div>'
+      + (opts.botaoExtra ? '<button type="button" class="bv-b' + (opts.botaoExtra.destaque ? ' dest' : '') + '" data-bv-topo>' + esc(opts.botaoExtra.rotulo) + '</button>' : '')
+      + (opts.botaoExtra2 ? '<button type="button" class="bv-b' + (opts.botaoExtra2.destaque ? ' dest' : '') + '" data-bv-topo2>' + esc(opts.botaoExtra2.rotulo) + '</button>' : '') + '</div>'
       + '<div class="bv-dica">' + esc(opts.dica || 'Sem filtro de data. Partes do nome, juntas ou separadas. Com o leitor de código, a via abre sozinha.') + '</div>'
       + '<div class="bv-lista" style="display:none;"></div></div>';
     var campo = el.querySelector('.bv-campo'), lista = el.querySelector('.bv-lista'), seq = 0, naTela = typeof opts.aoDigitar === 'function', tDig = null;
@@ -137,6 +138,8 @@
     });
     var bTopo = el.querySelector('[data-bv-topo]');
     if (bTopo) bTopo.addEventListener('click', function(){ if (opts.botaoExtra && opts.botaoExtra.fn) opts.botaoExtra.fn(); });
+    var bTopo2 = el.querySelector('[data-bv-topo2]');   // R-230: segundo botão (Pedidos: Entregar)
+    if (bTopo2) bTopo2.addEventListener('click', function(){ if (opts.botaoExtra2 && opts.botaoExtra2.fn) opts.botaoExtra2.fn(); });
     if (window.Leitor) Leitor.ligar(campo, function(cod){ buscar(cod, true); }, { espera: 120 });
     return { campo: campo, limpar: function(){ clearTimeout(tDig); seq++; campo.value = ''; mostrar(''); } };
   }

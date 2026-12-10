@@ -7149,9 +7149,10 @@ function renderPainel(main){
   /* MUDAR STATUS (guiado): 1) acha a via (nome, código, telefone ou leitor)  2) toca no novo status. Volta sozinho para a próxima via.
      A troca passa por trocarStatusOrdem: código do cliente na entrega, saldo, motivo do cancelamento, abandono, estoque etc. continuam valendo. */
   function modalMS(html){ const ov = document.getElementById('modalOverlay'); if(ov.classList.contains('show')) document.getElementById('modalBox').innerHTML = html; else openModal(html); }   // troca o conteúdo sem empilhar "voltar"
-  function abrirMudarStatusGuiado(aviso){
-    modalMS(`<h3>Mudar status</h3>
-      <p class="modal-sub"><b>1.</b> Ache a via &nbsp;·&nbsp; <b>2.</b> Toque no novo status. Pode usar o leitor de código.</p>
+  function abrirMudarStatusGuiado(aviso, modo){
+    const entregar = modo === 'entregar';   // R-230: botão Entregar — acha a via e já abre a entrega (saldo, código do cliente, estoque, quem recebeu)
+    modalMS(`<h3>${entregar ? 'Entregar' : 'Mudar status'}</h3>
+      <p class="modal-sub">${entregar ? '<b>1.</b> Ache a via &nbsp;·&nbsp; <b>2.</b> Confirme a entrega (saldo e código do cliente). Pode usar o leitor de código.' : '<b>1.</b> Ache a via &nbsp;·&nbsp; <b>2.</b> Toque no novo status. Pode usar o leitor de código.'}</p>
       ${aviso ? `<div class="ms-aviso ${aviso.ok?'ok':'erro'}">${ico(aviso.ok?'check':'alerta',15)} ${escapeHtml(aviso.texto)}</div>` : ''}
       <div class="field"><label for="msgBusca">Código da via, nome do cliente ou telefone</label><input id="msgBusca" type="search" autocomplete="off" placeholder="Ex.: JN84P ou Maria Silva"></div>
       <div id="msgLista" class="ms-lista"><div class="ms-vazio">Digite pelo menos 2 letras ou números, ou leia o código da via.</div></div>
@@ -7167,13 +7168,25 @@ function renderPainel(main){
       if(!achados.length){ lista.innerHTML = `<div class="ms-vazio">Nada encontrado para “${escapeHtml(q)}”.</div>`; return; }
       lista.innerHTML = achados.slice(0,8).map((o,i)=>`<button type="button" class="ms-via" data-i="${i}"><span class="ms-cod">${escapeHtml(viaTxt(o)||'—')}</span><span class="ms-cli">${escapeHtml(o.cliente||'Sem cliente')}<small>${escapeHtml([o.serviceTypeName, nomeLojaOrder(o), o.data?fmtDate(dataExibicaoVia(o.data)):''].filter(Boolean).join(' · '))}</small></span>${seloStatusHtml(o.status)}</button>`).join('')
         + (achados.length>8 ? `<div class="ms-vazio">Mais ${achados.length-8} — digite mais um pedaço do nome ou o código.</div>` : '');
-      lista.querySelectorAll('.ms-via').forEach(b=> b.addEventListener('click', ()=> abrirEscolhaStatus(achados[+b.dataset.i])));
+      lista.querySelectorAll('.ms-via').forEach(b=> b.addEventListener('click', ()=> abrir(achados[+b.dataset.i])));
     }
+    const abrir = o=> entregar ? entregarGuiado(o) : abrirEscolhaStatus(o);
     campo.addEventListener('input', desenhar);
-    campo.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); desenhar(); const ex = achados.filter(o=> sem(viaTxt(o))===sem(campo.value)); if(ex.length===1) abrirEscolhaStatus(ex[0]); else if(achados.length===1) abrirEscolhaStatus(achados[0]); } });
-    if(window.Leitor) Leitor.ligar(campo, cod=>{ if(!document.body.contains(campo)) return; campo.value = cod; desenhar(); const ex = achados.filter(o=> sem(viaTxt(o))===sem(cod)); if(ex.length===1) abrirEscolhaStatus(ex[0]); else if(achados.length===1) abrirEscolhaStatus(achados[0]); }, { espera:120 });
+    campo.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); desenhar(); const ex = achados.filter(o=> sem(viaTxt(o))===sem(campo.value)); if(ex.length===1) abrir(ex[0]); else if(achados.length===1) abrir(achados[0]); } });
+    if(window.Leitor) Leitor.ligar(campo, cod=>{ if(!document.body.contains(campo)) return; campo.value = cod; desenhar(); const ex = achados.filter(o=> sem(viaTxt(o))===sem(cod)); if(ex.length===1) abrir(ex[0]); else if(achados.length===1) abrir(achados[0]); }, { espera:120 });
     document.getElementById('msgFechar').addEventListener('click', ()=>{ closeModal(); renderTable(); });
     setTimeout(()=>{ try{ campo.focus(); }catch(e){} }, 60);
+  }
+  /* R-230: Entregar — mesma troca para 'entregue' do Mudar status (trocarStatusOrdem: saldo, código do cliente/terceiro/liberação, estoque, quem recebeu). */
+  async function entregarGuiado(ord){
+    if(!ord) return;
+    if(ord.status==='entregue'){ abrirMudarStatusGuiado({ ok:false, texto:(viaTxt(ord)||'Via')+' já está entregue.' }, 'entregar'); return; }
+    if(!statusPossiveis(ord).includes('entregue')){ abrirMudarStatusGuiado({ ok:false, texto:(viaTxt(ord)||'Via')+': '+(motivoSemMudarStatus(ord.status,'entregue')||'não pode ser entregue agora.') }, 'entregar'); return; }
+    closeModal();
+    await trocarStatusOrdem(ord, 'entregue', ()=>{});
+    const atual = (orders.find(o=>o.id===ord.id) || ord).status;
+    if(document.getElementById('modalOverlay').classList.contains('show')) return;
+    abrirMudarStatusGuiado(atual==='entregue' ? { ok:true, texto:(viaTxt(ord)||'Via')+' entregue. Pode achar a próxima.' } : { ok:false, texto:(viaTxt(ord)||'Via')+' continua em '+statusLabel(atual)+' (a entrega não foi concluída).' }, 'entregar');
   }
   function abrirEscolhaStatus(ord){
     if(!ord) return;
@@ -7614,6 +7627,7 @@ function renderPainel(main){
     registros: ()=> orders.filter(o=> o && (currentUser.nivel!=='oficina' || o.status!=='rascunho')),
     aoDigitar: t=>{ t = String(t||'').trim(); const novo = t.length>=2 ? t : ''; if(novo === fBusca.value) return; fBusca.value = novo; renderTable(); },
     botaoExtra: { rotulo:'Mudar status', destaque:true, fn: ()=> abrirMudarStatusGuiado() },
+    botaoExtra2: { rotulo:'Entregar', destaque:true, fn: ()=> abrirMudarStatusGuiado(null, 'entregar') },   // R-230
     dica: 'Digite e a lista abaixo já mostra o pedido, de qualquer data, loja e status. Só trocar o status? Use o seletor de status na linha da via ou o botão “Mudar status”. O código só mostra a via na lista (não abre a edição).',
     acoesExtra: ehVG ? (x=>[{ rotulo:'Imprimir', fn:()=>{ const o = orders.find(r=> r.id===x.id); if(o) escolherViaEImprimir(o); else showToast('Via não carregada nesta tela.'); } }, { rotulo:'Mudar status', fn: mudarStatusViaBusca }]) : null });
   if(ehVG){

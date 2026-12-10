@@ -68,7 +68,7 @@
             ? '<div class="rt-estado"><b>Retirada concluída</b><span>Recebida por <b style="display:inline">'+esc(ret.recebidoPor||'—')+'</b> em '+dh(ret.usadoEm)+' · '+esc(METODO[ret.metodo]||ret.metodo||'')+(ret.usadoPor?' · liberada por '+esc(ret.usadoPor):'')+'</span></div>'
             : '<p style="margin:0 0 8px;">Peça o <b>código de 6 dígitos</b>: o que aparece agora no link da via (muda a cada minuto) ou o código de terceiro que o cliente enviou à pessoa que vai retirar.</p>'
              +(ret.status==='ativo' && ret.portador?'<div class="rt-estado"><b>Cliente autorizou: '+esc(ret.portador)+'</b><span>Código de terceiro gerado em '+dh(ret.geradoEm)+' (vale 24 horas)'+'</span></div>':'')
-             +'<div class="rt-row" style="align-items:center;"><input class="rt-cod" maxlength="6" autocomplete="off" inputmode="numeric" pattern="[0-9]*" spellcheck="false" placeholder="000000" aria-label="Código de retirada" style="width:210px;"><button class="rt-btn pri" data-conf>Conferir código</button></div>'
+             +'<div class="rt-row" style="align-items:center;"><input class="rt-cod" maxlength="6" autocomplete="off" inputmode="numeric" pattern="[0-9]*" spellcheck="false" placeholder="000000" aria-label="Código de retirada" style="width:210px;"><button class="rt-btn pri" data-conf>Conferir código</button>'+(tel?'<button class="rt-btn" type="button" data-disp title="Manda de novo ao cliente o cartão da via (o código aparece nele)">Disparar código</button>':'')+'</div>'
              +'<div data-fluxo></div>'
              +'<div class="rt-row">'+(tel?'<button class="rt-btn" type="button" data-wa>Reenviar link ao cliente</button>':'')+'</div>')
          +(msg?'<div class="rt-msg '+(cls||'')+'">'+esc(msg)+'</div>':'')
@@ -81,6 +81,14 @@
           if(window.MarketingOff && !(await MarketingOff.permitir({ telefone:o.telefone, nome:o.cliente }))) return;
           if(window.WhatsAuto){ WhatsAuto.enviar({ telefone:tel, texto:txt, lojaId:o.lojaId||'', cliente:o.cliente||'', vendedora:o.vendedora||'', senha:o.senha, tipo:'retirada', registroId:o.id||'', via:o.via||'' }); return; }
           try{ showToast('Envio automático indisponível. Recarregue a página e tente de novo.'); }catch(e){ alert('Envio automático indisponível. Recarregue a página e tente de novo.'); }
+        };
+        // R-230: Disparar código — manda de novo só o CARTÃO da via (modelo aprovado do acompanhamento; o código que muda aparece nele). Mesmo custo de uma mensagem.
+        if((b=box.querySelector('[data-disp]'))) b.onclick=async function(){
+          var bt=this; if(window.MarketingOff && !(await MarketingOff.permitir({ telefone:o.telefone, nome:o.cliente }))) return;
+          if(!window.WhatsAuto){ try{ showToast('Envio automático indisponível. Recarregue a página e tente de novo.'); }catch(e){} return; }
+          bt.disabled=true; var tp={ os:'os', venda:'venda', orc:'orcamento' }[o.tipo]||'os';
+          try{ var okE=await WhatsAuto.enviar({ telefone:tel, texto:link, lojaId:o.lojaId||'', cliente:o.cliente||'', vendedora:o.vendedora||'', senha:o.senha, tipo:tp, registroId:o.id||'', via:o.via||'' }); try{ showToast(okE===false?'Não consegui disparar agora.':'Cartão da via enviado ao cliente.'); }catch(e){} }
+          finally{ setTimeout(function(){ bt.disabled=false; },4000); }
         };
         if(usado) return;
         var inp=box.querySelector('.rt-cod');

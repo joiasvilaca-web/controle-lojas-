@@ -160,6 +160,9 @@
           c2.getContext('2d').drawImage(c, r.x0, r.y0, bw, bh, 0, 0, bw, bh);
           c2._semFundo = !!r.ok; c2._via = via; ok(c2);
         }
+        // R-230: foto já recortada (fundo transparente) — usa como está, sem IA (a IA trocaria o recorte pelo fundo)
+        var a0 = g.getImageData(0, 0, w, h), tr = 0, tot = 0; for (var q = 3; q < a0.data.length; q += 16) { tot++; if (a0.data[q] < 200) tr++; }
+        if (tot && tr / tot > 0.05) { var cx = caixa(a0.data, w, h, true); if (cx.ok) return fecha(cx, 'png'); }
         recortarIA(c, w, h, ponto).then(function (r) {
           if (r) return fecha(r, 'ia');
           g.drawImage(img, 0, 0, w, h);                       // IA falhou: volta à foto original e tenta fundo liso
@@ -258,7 +261,12 @@
           estado.semRosto = nov.length ? 0 : (estado.semRosto || 0) + 1;
         } catch (e) { estado.pecas = null; }
       }
-      if (estado.pecas && estado.joia && !estado.semCorte) {
+      var manual = estado.joia && !estado.semCorte && !estado.pecas && (estado.semDet || (estado.semRosto || 0) > 45);
+      if (manual) {
+        if (!estado.pecaManual) estado.pecaManual = { x: vw / 2, y: vh * (TIPOS_ROSTO[o.tipo] ? 0.62 : 0.5), larg: vw * (o.tipo === 'colar' ? 0.5 : 0.28), rot: 0, ancora: 'centro', manual: true };
+        msg(estado.tocou ? '' : 'Não achei ' + (TIPOS_MAO[o.tipo] ? 'a mão' : 'o rosto') + ': arraste a joia até o lugar · pinça ou +/− muda o tamanho');
+        peca(estado.pecaManual, vw, false);
+      } else if (estado.pecas && estado.joia && !estado.semCorte) {
         msg(estado.tocou ? '' : 'Fique na mesma posição da foto da joia · arraste para mover · pinça ou +/− muda o tamanho');
         estado.pecas.forEach(function (p) { peca(p, vw, esp); });
       } else if (estado.det) {
@@ -270,6 +278,7 @@
       var larg = p.larg * k, alt = larg * J.height / J.width;
       var x = (esp ? vw - p.x : p.x) + estado.adj.dx * vw, y = p.y + estado.adj.dy * vw;
       var rot = esp ? -p.rot : p.rot;
+      if (p.ancora === 'topo' && !p.manual) { var vh2 = cv.height; if (y + alt > vh2 * 0.98) y = Math.max(alt * 0.1, vh2 * 0.98 - alt); }   // R-230: o pingente não some embaixo
       g.save(); g.translate(x, y); g.rotate(rot);
       if (p.lado === 'd') g.scale(-1, 1);                           // brinco da direita espelhado (par)
       if (p.ancora === 'topo') g.drawImage(J, -larg / 2, 0, larg, alt); else g.drawImage(J, -larg / 2, -alt / 2, larg, alt);
@@ -277,10 +286,10 @@
     }
 
     // arrastar / pinçar
-    var ptrs = {}, base = null;
+    var ptrs = {}, base = null, pal = $('.pal');
     function cvXY(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; }
-    cv.addEventListener('pointerdown', function (e) { cv.setPointerCapture(e.pointerId); ptrs[e.pointerId] = cvXY(e); base = null; estado.tocou = true; });
-    cv.addEventListener('pointermove', function (e) {
+    pal.addEventListener('pointerdown', function (e) { if (e.target.closest && e.target.closest('[data-mini]')) return; try { pal.setPointerCapture(e.pointerId); } catch (x) {} ptrs[e.pointerId] = cvXY(e); base = null; estado.tocou = true; });
+    pal.addEventListener('pointermove', function (e) {
       if (!ptrs[e.pointerId]) return;
       var ant = ptrs[e.pointerId], atual = cvXY(e), ids = Object.keys(ptrs);
       var ar = cv.height / cv.width;
@@ -293,7 +302,8 @@
       ptrs[e.pointerId] = atual;
     });
     function solta(e) { delete ptrs[e.pointerId]; }
-    cv.addEventListener('pointerup', solta); cv.addEventListener('pointercancel', solta);
+    pal.addEventListener('pointerup', solta); pal.addEventListener('pointercancel', solta); pal.addEventListener('lostpointercapture', solta);
+    pal.addEventListener('wheel', function (e) { e.preventDefault(); estado.adj.k = Math.max(0.3, Math.min(3, estado.adj.k * (e.deltaY < 0 ? 1.08 : 1 / 1.08))); }, { passive: false });
     $('[data-mais]').onclick = function () { estado.adj.k = Math.min(3, estado.adj.k * 1.12); };
     $('[data-menos]').onclick = function () { estado.adj.k = Math.max(0.3, estado.adj.k / 1.12); };
     $('[data-x]').onclick = fim;
@@ -322,7 +332,7 @@
     var pronta = recortar(o.joia, estado.ponto).then(function (c) { estado.joia = c; estado.semCorte = !c._semFundo; posMira(estado.ponto); });
     return ligarCamera().then(function () {
       desenhar(); msg('Preparando o espelho…');
-      return Promise.all([pronta, criar(o.tipo).then(function (det) { estado.det = det; })]);
+      return Promise.all([pronta, criar(o.tipo).then(function (det) { estado.det = det; }).catch(function () { estado.semDet = true; })]);
     }).then(function () { msg(estado.semCorte ? 'Não consegui separar a joia. Toque nela na miniatura ao lado, ou use uma foto da joia solta.' : ''); }).catch(function (e) {
       var m = (e && e.name === 'NotAllowedError') ? 'Permita o uso da câmera para usar o espelho.' : 'Não consegui abrir o espelho agora. Use a foto.';
       fim(); throw new Error(m);
