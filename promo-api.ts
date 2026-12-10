@@ -1,4 +1,4 @@
-// promo-api v10 (10/12/2026, R-211/R-212/R-214/R-215) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v11 (10/12/2026, R-211/R-212/R-214/R-215) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -275,11 +275,14 @@ async function confirmarPago(pedidoId: string, origem: string) {
   // R-215: o frete NÃO é item separado — entra no valor da peça (a loja não tem produto "frete"; o valor varia por pedido)
   const cli = p.cliente || {};
   let clienteId: string | null = null; try { clienteId = await sincronizarCliente(cli, env, p.loja_id); } catch (e) { console.error("sync cliente", e); }
+  const adquirente = pg.gateway === "yapay" ? "Yapay" : "Vindi"; const valorPago = num(pg.totalCobrado) || num(p.total);
   const payload = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
     codigoVia, criadoEm: Date.now(), criadoPor: "PROMOÇÃO ONLINE", vendedora: "PROMOÇÃO ONLINE", itens, estoqueConsumido: { [it.produtoId]: 1 }, estoqueLojaId: p.loja_id, clienteId: clienteId || undefined, valorTotal: pg.metodo === "cartao" ? (num(pg.totalCobrado) || num(p.total)) : num(p.total), ...(pg.metodo === "cartao" ? { valorAVista: num(p.total), acrescimoCartao: r2((num(pg.totalCobrado) || num(p.total)) - num(p.total)) } : {}), descTotalR: "",
     pagamentos: [{ data: hojeBR(), valor: num(pg.totalCobrado) || num(p.total), ...(pg.metodo === "cartao" ? { valorBase: num(pg.totalCobrado) || num(p.total), noTotal: true } : {}), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: pg.gateway || "vindi", vindiBillId: pg.vindiBillId || null, yapayToken: pg.yapayToken || null }],
     emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", promoPedidoId: p.id,
-    historico: [{ em: new Date().toISOString(), por: "PROMOÇÃO ONLINE", acao: `Venda criada pela promoção online (pedido #${p.numero}, ${origem}) — via ${codigoVia}` }] };
+    pgConfirmado: { em: new Date().toISOString(), adquirente, metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: valorPago, transacao: String(pg.yapayId || pg.vindiBillId || "") },
+    historico: [{ em: new Date().toISOString(), por: "PROMOÇÃO ONLINE", acao: `Venda criada pela promoção online (pedido #${p.numero}, ${origem}) — via ${codigoVia}` },
+      { em: new Date().toISOString(), por: adquirente.toUpperCase(), acao: `PG — Pagamento confirmado e autorizado pela adquirente (${adquirente}): ${pg.metodo === "cartao" ? "cartão " + (pg.parcelas || 1) + "x" : "Pix"} — R$ ${valorPago.toFixed(2).replace(".", ",")}${pg.yapayId || pg.vindiBillId ? " — transação " + (pg.yapayId || pg.vindiBillId) : ""}` }] };
   const { error: ev } = await admin.from("vendas_pdv").insert({ id: vendaId, payload }); if (ev) throw ev;
   await admin.rpc("registrar_movimento_estoque", { p_produto_id: it.produtoId, p_loja_id: p.loja_id, p_tipo_movimento: "venda", p_quantidade: -1, p_usuario: "PROMOÇÃO ONLINE", p_referencia_id: vendaId, p_observacao: "Promoção online #" + p.numero });
   await admin.from("estoque_reservas").update({ status: "baixada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");

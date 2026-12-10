@@ -974,6 +974,8 @@ async function bumpCodigoVia(tipo, lojaId){
 }
 /** Histórico da via (24/11): registra ações com data/hora e quem fez, mostrado no
  * "Ver venda". Mesmo padrão usado hoje só na Reserva. */
+/* R-216 (Felipe, 10/12): selo "PG" = pagamento confirmado/autorizado pela adquirente (Yapay/Vindi) — vendas da Promoção online. */
+function pgTag(v){ return (v && v.pgConfirmado) ? ` <span class="badge selo-ok" title="Pagamento confirmado e autorizado pela adquirente${v.pgConfirmado.adquirente?' ('+escapeHtml(v.pgConfirmado.adquirente)+')':''}">PG</span>` : ''; }
 function addHistorico(obj, acao){
   if(!obj) return;
   obj.historico = obj.historico || [];
@@ -3003,7 +3005,7 @@ function cancBuscar(){
 function cancSituacao(r){
   if(r.cancelada) return `<span class="badge selo-danger">Cancelada${r.reg.canceladoEm?' em '+fmtDate(cancDataLocal(r.reg.canceladoEm)):''}</span>`;
   if(r.tipo==='pedido') return `<span class="badge selo-info">${escapeHtml(({aguardando:'APROVADO',enviado_fabrica:'ENVIADO P/ FÁBRICA',em_producao:'EM PRODUÇÃO',pendencia:'PENDÊNCIA',oficina_pronto:'LIBERADO FÁBRICA',pronto:'DISPONÍVEL PARA RETIRADA',entregue:'ENTREGUE'})[r.reg.status]||r.reg.status||'')}</span>`;
-  return `<span class="badge selo-ok">Ativa</span>`;
+  return `<span class="badge selo-ok">Ativa</span>${r.tipo==='venda'?pgTag(r.reg):''}`;
 }
 function cancLojaSelectHtml(){
   if(!cancEhGestao()) return `<div class="field" style="max-width:220px;"><label>Loja</label><input value="${escapeHtml((window.__lojaAtual && window.__lojaAtual.nome) || 'Loja ativa')}" readonly></div>`;
@@ -3255,7 +3257,7 @@ function renderSemNota(main){
             return `<tr>
               <td class="so-mesa">${fmtDate(v.data)}</td>
               <td class="num so-mesa">${dias>30?`<span class="badge selo-danger">${dias}</span>`:dias}</td>
-              <td class="so-mesa">${escapeHtml(v.codigoVia||'—')}</td>
+              <td class="so-mesa">${escapeHtml(v.codigoVia||'—')}${pgTag(v)}</td>
               <td class="so-mesa">${escapeHtml(lojaNome(v.lojaId))}</td>
               <td class="c-cli"><span class="so-mesa cli-nome">${escapeHtml(v.cliente||'Não identificado')}</span>
                 <div class="so-cel"><div class="cel-topo"><span class="cli-nome">${escapeHtml(v.cliente||'Não identificado')}</span><span class="cel-total">${fmtMoeda(v.valorTotal)}</span></div>
@@ -3335,7 +3337,7 @@ function renderComNota(main){
         <tbody>
           ${lista.map(v=>`<tr>
               <td class="so-mesa">${fmtDate(v.data)}</td>
-              <td class="so-mesa">${escapeHtml(v.codigoVia||'—')}</td>
+              <td class="so-mesa">${escapeHtml(v.codigoVia||'—')}${pgTag(v)}</td>
               <td class="so-mesa">${escapeHtml(lojaNome(v.lojaId))}</td>
               <td class="c-cli"><span class="so-mesa cli-nome">${escapeHtml(v.cliente||'Não identificado')}</span>
                 <div class="so-cel"><div class="cel-topo"><span class="cli-nome">${escapeHtml(v.cliente||'Não identificado')}</span><span class="cel-total">${fmtMoeda(v.valorTotal)}</span></div>
@@ -3454,13 +3456,13 @@ function renderInterloja(main){
         <tbody>
           ${lista.map(v=>`<tr>
             <td class="so-mesa">${fmtDate(v.data)}</td>
-            <td class="so-mesa">${escapeHtml(v.codigoVia||'—')}</td>
+            <td class="so-mesa">${escapeHtml(v.codigoVia||'—')}${pgTag(v)}</td>
             <td class="so-mesa"><b>${escapeHtml(lojaAbrev(v.lojaSaidaId))}</b></td>
             <td class="so-mesa">${escapeHtml(lojaAbrev(v.lojaId))}</td>
             <td class="so-mesa">${v.emissaoNota==='sim' ? escapeHtml(lojaAbrev(v.lojaNotaId)) : '<span class="badge selo-neutro">Sem nota</span>'}</td>
             <td class="so-mesa">${v.lojaBaixaEstoqueId ? escapeHtml(lojaAbrev(v.lojaBaixaEstoqueId)) : '—'} ${v.baixaEstoqueConfirmada?'<span class="badge selo-ok">Feita</span>':'<span class="badge selo-wait">Pendente</span>'}</td>
             <td class="num so-mesa">${fmtMoeda(v.valorTotal)}</td>
-            <td class="c-cli so-cel"><div class="cel-topo"><span class="cli-nome">${escapeHtml(v.codigoVia||'Sem via')}</span><span class="cel-total">${fmtMoeda(v.valorTotal)}</span></div>
+            <td class="c-cli so-cel"><div class="cel-topo"><span class="cli-nome">${escapeHtml(v.codigoVia||'Sem via')}${pgTag(v)}</span><span class="cel-total">${fmtMoeda(v.valorTotal)}</span></div>
               <div class="cel-meta">${fmtDate(v.data)} · Joia de <b>${escapeHtml(lojaAbrev(v.lojaSaidaId))}</b> · Vendida por ${escapeHtml(lojaAbrev(v.lojaId))} · Nota ${v.emissaoNota==='sim' ? 'por '+escapeHtml(lojaAbrev(v.lojaNotaId)) : 'não emitida'}</div>
               <div class="selos-linha"><span class="badge ${v.baixaEstoqueConfirmada?'selo-ok':'selo-wait'}">Baixa ${v.baixaEstoqueConfirmada?'feita':'pendente'}${v.lojaBaixaEstoqueId?' em '+escapeHtml(lojaAbrev(v.lojaBaixaEstoqueId)):''}</span></div></td>
             <td class="acoes"><div class="acoes-linha">
@@ -6007,6 +6009,7 @@ function abrirDetalheVenda(v){
       ${(v.pagamentos||[]).filter(p=>p.formaId).map(p=>`<tr><td class="muted">${escapeHtml(paymentTypesMap[p.formaId]||'—')}</td><td class="num" style="text-align:left;">${fmtMoeda(p.valor)}</td></tr>`).join('')}
       <tr><td class="muted">Recebido</td><td class="num valor-ok" style="text-align:left;">${fmtMoeda(valorRecebidoExibir(v))}</td></tr>
       <tr><td class="muted">A receber</td><td class="num ${valorAReceberDe(v)>0.009?'valor-falta':''}" style="text-align:left;">${fmtMoeda(valorAReceberDe(v))}</td></tr>
+      ${v.pgConfirmado?`<tr><td class="muted">Pagamento</td><td>${pgTag(v).trim()} confirmado pela adquirente${v.pgConfirmado.adquirente?' ('+escapeHtml(v.pgConfirmado.adquirente)+')':''}</td></tr>`:''}
       <tr><td class="muted">Nota fiscal</td><td>${v.emissaoNota==='sim' ? `<span class="badge selo-ok">Com nota</span>${v.numeroNota?' nº '+escapeHtml(v.numeroNota):''}` : '<span class="badge selo-neutro">Sem nota</span>'}</td></tr>
       ${v.emissaoNota==='sim' ? `
         <tr><td class="muted">Empresa joia</td><td>${escapeHtml(nomeLoja(v.lojaSaidaId))}</td></tr>
