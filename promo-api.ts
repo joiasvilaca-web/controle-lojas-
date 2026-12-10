@@ -15,6 +15,8 @@ const so = (v: any) => String(v ?? "").replace(/\D/g, "");
 const txt = (v: any, n = 200) => String(v ?? "").trim().slice(0, n);
 const hojeBR = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 const LOJA_EC = "loja_ec";
+const FATOR_CARTAO = 1.2;   // R-214: cartão = à vista + 20%, em até 12x sem acréscimo (regra do app, condicoes-pagamento.js)
+const totalCartao = (v: number) => r2(num(v) * FATOR_CARTAO);
 
 // ---------- sessão do app ----------
 function sessaoValida(u: any, senha: string): boolean {
@@ -137,9 +139,9 @@ async function yapayCobrar(pc: any, p: any, metodo: string, parcelas: number, ca
   const corpo: any = { token_account: await yapayToken(p.loja_id), finger_print: fingerprint || undefined,
     customer: { name: cli.nome, email: cli.email, cpf: cli.cpf, contacts: [{ type_contact: "M", number_contact: cli.telefone }],
       addresses: e.cep ? [{ type_address: "D", postal_code: so(e.cep), street: e.logradouro, number: e.numero, completion: e.complemento || "", neighborhood: e.bairro, city: e.cidade, state: e.uf }] : undefined },
-    transaction: { order_number: "promo_" + p.numero, customer_ip: ipReq || undefined, shipping_price: String(r2(num(p.frete))), shipping_type: env.servico || "Frete", max_split_transaction: String(num(pc.parcelasMax) || 1),
+    transaction: { order_number: "promo_" + p.numero, customer_ip: ipReq || undefined, shipping_price: String(metodo === "cartao" ? totalCartao(p.frete) : r2(num(p.frete))), shipping_type: env.servico || "Frete", max_split_transaction: String(num(pc.parcelasMax) || 1),
       url_notification: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api?yapay=" + tok },
-    transaction_product: [{ description: it.nome || "Promoção", quantity: "1", price_unit: String(r2(num(it.preco))) }],
+    transaction_product: [{ description: it.nome || "Promoção", quantity: "1", price_unit: String(metodo === "cartao" ? r2(totalCartao(p.total) - totalCartao(p.frete)) : r2(num(it.preco))) }],
     payment: metodo === "pix" ? { payment_method_id: "27" } : { payment_method_id: String(cartao.metodoId || "3"), split: String(parcelas), card_name: cartao.nome, card_number: so(cartao.numero), card_expdate_month: cartao.mes, card_expdate_year: cartao.ano, card_cvv: cartao.cvv } };
   const r = await fetch(yapayBase(pc) + "/api/v3/transactions/payment", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(corpo) });
   const j = await r.json().catch(() => ({}));
@@ -163,7 +165,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const cli = p.cliente || {};
   const payload = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
     codigoVia, criadoEm: Date.now(), criadoPor: "PROMOÇÃO ONLINE", vendedora: "PROMOÇÃO ONLINE", itens, valorTotal: num(p.total), descTotalR: "",
-    pagamentos: [{ data: hojeBR(), valor: num(p.total), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: pg.gateway || "vindi", vindiBillId: pg.vindiBillId || null, yapayToken: pg.yapayToken || null }],
+    pagamentos: [{ data: hojeBR(), valor: num(pg.totalCobrado) || num(p.total), ...(pg.metodo === "cartao" ? { valorBase: num(p.total) } : {}), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: pg.gateway || "vindi", vindiBillId: pg.vindiBillId || null, yapayToken: pg.yapayToken || null }],
     emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", promoPedidoId: p.id,
     historico: [{ em: new Date().toISOString(), por: "PROMOÇÃO ONLINE", acao: `Venda criada pela promoção online (pedido #${p.numero}, ${origem}) — via ${codigoVia}` }] };
   const { error: ev } = await admin.from("vendas_pdv").insert({ id: vendaId, payload }); if (ev) throw ev;
@@ -186,7 +188,7 @@ async function opVer() {
   return { ok: true, ativa: true, promo: { id: promo.id, titulo: promo.titulo, descricao: promo.descricao, precoPromo: num(promo.preco_promo), precoCheio: num(promo.preco_cheio), midias: promo.midias || [], tipo: promo.tipo_provador, fim: promo.fim },
     restam: s.restam, esgotado: s.restam <= 0, envio: !!vendedora,
     retirada: comSaldo.filter((l) => l !== LOJA_EC && pc.lojas[l] && pc.lojas[l].retirada).map((l) => ({ id: l, nome: nomeLoja(l), restam: s.porLoja[l] })),
-    parcelasMax: num(pc.parcelasMax) || 1, freteGratisAcima: pc.freteGratisAcima || null,
+    parcelasMax: num(pc.parcelasMax) || 1, fatorCartao: FATOR_CARTAO, freteGratisAcima: pc.freteGratisAcima || null,
     gateway: vendedora ? (pc.lojas[vendedora].gateway === "yapay" ? "yapay" : "vindi") : "vindi", yapayAmbiente: pc.yapayAmbiente || "producao",
     vindiChavePublica: vendedora && pc.lojas[vendedora].gateway !== "yapay" ? (pc.lojas[vendedora].vindiChavePublica || "") : "", vindiAmbiente: pc.vindiAmbiente || "producao" };
 }
@@ -253,7 +255,7 @@ async function opPagar(b: any) {
     const a = String(pay.qrcode_path || ""), bq = String(pay.qrcode_original_path || "");
     const img = /^https?:/i.test(a) ? a : (/^https?:/i.test(bq) ? bq : ""); const copia = [a, bq].find((x) => x && !/^https?:/i.test(x)) || "";
     const pix = metodo === "pix" ? { copiaCola: copia, qrImagem: img } : null;
-    const pagamento = { ...(p.pagamento || {}), gateway: "yapay", metodo, parcelas, yapayToken: rr.t.token_transaction, yapayId: rr.t.transaction_id, yapayStatus: sid, pix };
+    const pagamento = { ...(p.pagamento || {}), gateway: "yapay", metodo, parcelas, totalCobrado: metodo === "cartao" ? totalCartao(p.total) : num(p.total), yapayToken: rr.t.token_transaction, yapayId: rr.t.transaction_id, yapayStatus: sid, pix };
     await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento, updated_at: new Date().toISOString() }).eq("id", p.id);
     if (sid === 6) { await confirmarPago(p.id, "yapay aprovado na hora"); return { ok: true, pago: true }; }
     if (metodo === "cartao" && [7, 89].includes(sid)) return { error: "O cartão foi recusado. Tente outro cartão ou o Pix." };
@@ -264,11 +266,11 @@ async function opPagar(b: any) {
   let custId = achado.customers && achado.customers[0] && achado.customers[0].id;
   if (!custId) { const c = await vindi(pc, p.loja_id, "POST", "/customers", { name: cli.nome, email: cli.email, registry_code: cli.cpf, code: "cpf_" + cli.cpf, phones: [{ phone_type: "mobile", number: "55" + cli.telefone }] }); custId = c.customer.id; }
   const bill: any = { customer_id: custId, payment_method_code: metodo === "pix" ? "pix" : "credit_card", installments: parcelas, code: "promo_" + p.numero + "_" + Date.now(),
-    bill_items: [{ product_id: lojaCfg.vindiProdutoId, amount: num(p.total), description: ((p.itens || [])[0] || {}).nome || "Promoção" }] };
+    bill_items: [{ product_id: lojaCfg.vindiProdutoId, amount: metodo === "cartao" ? totalCartao(p.total) : num(p.total), description: ((p.itens || [])[0] || {}).nome || "Promoção" }] };
   if (metodo === "cartao") { if (!b.gatewayToken) return { error: "Cartão não informado." }; bill.payment_profile = { gateway_token: String(b.gatewayToken) }; }
   const r = await vindi(pc, p.loja_id, "POST", "/bills", bill); const bl = r.bill || {};
   const pix = metodo === "pix" ? pixDaBill(bl) : null;
-  const pagamento = { ...(p.pagamento || {}), metodo, parcelas, vindiBillId: bl.id, vindiStatus: bl.status, pix };
+  const pagamento = { ...(p.pagamento || {}), metodo, parcelas, totalCobrado: metodo === "cartao" ? totalCartao(p.total) : num(p.total), vindiBillId: bl.id, vindiStatus: bl.status, pix };
   await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento, updated_at: new Date().toISOString() }).eq("id", p.id);
   if (bl.status === "paid") { await confirmarPago(p.id, "cartão aprovado na hora"); return { ok: true, pago: true }; }
   if (metodo === "cartao" && ["canceled", "rejected"].includes(String(bl.status))) return { error: "O cartão foi recusado. Tente outro cartão ou o Pix." };

@@ -239,3 +239,4 @@ Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Fel
 - 02/11–27/11 "Cancelamento: escolher crédito do cliente ou devolver o valor" → R-047 (30/11, sempre crédito).
 - 30/11 card Cancelamento no ADM → R-048 (PDV).
 - 18/09 "Cursor + Sonnet 4.6" → Cursor cancelado em 23/10; R-903.
+- **R-214** (10/12, Felipe) **Parcelado na Promoção segue a regra do app:** cartão = **à vista + 20%** (total × 1,2, frete incluso), em até **12x sem acréscimo** (ex.: R$ 399 à vista → R$ 478,80 = 12x de R$ 39,90); Pix = preço à vista. O valor cobrado no gateway (Vindi/Yapay) é o do cartão, e a venda no PDV grava `valor` da maquininha e `valorBase` = à vista (como R-020/R-021). Parcelas máx. nas Configurações da Promoção (usar 12). **Onde:** promo-api.ts (totalCartao, yapayCobrar, opPagar, confirmarPago), promo.html. **Teste:** 152
