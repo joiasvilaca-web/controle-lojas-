@@ -1133,7 +1133,10 @@ function agEditar(t, dataPadrao, modelo){
       <div class="field"><label>Data</label><input type="date" id="agfData" value="${escapeHtml(t.data||'')}"></div>
       <div class="field"><label>Hora</label><input type="time" id="agfHora" value="${escapeHtml(t.hora||'')}"></div>
     </div>
-    ${nova?`<p class="muted" style="margin:12px 0 0;">Salve a tarefa para comentar e anexar fotos ou documentos.</p>`:`<div class="ag-cm" id="agCm"><h3>Comentários e anexos</h3><div id="agCmLista" class="muted">Carregando…</div>
+    ${nova?`<div class="ag-cm" id="agNv"><h3>Fotos e anexos</h3><div id="agNvPend" class="ag-cm-pend"></div>
+      <div class="ag-cm-acoes"><button type="button" class="btn" id="agNvFoto">Tirar foto</button><button type="button" class="btn" id="agNvArq">Anexar foto ou arquivo</button></div>
+      <p class="muted erro-txt" id="agNvErro" style="display:none;margin:6px 0 0;"></p>
+      <input type="file" id="agNvInFoto" accept="image/*" capture="environment" hidden><input type="file" id="agNvInArq" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv" multiple hidden></div>`:`<div class="ag-cm" id="agCm"><h3>Comentários e anexos</h3><div id="agCmLista" class="muted">Carregando…</div>
       <div class="ag-cm-novo"><textarea id="agCmTxt" rows="2" maxlength="2000" placeholder="Escreva um comentário"></textarea><div id="agCmPend" class="ag-cm-pend"></div>
       <div class="ag-cm-acoes"><button type="button" class="btn" id="agCmFoto">Tirar foto</button><button type="button" class="btn" id="agCmArq">Anexar arquivo</button><button type="button" class="btn btn-accent" id="agCmEnviar">Enviar</button></div>
       <p class="muted erro-txt" id="agCmErro" style="display:none;margin:6px 0 0;"></p>
@@ -1244,6 +1247,21 @@ function agEditar(t, dataPadrao, modelo){
     cliente: cliSel, produto: prodSel,
     retorno: { data: document.getElementById('agfData').value || null, mensagem: document.getElementById('agfRetMsg').value.trim() },
   });
+  /* R-220: tarefa nova aceita foto/arquivo já na criação (entram como o 1º comentário depois de salvar) */
+  let nvPend = [];
+  if(nova){
+    const nvErro = m=>{ const e = document.getElementById('agNvErro'); e.textContent = m||''; e.style.display = m ? 'block' : 'none'; };
+    const nvPintar = ()=>{ const box = document.getElementById('agNvPend'); box.innerHTML = nvPend.map((p,i)=>`<span>${escapeHtml(p.nome)} · ${agFmtTam(p.tam)} <b data-rm="${i}" title="Remover">×</b></span>`).join(''); box.querySelectorAll('[data-rm]').forEach(b=> b.onclick = ()=>{ nvPend.splice(+b.dataset.rm,1); nvPintar(); }); };
+    const nvAdd = async files=>{ nvErro('');
+      for(const f of files){
+        if(nvPend.length>=5){ nvErro('No máximo 5 arquivos.'); break; }
+        try{ const p = await agLerArquivo(f); if(nvPend.reduce((a,x)=>a+x.tam,0)+p.tam > 10*1048576){ nvErro('Os arquivos juntos passam de 10 MB.'); break; } nvPend.push(p); }catch(e){ nvErro(e.message); }
+      }
+      nvPintar(); };
+    const inF = document.getElementById('agNvInFoto'), inA = document.getElementById('agNvInArq');
+    document.getElementById('agNvFoto').onclick = ()=> inF.click(); document.getElementById('agNvArq').onclick = ()=> inA.click();
+    inF.onchange = ()=>{ nvAdd([...inF.files]); inF.value=''; }; inA.onchange = ()=>{ nvAdd([...inA.files]); inA.value=''; };
+  }
   const gravar = async ()=>{
     const tarefa = montaTarefa(); const erro = document.getElementById('agfErro');
     const r = await tarefasApi({ op:'salvar', tarefa });
@@ -1252,7 +1270,13 @@ function agEditar(t, dataPadrao, modelo){
     const salvo = { ...r.data, posso_excluir: (t.id ? t.posso_excluir : true) };
     const i = estado.ag.tarefas.findIndex(x=>x.id===salvo.id);
     if(i>=0) estado.ag.tarefas[i] = salvo; else estado.ag.tarefas.push(salvo);
-    t = salvo; return salvo;
+    t = salvo;
+    if(nvPend.length){
+      const ra = await anexosApi({ op:'comentar', id:salvo.id, texto:'', arquivos: nvPend.map(p=>({ nome:p.nome, tipo:p.tipo, dados:p.dados, mini:p.mini })) });
+      if(ra && ra.ok){ nvPend = []; agAtualizaCont(salvo.id, [ra.data]); const bx = document.getElementById('agNvPend'); if(bx) bx.innerHTML = ''; }
+      else showToast('Tarefa salva, mas não consegui enviar o anexo: ' + ((ra && ra.error) || 'tente de novo abrindo a tarefa.'), 6000);
+    }
+    return salvo;
   };
   document.getElementById('agfRetEnviar').onclick = async function(){
     const b = this, tx = textoRetorno(); if(!tx) return;
