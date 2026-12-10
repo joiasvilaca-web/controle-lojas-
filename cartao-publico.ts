@@ -69,8 +69,8 @@ async function registrarEvento(req: Request, ip: string, tipo: "visita" | "cliqu
   await sb.from("links_eventos").insert({ dia: agora.toISOString().slice(0, 10), hora: agora.getUTCHours(), tipo, pagina, chave,
     disp: await codigoAparelho(ip, ua), origem: origemDe(ua, txt(params.ref, 300), txt(params.utm, 60)), aparelho: aparelhoDe(ua) });
 }
-const CHAVES_FIXAS = ["acompanhar-meu-pedido", "acompanhar-busca", "abrir-reforma-joias", "reforma-joias"];
-const NOMES_FIXOS: Record<string, string> = { "acompanhar-meu-pedido": "Acompanhar meu pedido (abrir)", "acompanhar-busca": "Acompanhar meu pedido (buscou)", "abrir-reforma-joias": "Reforma Joias (abrir o card)", "reforma-joias": "Reforma Joias (Instagram)" };
+const CHAVES_FIXAS = ["acompanhar-meu-pedido", "acompanhar-busca", "abrir-reforma-joias", "reforma-joias", "promocao"];
+const NOMES_FIXOS: Record<string, string> = { "acompanhar-meu-pedido": "Acompanhar meu pedido (abrir)", "acompanhar-busca": "Acompanhar meu pedido (buscou)", "abrir-reforma-joias": "Reforma Joias (abrir o card)", "reforma-joias": "Reforma Joias (Instagram)", "promocao": "Promoção relâmpago (card em /cliente)" };
 function sessaoOk(u: any, s: string): boolean {
   if (!u || !s || typeof s !== "string" || !s.startsWith("sess_") || u.bloqueado) return false;
   const agora = Date.now();
@@ -291,7 +291,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (op === "visita") {   // R-184: a pessoa abriu a página de links ou o cartão de uma vendedora
-      const pg = String(params.pagina) === "cartao" ? "cartao:" + (slugDe(txt(params.slug, 60)) || "?") : "cliente";
+      const pg = String(params.pagina) === "cartao" ? "cartao:" + (slugDe(txt(params.slug, 60)) || "?") : String(params.pagina) === "promocao" ? "promocao" : "cliente";   // 10/12 (R-236): a página /promocao também conta
       try { await registrarEvento(req, ip, "visita", pg, null, params); } catch (e) { console.error("links_eventos", e); }
       return json({ ok: true });
     }
@@ -317,16 +317,17 @@ Deno.serve(async (req: Request) => {
       for (const b of (L.botoes || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Serviços"; }
       for (const b of (L.grupos || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Grupos de ofertas"; }
       for (const l of lojasDaConfig(c)) { nomes[`${l.id}-maps`] = `${l.nome}: Como chegar`; nomes[`${l.id}-avaliar`] = `${l.nome}: Avaliar`; grupoDe[`${l.id}-maps`] = "Lojas"; grupoDe[`${l.id}-avaliar`] = "Lojas"; }
-      for (const k of CHAVES_FIXAS) grupoDe[k] = k.includes("reforma") ? "Reforma Joias" : "Acompanhar pedido";
+      for (const k of CHAVES_FIXAS) grupoDe[k] = k.includes("reforma") ? "Reforma Joias" : k === "promocao" ? "Promoção" : "Acompanhar pedido";
       type G = { n: number; d: Set<string> }; const novo = (): G => ({ n: 0, d: new Set() });
       const soma = (m: Map<string, G>, k: string, disp: string) => { let x = m.get(k); if (!x) { x = novo(); m.set(k, x); } x.n++; if (disp) x.d.add(disp); };
-      const vis = novo(), cli = novo(); const botao = new Map<string, G>(), aba = new Map<string, G>(), cart = new Map<string, G>();
+      const vis = novo(), cli = novo(), promoV = novo(); const botao = new Map<string, G>(), aba = new Map<string, G>(), cart = new Map<string, G>();
       const diaV = new Map<string, G>(), diaC = new Map<string, G>(), oriV = new Map<string, G>(), oriC = new Map<string, G>(), apV = new Map<string, G>(), apC = new Map<string, G>();
       const horaV = Array(24).fill(0), horaC = Array(24).fill(0), semV = Array(7).fill(0), semC = Array(7).fill(0); const diasDoDisp = new Map<string, Set<string>>();
       for (const e of ev) {
         const dsp = String(e.disp || ""); const h = Math.min(23, Math.max(0, Number(e.hora) || 0)); const ds = new Date(e.dia + "T12:00:00Z").getUTCDay();
         if (e.tipo === "visita") {
           if (String(e.pagina).startsWith("cartao:")) { soma(cart, String(e.pagina).slice(7), dsp); continue; }
+          if (String(e.pagina) === "promocao") { promoV.n++; promoV.d.add(dsp); continue; }   // R-236: visitas da página da Promoção (fora das visitas de /cliente)
           vis.n++; vis.d.add(dsp); soma(diaV, e.dia, dsp); soma(oriV, e.origem || "?", dsp); soma(apV, e.aparelho || "?", dsp); horaV[h]++; semV[ds]++;
           let s = diasDoDisp.get(dsp); if (!s) { s = new Set(); diasDoDisp.set(dsp, s); } s.add(e.dia);
         } else if (e.tipo === "clique") {
@@ -341,8 +342,11 @@ Deno.serve(async (req: Request) => {
       const clicaramQueVisitaram = Array.from(cli.d).filter((d) => vis.d.has(d)).length;
       const { data: antigo } = await sb.from("site_config").select("payload").eq("id", "links_cliques").maybeSingle();
       const { count: orcs } = await sb.from("reforma_pedidos").select("id", { count: "exact", head: true }).eq("payload->>origem", "cliente").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
+      const { data: pedPromo } = await sb.from("site_pedidos").select("status").eq("origem", "promo").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
+      const pagosPromo = (pedPromo || []).filter((p: any) => ["pago", "conferido", "separado", "enviado", "entregue"].includes(String(p.status))).length;
       const out = {
         ok: true, de, ate,
+        promocao: { visitas: promoV.n, visitantes: promoV.d.size, cliquesCard: botao.get("promocao")?.n || 0, pedidos: (pedPromo || []).length, pagos: pagosPromo },
         resumo: { visitas: vis.n, visitantes: vis.d.size, cliques: cli.n, clicaram: cli.d.size, taxaClique: pct(clicaramQueVisitaram || cli.d.size, vis.d.size), cliquesPorVisitante: vis.d.size ? Math.round((cli.n / vis.d.size) * 100) / 100 : 0,
           semClique: Math.max(0, vis.d.size - clicaramQueVisitaram), voltaram, visitasPorVisitante: vis.d.size ? Math.round((vis.n / vis.d.size) * 100) / 100 : 0, orcamentosPedidos: orcs || 0 },
         porBotao: lista(botao, (k) => nomes[k] || k).map((x) => ({ ...x, aba: grupoDe[x.chave] || "Outros" })),
