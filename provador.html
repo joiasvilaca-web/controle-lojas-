@@ -358,7 +358,7 @@
     $('restantes').textContent = restantes != null ? ('Você ainda pode fazer '+restantes+' prova(s) hoje.') : '';
     if (st.whatsapp) {
       var t = 'Olá! Experimentei uma joia no provador e quero saber mais' + (st.titulo ? ': '+st.titulo : '') + (st.link ? ' ('+st.link+')' : '') + '.';
-      $('btQuero').href = 'https://wa.me/'+st.whatsapp+'?text='+encodeURIComponent(t); $('btQuero').style.display='block';
+      $('btQuero').href = st.promo ? '/promo' : 'https://wa.me/'+st.whatsapp+'?text='+encodeURIComponent(t); if (st.promo) { $('btQuero').textContent = 'Comprar na promoção'; $('btQuero').removeAttribute('target'); } $('btQuero').style.display='block';
     }
     $('resultado').style.display='block'; $('resultado').scrollIntoView({ behavior:'smooth', block:'start' });
   }
@@ -377,7 +377,7 @@
       if (r.restantes != null) cota(r.restantes, st.limite);
       if (st.whatsapp) {
         var t = 'Olá! Experimentei uma joia no provador e quero saber mais' + (st.titulo ? ': '+st.titulo : '') + (st.link ? ' ('+st.link+')' : '') + '.';
-        $('btQuero').href = 'https://wa.me/'+st.whatsapp+'?text='+encodeURIComponent(t); $('btQuero').style.display='block';
+        $('btQuero').href = st.promo ? '/promo' : 'https://wa.me/'+st.whatsapp+'?text='+encodeURIComponent(t); if (st.promo) { $('btQuero').textContent = 'Comprar na promoção'; $('btQuero').removeAttribute('target'); } $('btQuero').style.display='block';
       }
       $('resultado').style.display='block'; $('resultado').scrollIntoView({ behavior:'smooth', block:'start' });
     });
@@ -401,6 +401,18 @@
     if (r && r.ok && r.ligado && !st.introVisto) { st.introVisto = true; abrirIntro(); }
     if (r && r.limite) { st.limite = r.limite; cota(r.restantes, r.limite, r.esgotadoHoje); }
   });
+  /* 09/12/2026 (R-211): veio da PROMOÇÃO (/provador?promo=id) — a joia e o tipo já chegam prontos; a cliente só manda a foto ou usa o espelho */
+  (function(){
+    var pid = new URLSearchParams(location.search).get('promo'); if (!pid) return;
+    fetch(window.SUPABASE_URL + '/functions/v1/promo-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:'ver' }) })
+      .then(function(r){ return r.json(); }).then(function(d){
+        if (!d || !d.ativa || !d.promo || d.promo.id !== pid) return;
+        st.promo = d.promo.id;
+        var f = (d.promo.midias || []).filter(function(m){ return m.tipo !== 'video' && /^https:\/\//.test(m.url); })[0]; if (!f) return;
+        return fetch(f.url).then(function(r){ return r.blob(); }).then(function(bl){ return new Promise(function(ok){ var fr = new FileReader(); fr.onload = function(){ ok(fr.result); }; fr.readAsDataURL(bl); }); })
+          .then(function(du){ return reduzirSrc(du); }).then(function(foto){ novaFotoJoia(foto, d.promo.titulo || '', ''); setTimeout(function(){ marcarTipo(d.promo.tipo); }, 400); });
+      }).catch(function(){});
+  })();
   function cota(rest, lim, esgotado){
     $('cota').textContent = esgotado ? 'O provador atingiu o limite de hoje. Volte amanhã!' : (rest <= 0 ? 'Você usou suas '+lim+' provas de hoje. Volte amanhã!' : 'Você tem '+rest+' de '+lim+' provas hoje');
   }
