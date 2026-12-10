@@ -127,7 +127,7 @@
       if(mdCh){
         var eu = 'ANA', lojaF = fantasiaLoja(estado.loja);
         lista.push({ grupo:'Mensagem escrita pela equipe', titulo:'Chamar cliente', quando:'Só quando alguém escreve e envia (PDV ou Marketing).', modelo: mdCh, texto: preencherModelo(mdCh.corpo, [nome1, eu, lojaF, 'Sua aliança chegou, pode vir buscar quando quiser.']), pagina:'' });
-        lista.push({ grupo:'Mensagem escrita pela equipe', titulo:'Recado de pendência do pedido', quando:'Só quando a vendedora envia o recado (Avisos ou Pedido). O texto da Oficina nunca vai.', modelo: mdCh, texto: preencherModelo(mdCh.corpo, [nome1, eu, lojaF, 'Atualização do seu pedido JB12P — situação: *PENDÊNCIA*. A pedra escolhida está em falta; me chame para escolhermos outra.']), pagina:'' });
+        lista.push({ grupo:'Mensagem escrita pela equipe', titulo:'Recado de pendência do pedido', quando:'Só quando a vendedora envia o recado (Avisos ou Pedido). O texto da Fábrica nunca vai.', modelo: mdCh, texto: preencherModelo(mdCh.corpo, [nome1, eu, lojaF, 'Atualização do seu pedido JB12P — situação: *PENDÊNCIA*. A pedra escolhida está em falta; me chame para escolhermos outra.']), pagina:'' });
       }
       var mdCa = corpoDe(modelos, 'campanha');
       if(mdCa) lista.push({ grupo:'Mensagem escrita pela equipe', titulo:'Mala direta (campanha)', quando:'Só quando alguém envia pela Mala direta. Links e saudação do texto digitado são retirados.', modelo: mdCa, texto: preencherModelo(mdCa.corpo, [nome1, 'Semana das alianças: 10% de desconto à vista em todas as lojas até sábado.']), pagina:'' });

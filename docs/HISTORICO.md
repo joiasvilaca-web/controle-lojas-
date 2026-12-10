@@ -453,3 +453,252 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 22/11: (Felipe) avaliações no lugar certo: a do ATENDIMENTO (estrelas) continua na 1ª abertura do link (1ª mensagem da venda/pedido); o GOOGLE saiu da 1ª abertura e só aparece no link do PEDIDO ENTREGUE (retirada-terceiro avalInfo: google só os+entregue; ciente-via/avaliacao-via soGoogle, uma vez por aparelho) e no botão do pós-venda. Pedido: pós-venda (pos_venda_garantia, Utilidade, botão Google) sai sozinho no dia da ENTREGA (acompanhamento-auto v30; entregas antes de 22/11 15h UTC seguem os N dias). Teste 66.
 - 22/11: Histórico da via registra também o toque do cliente em "Avaliar no Google" (retirada-terceiro ação google → leituras; ciente-via/avaliacao-via avisam o servidor). Teste 66.
 - 22/11: (Felipe) ordem das avaliações no link: primeiro o GOOGLE, depois as ESTRELAS do atendente (avaliacao-via.js). Teste 66.
+
+### 24/11 — VARREDURA GERAL (pedido do Felipe; `tests/regressao/67`)
+- **Pedido ENTREGUE nunca baixava o estoque** (desde 28/10): a trava `estoque_movimentos_tipo_movimento_check` não aceitava `VENDA_PEDIDO` nem `CANCELAMENTO_PEDIDO`; a `estoque-api` devolvia `falhas` e a reserva voltava para `ativa`. Migration `estoque_mov_tipos_pedido` (REAL e TESTE, `sql/estoque-mov-tipos-pedido.sql`). `estoque-api` **v7**: op `devolver` (devolução de pedido já baixado; o `db-gateway` recusa `CANCELAMENTO_PEDIDO`, então `painel-ordens.html` passou a usar a `estoque-api`). Retroativo: 172 reservas de 154 pedidos entregues baixadas (`VENDA_PEDIDO`, usuário "SISTEMA (retroativo 24/11)"), `estoqueBaixadoEm` gravado nesses pedidos e 6 reservas de pedido apagado liberadas. Backups `bkp_20261124_baixa_pedidos_{reservas,produtos,ordens}`.
+- **Local da via** (`painel-ordens.html`): `LOCAL_POR_STATUS.enviado_fabrica` era `'loja'` → `'fabrica'`; `saveOrders()` agora confere o `localAtual` de toda via que vai gravar (antes só 3 caminhos chamavam `sincronizarLocalPorStatus`). Retroativo: 302 vias com o local acertado pelo status (`bkp_20261124_ordens_enviado_fabrica_local`, `bkp_20261124_ordens_local_por_status`).
+- **Venda › editar** (`vendas.html`): as conferências que podem parar o salvamento (estoque insuficiente, cliente sem cadastro, crédito insuficiente) rodam ANTES de desfazer o estoque/crédito da venda original (passo 0). Antes, parar ali deixava a devolução gravada e cada novo Salvar devolvia de novo (JN38V em 04/11: estoque acertado com `AJUSTE_INVENTARIO`). Mesma correção na **troca** (cadastro/crédito conferidos antes do estoque) e no **Pedido › editar** (sobra do ouro só é creditada depois da conferência do cashback).
+- **Venda**: `desfazerTroca` (botão Desfazer em "Trocas e devoluções"; cancelar a venda volta a funcionar depois de desfeita); `marketing-off.js` passou a ser carregado (a tela chamava `window.MarketingOff` sem o arquivo).
+- **Pedido › editar/entregar**: regra do Pix (pessoa física libera sem nota; loja exige a resposta) usando o pagamento da edição (`editPagHolder`), não o valor antigo da via.
+- **Marketing**: duas `diasDesde` no mesmo arquivo; a que valia quebrava a aba Orçamentos. Ficou uma, que aceita número/data/vazio.
+- **Dashboard › Custo e margem**: bloco "Resultado líquido do período" (lucro das peças − Gastos do período; categorias marcadas como compra de mercadoria — padrão `Fornecedores` — ficam fora).
+- `ficha-loja-api.ts` do repositório estava na v1; igualado à publicada (v2, ficha GERAL). `tests/regressao/59` atualizado para a regra da v6 do Vilacinha (não envia mensagem).
+- **Código morto removido**: 54 funções sem nenhuma chamada (531 linhas) em 12 arquivos + trechos depois de `return`. Lista no relatório da varredura.
+- Banco: `revoke execute` da função de gatilho `bi4cia_aniv_alerta_falha` (aviso de segurança do Supabase).
+- **Pendente (Felipe):** apagar do GitHub `SOLICITACAO_assinado.pdf` (documento pessoal num repositório PÚBLICO e servido em vilaca.app), `dashboard (6).html`, `backup.html`, `antes_vend.png`, `depois_vend.png`, `previa-etiqueta.png`, `logo-print.png`; conferir fisicamente a PULSEIRA `prodest_tray_461` (sistema mostra 1 na EC e 1 na MC depois do cancelamento da MC201V).
+
+### 25/11 — Vilacinha v7: menos balão, mais variedade (`copiloto.js`, só front; `tests/regressao/59`)
+- Pedido do Felipe: dicas repetitivas, aparecendo demais, perguntas de bem-estar sempre iguais.
+- Limites (`LIM`): no máximo **3 dicas por dia**, **50 min** entre elas, "Agora não" = 3 h de pausa. Balão fechado/ignorado aumenta o intervalo (50 → 100 → 150 → 200 min) e baixa o limite do dia (`copiloto_ign_<user>`); tocar em Ouvir/Ver zera.
+- Dica **só da tela aberta** (`dicasNovas(k)`): tela sem dica própria não mostra dica genérica. Sem repetição: a mesma dica só volta depois de 21 dias e dica parecida (≥ 50% das palavras) com outra dos últimos 10 dias é pulada (`copiloto_hist_<user>`, 250 últimas). Banco próprio `BANCO` (venda, pedido, orçamento, chat, agenda, painel) somado às dicas da IA; a Oficina continua só com as dicas do servidor. Etiqueta com ícone no balão (`.cp-tag`).
+- Ao iniciar o app: só aparece se houver algo bom (clientes para ligar, meta do dia ou dica geral ainda não vista); o assunto e o texto mudam por dia. Sem nada bom, não aparece.
+- Bem-estar: 16 perguntas (antes 6) com variações de texto (`alt`); rodízio **entre os dias** (`copiloto_behist_<user>`): sai a que está há mais tempo sem aparecer, nunca a mesma da vez anterior; 1 por dia; 2 seguidas sem resposta = 3 dias sem perguntar, 3 = 7 dias. Servidor não mudou (a op `bemestar` aceita qualquer id de pergunta).
+- Não feito: a IA do servidor (`copiloto`) ainda gera as dicas do dia sem saber as dos dias anteriores; o arquivo `copiloto.ts` do repositório está na v5 e a publicada é mais nova (não mexi).
+
+## 25/11 — Vendas: repaginação visual (impeccable, rodada 1)
+- **Fonte do app todo** (`tema.css`): o Inter saiu e entrou **Archivo** (`--t-font`), carregada por `@import` no próprio `tema.css` — assim as 37 telas mudam juntas, sem mexer no `<link>` de cada uma. Novo token `--t-font-titulo` = **Cormorant Garamond** (a serifa que o `index.html` já usava), por enquanto aplicada só no título da Venda; cada módulo recebe a sua na vez dele.
+- **Sombras** (`tema.css`): as do tema claro eram azuladas (`rgba(14,34,51,…)`) e viravam halo colorido sobre fundo escuro. Agora são neutras (`rgba(16,18,20,…)`). Placeholder do tema claro escurecido para #56687A (contraste AA também sobre campo azul-claro).
+- **Venda** (`vendas.html`): título em serifa 32px (26 no celular) com linha de separação; selos viraram retângulo de 6px (o balão da sigla da loja continua redondo) e as abas do topo saíram da forma de pílula; o resumo virou **uma faixa só** com pesos diferentes (Recebido em destaque) no lugar de três cartões iguais; a faixa de filtros ficou secundária e o campo agora diz "Filtrar esta lista…"; "Ordenar por" só aparece no celular (no computador o cabeçalho já ordena ao clicar) e as setas ↕/▲ viraram ícones do conjunto do app; números tabulares na tabela; nome de cliente comprido não empurra mais a coluna.
+- **Celular**: tudo com alvo de toque ≥ 44px (botões, campos, ícones de linha, abas de baixo e o cartão "Buscar venda"); antes 37 controles ficavam abaixo disso.
+- **Acabamento**: seleção de texto, cursor e barra de rolagem agora seguem a paleta; foco visível (branco) na barra escura do topo; "Carregando vendas…" ganhou a mesma voz dos estados vazios.
+- Detector `impeccable detect vendas.html`: **3 achados + 1 aviso → 0**. Nenhuma função mudou; 188/188 testes passando.
+- Pendente (P2/P3): 35 telas ainda carregam o Inter no `<link>` sem usar (peso extra no primeiro acesso) — tirar na vez de cada módulo; título em serifa nos outros módulos; `.ord-bar` e `busca-vias.js` ainda são corrigidos por CSS local da Venda.
+
+## 25/11 — Vendas: pendências P2/P3 resolvidas (valem para o app todo)
+- **Título em serifa em todas as telas** (`tema.css`, regra `.page-title`: Cormorant Garamond 30px, 25px no celular). A Venda deixou de ter tamanho próprio; "Ações de acompanhamento" subiu de 18 para 22px (`acompanhamento-ui.js`) para a serifa não ficar miúda.
+- **Inter fora de 35 telas**: o `<link>` do Google Fonts baixava o Inter sem uso (a fonte vem do `tema.css`). `index.html` (o shell) passou a usar `var(--t-font)`. `cartao-aniversario.html` ficou de fora de propósito (página própria, não usa o tema).
+- **"Ordenar por"**: as setas ↕/▲ viraram ícones do conjunto do app nas 5 telas que têm a ordenação (Venda, Caixa, Gastos, Orçamentos, Pedidos) e o CSS foi para o `tema.css` (some no computador, 44px no celular). O CSS local da Venda foi removido.
+- **Cartão "Buscar …" (`busca-vias.js`)**: campo e botão com 44px no celular, em todas as telas que usam.
+- Pendente: `dashboard (6).html` (cópia antiga na raiz do repositório, enviada por engano) continua lá — apagar pelo GitHub.
+
+
+## 25/11 — Pedidos e O.S.: repaginação visual (impeccable, rodada 2)
+- **Cabeçalho**: botões ENVIAR/RECEBER/Novo pedido agora ficam à direita do título (antes caíam numa linha abaixo), com linha de separação. Filtros viram faixa secundária (fundo mais escuro, sem sombra) e o campo de cima ("Buscar pedido") é o que manda; o de baixo agora diz "Filtrar esta lista…".
+- **Formas**: selos, seletor de status, contador das colunas e o botão Lista/Quadro saíram da pílula (raio 6–8px); só a sigla da loja continua redonda.
+- **Lista (computador)**: a tabela era mais larga que a tela e cortava os ícones de ação. Agora a coluna de ações fica sempre visível (fixa à direita), o nome do cliente não quebra mais em 4 linhas, o seletor de status tem largura fixa e, a partir de 1500px, a área útil sobe para 1440px.
+- **Celular**: tudo com toque de 44px (voltar, ícones do topo, Lista/Quadro, botões, cabeçalho de coluna do quadro, seletor de status); o ícone de WhatsApp do cartão do quadro mantém o visual e ganhou área de toque de 44px.
+- Detector: 1 achado (`<img src="">` do visualizador de fotos) → 0. Nenhuma função mudou; 188/188 testes.
+
+## 25/11 — Orçamentos: repaginação visual (impeccable, rodada 3) + selos retangulares no app todo
+- **`tema.css`**: o selo de estado (`.badge`) passou de pílula para retângulo de 6px em todas as telas (a regra do tema, mais forte que a de cada tela, é que o mantinha redondo — por isso o ajuste feito na Venda antes não aparecia). `.pill` e `.chip` continuam redondos; a sigla da loja (`.badge-loja`) também.
+- **Orçamentos**: as 5 caixas iguais da estatística de conversão viraram uma faixa só, com a taxa de conversão em destaque (32px) e as outras quatro medidas ao lado; cabeçalho com linha de separação; filtros como faixa secundária e o campo agora diz "Filtrar por cliente ou via"; Lista/Quadro, selo de nível e cabeçalho das colunas do quadro saíram da pílula.
+- **Celular**: toque de 44px em voltar, ícones do topo, Lista/Quadro, botões, campos e datas dos filtros, "Mostrar convertidos" e cabeçalho das colunas do quadro; o WhatsApp do quadro mantém o visual com área de toque de 44px. Antes 18 controles ficavam abaixo disso, agora só a caixinha de marcar (20px, com o rótulo de 44px ao lado).
+- Detector: 0 achados (Venda, Pedidos e Orçamentos). Nenhuma função mudou; 188/188 testes; nome de cliente enorme testado sem rolagem horizontal.
+
+## 25/11 — Caixa: repaginação visual (impeccable, rodada 4)
+- **Sem cartão dentro de cartão**: no "Resumo do caixa" e no painel do Fechar caixa, as tabelas e gráficos que ficavam em caixinhas dentro do cartão da seção viraram blocos separados por linha fina, com o título em letras pequenas de caixa alta.
+- **Os 6 números** (Entradas, Saídas, Saldo do caixa, Vendas, Pedidos, A receber) deixaram de ser seis cartões iguais: viraram uma faixa só e o **Saldo do caixa** ganhou destaque (24px, nunca quebra de linha).
+- Cabeçalho com linha de separação e descrição com largura de leitura; filtros "Mostrar" e "Mostrar detalhes" (chips) e selos/contadores saíram da pílula (raio 6–8px).
+- **Celular**: toque de 44px em voltar, botões (Hoje, Atualizar, Pesquisar, Fechar caixa), datas, loja e chips; as caixas de marcar passaram de 15 para 20px.
+- Gráficos de barras continuam com a paleta categórica validada (claro/escuro) — não mexi.
+- Detector 0 achados; nenhuma função mudou; 188/188 testes.
+
+## 25/11 — Gastos repaginado (rodada 5, impeccable)
+- Título em serifada (Cormorant) 30px, cabeçalho com linha de separação; busca com texto "Buscar por nome ou categoria".
+- Filtros em faixa secundária (sem sombra); totais com hierarquia: **A pagar no período** em destaque (24px), demais menores.
+- Selos/contadores/chips saíram da pílula (raio 6–8px); alertas com raio 10px.
+- Celular: toque de 44px em abas, botões, ícones de ação da linha ("Marcar como pago", etiqueta, lápis, lixeira) e navegação da agenda; "Ordenar por" com respiro lateral.
+- Detector 0 achados (antes 0); nenhuma função mudou; 188/188 testes.
+
+## 25/11 — Dashboard repaginado + regras gerais de título e toque (rodada 6, impeccable)
+- **Dashboard**: título serifado (30px), cabeçalho com linha, barra de período em faixa secundária; os 4 números de destaque viraram uma faixa única com divisores e "Movimento no período" em destaque; "Total com nota × sem nota" deixou de ter cartões dentro do cartão; selos de 6px; no celular, toque de 44px em período, setas, lojas, abas e filtros.
+- **tema.css (todos os módulos)**: todo `h1` de página passa a usar a serifada (exceto telas de login); no celular, botões, abas, chips, ícones de ação, links de voltar, campos e selects têm no mínimo 44px (caixas de marcar ficam de fora). Cobre Atendimento, Transferências, Lançamentos, Agenda, Inventário, Avisos, Conciliação, Marketing, Site, Reforma-admin e Ajuda.
+- Detector 0 achados no Dashboard; nenhuma função mudou; 188/188 testes; sem rolagem horizontal em 390px nos 12 módulos conferidos.
+
+## 25/11 — P2 da rodada 6: imagens vazias e toque 44px
+- Atendimento e DP: `<img>` da ampliação de foto sem `src` ganhou imagem transparente (o detector apontava imagem quebrada); DP também ao fechar a foto.
+- Celular: Agenda (botões dos avisos), Ajuda (sugestões, abas e chips de categoria), Avisos (Abrir e Atualizar) e link "Voltar" passaram a ter 44px.
+- Detector 0 achados nesses 5 módulos; nenhuma função mudou; 188/188 testes.
+- Ajuda: painel "Como posso ajudar?" sem cartão branco dentro do painel (campo direto sobre o fundo escuro), sem brilho que baixava o contraste, textos de 11,5px para 12px e pontos de "pensando" com animação finita. Detector 0 achados.
+
+## 25/11 — index.html (shell e login) repaginado
+- Detector: 5 achados → 0. Textos de 11,5px passaram a 12px; removido o resquício de faixa colorida no topo do cartão de login; sombras com tom azulado (login, menu lateral, cartões, pop-ups) trocadas por sombras neutras.
+- Só CSS; nenhuma função mudou; 188/188 testes. (Visual do menu logado não pôde ser fotografado no ambiente de teste — sem acesso à biblioteca do Supabase.)
+
+## 25/11 — P3: caixas de marcar e limpeza do repositório
+- tema.css (celular): caixas de marcar/seleção com 20px e rótulo clicável de 44px em todos os módulos.
+- Dashboard: as 8 abas internas conferidas em 1366px e 390px — sem rolagem horizontal e sem erros.
+- Removidos do repositório (sem nenhuma referência): backup.html, antes_vend.png, depois_vend.png, previa-etiqueta.png, logo-print.png.
+
+## 25/11 — varredura geral do detector (todos os módulos)
+- 11 arquivos tinham achados; 8 ficaram com 0 e 2 com parciais (veja abaixo).
+- tema.css: botões vermelho (Excluir/Cancelar), verde e WhatsApp, e o "Sair" do topo, mantêm fundo escuro e texto branco ao passar o mouse (antes caíam num cinza claro com texto branco ilegível). Afeta Gravações, Lançamentos, Reforma-admin, Site e demais.
+- Conciliação: contraste do "Voltar"/"Configurações" no topo escuro e da etiqueta do login. Lançamentos e Log: respiro nas listas roláveis. Site e Reforma-admin: título do pop-up passou de h3 para h2 (ordem de títulos correta). Ficha da loja: entrelinha mínima 1,3.
+- IA: imagem de pré-visualização sem endereço ganhou imagem transparente; pontinhos de "pensando" com animação finita. Privacidade: título em Cormorant e fundo neutro (saiu o bege e a fonte Fraunces).
+- Pendentes: Inventário (3 avisos de espaçamento interno em cartões de tabela) e cartao-aniversario.html (página própria, mantida de propósito). Ficha da loja ainda marca 1 aviso de entrelinha.
+- Nenhuma função mudou; 188/188 testes.
+
+
+## 25/11/2026 — Agenda: baixar tarefa finalizada
+- Tarefa em **Feito** ganhou o botão **Baixar**. Quem criou baixa para todos; colaborador baixa só para ele.
+- Baixada some do quadro e do calendário e fica em **Ver baixadas** (mais recente primeiro), com **A fazer / Fazendo / Voltar ao Feito**. Colaborador não reativa o que o criador baixou.
+- Banco: `agenda_tarefas.baixada_em` e `baixada_por`. Função `agenda-tarefas` v14 (ops `baixar` e `reativar`; sair de Feito limpa as baixas).
+
+## 25/11/2026 — Vilacinha: "Já li, não mostrar mais"
+- Todo balão do Vilacinha (recado, aviso de destaque/atenção do quiz, aula nova, clientes do dia, meta, dicas, pergunta do dia, bem-estar, controles do administrativo) ganhou o botão **Já li, não mostrar mais**.
+- Aviso de destaque: o botão também marca o aviso como lido no servidor (acabou de repetir a cada entrada). Recado/aula/aviso = só aquele item; os demais = o assunto inteiro.
+- Fica gravado no aparelho, por pessoa. No painel do Vilacinha, **Avisos que você silenciou › Voltar a mostrar tudo** desfaz.
+
+## 25/11/2026 — Vilacinha da diretoria: metas das lojas
+- Perfil diretoria não vê mais meta de vendedora nem "Seus números no mês". O painel mostra, por loja, **quanto falta para a meta geral do mês** (meta de Dashboard › Editar metas), por dia restante, % e ritmo de fechamento.
+- Balão da meta, fala e elogio de meta pessoal não aparecem para a diretoria. Vendedoras e gerentes ficam como antes.
+- Servidor: nova função `copiloto-metas` v1 (só diretoria, só leitura). Cliente: copiloto.js.
+
+## 25/11/2026 — Vilacinha: fila de prioridade e "Ciente"
+- Um balão por vez, por prioridade: 1) recado do diretor, 2) aviso do sistema (vias esperando liberação, avisos do quiz, controles do administrativo), 3) dica/aula, 4) perguntas (pergunta do dia, bem-estar). Balão de prioridade menor nunca entra por cima de um maior. Avisos iniciais saem antes da saudação.
+- Todo balão tem botão: **Ciente** (diretor e sistema) ou **Já li, não mostrar mais** (dicas, aulas, perguntas). Urgente insiste a cada entrada até o ciente; os demais aparecem 1x por dia.
+- Ciente do sistema fica no servidor (tabela `copiloto_ciente`, função `copiloto-ciente` v1; ops lista, dar, quem): vale em qualquer aparelho e a diretoria pode consultar quem deu ciente. Recado do diretor usa o "lido" que já existia.
+- Ciente só para de interromper: a pendência continua no painel e no contador do botão até ser resolvida ("Ciente, parar de avisar" também no painel).
+
+## 25/11/2026 — Alertas só no Vilacinha; botão único "Ciente"
+- Dashboard: o popup "Meta do mês fora do ritmo" foi removido. O mesmo aviso (loja mais de 15 pontos abaixo do esperado) agora vem só pelo Vilacinha da diretoria, prioridade 2, com Ciente salvo no servidor (chave por mês e conjunto de lojas). No painel, a loja atrasada fica marcada "Abaixo do ritmo do mês".
+- Todo botão de dispensar balão do Vilacinha passou a se chamar **Ciente**.
+
+## 25/11/2026 — Farol do Ouro no Dashboard + aviso COMPRAR no Vilacinha
+- Dashboard (só diretoria): nova aba **Farol do ouro** (selo COMPRAR/ESPERAR/NEUTRO, ouro, dólar, tendência, faixa de 12 meses, cenário, previsões, riscos e ação sugerida; botão Atualizar). Usa a mesma função `mercado-ouro` de Lançamentos › Estatísticas.
+- Vilacinha da diretoria: quando o farol está em COMPRAR, balão de **prioridade máxima** (acima de recado da diretoria), destacado em verde, com "Ver no Dashboard" e Ciente salvo no servidor (uma vez por dia enquanto estiver em COMPRAR).
+
+## 25/11/2026 — Farol do Ouro: passado, presente e futuro (corrigido)
+- Causa de "sem tendência": o Stooq (histórico) parou de entregar o CSV e o farol ficava sem histórico. `mercado-ouro` v2 usa Yahoo Finance (reserva: Stooq e histórico próprio gravado em `mercado_ouro_hist`).
+- Cache caiu de 1 dia para 3 horas (queda/alta forte de tarde agora aparece; botão Atualizar força).
+- A IA agora recebe os números reais do dia (antes só no modo sem busca) e responde: decisão de compra, passado, presente, futuro (semanas e meses), "pode cair mais?", "pode subir mais?", cenário, riscos e ação.
+- Dashboard › Farol do ouro: "Devo comprar ouro agora?" + três quadros Passado / Presente / Futuro. Sem IA, o futuro vem da leitura técnica.
+
+## 25/11/2026 — Farol do Ouro: dólar (DXY) e juros dos EUA
+- `mercado-ouro` v3 busca o índice do dólar (DXY) e o juro do T-Note 10 anos (Yahoo), manda para a IA e devolve uma leitura ("pressiona/ajuda o ouro").
+- Dashboard › Farol do ouro: dois novos números (DXY e juros 10 anos) e o quadro "Dólar e juros dos EUA".
+
+## 25/11/2026 — Etiqueta de joia com rabo (60 × 12 mm) e preço na hora de imprimir
+- Impressão e etiquetas › Tamanho pronto: novo **60 × 12 mm com rabo (30 + 30, rabo 38 mm)**. Uma metade leva nome e fator; a outra, código de barras e código. Espaço entre etiquetas 2,6 mm, margens 0.
+- Novos ajustes no modelo dobrável: **Rabo (mm)** (só aumenta a largura da página) e **lado do código de barras** (esquerda/direita). Novo campo **Fator** nas etiquetas.
+- Ao imprimir (uma ou em lote) no modelo dobrável, o sistema pergunta **Incluir preço de venda?** Sim: entra abaixo do fator "À vista" (valor de tabela já com o desconto previsto do tipo, em reais inteiros) e "12x" (à vista + 20% do cartão, dividido em 12). Lembra a última escolha.
+- O texto encolhe sozinho para as linhas caberem nos 12 mm de altura.
+
+## 25/11/2026 — Etiqueta com rabo: sem nome, barras menores, preço mais legível
+- Etiqueta 60 × 12 mm sem o nome (só fator, À vista, 12x e código de barras). Sem o nome o texto cresce e o preço fica legível.
+- Código de barras com largura fixa e centralizada (novo campo "Largura do código de barras", padrão 22 mm), com folga da dobra e das bordas; antes esticava na metade inteira.
+- Preço sem ",00" (À vista R$ 4.550 · 12x R$ 455). À vista = valor de tabela com o desconto do tipo (ex.: joia Vilaça ouro 50%); 12x = à vista + 20% ÷ 12.
+- A prévia agora usa um produto com desconto de verdade, para o valor aparecer certo. A configuração salva da etiqueta já foi ajustada para esse modelo.
+
+## 25/11/2026 — Etiqueta com rabo: QR Code e código de barras mais legível
+- Código de barras só com os números (Code 128 C): PRD003029 vira 003029, com cerca de metade das barras. Barras mais grossas (largura padrão 25 mm), melhores para leitor a laser. A Consulta de preço e as buscas já aceitam só o número.
+- QR Code (celular) na metade dos dados, ao lado de fator, valor à vista e 12x, com o código interno. Com o QR, o valor à vista sai sem a palavra "À vista" (R$ 4.550 · 12x R$ 455) para caber.
+- Novas opções em Impressão e etiquetas: "Código de barras só com os números" e "QR Code na metade dos dados". A configuração salva já foi ajustada.
+
+## 25/11/2026 — Etiqueta com rabo: preço dentro da etiqueta
+- Com o QR Code, o texto de preço agora é medido com folga para negrito (0,7 em por caractere) e o 12x sai sem "R$" ("12x 455"). Mesmo preço de cinco dígitos (R$ 12.350 · 12x 1.235) cabe na metade.
+
+## 25/11/2026 — Cadastro de produto mais rápido
+- Ao salvar, a tela não recarrega mais todos os produtos do banco (era o maior atraso): só redesenha a lista se ela já estava aberta.
+- O contador do código automático é gravado junto com o produto (em paralelo), e o estoque inicial de todas as lojas é lançado ao mesmo tempo, em vez de uma loja por vez. Cálculos, kardex e preços não mudaram.
+
+## 25/11/2026 — Cadastro de produto: preço de venda automático na tela
+- O campo "Preço de venda" agora se preenche sozinho (Fator × valor do tipo) assim que o fator e o tipo são informados, e fica travado enquanto houver regra. Antes só era calculado ao salvar. Relógio e pedras seguem suas regras próprias.
+
+## 25/11/2026 — Cashback: lançamento manual (diretoria)
+- Em Cadastro › Clientes › Cashback, a diretoria pode lançar um cashback que não foi gerado (cliente, valor, data da compra e motivo). Libera no dia seguinte e vale 60 dias da compra; fica gravado quem lançou e o motivo. Motivo: 20 vendas em dinheiro desde 01/11 ficaram com cashback R$ 0 (ex.: Danielle Rodrigues da Silva, venda MC127V, R$ 221,00 devidos). Causa da falha ainda em investigação.
+
+## 25/11/2026 — Cashback não ficava salvo (corrigido no banco)
+- Causa: no upsert, o gatilho de INSERT (cashback_insert_limpa) removia o marcador __cashbackWrite antes do gatilho de UPDATE (cashback_preserva) ver; o UPDATE então descartava o cashback gravado. Resultado: nenhum cliente tinha cashback salvo, e ao editar a venda o valor "gerado" era zerado.
+- Correção: migração `cashback_trigger_upsert_corrige` (o INSERT mantém o marcador; o UPDATE remove). Testado com upsert.
+- Reparo de dados: 102 clientes ganharam os lotes (10% do pago em dinheiro; libera no dia seguinte; vale 60 dias da compra), 20 vendas e 11 pedidos com "gerado 0" foram corrigidos (total R$ 7.146,37). Cancelados ficaram de fora; nenhum cashback tinha sido usado. Caso de origem: Danielle Rodrigues da Silva, venda MC127V, R$ 221,00.
+
+## 25/11/2026 — Cashback visível no cadastro do cliente
+- No cadastro do cliente (Cadastro › Clientes), ao lado de Crédito e Fiado, agora aparece "Cashback: R$ X" (disponível hoje, com "+R$ Y a liberar" quando há). O saldo é lido do banco ao abrir, então vale para todos os clientes, os atuais e os futuros.
+
+## 25/11/2026 — Extrato do cashback no cadastro do cliente
+- O botão "Cashback" do cadastro do cliente agora abre o extrato: cada via/pedido que gerou cashback, data da compra, valor gerado, saldo, quando libera, quando vence e a situação (disponível, a liberar, usado, vencido, estornado), com os usos e os lançamentos manuais.
+
+## 26/11/2026 — Aviso automático de cashback a vencer (WhatsApp + cartão)
+- Todo dia (9h05 e 12h05, horário de Brasília) o sistema procura clientes com cashback que vence em 15 dias e envia pelo WhatsApp oficial o aviso "cashback_vencimento_v1" (Utilidade): valor que vence, data, saldo total e botão "Ver meu cashback". Envia uma vez por cliente/vencimento, respeita a tag MARKETING OFF e telefone inválido é pulado. Só envia depois de a Meta aprovar o modelo.
+- Nova página cashback.html (cartão do cliente): lê os dados reais por um link individual e seguro (mostra só o primeiro nome, valores, vias e datas), com simulação de compra (deslizador), pagamento à vista/12x e o bônus de 10% pagando em dinheiro.
+- Função cashback-aviso (banco), tarefa agendada cashback-aviso-diario e linha "Cashback a vencer" em Modelos WhatsApp.
+
+## 26/11/2026 — Agenda: comentários e anexos nas tarefas
+- Ao abrir uma tarefa já salva, aparece "Comentários e anexos": quem criou e quem recebeu o compartilhamento (e gerente/diretoria nas tarefas de loja) escrevem comentários, anexam foto ou documento (PDF, Word, Excel, PowerPoint, texto) e tiram foto pelo celular. Cada autor e horário ficam registrados; apaga quem escreveu, quem criou a tarefa ou a diretoria.
+- Os arquivos vão para o Google Drive: APP GESTAO › AGENDA › uma subpasta por tarefa ("T-código título"). Ficam arquivados mesmo se a tarefa ou o comentário for apagado. Fotos são reduzidas antes do envio; limite de 6 MB por arquivo, 5 por comentário.
+- O cartão da tarefa mostra quantos comentários e anexos ela tem. Nova função agenda-anexos e tabela agenda_comentarios (agenda-tarefas não foi alterada).
+
+## 27/11/2026 — Ouro Balcão do dia (digitado) e teores automáticos
+- Em Cadastro → Fator → Compra de metal, novo campo **Valor Balcão do dia — 18k (750)**, digitado à mão: é o valor que realmente se paga. Mostra se foi atualizado hoje (aviso vermelho se for de outro dia), a diferença para o sugerido e guarda histórico de cada mudança (valor, anterior, data/hora, usuário).
+- Abaixo dele, 16k, 14k e 10k calculados sozinhos a partir do 18k (666/750, 585/750 e 417/750), sem centavos e com final zero (0 a 5 desce, 6 a 9 sobe para a dezena de cima).
+- O antigo "Ouro 750 Compra Vilaça" virou **Valor sugerido Balcão (só referência)** (cotação × deságio, para comparar com o 24k). Todos os vínculos de produto (Referência de compra "Balcão") passam a usar o valor digitado, sem reescrever produtos; sem valor digitado, cai no sugerido. Custos já fixados nos produtos não mudam. Referência de compra ganhou as opções 16k, 14k e 10k.
+
+## 27/11/2026 — Compra de ouro no balcão: peças na via, estoque em gramas e insumos de metal
+- **Na via (Venda):** ao lançar pagamento em **Ouro**, aparece "Peças do ouro". A atendente escolhe o teor (24k, 18k, 16k, 14k, 10k), o tipo (anel, brinco, pingente, cordão, pulseira, aliança, outro) e a pedra (só descrição), e digita o peso — o valor sai sozinho pelo R$/g do teor. Dá para ajustar à mão até 5%; acima disso só com a senha de um gerente ou da diretoria (fica no LOG). Um contador mostra a diferença entre as peças e o valor pago em ouro, e a via **não salva** enquanto ele não zerar (a conferência pagamentos × total da via continua como era).
+- **Produto por peça:** cada peça vira o produto "18 K ANEL PEDRA NATURAL F1,0", criado na primeira vez que for usado e reaproveitado depois. Fica na categoria COMPRA BALCÃO, fora do PDV, com saldo **em gramas** no cadastro do produto, por loja. Ao salvar a via o peso entra no estoque; ao cancelar ou editar a via, sai.
+- **Insumos de metal (produtos 6 e 7):** 6 OURO 24K, 6 PRATA 1000 e 6 COBRE são matéria-prima pura; 7 OURO 18K (75% / 15% / 10%) e 7 PRATA 925 (92,5% / 7,5%) são ligas prontas. Todos em gramas, categoria INSUMO METAL, fora do PDV.
+- **Descompor e compor:** na aba Composição do produto (Cadastro › Produtos), só para a ADM e a diretoria. Descompor zera as gramas e distribui o metal nos insumos pela composição do teor; Compor faz o contrário. Confere o saldo antes de mexer em qualquer item, nunca deixa estoque negativo pela metade e grava tudo no Kardex com data, hora e quem fez. Custo médio por grama do insumo acompanha.
+- **Gasto automático:** a via com ouro lança o gasto "Compra de ouro", já pago, na data e na loja da via. O caixa recebe e paga o mesmo valor (fecha zerado) e a venda inteira continua contando para a comissão e o faturamento. No Dashboard a categoria entra como compra de mercadoria, fora do resultado líquido (o ouro é estoque; vira custo quando a joia for vendida). Cancelou a via, o gasto é cancelado junto.
+- **Fator:** o 24k entrou na lista automática ao lado de 16k, 14k e 10k — todos saem do Valor Balcão do dia (18k) digitado pela diretoria, sem centavos e com final zero.
+- Novos: `ouro-core.js` (teores, preço por grama, arredondamento e nome do produto — um lugar só, usado pelo Cadastro e pela Venda) e função `ouro-api` (produto da peça, entrada, estorno, descompor, compor, saldos). A nota de entrada do ouro continua opcional na via e obrigatória no fechamento do caixa, como já era.
+
+## 27/11/2026 (2) — Termo de compra de ouro por aceite no WhatsApp
+- **Onde fica:** dentro de "Peças do ouro", na Venda e no Pedido. Com o contador zerado aparece **Disparar termo**, o campo do código e **Confirmar**.
+- **Antes de disparar** o sistema confere o cadastro do cliente (celular com DDD, CPF, data de nascimento, endereço e e-mail). Faltando algo, avisa o que falta e não envia. O número do termo é o **mesmo da via**: ele é reservado no disparo e a via é salva com ele.
+- **O cliente recebe** uma mensagem curta ("Olá, Maria. Segue o termo de aceite da compra do seu ouro.") com o botão "Ler e aceitar". Na página (termo-ouro.html) ele vê os dados, as peças, o termo completo, **tira uma foto do rosto** e aceita. O aceite só libera depois de rolar o termo até o fim, tirar a foto e marcar o ciente.
+- **O código de 6 dígitos só aparece depois do aceite.** Vale 30 minutos, serve uma vez e tem 3 tentativas. A atendente digita e confirma; aí o termo fica confirmado.
+- **PDF no Drive:** APP GESTAO › TERMOS DE OURO, com a foto do cliente, data, hora, IP, aparelho, código conferido e um hash do que foi aceito. **O cliente não recebe PDF.**
+- **Nota fiscal depois:** o termo sai com o nº da NF-e de entrada em branco. Quando o número é lançado no fechamento do caixa, o PDF é refeito e sobe de novo — sem reenviar nada ao cliente.
+- **Trava:** a via com pagamento em ouro só salva com o termo confirmado. Um gerente ou a diretoria pode liberar o salvamento sem o termo; fica registrado no LOG e na via.
+- Novos: tabela `termos_ouro`, função `termo-ouro` (dispara, aceite público, confere o código, PDF, nº da nota) e a página pública `termo-ouro.html`. Modelo da Meta `termo_ouro_v1` (Utilidade, 1 variável e botão com link individual) — precisa da aprovação da Meta antes do primeiro disparo.
+- As peças do ouro, o contador e o compor/descompor agora valem igual na Venda e no Pedido: as regras ficam num arquivo só (`ouro-core.js`).
+
+## 27/11/2026 — Peças do ouro aparecem ao escolher a forma de ouro
+- O painel "Peças do ouro" abria só depois de a linha de pagamento em ouro ter valor e estar confirmada (✓). Agora abre assim que a forma de ouro (ex.: OURO - TROCA) é escolhida na linha, na Venda e no Pedido.
+- Arquivo: `vilaca-extras.js` (`renderItens`). O contador "faltam R$ …" continua contando só as linhas confirmadas.
+
+## 27/11/2026 — Peças do ouro no Pedido e no Serviço
+- No Pedido (e no Serviço, que usa a mesma tela) a forma de pagamento fica em `config.paymentTypes` e o Fator não vem na config dessa tela, então o painel "Peças do ouro" não reconhecia OURO - TROCA nem o Valor Balcão do dia. `vilaca-extras.js` passa a aceitar `paymentTypes` e `ouro-core.js` lê o Fator do bruto quando a config não o traz. Isso também corrige a nota de entrada e o crédito por excesso de ouro no Pedido.
+
+## 27/11/2026 — Peça do ouro vira uma linha ao clicar em Adicionar
+- No painel "Peças do ouro" (Venda, Pedido e Serviço), a peça é preenchida (teor, tipo, pedra, peso, valor) e, ao clicar em **✓ Adicionar**, vira uma linha só: nome do produto (ex.: 18 K ANEL F1,2), peso e valor, com lápis para editar e × para remover.
+- Só as peças já adicionadas entram na soma, no contador, no termo e na gravação. Salvar com uma peça preenchida e sem Adicionar mostra o aviso para clicar em Adicionar. Se ainda faltar peça para cobrir o valor em ouro, a próxima linha já abre pronta.
+
+## 27/11/2026 — Tarja de cravação e tipos de agendamento por item
+- **Via da fábrica:** a tarja preta "ORDEM COM PEDRAS - ENTREGA …" só sai quando o tipo escolhido no agendamento é **Aliança, Fabricação ou Serviço COM cravação**. Nos demais, sai só a linha "ENTREGA …", sem tarja. Em todos os casos a data continua 1 dia antes da combinada com o cliente. Descrição e itens não decidem mais.
+- **Agendamento filtrado pelos itens** (Pedido novo e edição): só produto → Aliança/Fabricação com ou sem cravação; serviço → Serviço com/sem cravação e Gravação copo/joia; serviço relógio (assistência técnica) → Relógio assistência autorizada; serviço relógio (Juiz de Fora) → Relógio assistência Juiz de Fora. Sem itens, mostra todos. Se o tipo escolhido deixar de valer ao mudar os itens, o campo volta para "Selecione". Quando só resta um tipo (relógio), ele já vem escolhido. Na edição, o tipo já gravado na via nunca some da lista.
+- **Cadastro:** produtos de serviço "1 SERVIÇO RELÓGIO (JUIZ DE FORA)" (PRD008349) e "1 SERVIÇO RELÓGIO (ASSISTÊNCIA TÉCNICA)" (PRD008350), sem preço fixo, estoque de serviço como os demais. `proximoCodigo` foi para 8351.
+
+## 27/11/2026 — Produto e serviço não podem ficar na mesma via
+- No Pedido (novo e edição), ao adicionar um item de tipo diferente do que já está na via (produto × serviço × serviço de relógio Juiz de Fora × serviço de relógio assistência técnica), aparece o aviso "Não pode na mesma via" e o item é retirado; só dá para continuar abrindo uma via separada. Antes dava para escolher "Manter na mesma via".
+- Ao lançar, uma via vinda de orçamento com tipos misturados também é barrada. A regra de 1 produto por via continua como estava.
+
+## 27/11/2026 — Código de liberação: via salva com data padrão e data pedida pendente
+- Via fora do prazo/vaga: ao clicar **Solicitar permissão** a via é lançada já, na primeira data com vaga (data padrão); a data pedida fica **pendente** (`autorizacao.dataSolicitada` / `dataPadrao`). Liberada pela Oficina (ou código digitado na via, no modal de edição) = vale a data pedida (encaixe); recusada = vale a data padrão.
+- **Cartão do cliente** (`get-order-status` v6 + `acompanhar.html`): mostra a data prevista e o aviso "data pedida aguardando liberação da oficina".
+- **Caixa:** o fechamento do dia fica travado enquanto houver via com pendência (lista na tela); destrava quando a Oficina responde ou o código é digitado.
+- **Vilacinha** (`copiloto-extra` v3): avisa a Oficina/diretoria (vias esperando) e a vendedora (pendente e, por 24 h, a resposta liberou/recusou).
+- **Contador de vagas** agora mostra só as vagas livres ("03 vagas", "sem vagas") no agendamento, banners e agenda. A verificação de vaga e a sugestão de data passam a considerar quantas vagas a via usa (`vagas` salvo na via, também na edição).
+- **Domingo e feriado** nacional (carnaval e sexta-feira santa incluídos; extras em `config.feriados`) não têm vaga: `checkSlot` marca o dia como fechado e `proximaDataDisponivel` pula.
+
+## 27/11/2026 — Vias de impressão (Venda e Pedido)
+- Novo `vias-impressao.js` (usado em `vendas.html` e `painel-ordens.html`): janelinha "qual via imprimir" com X e a **Via Caixa** (cupom pequeno: nº da via, vendedora e formas de pagamento; sem logo, sem cliente/itens/total). `cupom.js`: Via Caixa sem logo; `Cupom.imprimir` devolve se abriu a janela.
+- **Venda salva:** pergunta Via do Cliente · Via Caixa · X.
+- **Pedido salvo:** imprime sozinho a Via da Oficina (se o navegador bloquear, o botão aparece na pergunta) e pergunta Via do Cliente · Via Caixa (só se há pagamento feito; "pagar depois" sem pagamento não mostra) · X.
+- **Pagamento de via "pagar depois"** (venda ou pedido, ao salvar a edição/pagamento): pergunta a Via Caixa só com o(s) pagamento(s) novo(s) e o aviso "PAGAMENTO DE VIA PAGAR DEPOIS".
+- **Ajuste (27/11):** Via Caixa passa a levar a data do dia; só é oferecida se há pagamento (venda e pedido). A logo da Vilaça sai **só na via do cliente** (Via Caixa e Via da Oficina sem logo). A **Via da Oficina** não leva mais telefone, vendedora, status, nº da nota, valores dos itens, pagamento, assinatura nem cashback; fica com loja, entrega (e tarja de cravação), cliente, serviço, itens com obs., descrição e código de barras da via.
+- **Impressão direta (27/11):** `Cupom.imprimir` (todas as vias/cupons) imprime por iframe invisível, sem abrir janela. O corte usa a altura exata do conteúdo (antes a janela de 700 px forçava ~185 mm de folha, com branco em cima e embaixo). O pop-up de escolha de via (`vias-impressao.js`) **não fecha mais ao imprimir**: só o X fecha. Nome da vendedora em todas as vias (cliente, oficina, caixa e venda), mesmo se a configuração de impressão o desligar. Para imprimir sem o diálogo do navegador: abrir o Chrome com `--kiosk-printing` e a bobina como impressora padrão.
+- **Ouro (27/11):** os campos de declaração (Peças do ouro e termo) só abrem depois que o valor em ouro é adicionado (✓ Adicionar na linha de pagamento), em Venda, Pedido e Serviço.
+- **Termo de ouro (27/11):** a mensagem do disparo (erro ou sucesso) fica guardada na via; antes o painel era redesenhado e apagava o aviso (ex.: cadastro incompleto), parecendo que nada acontecia. Erros também aparecem em aviso na tela.
+- **Ver termo de ouro (27/11):** botão **Ver termo de ouro** na via (detalhe da venda e edição do pedido) e **Ver termo e assinatura** no painel das peças. Mostra o log: enviado por/em, aceite do cliente (data, hora, IP, aparelho), código mostrado e conferido por quem/quando, NF-e de entrada, impressão digital SHA-256, peças; abre o PDF e a foto do aceite (pela função nova `termo-ouro-ver`, sem precisar de acesso ao Drive).

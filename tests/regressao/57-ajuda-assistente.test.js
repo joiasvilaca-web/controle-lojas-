@@ -10,7 +10,7 @@ module.exports = { casos: [
     const h = ler('ajuda.html');
     const ordem = (h.match(/const ORDEM_CAT = \[([^\]]+)\]/) || [])[1] || '';
     t.ok([...new Set(T.map(x => x.cat))].every(c => ordem.includes("'" + c + "'")), 'toda categoria tem lugar na ordem');
-    for (const nome of ['Reservar', 'Cancelamento', 'Oficina', 'Controle de horas', 'Inventário', 'Agenda', 'Marketing', 'Reforma', 'Ficha da loja', 'Departamento pessoal']) t.ok(M.some(m => m.nome === nome), 'mapa: ' + nome);
+    for (const nome of ['Reservar', 'Cancelamento', 'Fábrica', 'Controle de horas', 'Inventário', 'Agenda', 'Marketing', 'Serviço On Line', 'Ficha da loja', 'Departamento pessoal']) t.ok(M.some(m => m.nome === nome), 'mapa: ' + nome);
     t.ok(/sua própria senha/.test(T.find(x => /outra/.test(x.tit)).body) && !/peça para um <b>gerente ou diretor<\/b> digitar/.test(ler('ajuda-conteudo.js')), 'OUTRA LOJA pede a própria senha');
   } },
   { nome: 'ajuda.html usa o conteúdo compartilhado, tem o assistente e o mapa', bug: 'conteúdo duplicado na tela', rodar: async ({ t, ler }) => {

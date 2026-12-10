@@ -1,4 +1,4 @@
-// lancamentos-api — módulo temporário "Lançamentos". Diretoria: tudo, inclusive folha. Gerente: tudo (sem salvar folha). Vendedora: lança vendedora/loja e vê fator/conferência. Oficina: sem acesso.
+// lancamentos-api — módulo temporário "Lançamentos". Diretoria: tudo, inclusive folha. Gerente: tudo (sem salvar folha). Vendedora: só VÊ os próprios dados (v28). Oficina e demais: sem acesso.
 // AUTOMÁTICO (a partir de AUTO_DESDE): as vendas por vendedora × loja vêm sozinhas do Caixa (PDV + Pedido/O.S., regime de caixa,
 // mesma regra do DP → Vendas e Comissões). Um lançamento salvo à mão (tipo 'vendedora') sempre vence o automático; excluí-lo volta ao automático.
 // v18 (01/11): lista de vendedoras montada pelos logins do app (vendedora/gerente/diretoria, chave = 1º nome) + a lista antiga;
@@ -10,6 +10,10 @@
 //   Categoria: Pedido/O.S. pelo tipo do pedido (ALIANÇA, FABRICAÇÃO, RELÓGIO; o resto = SERVIÇO); Venda pelo produto de cada item
 //   (categoria Aliança/Relógio/Serviço, senão tipo de venda: Representante Ouro/Prata; joia Vilaça = FABRICAÇÃO; sem produto = SERVIÇO),
 //   rateado pelo peso de cada item; a devolução abate das categorias na mesma proporção.
+// v28 (23/11): VENDEDORA só vê os próprios lançamentos (nada de outras vendedoras, lojas, histórico alheio) e não grava; gerente/diretoria veem tudo; oficina e outros níveis: 403.
+// v29 (30/11, Felipe — REGRAS.md R-049): CRÉDITO DO CLIENTE conta como venda quando é USADO (qualquer crédito, não só o de ouro);
+//   cancelamento e devolução/troca que viram crédito DESCONTAM no dia (pelo valor recebido); recarga de crédito não conta (conta no uso).
+// v30 (30/11): vendas e pedidos lidos em páginas de 1000 (passou de 1000 vendas e as do dia sumiam dos lançamentos).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -34,7 +38,7 @@ const FOLHA_PARAMS = ["minimo", "salario", "vr", "diaExtraJN", "pctComissao", "p
 // ---- automático ----
 const AUTO_DESDE = "2026-11"; // outubro/2026 continua manual
 const LOJA_ID_PARA_MODULO: Record<string, string> = { loja_mc: "MARECHAL", loja_jb: "JOAO BERALDO", loja_jn: "JARDIM NORTE", loja_rj: "REFORMA" };
-const NAO_RECEBIDAS = ["__fiado", "__credito", "__sem_custo", "__cashback"];
+const NAO_RECEBIDAS = ["__fiado", "__sem_custo", "__cashback"];   // v29: crédito do cliente conta quando é usado
 const ALIAS_NOME: Record<string, string> = { LARYSSA: "LARISSA", EDYLENE: "EDILENE", MEIRE: "MEIRIELI", PATY: "PATRICIA", PHA: "PHABRINNE" };
 
 function sessaoValida(u: any, senha: string): boolean {
@@ -96,12 +100,24 @@ function mesesAuto(): string[] {
   return out;
 }
 
+/** v30 (30/11): lê a tabela INTEIRA em páginas de 1000 (o servidor devolve no máximo 1000 linhas por consulta;
+ *  com 1046 vendas, as mais novas ficavam de fora e as vendas do dia não entravam nos lançamentos). */
+async function todas(tabela: string): Promise<{ data: any[] }> {
+  const out: any[] = [];
+  for (let de = 0; de < 200000; de += 1000) {
+    const { data, error } = await admin.from(tabela).select("id, payload").order("id").range(de, de + 999);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return { data: out };
+}
 async function carregarBaseAuto() {
   const [cfg, dp, vp, os] = await Promise.all([
     admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(),
     admin.from("dp_funcionarios").select("payload"),
-    admin.from("vendas_pdv").select("payload"),
-    admin.from("ordens_servico").select("payload"),
+    todas("vendas_pdv"),
+    todas("ordens_servico"),
   ]);
   const users = (cfg.data?.payload && cfg.data.payload.users) || [];
   const idParaChave: Record<string, string> = {};
@@ -188,9 +204,9 @@ function calcularAutoCompleto(mes: string, base: any) {
     for (const [c, f] of Object.entries(fx)) a.cat[c] = (a.cat[c] || 0) + sinal * valor * (f as number);
   };
   // v26 (12/11): crédito de SOBRA DE OURO usado (pagamento __credito com creditoOuro) conta como venda no dia do uso; a sobra não conta na entrega (já não contava: só p.valor)
-  const credOuro = (p: any) => (p && p.formaId === "__credito" && Number(p.creditoOuro) > 0) ? Math.min(Number(p.creditoOuro), nb(p.valor)) : 0;
-  const valorPg = (p: any) => p && p.formaId === "__credito" ? credOuro(p) : nb(p && p.valor);
-  const conta = (p: any) => !NAO_RECEBIDAS.includes(p.formaId) || credOuro(p) > 0;
+  // v29 (30/11): todo crédito do cliente usado conta como venda no dia do uso (o de sobra de ouro já contava assim desde a v26)
+  const valorPg = (p: any) => nb(p && p.valor);
+  const conta = (p: any) => !!p && !NAO_RECEBIDAS.includes(p.formaId);
   const recebido = (reg: any) => r2((reg.pagamentos || []).reduce((a: number, p: any) => a + (conta(p) ? valorPg(p) : 0), 0));
   const emDinheiro = (reg: any) => (reg.pagamentos || []).filter((p: any) => conta(p) && valorPg(p) > 0);
   const origemPorDebito: Record<string, any> = {};
@@ -200,6 +216,7 @@ function calcularAutoCompleto(mes: string, base: any) {
 
   for (const v of base.vendas) {
     if (!v) continue;
+    if (v.tipo === "recargaCredito") continue;   // v29: recarga de crédito não é venda — conta quando o crédito for usado
     if (v.tipo === "recebimentoFiado") {
       const ref = v.refFiado && v.refFiado.debitoId ? origemPorDebito[v.refFiado.debitoId] : null;
       if (v.status !== "cancelada") somar(ref || v, "venda", dataLocal(v.data), recebido(v), ref && ehOS.has(ref) ? "os" : "venda");
@@ -208,13 +225,13 @@ function calcularAutoCompleto(mes: string, base: any) {
     const dataVenda = dataLocal(v.data);
     for (const p of emDinheiro(v)) somar(v, "venda", dataLocal(p.data) || dataVenda, valorPg(p), "venda");
     if (v.status === "cancelada") {
-      const saiu = v.caixaSaidaCancelamento != null && v.caixaSaidaCancelamento !== "" ? nb(v.caixaSaidaCancelamento) : recebido(v);
+      const saiu = recebido(v);   // v29: desconta o que foi recebido, mesmo que tenha virado crédito do cliente
       somar(v, "devolucao", dataLocal(v.canceladoEm), saiu, "venda");
     } else {
       for (const t of (v.trocas || [])) {
         const dif = nb(t.diferenca); const dt = dataLocal(t.data);
         if (dif > 0 && !NAO_RECEBIDAS.includes(t.formaDiferenca)) somar(v, "venda", dt, dif, "venda");
-        else if (dif < 0 && t.formaDiferenca !== "__credito") somar(v, "devolucao", dt, Math.abs(dif), "venda");
+        else if (dif < 0) somar(v, "devolucao", dt, Math.abs(dif), "venda");   // v29: devolução para crédito também desconta
       }
     }
   }
@@ -230,7 +247,7 @@ function calcularAutoCompleto(mes: string, base: any) {
       if (dt) { somar(o, "venda", dt, valorPg(p), "os"); houveEntrada = true; }
     }
     if (cancelada && houveEntrada) {
-      const saiu = o.status === "abandonada" ? recebido(o) : (o.caixaSaidaCancelamento != null && o.caixaSaidaCancelamento !== "" ? nb(o.caixaSaidaCancelamento) : recebido(o));   // abandonada: perde o valor integral
+      const saiu = recebido(o);   // v29: abandonada ou cancelada (dinheiro ou crédito): desconta o que foi recebido
       somar(o, "devolucao", dataLocal(o.canceladoEm), saiu, "os");
     }
   }
@@ -329,10 +346,13 @@ Deno.serve(async (req: Request) => {
     const { user, users } = await usuarioValido(b.senha);
     if (!user) return json({ error: "não autorizado" }, 401);
     VENDEDORAS = montarVendedoras(users);
-    const total = user.nivel === "diretoria" || user.nivel === "gerente" || user.nivel === "vendedora";   // 04/11: vendedora = gerente
-    if (!total && user.nivel !== "vendedora") return json({ error: "sem permissão" }, 403);
+    // v28: diretoria/gerente veem tudo; vendedora só os próprios dados (somente leitura); oficina e demais níveis: sem acesso
+    const gestor = user.nivel === "diretoria" || user.nivel === "gerente";
+    const soPropria = user.nivel === "vendedora";
+    if (!gestor && !soPropria) return json({ error: "sem permissão" }, 403);
+    const minha = ALIAS_NOME[primeiroNome(user.nome)] || primeiroNome(user.nome);
+    if ((b.op === "salvar" || b.op === "excluir") && soPropria) return json({ error: "sem permissão (somente a gerência lança e edita)" }, 403);
     if ((b.op === "salvar" || b.op === "excluir") && String(b.tipo || "") === "folha" && user.nivel !== "diretoria") return json({ error: "folha de pagamento é só da diretoria" }, 403);
-    if (!total && (b.op === "salvar" || b.op === "excluir") && String(b.tipo || "") !== "vendedora" && String(b.tipo || "") !== "loja") return json({ error: "sem permissão (fator é só para diretoria/gerente)" }, 403);
     if (b.op === "meses") {
       const { data, error } = await admin.from("lancamentos_mensais").select("mes, tipo, chave, dados").in("tipo", ["vendedora", "loja"]).order("mes", { ascending: false }).limit(5000);
       if (error) throw error;
@@ -355,7 +375,16 @@ Deno.serve(async (req: Request) => {
         }
       }
       const inativos = await inativosLista().catch(() => [] as string[]);
-      return json({ ok: true, data: linhas, vendedoras: VENDEDORAS, inativos });
+      // v28: vendedora recebe só as próprias linhas (e o marcador do mês, sem valores de lojas)
+      const saida = soPropria
+        ? (() => {
+            const meus = linhas.filter(x => x.tipo === "vendedora" && x.chave === minha);
+            const meses = [...new Set(linhas.map(x => x.mes))];
+            for (const m of meses) if (!meus.some(x => x.mes === m)) meus.push({ mes: m, tipo: "auto", chave: "AUTO", dados: {} });
+            return meus;
+          })()
+        : linhas;
+      return json({ ok: true, data: saida, vendedoras: soPropria ? [minha] : VENDEDORAS, inativos: soPropria ? [] : inativos });
     }
     const mes = String(b.mes || "");
     if (!/^\d{4}-\d{2}$/.test(mes)) return json({ error: "mês inválido" }, 400);
@@ -385,7 +414,15 @@ Deno.serve(async (req: Request) => {
           semVendedora = calc.semVend;
         } catch (e) { console.error("auto", e); }
       }
-      return json({ ok: true, data: dados, historico: (hist.data || []).filter((x: any) => veFolha || x.tipo !== "folha"), fatores: fat.data || [], inativos, automatico, vendedoras: VENDEDORAS, semVendedora });
+      let historico: any[] = (hist.data || []).filter((x: any) => veFolha || x.tipo !== "folha");
+      let fatores: any[] = fat.data || [];
+      let inat: string[] = inativos;
+      if (soPropria) {   // v28: só o que é dela; sem fechamento de loja, sem histórico alheio, sem sobra "sem vendedora"
+        dados = dados.filter(x => x.tipo === "vendedora" && x.chave === minha);
+        historico = historico.filter(x => x.tipo === "vendedora" && x.chave === minha);
+        semVendedora = {}; inat = [];
+      }
+      return json({ ok: true, data: dados, historico, fatores, inativos: inat, automatico, vendedoras: soPropria ? [minha] : VENDEDORAS, semVendedora });
     }
     if (b.op === "salvar") {
       const tipo = String(b.tipo || "");

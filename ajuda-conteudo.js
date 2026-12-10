@@ -15,18 +15,19 @@ window.AJUDA_MODULOS = [
   { grupo:'ADM', ico:'trocar', nome:'Transferências', oque:'Pedir peça de outra loja e reposição do escritório.', onde:'ADM → TRANSFERÊNCIAS', quem:'Lojas e escritório' },
   { grupo:'ADM', ico:'dinheiro', nome:'Gastos', oque:'Contas a pagar e despesas.', onde:'ADM → GASTOS', quem:'Gerência e diretoria' },
   { grupo:'ADM', ico:'check', nome:'Conciliação', oque:'Conferir cartão e PIX com o que foi vendido.', onde:'ADM → CONCILIAÇÃO', quem:'Gerência e diretoria' },
-  { grupo:'ADM', ico:'joia', nome:'Reforma', oque:'Pedidos da Reforma Joias: orçamento, custódia e O.S.', onde:'ADM → REFORMA', quem:'Equipe da Reforma' },
-  { grupo:'ADM', ico:'ferramenta', nome:'Oficina', oque:'Vias de todas as lojas, pendência e material usado.', onde:'ADM → OFICINA', quem:'Oficina' },
+  { grupo:'PDV', ico:'joia', nome:'Serviço On Line', oque:'Serviço ou fabricação: você escolhe no início, orça, o cliente aprova pelo link e a vendedora dá o ciente (a via sai no nome dela).', onde:'PDV → SERVIÇO ON LINE', quem:'Equipe da Reforma' },
+  { grupo:'ADM', ico:'ferramenta', nome:'Fábrica', oque:'Vias de todas as lojas, pendência e material usado.', onde:'ADM → FÁBRICA', quem:'Fábrica' },
   { grupo:'ADM', ico:'relogio', nome:'Controle de horas', oque:'Registrar entrada, almoço e saída pelo celular da loja.', onde:'ADM → CONTROLE DE HORAS', quem:'Todos' },
   { grupo:'ADM', ico:'leitor', nome:'Inventário', oque:'Estoque por loja e contagem das peças com leitor.', onde:'ADM → INVENTÁRIO', quem:'Lojas, gerência e diretoria' },
   { grupo:'ADM', ico:'loja', nome:'Ficha da loja', oque:'Tudo sobre cada loja: fotos, equipamentos, contatos.', onde:'ADM → FICHA DA LOJA', quem:'Gerência e diretoria' },
-  { grupo:'ADM', ico:'cadeado', nome:'Código', oque:'Gerar código de autorização para pedido fora do prazo.', onde:'ADM → CÓDIGO', quem:'Oficina e diretoria' },
+  { grupo:'ADM', ico:'cadeado', nome:'Código', oque:'Gerar código de autorização para pedido fora do prazo.', onde:'ADM → CÓDIGO', quem:'Fábrica e diretoria' },
   { grupo:'ADM', ico:'presente', nome:'Marketing', oque:'Aniversariantes, mala direta e fila do WhatsApp.', onde:'ADM → MARKETING', quem:'Gerência e diretoria' },
   { grupo:'ADM', ico:'loja', nome:'Outra loja', oque:'Trabalhar por um tempo em outra loja.', onde:'ADM → OUTRA LOJA', quem:'Todos (com a própria senha)' },
   { grupo:'CHAT', ico:'mensagem', nome:'Chat', oque:'WhatsApp dos clientes e conversas da equipe.', onde:'CHAT', quem:'Quem atende' },
-  { grupo:'AGENDA', ico:'estrela', nome:'Vilacinha (gerente-auxiliar)', oque:'Meta do dia, quem chamar hoje, dicas e conversa sobre vendas.', onde:'Carinha no canto da tela', quem:'Vendedoras, gerência e diretoria' },
+  { grupo:'AGENDA', ico:'estrela', nome:'Vilacinha (gerente-auxiliar)', oque:'Meta do dia, quem chamar hoje, dicas, aulas de pedras e ouro, quiz e conversa sobre vendas.', onde:'Carinha no canto da tela', quem:'Vendedoras, gerência e diretoria' },
   { grupo:'AGENDA', ico:'calendario', nome:'Agenda', oque:'Tarefas, calendário, suas vias e os avisos do sistema.', onde:'AGENDA', quem:'Todos' },
-  { grupo:'PAINEL', ico:'sino', nome:'Avisos', oque:'O que precisa da sua atenção hoje.', onde:'PAINEL → AVISOS', quem:'Todos' },
+  { grupo:'PAINEL', ico:'sino', nome:'Avisos', oque:'O que precisa da sua atenção hoje.', onde:'AGENDA → Tarefas (painel Avisos do sistema)', quem:'Todos' },
+  { grupo:'AGENDA', ico:'sino', nome:'Dados incompletos', oque:'Vias marcadas com nota fiscal, mas sem o número da nota, para corrigir.', onde:'AGENDA → Dados incompletos', quem:'Todos' },
   { grupo:'PAINEL', ico:'grafico', nome:'Dashboard', oque:'Vendas, metas e desempenho.', onde:'PAINEL → DASHBOARD', quem:'Gerência e diretoria' },
   { grupo:'PAINEL', ico:'estrela', nome:'IA', oque:'Perguntas sobre o negócio.', onde:'PAINEL → IA', quem:'Gerência e diretoria' },
   { grupo:'CONFIGURAÇÕES', ico:'lista', nome:'Cadastro', oque:'Clientes, produtos, lojas e tabelas.', onde:'CONFIGURAÇÕES → CADASTRO', quem:'Gerência e diretoria' },
@@ -80,8 +81,8 @@ window.AJUDA_TOPICOS = [
   cat:'Começando', ico:'sino', tit:'A tela de Avisos',
   chave:'avisos pendencia inicial notificacao badge painel dashboard',
   body:`
-    <p>É a primeira tela quando você entra, dentro do módulo <b>PAINEL</b>. Ela mostra <b>o que está te esperando</b>: pedido pronto pra entregar, orçamento vencendo, conta pra pagar…</p>
-    <p>A bolinha vermelha no item PAINEL do menu mostra quantas coisas estão pendentes. Clicou no aviso, ele te leva direto pro lugar certo.</p>
+    <p>Ficam na <b>AGENDA</b> (a primeira tela quando você entra), no painel <b>Avisos do sistema</b>. Mostra <b>o que está te esperando</b>: pedido pronto pra entregar, orçamento vencendo, conta pra pagar…</p>
+    <p>A bolinha vermelha no item AGENDA do menu mostra quantas coisas estão pendentes. Clicou no aviso, ele te leva direto pro lugar certo.</p>
     <p>Quem tem acesso vê também as abas <b>Dashboard</b> (indicadores, gráficos e relatórios) e <b>IA</b> no topo do PAINEL.</p>
   `
 },
@@ -333,19 +334,30 @@ window.AJUDA_TOPICOS = [
   `
 },
 {
-  cat:'Vender', ico:'estrela', tit:'Vilacinha, a gerente-auxiliar (carinha no canto da tela)',
+  cat:'Vender', ico:'estrela', tit:'Vilacinha, o gerente-auxiliar (carinha no canto da tela)',
   chave:'vilacinha felipe copiloto assistente gerente auxiliar dicas meta do dia quem chamar venda ativa voz ouvir microfone',
   body:`
-    <p>A carinha no <b>canto de baixo da tela</b> é a <b>Vilacinha</b>, sua gerente-auxiliar. Ela olha os seus números e te ajuda a vender mais.</p>
+    <p>A carinha no <b>canto de baixo da tela</b> é o <b>Vilacinha</b>, seu gerente-auxiliar. Ele olha os seus números e te ajuda a vender mais.</p>
     <ol class="passos">
       <li>Toque na carinha para abrir <b>o seu dia</b>: meta de hoje, seus números no mês e dicas.</li>
-      <li><b>Quem chamar hoje</b>: orçamentos vencendo, aniversariantes, clientes que compraram há um ano e pedidos prontos. Toque em <span class="btn-ref">Mensagem pronta</span>, ajuste o texto e toque em <span class="btn-ref">Enviar pelo WhatsApp</span>.</li>
+      <li><b>Quem ligar hoje</b>: orçamentos vencendo ou parados, aniversariantes, quem comprou nesta mesma época em anos anteriores e <b>quem comprava sempre e sumiu</b>. O telefone aparece na tela: toque no número para <b>ligar</b>. Aviso de pedido pronto não entra aqui, porque já sai sozinho.</li>
+      <li>Em cada cliente, abra <span class="btn-ref">O que dizer na ligação</span>: são 4 passos (como abrir, o motivo, o que perguntar e como marcar o dia). Fale com as suas palavras.</li>
       <li>Pergunte o que quiser sobre vendas, digitando ou pelo <b>microfone</b>. O botão <b>Ouvir</b> (alto-falante) <b>lê em voz alta</b>; toque de novo para parar.</li>
     </ol>
-    <div class="dica">De vez em quando ela aparece num balão com uma dica. Toque em <span class="btn-ref">Agora não</span> para ela esperar 2 horas.</div>
+    <div class="dica">De vez em quando ele aparece num balão com uma dica. Toque em <span class="btn-ref">Agora não</span> para ele esperar 2 horas.</div>
     <div class="aviso">Você vê a comparação com <b>a melhor da loja</b>, sem nome. A gerência vê o ranking completo. Nenhuma mensagem sai para o cliente sem você tocar em enviar.</div>
-    <div class="dica"><b>Dicas por tela:</b> ao abrir Venda, Pedido, Orçamento, Chat e outras telas, às vezes ela mostra uma dica daquela tela, de preferência uma que você ainda não viu. A meta é sempre a <b>próxima faixa</b> da loja: bateu, ela passa para a seguinte.</div>
-    <div class="dica"><b>Como você está?</b> De vez em quando ela pergunta do seu dia (água, cansaço, sono, vida fora da loja), com resposta de um toque e sempre com "prefiro não dizer". Só pergunta se você aceitar, e as respostas ficam visíveis apenas para a diretoria.</div>
+    <div class="dica"><b>Dicas por tela:</b> ao abrir Venda, Pedido, Orçamento, Chat e outras telas, às vezes ele mostra uma dica daquela tela, de preferência uma que você ainda não viu. A meta é sempre a <b>próxima faixa</b> da loja: bateu, ela passa para a seguinte.</div>
+    <div class="dica"><b>Aulas:</b> quando uma via (venda, pedido ou orçamento) trouxer uma pedra ou assunto de ourivesaria, o Vilacinha manda uma <b>aula curta para todas</b>, com como argumentar com a cliente. Toque em <span class="btn-ref">Ler a aula</span> no balão — ela abre na hora — ou veja depois em <b>Aprenda com o Vilacinha</b>. Há também a <b>Biblioteca</b> (pedras, teor do ouro, liga, prata, cravação) e, se você perguntar algo novo, ele explica e guarda o assunto lá.</div>
+    <div class="dica"><b>Meta em escada:</b> o cartão de meta mostra quanto falta até cada faixa da loja, <b>quanto por dia</b> e <b>quantas vendas por dia</b> no seu ticket médio. Mostra também quanto você já fez hoje e em quanto fecha o mês no seu ritmo.</div>
+    <div class="dica"><b>Seu nível:</b> você ganha pontos respondendo a pergunta do dia (3), acertando no quiz (2 por acerto) e lendo as aulas (1). Os pontos viram níveis: Aprendiz, Bronze, Prata, Ouro e Diamante. O cartão mostra o seu domínio por assunto e o que estudar.</div>
+    <div class="dica"><b>Pergunta do dia:</b> todo dia o Vilacinha traz 1 pergunta nova (sobre pedras, ouro, ourivesaria, vendas e gestão, sempre renovada). Toque em <span class="btn-ref">Responder agora</span>, no balão ou no cartão "Aprenda com o Vilacinha". Você vê a resposta certa e o porquê, e acompanha a sua sequência de dias.</div>
+    <div class="dica"><b>Treinar o que eu erro:</b> esse botão monta um quiz só com os assuntos em que você mais errou. É o caminho mais rápido para subir de nível.</div>
+    <div class="dica"><b>Quiz:</b> toque em <span class="btn-ref">Fazer o quiz</span> para responder 8 perguntas do seu nível (vendedora ou gerência). Ao final você vê o que acertou e por quê. A diretoria acompanha os resultados.</div>
+    <div class="dica"><b>Recados:</b> o Vilacinha também é o portador de avisos. Recado da diretoria e aviso automático do sistema aparecem <b>no topo do painel dele</b>, em destaque, até você tocar em <span class="btn-ref">Entendi</span>. O aviso automático (como uma via esperando liberação da Fábrica) some sozinho quando o problema é resolvido.</div>
+    <div class="dica"><b>Vias ao salvar:</b> a <b>venda</b> pergunta Via do Cliente ou Via Caixa. O <b>pedido</b> imprime sozinho a Via da Fábrica e pergunta Via do Cliente e Via Caixa (esta só se já tem pagamento). Ao receber um pagamento de via paga depois, o sistema pergunta se quer a Via Caixa. A Via Caixa é um cupom pequeno só com nº da via, vendedora e formas de pagamento.</div>
+    <div class="dica"><b>Via esperando liberação:</b> se você lançou uma via fora do prazo ou acima das vagas do dia, clique em <b>Solicitar permissão</b>. A via é salva já, <b>sem número</b>, na primeira data com vaga (data padrão), e a data que você pediu fica <b>pendente</b>: o cartão do cliente mostra as duas. Se a Fábrica liberar, passa a valer a data pedida (encaixe); se recusar, vale a data padrão. Com a via pendente o <b>caixa do dia não fecha</b> até a Fábrica responder ou você digitar o código na via (aí libera sozinho). O Vilacinha avisa a Fábrica e você. O contador do agendamento mostra só as vagas livres (ex.: 03 vagas).</div>
+    <div class="dica"><b>Fábrica:</b> quem é da Fábrica também tem Vilacinha, com a produção do dia (o que vence hoje, o que está atrasado, o que tem cravação), dicas de bancada e quiz técnico de ourivesaria. Ele não mostra valor de venda, comissão nem meta em dinheiro para a Fábrica.</div>
+    <div class="dica"><b>Como você está?</b> De vez em quando ele pergunta do seu dia (água, cansaço, sono, vida fora da loja), com resposta de um toque e sempre com "prefiro não dizer". Só pergunta se você aceitar, e as respostas ficam visíveis apenas para a diretoria.</div>
   `
 },
 /* ─────────────── 22/11: ASSUNTOS NOVOS (módulos que não tinham ajuda) ─────────────── */
@@ -427,10 +439,10 @@ window.AJUDA_TOPICOS = [
   `
 },
 {
-  cat:'Pedidos e O.S.', ico:'ferramenta', tit:'Oficina: receber vias, pendência e material usado',
+  cat:'Pedidos e O.S.', ico:'ferramenta', tit:'Fábrica: receber vias, pendência e material usado',
   chave:'oficina pendencia material ouro insumos liberado fabrica producao leitor vias todas lojas',
   body:`
-    <p>A Oficina trabalha pelo cartão <span class="btn-ref">ADM</span> → <span class="btn-ref">OFICINA</span>. Lá aparecem as vias de <b>todas as lojas</b>.</p>
+    <p>A Fábrica trabalha pelo cartão <span class="btn-ref">ADM</span> → <span class="btn-ref">FÁBRICA</span>. Lá aparecem as vias de <b>todas as lojas</b>.</p>
     <ol class="passos">
       <li>Passe o leitor na via (ou busque) para abri-la.</li>
       <li>Serviço terminado: marque <b>liberado pela fábrica</b> e lance o <b>material usado</b> (ouro, prata, pedras).</li>
@@ -443,12 +455,41 @@ window.AJUDA_TOPICOS = [
   cat:'Pedidos e O.S.', ico:'cadeado', tit:'Pedido fora do prazo: código de autorização',
   chave:'codigo autorizacao prazo data entrega vagas limite oficina liberar',
   body:`
-    <p>Se você muda a <b>data de entrega</b> sugerida ou a agenda da Oficina está cheia, o pedido pede um <b>código de autorização</b>.</p>
+    <p>Se você muda a <b>data de entrega</b> sugerida ou a agenda da Fábrica está cheia, o pedido pede um <b>código de autorização</b>.</p>
     <ol class="passos">
-      <li>Peça o código para a <b>Oficina ou a diretoria</b>.</li>
+      <li>Peça o código para a <b>Fábrica ou a diretoria</b>.</li>
       <li>Eles geram em <span class="btn-ref">ADM</span> → <span class="btn-ref">CÓDIGO</span>.</li>
       <li>Digite o código no pedido e salve.</li>
     </ol>
+    <p>Se você <b>não tem o código</b>, toque em <span class="btn-ref">Solicitar permissão</span>: a venda fecha normalmente, mas a via fica com <b>pendência de autorização</b>.</p>
+    <div class="aviso"><b>Via com pendência não anda:</b> enquanto a Fábrica não liberar, ela <b>não pode ser enviada para a fábrica</b> nem mudar para os status seguintes. O Vilacinha fica lembrando você e a Fábrica todo dia, até resolver. Se a Fábrica recusar, a via volta sozinha para a data mais próxima com vaga.</div>
+    <div class="dica">Qualquer pessoa da <b>Fábrica</b> pode liberar, não só a diretoria. O número de vias esperando aparece na própria aba <b>Código</b>.</div>
+  `
+},
+{
+  cat:'Pedidos e O.S.', ico:'calendario', tit:'Agenda da fábrica: cores e filtros',
+  chave:'agenda oficina calendario cores alianca fabricacao servico filtro status tipo de servico vagas',
+  body:`
+    <p>Em <span class="btn-ref">PEDIDO</span> → <span class="btn-ref">Agenda</span> você vê o mês inteiro: cada dia mostra as vias agendadas e as vagas ocupadas por serviço.</p>
+    <ol class="passos">
+      <li><b>Cores fortes</b>: <b>Aliança</b> (dourado), <b>Fabricação</b> (azul) e <b>Serviço</b> (vermelho) têm cor fixa, para pular aos olhos. Os outros tipos usam as cores da paleta.</li>
+      <li><b>Filtro por serviço</b>: os botões coloridos embaixo do mês mostram só um tipo de cada vez (Aliança, Fabricação, Serviço, Conserto, Gravação… cada tipo cadastrado vira um botão). <span class="btn-ref">Todos os serviços</span> volta ao normal.</li>
+      <li><b>Filtro por status</b>: a caixinha <span class="btn-ref">Todos os status</span> separa a agenda por etapa — aprovado, enviado p/ fábrica, em produção, pendência, liberado fábrica, disponível para retirada.</li>
+      <li>Clique em um dia para ver as vias daquele dia. Com filtro ligado, o dia mostra só o que você filtrou.</li>
+    </ol>
+    <div class="dica">Os dois filtros funcionam juntos: dá para ver, por exemplo, só as <b>aliança em produção</b> do mês.</div>
+  `
+},
+{
+  cat:'Pedidos e O.S.', ico:'impressora', tit:'Imprimir: via do cliente e via da fábrica',
+  chave:'imprimir via cliente fabrica oficina data entrega um dia antes cravacao impressao',
+  body:`
+    <p>Ao tocar em <span class="btn-ref">Imprimir via</span>, o sistema pergunta <b>qual via</b> você vai imprimir.</p>
+    <ol class="passos">
+      <li><b>VIA DO CLIENTE</b>: a de sempre — com os valores, o pagamento, a assinatura e a <b>data combinada com o cliente</b>.</li>
+      <li><b>VIA FÁBRICA</b>: a que vai junto com a peça para a Fábrica. Tem o <b>mesmo conteúdo</b> da via do cliente (inclusive os valores); o que muda é o cabeçalho, a entrega em destaque e um aviso grande quando o serviço <b>envolve cravação</b>.</li>
+    </ol>
+    <div class="dica">Na via da fábrica a data de entrega sai sempre <b>um dia antes</b> da combinada com o cliente. É uma folga proposital, para a peça ficar pronta com sobra. Quem entra no sistema com o perfil <b>Fábrica</b> também vê essa data (um dia antes) na lista, na agenda e na ficha da via.</div>
   `
 },
 {
@@ -463,7 +504,7 @@ window.AJUDA_TOPICOS = [
       <li><span class="btn-ref">Virar tarefa</span> cria uma tarefa já preenchida para você acompanhar no quadro.</li>
     </ol>
     <div class="dica">Os avisos com data também aparecem no <b>Calendário</b>, no dia certo. Eles somem sozinhos quando o problema é resolvido.</div>
-    <div class="aviso"><b>Via em pendência:</b> leia o motivo da Oficina e toque em <span class="btn-ref">Ciente</span>. Para avisar o cliente, use <span class="btn-ref">Escrever recado para o cliente</span> e depois <span class="btn-ref">Enviar pelo WhatsApp</span>. O cliente recebe só a situação da via e o seu recado, nunca a observação interna da Oficina. O mesmo vale em <b>PAINEL → AVISOS</b>.</div>
+    <div class="aviso"><b>Via em pendência:</b> leia o motivo da Fábrica e toque em <span class="btn-ref">Ciente</span>. Para avisar o cliente, use <span class="btn-ref">Escrever recado para o cliente</span> e depois <span class="btn-ref">Enviar pelo WhatsApp</span>. O cliente recebe só a situação da via e o seu recado, nunca a observação interna da Fábrica. O mesmo vale em <b>PAINEL → AVISOS</b>.</div>
     <p>Você só vê os avisos das vias em que participa. Gerente vê os da loja toda.</p>
   `
 },
@@ -558,16 +599,17 @@ window.AJUDA_TOPICOS = [
   `
 },
 {
-  cat:'Mensagens ao cliente', ico:'joia', tit:'Reforma Joias: pedidos pelo link',
-  chave:'reforma joias link cliente fotos orcamento custodia gerar os',
+  cat:'Mensagens ao cliente', ico:'joia', tit:'Serviço On Line: serviço e fabricação',
+  chave:'servico on line orcamento on line fabricacao link cliente fotos orcamento ciente via rastreio reverso',
   body:`
-    <p>O cliente da Reforma manda as <b>fotos da peça</b> por um link. A equipe trabalha em <span class="btn-ref">ADM</span> → <span class="btn-ref">REFORMA</span>:</p>
+    <p>Em <span class="btn-ref">PDV</span> → <span class="btn-ref">SERVIÇO ON LINE</span>, escolha <b>Serviço</b> (conserto, reforma) ou <b>Fabricação</b> (joia nova). O cliente também pode pedir pelo link <b>Orçamento On Line</b>.</p>
     <ol class="passos">
-      <li>Veja o pedido novo e as fotos.</li>
-      <li>Mande o <b>orçamento</b>. O cliente aceita pelo link.</li>
-      <li>Ao receber a peça, registre a <b>custódia</b> (fotos de como a peça chegou).</li>
-      <li>Toque em <span class="btn-ref">Gerar O.S.</span> para virar pedido.</li>
+      <li>Lance o pedido (ou veja o que chegou pelo link) e mande o <b>orçamento</b>.</li>
+      <li>O cliente <b>aprova pelo link</b> (ou você registra o aceite na loja).</li>
+      <li>Toque em <span class="btn-ref">Ciente: assumir pedido</span>: a via sai no seu nome (comissão e acompanhamento) e libera <b>Imprimir via</b>.</li>
+      <li>Se o cliente vai enviar a peça pelos Correios, informe o <b>código reverso</b> e o <b>rastreio</b>.</li>
     </ol>
+    <p>Loja escolhida pelo cliente assume o pedido. Tudo pelos Correios = pedido do Ecommerce, aparece para todas as vendedoras.</p>
   `
 },
 {
@@ -575,7 +617,7 @@ window.AJUDA_TOPICOS = [
   chave:'dashboard painel metas vendas desempenho graficos ia inteligencia artificial perguntar',
   body:`
     <p><span class="btn-ref">PAINEL</span> → <span class="btn-ref">DASHBOARD</span>: vendas, metas e desempenho das lojas e vendedoras, com gráficos.</p>
-    <p><span class="btn-ref">PAINEL</span> → <span class="btn-ref">IA</span>: pergunte sobre o negócio em português ("quanto a loja MC vendeu esta semana?"). Cada perfil só recebe os dados que pode ver.</p>
+    <p>Toque no <b>Vilacinha</b> e pergunte sobre o negócio em português ("quanto a loja MC vendeu esta semana?"). Cada perfil só recebe os dados que pode ver; a <b>oficina não recebe faturamento nem valores de vendas</b>.</p>
     <div class="dica">Dúvida sobre <b>como usar o app</b>? Pergunte ao assistente aqui da <b>Ajuda</b>.</div>
   `
 },

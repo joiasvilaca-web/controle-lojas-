@@ -18,7 +18,7 @@ const json = (b: unknown, status = 200, cache = 0) =>
 const LOJA_REFORMA = "loja_rj";
 
 // Só os campos do produto que os sites usam, e só os produtos publicados (os outros nunca aparecem).
-const CAMPOS_PRODUTO = ["site", "nome", "categoriaId", "subcategoriaId", "estoquePorLoja", "fotos", "precoVenda", "peso", "numerosAro", "codigoInterno", "vendavel"];
+const CAMPOS_PRODUTO = ["site", "nome", "categoriaId", "subcategoriaId", "estoquePorLoja", "fotos", "precoVenda", "peso", "numerosAro", "codigoInterno", "vendavel", "promocao"];
 const SELECT_PRODUTO = "id,updated_at," + CAMPOS_PRODUTO.map((c) => `${c}:payload->${c}`).join(",");
 
 let cache: { t: number; config: any; site: any; siteReforma: any; produtos: any[] } | null = null;
@@ -108,10 +108,15 @@ function publico(row: any, ctx: any, completo = false) {
   const fotos = (s.fotos && s.fotos.length ? s.fotos : p.fotos || [])
     .filter((f: any) => typeof f === "string" || (f.tipo !== "video" && !f.ocultarSite))
     .map((f: any) => (typeof f === "string" ? f : f.siteUrl || f.driveUrl || f.url)).filter(Boolean);
-  const preco = Number(s.preco ?? p.precoVenda ?? 0);
+  const base = Number(s.preco ?? p.precoVenda ?? 0);
+  // 10/12 (R-213): promoção do produto vigente (janela em horário de Brasília) — mesma conta do PromoProduto do app; fora da janela volta ao padrão.
+  const pr = p.promocao; const agora = Date.now();
+  const noAr = !!pr && !pr.encerrada && !(Date.parse(pr.inicio) > agora) && !(Date.parse(pr.fim) <= agora) && (Number(pr.valorVenda) > 0 || Number(pr.desconto) > 0) && base > 0;
+  const precoPromo = !noAr ? 0 : (pr.modo === "valor" && Number(pr.valorVenda) > 0 ? Math.round(Number(pr.valorVenda)) : Math.round(base * (1 - Math.min(100, Math.max(0, Number(pr.desconto) || 0)) / 100)));
+  const preco = noAr && precoPromo > 0 && precoPromo < base ? precoPromo : base;
   const out: any = {
     id: row.id, slug: s.slug || slugify(p.nome) + "-" + String(row.id).slice(-4),
-    nome: s.nome || nomeBonito(p.nome), preco, precoDe: s.precoDe && s.precoDe > preco ? Number(s.precoDe) : null,
+    nome: s.nome || nomeBonito(p.nome), preco, precoDe: preco < base ? base : (s.precoDe && s.precoDe > preco ? Number(s.precoDe) : null),
     categoria: cat ? nomeBonito(cat.nome) : "", categoriaSlug: cat ? slugify(cat.nome) : "",
     metal: s.metal || (sub ? nomeBonito(sub.nome) : ""), foto: fotos[0] || null, foto2: fotos[1] || null,
     destaque: !!s.destaque, lancamento: !!s.lancamento, disponivel: estoque > 0 || !!s.sobEncomenda,

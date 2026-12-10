@@ -21,6 +21,7 @@ const corsHeaders = {
  * v5 (22/11): `prazoRetirada` — pedido DISPONÍVEL PARA RETIRADA: data limite (30 dias sem pagamento / 60 com pagamento, a partir do pronto;
  *   os que já estavam prontos contam de 22/11), se venceu e o crédito previsto (pago − 20%). Mesma regra do acompanhamento-auto v28.
  *   Via ABANDONADA: o crédito lançado. O aviso fica no cartão; a mensagem do WhatsApp não muda.
+ * v7 (06/12): `via` — número da via impresso (ex.: JV-246), para o cliente ver no cartão.
  */
 const ABANDONO_DESDE = Date.parse("2026-11-22T15:00:00Z");
 function diaBR(ms: number) { return new Date(ms - 3 * 3600000).toISOString().slice(0, 10); }
@@ -43,12 +44,28 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { id } = await req.json();
+    const { id, tipo, so } = await req.json();
     if (!id) {
       return new Response(JSON.stringify({ error: "id e obrigatorio" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    // v8 (06/12): { so:"google", tipo:"os"|"venda" } → só o link de avaliação no Google DA LOJA QUE GEROU A VIA
+    // (pedido logo depois de 5 estrelas no atendimento). Não devolve mais nada da via.
+    if (so === "google") {
+      const tabela = tipo === "venda" ? "vendas_pdv" : tipo === "os" || !tipo ? "ordens_servico" : null;
+      let google: string | null = null;
+      if (tabela) {
+        const { data: v } = await admin.from(tabela).select("lojaId:payload->>lojaId").eq("id", id).maybeSingle();
+        if (v && (v as any).lojaId) {
+          const { data: cfg } = await admin.from("gestao_config").select("lojas:payload->lojas").eq("id", "config").maybeSingle();
+          const l = ((cfg && (cfg as any).lojas) || []).find((x: any) => x && x.id === (v as any).lojaId);
+          google = (l && l.googleReviewUrl) || null;
+        }
+      }
+      return new Response(JSON.stringify({ google }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
     const { data, error } = await admin.from("ordens_servico").select("payload").eq("id", id).maybeSingle();
@@ -76,11 +93,14 @@ Deno.serve(async (req: Request) => {
 
     const publicData = {
       cliente: order.cliente,
+      via: order.via || null,
       loja: lojaNome,
       servico: order.serviceTypeName,
       data: order.data,
       status: order.status,
       encaixe: !!order.encaixe,
+      // 27/11: data pedida aguardando liberação da Oficina (código de liberação). Enquanto pendente vale a data padrão (`data`).
+      dataPendente: (order.autorizacao && order.autorizacao.status === "pendente" && order.autorizacao.dataSolicitada && order.autorizacao.dataSolicitada !== order.data) ? order.autorizacao.dataSolicitada : null,
       numeroNota: order.numeroNota || null,
       recebidoPor: order.status === "entregue" ? order.recebidoPor : null,
       descricao: order.descricao || null,

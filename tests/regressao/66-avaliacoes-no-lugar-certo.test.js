@@ -12,7 +12,10 @@ module.exports = { casos: [
   { nome: 'Ordem das etapas: primeiro o Google, depois as estrelas do atendente', bug: 'Felipe pediu a ordem invertida', rodar: async ({ t, ler }) => {
     const a = ler('avaliacao-via.js');
     t.ok(/if\(direto\) etapaGoogle\(fim\); else etapaGoogle\(etapaEstrelas\);/.test(a), 'Google abre antes; estrelas depois');
-    t.ok(/function etapaEstrelas\(\)\{/.test(a) && /      fim\(\);\n    \}\n    ov\.querySelector\('\[data-pular\]'\)/.test(a), 'estrelas é a última etapa');
+    t.ok(/function etapaEstrelas\(\)\{/.test(a) && /      fim\(\);\n    \}\n    ov\.querySelector\('\[data-pular\]'\)/.test(a), 'estrelas fecha o fluxo');
+    // 06/12 (Felipe): 5 estrelas → Google da loja da via na hora
+    t.ok(/if\(!pulou && est===5 && o && o\.client/.test(a) && /so:'google'/.test(a) && /etapaGoogle\(fim\); return;/.test(a), '5 estrelas pede o Google na hora');
+    t.ok(/so === "google"/.test(ler('get-order-status.ts')) && /AV\.etapas\(ov, a, chamar, fim, false, o\)/.test(ler('ciente-via.js')), 'link do Google vem da loja da via');
   } },
   { nome: 'Toque em Avaliar no Google fica no Histórico da via', bug: 'Histórico sem o registro do Google', rodar: async ({ t, ler }) => {
     const r = ler('retirada-terceiro.ts');

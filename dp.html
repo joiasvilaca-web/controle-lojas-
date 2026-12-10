@@ -7,13 +7,13 @@
 <script src="icones.js"></script>
 <script src="formato.js"></script>
 <script src="avaliacoes-ui.js"></script>
+<script src="selecao-vendedoras.js"></script>
 <script src="regimento-interno.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Departamento Pessoal · Vilaça Joias</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"></noscript></noscript>
 <link rel="stylesheet" href="tema.css">
 <style>
 /* Cores: só variáveis do sistema (tema.css). Nada de hex aqui — o tema escuro depende disso. */
@@ -290,7 +290,7 @@ table.com-fx input{width:120px; text-align:right;}
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-overlay" id="modalOverlay"><div class="modal" id="modalBox" role="dialog" aria-modal="true"></div></div>
-<div class="foto-lightbox-overlay" id="fotoLightboxOverlay"><div class="foto-lightbox-box"><button type="button" class="foto-lightbox-fechar" id="fotoLightboxFechar" aria-label="Fechar foto" title="Fechar foto">✕</button><img id="fotoLightboxImg" src="" alt="Foto do funcionário"></div></div>
+<div class="foto-lightbox-overlay" id="fotoLightboxOverlay"><div class="foto-lightbox-box"><button type="button" class="foto-lightbox-fechar" id="fotoLightboxFechar" aria-label="Fechar foto" title="Fechar foto">✕</button><img id="fotoLightboxImg" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" alt="Foto do funcionário"></div></div>
 
 <script>
 /* ── SEGURANÇA: só aceita mensagens vindas do próprio app ───────────────────
@@ -376,7 +376,7 @@ function cargoLabelPrincipal(cargos){
   if(c.includes('diretor')) return 'Diretor(a)';
   if(c.includes('gerente')) return 'Gerente';
   if(c.includes('vendedora')) return 'Vendedora';
-  if(c.includes('oficina')) return 'Oficina';
+  if(c.includes('oficina')) return 'Fábrica';
   return '';
 }
 
@@ -413,7 +413,7 @@ const MODULOS_APP = {
   ]},
   dp: { nome:'CONFIGURAÇÕES › Departamento pessoal', abas:[] },
   atendimento: { nome:'CHAT (WhatsApp/Instagram/Interno)', abas:[] },
-  agenda: { nome:'AGENDA (tarefas, calendário e minhas vias; a Oficina vê as vias em poder dela)', abas:[] },
+  agenda: { nome:'AGENDA (tarefas, calendário e minhas vias; a Fábrica vê as vias em poder dela)', abas:[] },
   ia: { nome:'PAINEL › IA', abas:[] },
   gastos: { nome:'ADM › Gastos', abas:[
     { id:'lancamentos', label:'Lançamentos' },
@@ -425,7 +425,7 @@ const MODULOS_APP = {
   ]},
   reforma: { nome:'ADM › Reforma (cliente → O.S.)', abas:[] },
   horas: { nome:'ADM › Controle de horas', abas:[] },
-  insumos: { nome:'ADM › Oficina (vias e insumos)', abas:[
+  insumos: { nome:'ADM › Fábrica (vias e insumos)', abas:[
     { id:'vias', label:'Vias (status, material e avisos para a loja)' },
     { id:'saldos', label:'Saldos de insumos' },
     { id:'movimentos', label:'Lançar compras, envios e ajustes' },
@@ -530,11 +530,6 @@ function permissoesDoUsuario(u){
   });
   return mesclado;
 }
-function resumoPermissoesHtml(u){
-  const p = permissoesDoUsuario(u);
-  const chips = Object.keys(MODULOS_APP).filter(m=> p[m] && p[m].ativo).map(m=>MODULOS_APP[m].nome);
-  return chips.length ? chips.map(c=>`<span class="chip">${escapeHtml(c)}</span>`).join(' ') : `<span class="chip chip-erro">Nenhum acesso</span>`;
-}
 function abasChecklistHtml(moduloId, permissoesModulo){
   const mod = MODULOS_APP[moduloId];
   if(!mod.abas.length) return '';
@@ -590,7 +585,7 @@ function atendimentoPerfilHtml(p){
           <option value="manual" ${bots?'selected':''}>Escolher manualmente</option>
         </select>
       </label>
-      <div class="dica atd-auto-dica" style="${bots?'display:none;':''}">Marechal, JV, Jardim Norte e Ecommerce → <b>Vilaça</b> · Reforma → <b>Reforma</b> · Oficina e Up Case → nenhuma</div>
+      <div class="dica atd-auto-dica" style="${bots?'display:none;':''}">Marechal, JV, Jardim Norte e Ecommerce → <b>Vilaça</b> · Reforma → <b>Reforma</b> · Fábrica e Up Case → nenhuma</div>
       <div class="atd-bots cargo-checks lista" style="${bots?'':'display:none;'}"><span class="muted">Carregando instâncias…</span></div>
     </div>`;
 }
@@ -653,13 +648,13 @@ function lerPermissoesDoFormulario(container){
 }
 /* ============================================================
    FUNÇÕES DE ACESSO (30/out/2026)
-   Uma função = um tipo de acesso (Diretoria, Gerente, Vendedora, Oficina e as que a diretoria criar) com o padrão de módulos/abas
+   Uma função = um tipo de acesso (Diretoria, Gerente, Vendedora, Fábrica e as que a diretoria criar) com o padrão de módulos/abas
    liberados. Cada funcionário recebe uma função (Funcionários › Acesso) e a diretoria pode PERSONALIZAR por pessoa (tirar/incluir
    acessos). Guardado em config.funcoesAcesso; em cada users[]: funcaoId + ajustes (só a diferença para a função).
    O que vale de verdade continua em users[].permissoes (o servidor e o shell leem só isso): é recalculado a partir de
    função + ajustes sempre que algo muda. Usuário que sempre seguiu o padrão do nível mantém permissoes = null (como era).
    ============================================================ */
-const NIVEIS_BASE = [['diretoria','Diretoria'],['gerente','Gerente'],['vendedora','Vendedora'],['oficina','Oficina']];
+const NIVEIS_BASE = [['diretoria','Diretoria'],['gerente','Gerente'],['vendedora','Vendedora'],['oficina','Fábrica']];
 const GRUPOS_MODULOS = [
   { nome:'PAINEL', mods:['dashboard','ia'] },
   { nome:'PDV', mods:['vendas','os','orcamentos','caixa'] },
@@ -679,6 +674,19 @@ function gruposDeModulos(){
 }
 function copiarJson(o){ return o==null ? null : JSON.parse(JSON.stringify(o)); }
 function funcaoSistema(nivel, nome){ return { id:'fn_'+nivel, nome, nivelBase:nivel, sistema:true, descricao:'', permissoes:permissoesPadrao(nivel) }; }
+/** 23/11: função ADMINISTRATIVO — quem trabalha na administração ao lado da diretoria. Nível base Gerente (edita vias, vendas e
+ *  pedidos, muda status), em TODAS as lojas, sem métricas (Dashboard, Lançamentos, Marketing, Site). A marca fica em
+ *  permissoes._perfil: é o que o shell, os Avisos e o Vilacinha leem para tratar a pessoa como administrativo. */
+const PERFIL_ADM = 'administrativo';
+const MODULOS_FORA_DO_ADM = ['dashboard','lancamentos','marketing','site'];
+function funcaoAdministrativo(){
+  const perm = permissoesPadrao('gerente');
+  MODULOS_FORA_DO_ADM.forEach(m=>{ if(perm[m]) perm[m] = perm[m].abas ? { ativo:false, abas:{} } : { ativo:false }; });
+  return { id:'fn_administrativo', nome:'Administrativo', nivelBase:'gerente', perfil:PERFIL_ADM, sistema:true,
+    descricao:'Administração: edita vias, vendas e pedidos de todas as lojas e recebe os avisos de controle (caixa, fiscal, vias, DP). Sem metas, comissão ou métricas.', permissoes:perm };
+}
+function ehFuncaoAdm(f){ return !!(f && f.perfil===PERFIL_ADM); }
+function todasAsLojasIds(){ return (config.lojas||[]).map(l=>l.id); }
 /** Funções cadastradas; antes de a diretoria abrir a tela pela primeira vez, mostra as 4 padrões (sem gravar). */
 function funcoesAcesso(){
   return (Array.isArray(config && config.funcoesAcesso) && config.funcoesAcesso.length) ? config.funcoesAcesso : NIVEIS_BASE.map(([n,l])=>funcaoSistema(n,l));
@@ -729,6 +737,7 @@ function aplicarFuncaoAoUsuario(u, fn){
   u.funcaoId = fn.id; u.nivel = fn.nivelBase;
   if(u.ajustes && !Object.keys(u.ajustes).length) delete u.ajustes;
   const efetivas = permissoesEfetivas(fn, u.ajustes);
+  if(ehFuncaoAdm(fn)){ efetivas._perfil = PERFIL_ADM; u.permissoes = efetivas; u.lojas = todasAsLojasIds(); return; }   // 23/11
   const igualAoPadrao = Object.keys(calcularAjustes(efetivas, { permissoes: permissoesPadrao(fn.nivelBase) })).length === 0;
   if(u.permissoes == null && igualAoPadrao) return;   // sempre seguiu o padrão do nível: continua null
   u.permissoes = efetivas;
@@ -741,6 +750,7 @@ function garantirFuncoes(){
   if(!Array.isArray(config.funcoesAcesso) || !config.funcoesAcesso.length){
     config.funcoesAcesso = NIVEIS_BASE.map(([n,l])=>funcaoSistema(n,l)); mudou = true;
   }
+  if(!config.funcoesAcesso.some(f=>f.id==='fn_administrativo')){ config.funcoesAcesso.push(funcaoAdministrativo()); mudou = true; }   // 23/11
   (config.users||[]).forEach(u=>{
     if(!u || u.funcaoId) return;
     const fn = config.funcoesAcesso.find(f=>f.id==='fn_'+u.nivel);
@@ -768,6 +778,7 @@ async function alterarFuncoesEGravar(mutar){
 /** Dá uma função a um funcionário (cria o acesso se ainda não existir) e grava as permissões resultantes. */
 async function atribuirFuncaoAoFuncionario(funcionarioId, funcaoId, lojas){
   const fn = funcaoPorId(funcaoId); if(!fn) return false;
+  if(ehFuncaoAdm(fn)) lojas = todasAsLojasIds();   // 23/11: administrativo atua em todas as lojas
   const r = await chamarFuncionarioAcesso({ op:'salvarAcesso', senha: __gatewaySenha, funcionarioId, nivel: fn.nivelBase, lojas: lojas||[] });
   if(!r || !r.ok){ showToast((r && r.error) || 'Não foi possível salvar o acesso.'); return false; }
   return await alterarFuncoesEGravar(()=>{
@@ -939,7 +950,7 @@ function openAcessoModal(usuario){
       <div class="field"><label for="ac_nivel">Nível (rótulo)</label>
         <select id="ac_nivel">
           <option value="vendedora" ${(!usuario||usuario.nivel==='vendedora')?'selected':''}>Vendedora</option>
-          <option value="oficina" ${usuario&&usuario.nivel==='oficina'?'selected':''}>Oficina</option>
+          <option value="oficina" ${usuario&&usuario.nivel==='oficina'?'selected':''}>Fábrica</option>
           <option value="diretoria" ${usuario&&usuario.nivel==='diretoria'?'selected':''}>Diretoria</option>
           <option value="custom" ${usuario&&usuario.nivel==='custom'?'selected':''}>Personalizado</option>
         </select>
@@ -1026,7 +1037,7 @@ function renderEnviarLinkDP(main){
       <div class="field"><label class="rot">Cargo</label>
         <div class="cargo-checks">
           <label><input type="checkbox" value="vendedora" class="el_cargo"> Vendedora</label>
-          <label><input type="checkbox" value="oficina" class="el_cargo"> Oficina</label>
+          <label><input type="checkbox" value="oficina" class="el_cargo"> Fábrica</label>
           <label><input type="checkbox" value="gerente" class="el_cargo"> Gerente</label>
           ${currentUser.nivel==='diretoria' ? `<label><input type="checkbox" value="diretor" class="el_cargo"> Diretor(a)</label>` : ''}
         </div>
@@ -1136,7 +1147,7 @@ function renderAcessosDP(main){
     <div class="page-head">
       <div>
         <h1 class="page-title">Funções</h1>
-        <p class="page-sub">Cada função é um tipo de acesso (Gerente, Vendedora, Oficina…) com os módulos e abas liberados por padrão. Em Funcionários › Acesso você escolhe a função de cada pessoa e, se precisar, personaliza.</p>
+        <p class="page-sub">Cada função é um tipo de acesso (Gerente, Vendedora, Fábrica…) com os módulos e abas liberados por padrão. Em Funcionários › Acesso você escolhe a função de cada pessoa e, se precisar, personaliza.</p>
       </div>
       <div class="page-actions"><button class="btn btn-accent" id="btnNovaFuncao">${ic('mais')} Nova função</button></div>
     </div>
@@ -1248,7 +1259,7 @@ function btnIcone(icone, rotulo, attrs, perigo){ return `<button type="button" c
 function estadoHtml(icone, titulo, texto, classe){ return `<div class="estado ${classe||''}"><span class="ic-estado">${ic(icone, 20)}</span><b>${titulo}</b>${texto?`<span>${texto}</span>`:''}</div>`; }
 function escapeHtml(s){ return (s==null?'':String(s)).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function nomeLojaPorId(id){ const l=(config.lojas||[]).find(x=>x.id===id); return l?(l.abreviacao||l.nome):id; }
-function levelLabel(n){ return n==='diretoria'?'Diretoria':n==='gerente'?'Gerente':n==='oficina'?'Oficina':n==='vendedora'?'Vendedora':'Personalizado'; }
+function levelLabel(n){ return n==='diretoria'?'Diretoria':n==='gerente'?'Gerente':n==='oficina'?'Fábrica':n==='vendedora'?'Vendedora':'Personalizado'; }
 /** Diretoria/gerente podem editar QUALQUER funcionário. Vendedora/oficina só podem editar o PRÓPRIO perfil (podem ver todos os outros, só leitura). */
 /** Vendedora/oficina (nível base da função): só o PRÓPRIO DP — Funcionários (só a ficha dela), Pagamentos, Férias, Advertências e Atestados. O servidor também filtra os dados. */
 function soProprioDP(){ return !!(currentUser && (currentUser.nivel==='vendedora' || currentUser.nivel==='oficina')); }
@@ -1281,7 +1292,7 @@ function abrirFotoGrande(url){
 }
 function fecharFotoGrande(){
   document.getElementById('fotoLightboxOverlay').classList.remove('show');
-  document.getElementById('fotoLightboxImg').src = '';
+  document.getElementById('fotoLightboxImg').src = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 }
 document.getElementById('fotoLightboxFechar').addEventListener('click', fecharFotoGrande);
 /* ícones dos botões fixos da página (só aparência) */
@@ -1322,13 +1333,6 @@ async function funcionarioSalvar(f){
     return true;
   }catch(e){ console.error('erro ao salvar funcionário', e); showToast('Não foi possível salvar.'); return false; }
 }
-async function funcionarioExcluir(id){
-  try{
-    const { error } = await supabaseClient.from('dp_funcionarios').delete().eq('id', id);
-    if(error) throw error;
-    return true;
-  }catch(e){ console.error('erro ao excluir', e); return false; }
-}
 async function registrosGet(){
   try{
     const { data, error } = await supabaseClient.from('dp_registros').select('id,payload').order('created_at', { ascending:true });
@@ -1346,17 +1350,6 @@ async function vendasPdvGet(){
     vendasPdvCache = (data||[]).map(r=>r.payload);
   }catch(e){ console.error('erro ao carregar vendas do PDV', e); vendasPdvCache = []; }
   return vendasPdvCache;
-}
-/** O.S. entregues — carregado sob demanda, só quando a aba Vendas é aberta. */
-async function ordensEntreguesGet(){
-  if(ordensEntreguesCache !== null) return ordensEntreguesCache;
-  try{
-    const r = await gatewayCall({ op:'selectAll', table:'ordens_servico' });
-    if(r && r.error) throw new Error(r.error);
-    const todasOrdens = ((r && r.data) || []).map(row=>row.payload);
-    ordensEntreguesCache = todasOrdens.filter(o=>o.status==='entregue');
-  }catch(e){ console.error('erro ao carregar O.S. entregues', e); ordensEntreguesCache = []; }
-  return ordensEntreguesCache;
 }
 async function registroSalvar(r){
   try{
@@ -1390,7 +1383,7 @@ function cargoLabelDosCargos(cargos){
   if(c.includes('diretor')) return 'Diretor(a)';
   if(c.includes('gerente')) return 'Gerente';
   if(c.includes('vendedora')) return 'Vendedora';
-  if(c.includes('oficina')) return 'Oficina';
+  if(c.includes('oficina')) return 'Fábrica';
   return '';
 }
 /**
@@ -1508,6 +1501,7 @@ const TABS = [
   { id:'atestados', label:'Atestados', icon:'documento' },
   { id:'enviarLink', label:'Enviar link de cadastro', icon:'enviar', restrito:true },
   { id:'avaliacoes', label:'Avaliações dos clientes', icon:'estrela', soGerencia:true },
+  { id:'selecao', label:'Seleção de vendedoras', icon:'usuario', soDiretoria:true },
   { id:'acessos', label:'Funções', icon:'cadeado', soDiretoria:true },
   { id:'regimento', label:'Regimento interno', icon:'documento' },
 ];
@@ -1555,6 +1549,7 @@ function renderView(){
   else if(currentTab==='avisos') renderRegistros(main, 'aviso');
   else if(currentTab==='atestados') renderRegistros(main, 'atestado');
   else if(currentTab==='avaliacoes') renderAvaliacoesDP(main);
+  else if(currentTab==='selecao') renderSelecaoDP(main);
   else if(currentTab==='acessos') renderAcessosDP(main);
   else if(currentTab==='enviarLink') renderEnviarLinkDP(main);
   else if(currentTab==='regimento') renderRegimentoDP(main);
@@ -1577,6 +1572,7 @@ const DP_CARTAO_DESC = {
   atestados:'Atestados médicos e dias de afastamento.',
   enviarLink:'Link para o novo funcionário preencher a ficha.',
   avaliacoes:'Avaliações dos clientes por atendente.',
+  selecao:'Perfil ideal, roteiro de entrevista e ficha das candidatas a vendedora.',
   acessos:'Funções e perfis de acesso.',
   regimento:'Regras da empresa, imprimir e termo de recebimento.',
 };
@@ -1665,6 +1661,12 @@ function renderAvaliacoesDP(main){
   if(!window.AvaliacoesUI){ box.innerHTML = '<div class="muted">Não foi possível carregar as avaliações. Recarregue a página.</div>'; return; }
   AvaliacoesUI.render(box, { senha: __gatewaySenha, lojaNome: id => comNomeLoja(id) });
 }
+/* Seleção de vendedoras (23/11): o Vilacinha no papel de RH — só diretoria. */
+function renderSelecaoDP(main){
+  const box = document.createElement('div'); main.appendChild(box);
+  if(!window.SelecaoUI){ box.innerHTML = '<div class="muted">Não foi possível carregar a seleção. Recarregue a página.</div>'; return; }
+  SelecaoUI.render(box, { senha: __gatewaySenha });
+}
 function nomeFuncionario(id){ const f = funcionarios.find(x=>x.funcionarioId===id || x.id===id); return f ? nomeExibicaoFuncionario(f) : '—'; }
 function funcionarioOptionsHtml(selected){
   return `<option value="">Selecione</option>` + funcionarios.filter(f=>f.status!=='desligado').map(f=>`<option value="${f.funcionarioId||f.id}" ${selected===(f.funcionarioId||f.id)?'selected':''}>${escapeHtml(nomeExibicaoFuncionario(f))}</option>`).join('');
@@ -1688,7 +1690,7 @@ function funcionarioOptionsHtml(selected){
    'comissaoFechamento' (id comfech_AAAA-MM). Sem tabela nova.
    ============================================================================================ */
 const COM_NIVEIS_PADRAO = 7;
-const COM_FORMAS_NAO_RECEBIDAS = ['__fiado','__credito','__sem_custo','__cashback'];
+const COM_FORMAS_NAO_RECEBIDAS = ['__fiado','__sem_custo','__cashback'];   // 30/11 (R-049): crédito do cliente conta como venda quando é usado
 let comCache = { produtos:null, ordens:null };
 let comEstado = { mes: new Date().toISOString().slice(0,7), sub:'vendedoras', calc:null };
 
@@ -1732,8 +1734,8 @@ async function comOrdensGet(){
 /** 12/11 (Felipe): ouro entregue a mais — a SOBRA vira crédito do cliente e NÃO entra na comissão na entrega; entra quando o crédito
  *  de ouro for usado (pagamento __credito com creditoOuro, na data do uso). Crédito de cancelamento/recarga usado continua fora. */
 function comCreditoOuro(p){ if(!p || p.formaId!=='__credito') return 0; const c = Number(p.creditoOuro); return isFinite(c) && c>0 ? Math.min(c, comNumBR(p.valor)) : 0; }
-function comValorEntrada(p){ return p && p.formaId==='__credito' ? comCreditoOuro(p) : comNumBR(p && p.valor); }
-function comConta(p){ return p && (!COM_FORMAS_NAO_RECEBIDAS.includes(p.formaId) || comCreditoOuro(p)>0); }
+function comValorEntrada(p){ return comNumBR(p && p.valor); }   // 30/11 (R-049): todo crédito usado conta (antes só o de sobra de ouro)
+function comConta(p){ return !!p && !COM_FORMAS_NAO_RECEBIDAS.includes(p.formaId); }
 function comValorRecebido(reg){
   return comR2((reg.pagamentos||[]).reduce((acc,p)=> acc + (comConta(p) ? comValorEntrada(p) : 0), 0));
 }
@@ -1779,7 +1781,8 @@ function comFuncionarioDoRegistro(reg){
     • troca: diferença paga pelo cliente (entrada) ou devolvida em dinheiro (devolução) na data da troca;
     • devolução de item: valor devolvido em dinheiro na data da devolução;
     • cancelamento: o valor que saiu do caixa, na data do cancelamento.
-    Crédito do cliente e fiado não entram como dinheiro. */
+    30/11 (R-049): crédito do cliente conta como venda quando é USADO; cancelamento/devolução que vira crédito desconta no dia.
+    Fiado, cashback e recarga de crédito não entram. */
 function comLancamentosDoMes(mes, vendas, ordens, produtos){
   const lanc = []; const aReceber = [];
   const noMes = d=> d && d.slice(0,7)===mes;
@@ -1794,6 +1797,7 @@ function comLancamentosDoMes(mes, vendas, ordens, produtos){
 
   (vendas||[]).forEach(v=>{
     if(!v) return;
+    if(v.tipo==='recargaCredito') return;   // 30/11 (R-049): recarga não é venda — conta quando o crédito for usado
     if(v.tipo==='recebimentoFiado'){
       const ref = v.refFiado && v.refFiado.debitoId ? origemPorDebito[v.refFiado.debitoId] : null;
       const base = ref ? { ...baseDe(ref.reg, ref.origem), codigo:(ref.reg.codigoVia||'') + ' (fiado)' }
@@ -1811,7 +1815,7 @@ function comLancamentosDoMes(mes, vendas, ordens, produtos){
       (v.trocas||[]).forEach(t=>{
         const dif = comNumBR(t.diferenca); const dt = comDataLocal(t.data);
         if(dif>0 && !COM_FORMAS_NAO_RECEBIDAS.includes(t.formaDiferenca)) entrada(base, dt, dif, { troca:true });
-        else if(dif<0 && t.formaDiferenca!=='__credito') devol(base, dt, Math.abs(dif), t.tipoMov==='devolucao' ? 'Devolução de item' : 'Troca com devolução de diferença');
+        else if(dif<0) devol(base, dt, Math.abs(dif), t.tipoMov==='devolucao' ? 'Devolução de item' : 'Troca com devolução de diferença');   // 30/11 (R-049): devolução para crédito também desconta
       });
       const fiado = comValorAReceber(v); if(fiado>0 && noMes(dataVenda)) aReceber.push({ ...base, data:dataVenda, valor:fiado, motivo:'fiado' });
     }
@@ -1830,6 +1834,13 @@ function comLancamentosDoMes(mes, vendas, ordens, produtos){
     });
     if(cancelada && houveEntrada){
       devol(base, comDataLocal(o.canceladoEm), comValorRecebido(o), o.motivoCancelamento);
+    } else if(!cancelada){
+      /* 23/11: devolução de item do pedido desconta da comissão no mês em que foi feita (igual à venda). */
+      (o.trocas||[]).forEach(t=>{
+        const dif = comNumBR(t.diferenca); const dt = comDataLocal(t.data);
+        if(dif>0 && !COM_FORMAS_NAO_RECEBIDAS.includes(t.formaDiferenca)) entrada(base, dt, dif, { troca:true });
+        else if(dif<0) devol(base, dt, Math.abs(dif), t.tipoMov==='devolucao' ? 'Devolução de item' : 'Troca com devolução de diferença');   // 30/11 (R-049): devolução para crédito também desconta
+      });
     }
     if(!cancelada && naVolta && o.status!=='entregue' && comNumBR(o.valorTotal)>0) aReceber.push({ ...base, data:dataCriacao, valor:comNumBR(o.valorTotal), motivo:'pedido a receber na entrega' });
   });
@@ -2335,7 +2346,7 @@ function renderFuncionarios(main){
         <div class="field"><label class="rot">Cargo</label>
           <div class="cargo-checks">
             <label><input type="checkbox" value="vendedora" class="func_cargo_new"> Vendedora</label>
-            <label><input type="checkbox" value="oficina" class="func_cargo_new"> Oficina</label>
+            <label><input type="checkbox" value="oficina" class="func_cargo_new"> Fábrica</label>
             <label><input type="checkbox" value="gerente" class="func_cargo_new"> Gerente</label>
             <label><input type="checkbox" value="diretor" class="func_cargo_new"> Diretor(a)</label>
           </div>
@@ -2471,7 +2482,7 @@ async function abrirFuncionarioCompletoModal(funcionario, abaInicial){
         <div class="field"><label class="rot">Cargo <span class="opc">(usado nos módulos de venda, O.S., Venda PG…)</span></label>
         <div class="cargo-checks">
           <label><input type="checkbox" value="vendedora" class="fc_cargo" ${d.cargos.includes('vendedora')?'checked':''} ${podeEditarDP()?'':'disabled'}> Vendedora</label>
-          <label><input type="checkbox" value="oficina" class="fc_cargo" ${d.cargos.includes('oficina')?'checked':''} ${podeEditarDP()?'':'disabled'}> Oficina</label>
+          <label><input type="checkbox" value="oficina" class="fc_cargo" ${d.cargos.includes('oficina')?'checked':''} ${podeEditarDP()?'':'disabled'}> Fábrica</label>
           <label><input type="checkbox" value="gerente" class="fc_cargo" ${d.cargos.includes('gerente')?'checked':''} ${podeEditarDP()?'':'disabled'}> Gerente</label>
           <label><input type="checkbox" value="diretor" class="fc_cargo" ${d.cargos.includes('diretor')?'checked':''} ${podeEditarDP()?'':'disabled'}> Diretor(a)</label>
         </div>
@@ -2799,13 +2810,13 @@ async function abrirFuncionarioCompletoModal(funcionario, abaInicial){
       })();
       const selFn = document.getElementById('fc_nivelAcesso');
       const selLojaTrab = document.getElementById('fc_lojaTrabalho');
-      const ehDiretoriaFn = ()=>{ const f = funcaoPorId(selFn.value); return !!(f && f.nivelBase==='diretoria'); };
+      const ehDiretoriaFn = ()=>{ const f = funcaoPorId(selFn.value); return !!(f && (f.nivelBase==='diretoria' || ehFuncaoAdm(f))); };   // 23/11: administrativo também = todas as lojas
       const ajustarLojaDiretoria = ()=>{
         if(!selLojaTrab) return;
         const dir = ehDiretoriaFn();
         if(dir){ selLojaTrab.value = ''; d.lojasAcesso = []; }
         selLojaTrab.disabled = dir || !souDiretoria;
-        const opt0 = selLojaTrab.options[0]; if(opt0) opt0.textContent = dir ? 'Todas as lojas (diretoria)' : (d.lojasAcesso.length>1?'Escolha a loja…':'Nenhuma (sem loja definida)');
+        const opt0 = selLojaTrab.options[0]; if(opt0) opt0.textContent = dir ? 'Todas as lojas' : (d.lojasAcesso.length>1?'Escolha a loja…':'Nenhuma (sem loja definida)');
       };
       selFn.addEventListener('change', ()=>{ d.funcaoId = selFn.value; const f = funcaoPorId(selFn.value); if(f) d.nivelAcesso = f.nivelBase; ajustarLojaDiretoria(); });
       ajustarLojaDiretoria();
@@ -2816,10 +2827,10 @@ async function abrirFuncionarioCompletoModal(funcionario, abaInicial){
         // pelos listeners de 'change', que pode ficar dessincronizado em alguns casos.
         const funcaoEscolhida = funcaoPorId(document.getElementById('fc_nivelAcesso').value);
         if(!funcaoEscolhida){ showToast('Escolha a função de acesso desta pessoa.'); return; }
-        const lojaTrab = funcaoEscolhida.nivelBase==='diretoria' ? '' : document.getElementById('fc_lojaTrabalho').value;   // diretoria: sem loja fixa = todas
-        const gerenteVariasLojas = funcaoEscolhida.nivelBase==='gerente' && d.lojasAcesso.length>1 && !lojaTrab;   // gerente pode cuidar de mais de uma loja (ex.: JN + Reforma)
+        const lojaTrab = (funcaoEscolhida.nivelBase==='diretoria' || ehFuncaoAdm(funcaoEscolhida)) ? '' : document.getElementById('fc_lojaTrabalho').value;   // diretoria: sem loja fixa = todas
+        const gerenteVariasLojas = funcaoEscolhida.nivelBase==='gerente' && !ehFuncaoAdm(funcaoEscolhida) && d.lojasAcesso.length>1 && !lojaTrab;   // gerente pode cuidar de mais de uma loja (ex.: JN + Reforma)
         const lojasParaSalvar = gerenteVariasLojas ? d.lojasAcesso.slice() : (lojaTrab ? [lojaTrab] : []);
-        if(!gerenteVariasLojas && funcaoEscolhida.nivelBase!=='diretoria' && d.lojasAcesso.length>1 && !lojaTrab){ showToast('Escolha a loja de trabalho desta pessoa.'); return; }
+        if(!gerenteVariasLojas && funcaoEscolhida.nivelBase!=='diretoria' && !ehFuncaoAdm(funcaoEscolhida) && d.lojasAcesso.length>1 && !lojaTrab){ showToast('Escolha a loja de trabalho desta pessoa.'); return; }
         const atual = (config.users||[]).find(u=>u.funcionarioId===funcionario.id);
         if(atual && atual.funcaoId && atual.funcaoId!==funcaoEscolhida.id && qtdAjustes(atual.ajustes) && !confirm('Esta pessoa tem acessos personalizados. Ao trocar a função, a personalização é descartada. Continuar?')) return;
         btnSalvarAcesso.disabled = true; btnSalvarAcesso.textContent = 'Salvando…';

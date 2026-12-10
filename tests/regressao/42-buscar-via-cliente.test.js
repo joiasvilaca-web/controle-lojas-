@@ -9,6 +9,6 @@ module.exports = { casos: [
     ['MARIA', 'MARIA SILVA', '32988887777', '(32) 98888-7777'].forEach(x => t.ok(!f(x), 'cliente: ' + x));
     t.ok(/if\(ehCodigoDeVia\(c\)\) navegarParaCodigoVia\(c, \{ senaoBuscar: bruto \}\); else buscarClienteNaBarra\(bruto\);/.test(s), 'barra decide código × cliente');
     t.ok(/if\(opts && opts\.senaoBuscar\)\{ buscarClienteNaBarra\(opts\.senaoBuscar\); return; \}/.test(s), 'código que não é via cai na busca de cliente');
-    t.ok(/nome ou telefone do cliente" aria-label="Buscar via ou cliente"/.test(s), 'placeholder avisa');
+    t.ok(/cliente, telefone, peça, preço…' \) ?: ?|cliente, telefone, peça, preço…/.test(s), 'placeholder avisa');
   } },
 ] };

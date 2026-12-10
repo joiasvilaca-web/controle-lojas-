@@ -6,7 +6,7 @@ module.exports = { casos: [
     t.ok(/if \(op === "editar"\)/.test(s), 'op editar');
     t.ok(/motivo\.replace\(\/\\s\+\/g, ""\)\.length < 5/.test(s), 'motivo obrigatório (5 letras)');
     t.ok(/tipo: "ESTORNO"[\s\S]{0,200}obs: "Edição: " \+ motivo/.test(s) && /editadoDe: x\.id, motivoEdicao: motivo/.test(s), 'estorna o original e lança o corrigido com o motivo');
-    t.ok(/m\.tipo === "PECA_ENTRADA" \|\| m\.tipo === "PECA_SAIDA"\) return json\(\{ error: "Peso de peça se corrige no item/.test(s), 'peso de peça não se edita aqui');
+    t.ok(/m\.tipo === "PECA_ENTRADA" \|\| m\.tipo === "PECA_SAIDA"( \|\| m\.tipo === "PERDA_ACABAMENTO")?\) return json\(\{ error: "Peso de peça se corrige no item/.test(s), 'peso de peça não se edita aqui');
     t.ok(!/op === "editar"[\s\S]{0,3000}status/.test(s.slice(s.indexOf('if (op === "editar")'), s.indexOf('/* ---------- VIAS (O.S.)'))) , 'não olha o status da via');
     const f = pegar('insumos-api.ts', ['permissoes'], { ABAS: ['vias', 'saldos', 'movimentos', 'cadastro', 'baixaVia'] });
     const of = f.permissoes({ nivel: 'oficina' }); t.ok(of.editarMov === true && of.oficina === true && of.movimentos === false, 'Oficina edita mesmo sem a aba Movimentos');

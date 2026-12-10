@@ -36,7 +36,7 @@
       return false;
     }
   };
-  function formaDe(id, config){ return ((config && config.formasPagamento) || []).filter(function(x){ return x.id === id; })[0]; }
+  function formaDe(id, config){ return ((config && (config.formasPagamento || config.paymentTypes)) || []).filter(function(x){ return x.id === id; })[0]; }
   function ehOuro(formaId, config){
     if(!formaId || String(formaId).indexOf('__') === 0) return false;
     var f = formaDe(formaId, config);
@@ -89,8 +89,254 @@
     (pags || []).forEach(function(p){ if(p && p.valorEntregue != null){ p.valor = p.valorEntregue; delete p.valorEntregue; } });
     return pags;
   }
+  /* ===================== PEÇAS DO OURO (27/11/2026, Felipe) =====================
+   * Quando a via tem pagamento em Ouro, a atendente lança peça por peça: teor, tipo,
+   * pedra (só descrição) e peso. O valor sai sozinho pelo R$/g do teor (Cadastro › Fator ›
+   * Valor Balcão do dia) e pode ser ajustado à mão em até 5%; acima disso precisa de gerente.
+   * Um contador mostra a diferença entre as peças e o valor pago em ouro — a via só salva
+   * com ele zerado. Cada peça vira (ou reaproveita) um produto "18 K ANEL ... F1,0", e o peso
+   * entra no estoque desse produto, na loja da via, quando a via é salva. */
+  var OI_TOL = 0.009;
+  function oiNum(v){ var n = parseFloat(String(v == null ? '' : v).replace(/\./g, '').replace(',', '.')); return isFinite(n) ? n : 0; }
+  function oiNumLivre(v){ var n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? n : 0; }
+  function oiMoeda(v){ return 'R$ ' + (Math.round((Number(v) || 0) * 100) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function oiGramas(v){ return (Math.round((Number(v) || 0) * 1000) / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 3 }); }
+  /** Soma do que foi lançado como OURO nas formas de pagamento (é com isso que as peças têm de bater). */
+  function ouroPago(pags, config){
+    return r2(confirmados(pags).filter(function(p){ return ehOuro(p.formaId, config); })
+      .reduce(function(a, p){ return a + (Number(p.valorEntregue != null ? p.valorEntregue : p.valor) || 0); }, 0));
+  }
+  function itensDe(holder){ if(!Array.isArray(holder.ouroItens)) holder.ouroItens = []; return holder.ouroItens; }
+  /* Peça ainda sendo lançada (antes do "Adicionar"): não conta em soma, peso, termo nem gravação. */
+  function emEdicao(i){ return !!(i && i._modo === 'editar'); }
+  function itensOk(holder){ return itensDe(holder).filter(function(i){ return !emEdicao(i); }); }
+  function novaPeca(){ return { teor: '18', tipo: 'ANEL', pedra: '', gramas: '', valor: '', _modo: 'editar' }; }
+  function somaItens(holder){ return r2(itensOk(holder).reduce(function(a, i){ return a + (Number(i.valor) || 0); }, 0)); }
+  function somaGramas(holder){ return Math.round(itensOk(holder).reduce(function(a, i){ return a + (Number(i.gramas) || 0); }, 0) * 1000) / 1000; }
+  /** Valor que o sistema calculou para a peça (R$/g do teor × peso), sem o ajuste da vendedora. */
+  function valorCalculado(item, config){
+    var pg = window.OuroCore ? window.OuroCore.precoGrama(config, item.teor) : null;
+    if(pg == null || !(Number(item.gramas) > 0)) return null;
+    return r2(pg * Number(item.gramas));
+  }
+  /** Peças com ajuste manual acima do limite — precisam de autorização de gerente. */
+  function foraDoLimite(holder, config){
+    var lim = (window.OuroCore && window.OuroCore.LIMITE_AJUSTE_PCT) || 5;
+    return itensOk(holder).filter(function(i){
+      var calc = valorCalculado(i, config);
+      var d = window.OuroCore ? window.OuroCore.desvioPct(i.valor, calc) : null;
+      return d != null && Math.abs(d) > lim + 1e-9;
+    });
+  }
+  /** Mensagem de impedimento para salvar a via; null quando está tudo certo. */
+  function erroItensOuro(holder, config){
+    if(!temOuro(holder.pagamentos, config)) return null;
+    /* 02/12 (R-154): via de antes do termo, ouro inalterado e sem peça lançada — edita sem exigir peças nem termo */
+    if(window.OuroTermo && window.OuroTermo.ehLegado && window.OuroTermo.ehLegado(holder, config) && !itensOk(holder).some(function(i){ return Number(i.gramas) > 0; })){
+      if(window.OuroTermo.erro) window.OuroTermo.erro(holder, config); return null;
+    }
+    if(itensDe(holder).some(function(i){ return emEdicao(i) && (Number(i.gramas) > 0 || Number(i.valor) > 0); })) return 'Clique em Adicionar na peça do ouro que está sendo lançada.';
+    var itens = itensOk(holder).filter(function(i){ return Number(i.gramas) > 0 && Number(i.valor) > 0; });
+    if(!itens.length) return 'Lance as peças do ouro (teor, tipo e peso) antes de salvar.';
+    var dif = r2(ouroPago(holder.pagamentos, config) - somaItens(holder));
+    if(Math.abs(dif) > OI_TOL) return dif > 0
+      ? 'As peças do ouro somam ' + oiMoeda(somaItens(holder)) + ' e o pagamento em ouro é ' + oiMoeda(ouroPago(holder.pagamentos, config)) + '. Faltam ' + oiMoeda(dif) + ' em peças.'
+      : 'As peças do ouro passam ' + oiMoeda(-dif) + ' do valor pago em ouro. Ajuste as peças ou o pagamento.';
+    var fora = foraDoLimite(holder, config);
+    if(fora.length && !holder.ouroAjusteAutorizado) return 'Há peça com ajuste acima de ' + ((window.OuroCore && window.OuroCore.LIMITE_AJUSTE_PCT) || 5) + '% do valor calculado. Precisa de autorização de gerente.';
+    if(window.OuroTermo){ var et = window.OuroTermo.erro(holder, config); if(et) return et; }
+    return null;
+  }
+  function oiSel(valor, lista, idKey, nomeKey){
+    return lista.map(function(o){
+      var id = o[idKey], nm = o[nomeKey];
+      return '<option value="' + esc(id) + '"' + (String(id) === String(valor) ? ' selected' : '') + '>' + esc(nm) + '</option>';
+    }).join('');
+  }
+  /** Desenha o painel das peças. `onChange` avisa a tela para recalcular o resumo do pagamento. */
+  function renderItens(el, holder, config, onChange){
+    if(!el) return;
+    /* 27/11 (Felipe): só abre os campos da declaração do ouro depois que o valor foi ADICIONADO (✓ Adicionar na linha de pagamento). */
+    if(!temOuro(holder.pagamentos, config)){ el.innerHTML = ''; return; }
+    if(!window.OuroCore){ el.innerHTML = '<div class="ne-box"><b>Peças do ouro</b><div class="muted" style="font-size:12px;">Não consegui carregar a tabela de teores. Recarregue a página.</div></div>'; return; }
+    var O = window.OuroCore;
+    var itens = itensDe(holder);
+    if(!itens.length) itens.push(novaPeca());
+    var base = O.valorBalcaoDia(config);
+    var linhas = itens.map(function(it, i){
+      var pg = O.precoGrama(config, it.teor);
+      var calc = valorCalculado(it, config);
+      var dv = O.desvioPct(it.valor, calc);
+      var lim = O.LIMITE_AJUSTE_PCT;
+      var aviso = '';
+      if(dv != null){
+        if(Math.abs(dv) < 0.05) aviso = '<span class="oi-ok">Valor da tabela</span>';
+        else if(Math.abs(dv) <= lim + 1e-9) aviso = '<span class="oi-aj">Ajustado ' + (dv > 0 ? '+' : '') + dv.toFixed(1).replace('.', ',') + '% (permitido até ' + lim + '%)</span>';
+        else aviso = '<span class="oi-ruim">Ajuste de ' + dv.toFixed(1).replace('.', ',') + '% — passa de ' + lim + '%, precisa de autorização de gerente</span>';
+      }
+      if(!emEdicao(it)){
+        return '<div class="oi-resumo" data-oi="' + i + '">'
+          + '<div class="oi-nome">' + esc(O.nomeProduto(it.teor, it.tipo, it.pedra || '', it.gramas)) + '</div>'
+          + '<div class="oi-meta"><span>' + oiGramas(it.gramas) + ' g</span><b>' + oiMoeda(it.valor) + '</b></div>'
+          + (aviso && !/oi-ok/.test(aviso) ? '<div class="oi-aviso">' + aviso + '</div>' : '')
+          + '<button type="button" class="oi-ed" data-oi-edit="' + i + '" aria-label="Editar peça" title="Editar">&#9998;</button>'
+          + '<button type="button" class="oi-x" data-oi-del="' + i + '" aria-label="Remover peça">&times;</button>'
+          + '</div>';
+      }
+      return '<div class="oi-linha" data-oi="' + i + '">'
+        + '<select data-oi-teor="' + i + '" aria-label="Teor">' + oiSel(it.teor, O.TEORES.map(function(t){ var p = O.precoGrama(config, t.k); return { k: t.k, nome: t.label + (p ? ' · ' + oiMoeda(p) + '/g' : ' · sem valor') }; }), 'k', 'nome') + '</select>'
+        + '<select data-oi-tipo="' + i + '" aria-label="Tipo da peça">' + oiSel(it.tipo, O.TIPOS, 'id', 'nome') + '</select>'
+        + '<button type="button" class="oi-x" data-oi-del="' + i + '" aria-label="Remover peça">&times;</button>'
+        + '<select class="oi-pedra" data-oi-pedra="' + i + '" aria-label="Pedra">' + oiSel(it.pedra, O.PEDRAS, 'id', 'nome') + '</select>'
+        + '<input data-oi-g="' + i + '" inputmode="decimal" placeholder="Peso (g)" value="' + esc(it.gramas) + '" aria-label="Peso em gramas">'
+        + '<input data-oi-v="' + i + '" inputmode="decimal" placeholder="Valor R$" value="' + esc(it.valor) + '" aria-label="Valor da peça">'
+        + '<button type="button" class="btn btn-accent btn-sm oi-addbtn" data-oi-ok="' + i + '">&#10003; Adicionar</button>'
+        + '<div class="oi-aviso">' + aviso + (pg == null ? '<span class="oi-ruim">Sem Valor Balcão do dia — peça para a diretoria lançar em Cadastro › Fator.</span>' : '') + '</div>'
+        + '</div>';
+    }).join('');
+    var pago = ouroPago(holder.pagamentos, config);
+    var soma = somaItens(holder);
+    var dif = r2(pago - soma);
+    var cls = Math.abs(dif) <= OI_TOL ? 'oi-cont-ok' : (dif > 0 ? 'oi-cont-falta' : 'oi-cont-passa');
+    var txt = Math.abs(dif) <= OI_TOL
+      ? '✓ Confere: ' + oiMoeda(soma) + (somaGramas(holder) ? ' · ' + oiGramas(somaGramas(holder)) + ' g' : '')
+      : (dif > 0 ? 'Faltam ' + oiMoeda(dif) + ' em peças' : 'Peças passam ' + oiMoeda(-dif) + ' do valor em ouro');
+    el.innerHTML = '<div class="ne-box oi-box"><b>Peças do ouro</b>'
+      + '<div class="muted" style="font-size:12px;">Escolha o teor e digite o peso: o valor sai sozinho. Dá para ajustar à mão em até ' + O.LIMITE_AJUSTE_PCT + '%.'
+      + (base == null ? ' <b style="color:#C62828;">Falta o Valor Balcão do dia (18k) em Cadastro › Fator › Compra de metal.</b>' : '') + '</div>'
+      + '<div class="oi-linhas">' + linhas + '</div>'
+      + '<button type="button" class="btn btn-ghost btn-sm" id="oiAdd">+ Adicionar peça</button>'
+      + '<div class="oi-cont ' + cls + '" id="oiCont">' + txt + '</div>'
+      + caixaTermo(holder, Math.abs(dif) <= OI_TOL && soma > 0)
+      + '</div>';
+    function mexeu(){ renderItens(el, holder, config, onChange); if(typeof onChange === 'function') onChange(); }
+    el.querySelectorAll('[data-oi-teor]').forEach(function(sel){
+      sel.addEventListener('change', function(){ var i = Number(sel.dataset.oiTeor); itens[i].teor = sel.value; recalcLinha(itens[i], config); mexeu(); });
+    });
+    el.querySelectorAll('[data-oi-tipo]').forEach(function(sel){ sel.addEventListener('change', function(){ itens[Number(sel.dataset.oiTipo)].tipo = sel.value; mexeu(); }); });
+    el.querySelectorAll('[data-oi-pedra]').forEach(function(sel){ sel.addEventListener('change', function(){ itens[Number(sel.dataset.oiPedra)].pedra = sel.value; mexeu(); }); });
+    el.querySelectorAll('[data-oi-g]').forEach(function(inp){
+      inp.addEventListener('change', function(){ var i = Number(inp.dataset.oiG); itens[i].gramas = oiNumLivre(inp.value) || ''; recalcLinha(itens[i], config); mexeu(); });
+    });
+    el.querySelectorAll('[data-oi-v]').forEach(function(inp){
+      inp.addEventListener('change', function(){ var i = Number(inp.dataset.oiV); itens[i].valor = r2(oiNumLivre(inp.value)) || ''; itens[i].manual = true; mexeu(); });
+    });
+    el.querySelectorAll('[data-oi-del]').forEach(function(b){
+      b.addEventListener('click', function(){ itens.splice(Number(b.dataset.oiDel), 1); if(!itens.length) itens.push(novaPeca()); mexeu(); });
+    });
+    el.querySelectorAll('[data-oi-edit]').forEach(function(b){
+      b.addEventListener('click', function(){ itens[Number(b.dataset.oiEdit)]._modo = 'editar'; mexeu(); });
+    });
+    el.querySelectorAll('[data-oi-ok]').forEach(function(b){
+      b.addEventListener('click', function(){
+        var it = itens[Number(b.dataset.oiOk)];
+        if(!(Number(it.gramas) > 0)){ var g = el.querySelector('[data-oi-g="' + b.dataset.oiOk + '"]'); if(g) g.focus(); return; }
+        if(!(Number(it.valor) > 0)){ recalcLinha(it, config); }
+        if(!(Number(it.valor) > 0)){ var v = el.querySelector('[data-oi-v="' + b.dataset.oiOk + '"]'); if(v) v.focus(); return; }
+        it._modo = 'ok';
+        /* ainda falta peça para cobrir o ouro? já deixa a próxima linha pronta */
+        if(r2(ouroPago(holder.pagamentos, config) - somaItens(holder)) > OI_TOL && !itens.some(emEdicao)) itens.push(novaPeca());
+        mexeu();
+      });
+    });
+    var add = el.querySelector('#oiAdd');
+    if(add) add.addEventListener('click', function(){ if(!itens.some(emEdicao)) itens.push(novaPeca()); mexeu(); });
+    ligarTermo(el, holder, config, mexeu);
+  }
+
+  /* ---- Termo de compra de ouro: disparar, digitar o código e confirmar ---- */
+  function caixaTermo(holder, pronto){
+    var t = holder.termo || (holder.termo = {});
+    var st = t.status || '';
+    var linha = '';
+    if(st === 'confirmado') linha = '<span class="oi-ok" style="color:#1f6b3d;font-weight:700;">Termo confirmado' + (t.em ? ' às ' + esc(t.em) : '') + '. PDF guardado no Drive.</span> <button type="button" class="btn btn-ghost btn-sm" data-oi-vertermo="' + esc(t.viaCodigo || '') + '">Ver termo e assinatura</button>';
+    else if(t.dispensado) linha = '<span class="oi-aj">' + (t.dispensado.nivel === 'diretoria' ? 'Liberada sem o código do cliente pela diretoria (' + esc(t.dispensado.por || '') + ').' : 'Via anterior ao termo (' + esc(t.dispensado.dataVia || '') + '): sem termo, pagamento em ouro inalterado.') + '</span> <button type="button" class="btn btn-ghost btn-sm" data-oi-vertermo="' + esc(t.viaCodigo || '') + '">Ver registro</button>';
+    else if(st === 'enviado') linha = '<span class="oi-aj">Termo enviado' + (t.em ? ' às ' + esc(t.em) : '') + '. Aguardando o aceite do cliente — peça o código a ele.</span> <button type="button" class="btn btn-ghost btn-sm" data-oi-vertermo="' + esc(t.viaCodigo || '') + '">Ver andamento</button>';
+    else linha = pronto ? '<span class="oi-aj">Valores conferem. Dispare o termo para o cliente.</span>' : '<span class="oi-ok">Zere o contador acima para liberar o termo.</span>';
+    var trava = (st === 'confirmado' || t.dispensado);
+    return '<div class="oi-termo"><b>Termo de compra de ouro</b>'
+      + '<div class="oi-aviso" style="margin:4px 0 8px;">' + linha + '</div>'
+      + (trava ? '' :
+        '<div class="oi-termo-lin">'
+        + '<button type="button" class="btn btn-accent btn-sm" id="oiDisparar"' + (pronto ? '' : ' disabled') + '>' + (st === 'enviado' ? 'Disparar de novo' : 'Disparar termo') + '</button>'
+        + '<input id="oiCodigo" inputmode="numeric" maxlength="6" placeholder="Código" ' + (st === 'enviado' ? '' : 'disabled') + '>'
+        + '<button type="button" class="btn btn-ghost btn-sm" id="oiConfirmar"' + (st === 'enviado' ? '' : ' disabled') + '>Confirmar</button>'
+        + '</div>'
+        + '<div style="margin-top:6px;"><button type="button" class="btn btn-ghost btn-sm" id="oiLiberarDir" title="Só a senha da diretoria libera; fica no LOG e na via">Liberar com senha da diretoria</button></div>')
+      + '<div class="oi-aviso" id="oiTermoMsg" style="margin-top:8px;">' + (holder.__termoMsg ? '<span class="' + (holder.__termoMsg.ruim ? 'oi-ruim' : 'oi-aj') + '">' + esc(holder.__termoMsg.txt) + '</span>' : '') + '</div></div>';
+  }
+  function ligarTermo(el, holder, config, redesenhar){
+    el.querySelectorAll('[data-oi-vertermo]').forEach(function(b){ b.addEventListener('click', function(){ if(window.OuroTermo && window.OuroTermo.ver) window.OuroTermo.ver(b.dataset.oiVertermo, holder.termo); }); });
+    var bD = el.querySelector('#oiDisparar'), bC = el.querySelector('#oiConfirmar'), inp = el.querySelector('#oiCodigo');
+    var msg = el.querySelector('#oiTermoMsg');
+    /* 27/11: a mensagem fica guardada na via — o painel é redesenhado ao fim do clique e antes apagava o erro (ex.: cadastro incompleto), parecendo que nada acontecia. */
+    var diz = function(txt, ruim){
+      holder.__termoMsg = { txt: txt, ruim: !!ruim };
+      if(msg) msg.innerHTML = '<span class="' + (ruim ? 'oi-ruim' : 'oi-aj') + '">' + esc(txt) + '</span>';
+      if(ruim && typeof window.showToast === 'function') window.showToast(txt);
+    };
+    var bL = el.querySelector('#oiLiberarDir');
+    if(bL) bL.addEventListener('click', async function(){
+      if(!window.OuroTermo || !window.OuroTermo.liberarPelaDiretoria){ diz('Recarregue a página (Ctrl+F5) para pedir a liberação.', true); return; }
+      bL.disabled = true;
+      try{ await window.OuroTermo.liberarPelaDiretoria(holder, diz); }
+      finally { bL.disabled = false; redesenhar(); }
+    });
+    if(bD) bD.addEventListener('click', async function(){
+      if(typeof window.__ouroDispararTermo !== 'function'){ diz('Recarregue a página (Ctrl+F5) para disparar o termo.', true); return; }
+      bD.disabled = true; diz('Enviando o termo…');
+      try{ await window.__ouroDispararTermo(holder, itensParaSalvar(holder, config), diz); }
+      finally { bD.disabled = false; redesenhar(); }
+    });
+    if(bC) bC.addEventListener('click', async function(){
+      var cod = String(inp.value || '').replace(/\D/g, '');
+      if(cod.length !== 6){ diz('O código tem 6 números.', true); return; }
+      if(typeof window.__ouroConferirTermo !== 'function'){ diz('Recarregue a página (Ctrl+F5) para conferir o código.', true); return; }
+      bC.disabled = true; diz('Conferindo…');
+      try{ await window.__ouroConferirTermo(holder, cod, diz); }
+      finally { bC.disabled = false; redesenhar(); }
+    });
+  }
+  /** Peso ou teor mudou: o valor volta a ser o da tabela (um ajuste manual anterior valia para o peso antigo). */
+  function recalcLinha(item, config){
+    var calc = valorCalculado(item, config);
+    if(calc == null) return;
+    item.valor = calc; item.manual = false;
+  }
+  /** Limpa o que vai gravado na via (sem campos de tela). */
+  function itensParaSalvar(holder, config){
+    return itensOk(holder).filter(function(i){ return Number(i.gramas) > 0 && Number(i.valor) > 0; }).map(function(i){
+      var calc = valorCalculado(i, config);
+      var dv = window.OuroCore ? window.OuroCore.desvioPct(i.valor, calc) : null;
+      return {
+        teor: String(i.teor), tipo: String(i.tipo), pedra: String(i.pedra || ''),
+        gramas: Math.round(Number(i.gramas) * 1000) / 1000, valor: r2(i.valor),
+        valorCalculado: calc, ajustePct: dv == null ? null : Math.round(dv * 10) / 10,
+        nome: window.OuroCore ? window.OuroCore.nomeProduto(i.teor, i.tipo, i.pedra || '', i.gramas) : '',
+        produtoId: i.produtoId || null
+      };
+    });
+  }
+  var oiCss = '.oi-box .oi-linha{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px;padding:0 26px 8px 0;border-bottom:1px dashed var(--line,#ddd);}'
+    + '.oi-box .oi-linha select,.oi-box .oi-linha input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line,#ccc);border-radius:8px;min-width:0;font:inherit;background:var(--surface,#fff);color:var(--ink,#111);}'
+    + '.oi-box .oi-x{position:absolute;top:2px;right:0;width:24px;border:0;background:none;color:#a33;font-size:20px;line-height:1;cursor:pointer;padding:0;}'
+    + '.oi-box .oi-pedra{grid-column:1/3;} .oi-box .oi-addbtn{grid-column:1/3;justify-self:start;}'
+    + '.oi-box .oi-resumo{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-bottom:8px;padding:9px 56px 9px 12px;border:1px solid var(--line,#ddd);border-radius:10px;background:var(--surface,#fff);}'
+    + '.oi-box .oi-nome{flex:1 1 100%;font-weight:700;font-size:13px;}'
+    + '.oi-box .oi-meta{display:flex;gap:12px;font-size:13px;} .oi-box .oi-meta b{font-variant-numeric:tabular-nums;}'
+    + '.oi-box .oi-resumo .oi-x{top:50%;transform:translateY(-50%);right:6px;} .oi-box .oi-ed{position:absolute;top:50%;transform:translateY(-50%);right:32px;width:24px;border:0;background:none;color:var(--ink-soft,#667);font-size:15px;cursor:pointer;padding:0;}'
+    + '.oi-box .oi-aviso{grid-column:1/3;font-size:12px;}'
+    + '.oi-box .oi-ok{color:var(--ink-soft,#667);} .oi-box .oi-aj{color:#8a5a00;} .oi-box .oi-ruim{color:#C62828;font-weight:600;}'
+    + '.oi-box .oi-cont{margin-top:10px;padding:10px 12px;border-radius:10px;text-align:center;font-weight:700;}'
+    + '.oi-box .oi-cont-ok{background:#e3f3e8;color:#1f6b3d;} .oi-box .oi-cont-falta{background:#fff1d6;color:#8a5a00;} .oi-box .oi-cont-passa{background:#fde4e4;color:#a33;}'
+    + '.oi-box .oi-termo{margin-top:12px;padding-top:10px;border-top:1px solid var(--line,#ddd);}'
+    + '.oi-box .oi-termo-lin{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}'
+    + '.oi-box .oi-termo-lin input{width:120px;padding:9px 10px;border:1px solid var(--line,#ccc);border-radius:8px;font:inherit;letter-spacing:.18em;background:var(--surface,#fff);color:var(--ink,#111);}';
+  try{ var oiSt = document.createElement('style'); oiSt.textContent = oiCss; document.head.appendChild(oiSt); }catch(e){}
+
   window.Destaque = Destaque;
   window.OuroPag = { ehOuro: ehOuro, temOuro: temOuro, excesso: excesso, renderNota: renderNota, erroNota: erroNota, liquidar: liquidar, restaurar: restaurar };
+  window.OuroItens = { render: renderItens, erro: erroItensOuro, paraSalvar: itensParaSalvar, soma: somaItens, somaGramas: somaGramas, ouroPago: ouroPago, foraDoLimite: foraDoLimite };
 })();
 
 /* ===== WhatsApp automático (05/11): o ícone do WhatsApp dispara a via/mensagem direto pelo número da loja (função enviar-via).
@@ -210,7 +456,7 @@
 
 /* 11/11: grava SÓ a marca de envio ("já enviado": msgEnviadas, posVendaEnviadoEm, acoesLog) na via.
    Relê a via do servidor antes e aplica a marca nela: nunca grava por cima a cópia da tela, que pode estar velha
-   (o envio automático, a Oficina ou a conversão em venda/pedido podem ter mudado a via depois que a tela abriu).
+   (o envio automático, a Fábrica ou a conversão em venda/pedido podem ter mudado a via depois que a tela abriu).
    A cópia da tela fica igual ao que foi gravado. Se o servidor não devolver a via (sem erro), usa a cópia da tela. */
 window.gravarMarcaEnvio = async function(tabela, id, local, aplicar){
   try{
@@ -261,7 +507,7 @@ window.CreditoOuro = (function(){
 })();
 
 /* FuncAtivos (13/11): quem NÃO aparece na lista de vendedoras ao preencher a via — funcionário INATIVO (ficha do DP com status "desligado")
- * e quem é da OFICINA (cargo oficina). Lê as fichas do DP uma vez (cache de 5 min); se a leitura falhar, só vale o cargo.
+ * e quem é da FÁBRICA (cargo oficina). Lê as fichas do DP uma vez (cache de 5 min); se a leitura falhar, só vale o cargo.
  *   FuncAtivos.carregar()   FuncAtivos.pode(f) → true se pode ser escolhido como vendedora   FuncAtivos.inativo(f) */
 (function(){
   var ids = {}, nomes = {}, quando = 0, indo = null;

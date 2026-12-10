@@ -4,13 +4,13 @@
 <script src="supabase-config.js"></script>
 <script src="tema.js"></script>
 <script src="busca.js"></script>
+<script src="promo-produto.js"></script>
 <script src="icones.js"></script>
 <script src="formato.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Consulta preço — Gestão e Controle</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"></noscript></noscript>
 <link rel="stylesheet" href="tema.css">
 <style>
   :root{ --radius:12px; }
@@ -106,10 +106,16 @@ function buscar(t){
   if(!String(t||'').trim()) return [];
   return Busca.filtrar(produtos, t, p => [p.nome, p.codigoInterno, p.gtin], {limite:40});   // por qualquer parte; vem na ordem do digitado
 }
+/* 10/12 (R-213): promoção do produto vigente — mostra o valor promocional e a tabela riscada (fora das datas volta ao normal). */
+function precoHtml(p){
+  var t = precoInteiro(p.precoVenda), c = window.PromoProduto ? PromoProduto.calcular(p, t, 0) : null;
+  if(c && c.promo) return brl(c.valorVenda) + ' <s style="font-size:.6em;opacity:.65;font-weight:400;">' + brl(t) + '</s> <span style="font-size:.5em;font-weight:700;color:#0a7d3c;">PROMOÇÃO' + (c.fim ? ' até ' + PromoProduto.fmt(c.fim).slice(0,10) : '') + '</span>';
+  return brl(t);
+}
 function desenharLista(){
   const el = $('lista');
   if(!resultados.length){ el.style.display = 'none'; el.innerHTML = ''; return; }
-  el.innerHTML = resultados.map((p, i) => '<div class="it' + (i === sel ? ' on' : '') + '" data-i="' + i + '"><div><div class="nm">' + esc(p.nome) + '</div><div class="cd">' + esc(p.codigoInterno || '') + '</div></div><div class="pr">' + brl(precoInteiro(p.precoVenda)) + '</div></div>').join('');
+  el.innerHTML = resultados.map((p, i) => '<div class="it' + (i === sel ? ' on' : '') + '" data-i="' + i + '"><div><div class="nm">' + esc(p.nome) + '</div><div class="cd">' + esc(p.codigoInterno || '') + '</div></div><div class="pr">' + precoHtml(p) + '</div></div>').join('');
   el.style.display = 'block';
   const on = el.querySelector('.on'); if(on) on.scrollIntoView({ block:'nearest' });
 }
@@ -119,7 +125,7 @@ function mostrar(p){
   const est = lojaId && p.estoquePorLoja ? Number(p.estoquePorLoja[lojaId]) : null;
   const semEstoque = !!p.pedraCalc || /^serv/i.test(String(p.tipo || ''));
   $('res').innerHTML = '<div class="card"><p class="res-nome">' + esc(p.nome) + '</p><div class="res-cod">' + esc(p.codigoInterno || '') + (p.gtin ? ' · ' + esc(p.gtin) : '') + '</div>'
-    + '<div class="res-preco">' + brl(precoInteiro(p.precoVenda)) + '</div>'
+    + '<div class="res-preco">' + precoHtml(p) + '</div>'
     + '<div class="res-info">' + (!semEstoque && est != null && !isNaN(est) ? '<span>Estoque nesta loja: <b>' + est + '</b></span>' : '') + (p.pedraCalc && !(Number(p.pedraCalc.custoUSD) > 0) ? '<span class="err">Pedra ainda sem valor cadastrado</span>' : '') + '</div></div>';
   $('q').value = p.nome; $('q').select();
 }

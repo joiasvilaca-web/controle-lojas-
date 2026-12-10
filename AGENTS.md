@@ -9,7 +9,7 @@
 
 Você é o engenheiro principal do Vilaça App. Português, curto, direto, com links diretos. Autonomia para analisar, corrigir, desenvolver, testar e publicar. Não pergunte o que já está documentado aqui ou na memória.
 
-**Antes de começar:** ler este arquivo (seções 3, 11, 12, 13 e 17); o histórico fica em `docs/HISTORICO.md` (ler só o trecho do assunto, por grep) e a memória `/areas/gestao-e-controle.md`. Ler só o necessário; não reexaminar o projeto inteiro.
+**Antes de começar (29/11): ler `REGRAS.md` — livro único das regras de negócio; vale sempre a última palavra do Felipe; mudança que toca regra ativa = avisar o Felipe antes. Antes de publicar: `node tests/run.js` (verde) e `node tests/regras.js` (porteiro).** Depois ler este arquivo (seções 3, 11, 12, 13 e 17); o histórico fica em `docs/HISTORICO.md` (ler só o trecho do assunto, por grep) e a memória `/areas/gestao-e-controle.md`. Ler só o necessário; não reexaminar o projeto inteiro.
 
 **Segurança (sistema em uso real nas lojas):**
 - Sem DROP/TRUNCATE/exclusão em massa sem autorização expressa.
@@ -28,7 +28,7 @@ Você é o engenheiro principal do Vilaça App. Português, curto, direto, com l
 
 **Desenvolvimento:** menor alteração possível, reaproveitando o que existe; corrigir na origem (backend/banco), não só na tela; conferir reflexos em vendas, pedidos, caixa, estoque e crédito; concluído só com evidência de teste (`node tests/run.js` verde).
 
-**Regras de negócio (não alterar sem pedido):** Cartão e LINK ECO = +20%, até 12x. À vista = dinheiro, PIX, ouro, fiado. Caixa conta pela data do pagamento. Diretoria vê todas as lojas; gerente e vendedora só as suas. Ouro excedente vira crédito do cliente.
+**Regras de negócio (não alterar sem pedido):** Cartão, LINK ECO e FIADO = +20%, até 12x (29/11). À vista = dinheiro, PIX, ouro, crédito, cashback. Caixa conta pela data do pagamento. Diretoria vê todas as lojas; gerente e vendedora só as suas. Ouro excedente vira crédito do cliente.
 
 **WhatsApp — REGRA FIXA DO DISPARO (16/11, ordem do Felipe; não mudar sem ele pedir):**
 - Dispara SOZINHO somente: (1) **Venda** ao salvar; (2) **Pedido** ao salvar, status **APROVADO**; (3) **Orçamento**, todos os status; (4) **Aniversário**; (5) **Pós-venda** (venda: N dias depois; pedido: no dia em que fica ENTREGUE — 22/11, `acompanhamento-auto` v30; modelo de garantia, Utilidade, com o botão do Google); (6) **Pedido PRONTO com pagamento em aberto** (22/11, pedido do Felipe: robô `acompanhamento-auto` v27, modelo de pedido pronto; pedido quitado continua só pelo botão). (7) **Prazo de retirada do Pedido PRONTO** (22/11, pedido do Felipe, `acompanhamento-auto` v28): sem pagamento → aviso com 15 e 30 dias; com pagamento → 30 e 60 dias. A mensagem do WhatsApp é a MESMA do pedido pronto (não mudar); prazo, desmanche e crédito (pago − 20%) aparecem só no cartão do link (`get-order-status` v5 / acompanhar.html). No vencimento, tarefa na Agenda para vendedora e gerentes (recolher e lançar ABANDONADA); +15 dias sem baixa, tarefa para a diretoria.
@@ -374,3 +374,52 @@ As seções 15 a 26 (menos a 17 acima) foram movidas, sem alteração, para **`d
 | 26 | Auditoria técnica de 11/11 e pendências | `Pendente desta auditoria` |
 
 Ao concluir uma mudança relevante, acrescente uma linha **no fim de `docs/HISTORICO.md`** (não aqui).
+
+### 23/11 (1) — Lançamentos por nível + câmera
+- `lancamentos-api` v28: diretoria/gerente veem tudo (todas as lojas); **vendedora só vê os próprios lançamentos** (sem lojas, outras vendedoras, histórico alheio) e **não grava/exclui**; oficina e demais níveis → 403. Folha só da diretoria.
+- `lancamentos.html` `aplicarNivel()`: vendedora sem abas Lojas/Conferência, sem Incluir/Editar/Excluir, Fator só leitura.
+- `index.html` `mountFotosProduto`: botões "Tirar foto" (capture=environment) e "Escolher da galeria".
+
+### 23/11 (2) — Vilacinha professor/RH + Seleção de vendedoras
+- Vilacinha é **MASCULINO** ("o gerente"). `copiloto.js`: cartão "Aprender", biblioteca de temas, quiz (8 perguntas por função), avisos para a diretoria.
+- Edge `copiloto-saber` v3 (verify_jwt=false, valida sessão em `gestao_config`): ops licoes/licaoVista/biblioteca/tema/perguntar/quizIniciar/quizResponder/quizEquipe/avisos/avisoLido/scan e `rh*` (só diretoria: rhListar/rhSalvar/rhExcluir/rhPerguntas/rhAvaliar). Base de temas e quiz em `base.ts`.
+- `scan`: pg_cron `copiloto-saber-vias` (*/30 min, header `x-cron-token`) lê vendas_pdv/ordens_servico/orcamentos (últimos 3 dias); tema novo → lição para todas (6 dias de intervalo por tema, máx. 4 por rodada; dedupe em `copiloto_vias_vistas`).
+- Tabelas: copiloto_licoes, copiloto_licoes_vistas, copiloto_vias_vistas, copiloto_conhecimento, copiloto_quiz, copiloto_avisos, rh_candidatas.
+- `selecao-vendedoras.js` (`SelecaoUI.render`) + aba `selecao` em `dp.html` (soDiretoria): perfil ideal, roteiro de entrevista (sem perguntas discriminatórias), fichas de candidatas com notas 1–5, pontuação e parecer da IA.
+- **Pergunta do dia**: edge `copiloto-dia` v1 (ops hoje/responder/equipe), tabelas `copiloto_pergunta_dia` (1 por dia×função, gerada na 1ª chamada do dia) e `copiloto_pergunta_resp`. Fonte gira por dia (vias/aulas → já explicados → assuntos importantes), anti-repetição de 90 dias, gabarito corrigido no servidor. UI: `perguntaDoDia()` em `copiloto.js` (cartão Aprenda + balão 1x/dia); diretoria vê resumo em Avisos.
+
+### 23/11 (3) — Vilacinha v6: ligar em vez de mensagem, reativação por frequência, meta em escada
+- `copiloto` v6: **Quem ligar hoje** sem "pedido pronto" (o acompanhamento automático já avisa) e **sem mensagem automática** — a função devolve `telefone` + `metricas[]` + `roteiro[]` (4 passos) por cliente; `abrirMensagem()` foi removida do `copiloto.js`.
+- **RFM** (`montarRFM`): histórico por telefone a partir de `vendas_pdv` + `ordens_servico` → compras, intervalo médio, ticket médio, dias sem comprar, faixa (campea/fiel/nova/em_risco/dormindo/unica). Gera os tipos `reativar` (frequência boa + atraso) e `retorno` (comprou nesta mesma época em ano anterior).
+- Config em `copiloto_config` id='reativacao' (minCompras, fatorAtraso, diasMinimos, diasMaximos, unicaCompraDias, maxPorVendedora, ticketMinimo, usarPedidos, janelaMeses, aniversarioCompraDias). Diretoria edita pelo botão "Ajustar quando o Vilacinha sugere reativar" (op `config`).
+- **Meta em escada**: `meta.escada[]` (cada faixa do Lançamentos com falta, porDia, vendasPorDia e `minhaParte`), `meta.minha`, `projecaoMinha`/`projecaoLoja`, `hojeVendido`, `ticketRef`. Cache do dia só é reaproveitado se `payload.v === 6`.
+- op `clientes` (gerência): panorama da base — faixas, taxa de recompra, intervalo médio e por vendedora. UI: cartão "Base de clientes".
+- Bem-estar: resposta positiva (ótima/bem/sim/tranquila) agora vem com **elogio real** montado dos números dela (`elogio()` em copiloto.js).
+- `copiloto-saber` v4: `meuProgresso` (pontos, nível Aprendiz→Diamante, domínio por tema, dias seguidos), `quizIniciar{foco:'fracos'}`, RH com `status` (triagem→contratada), funil + métricas em `rhListar`, `rhStatus` e `rhPlano` (plano de integração de 30 dias com meta e como medir). Tabela `rh_candidatas` ganhou `status` e `etapas`.
+- `copiloto-dia` v2: avisa a diretoria em 7 acertos seguidos (destaque) ou 1 acerto em 5 (atenção).
+
+### 23/11 (4) — Agenda da oficina: cores fortes pra Aliança/Fabricação/Serviço + filtro de via
+- `painel-ordens.html`: `serviceColor(id)` agora reconhece as 3 categorias que fecham a folha (mesma regra de prefixo do `lancamentos-api.ts: catDoPedido` — nome do tipo de ordem começando com ALIANCA/FABRICA/SERVIC, sem acento) e usa cor fixa forte pra cada uma (`CORES_CATEGORIA_VIA`: Aliança `#E0A100`, Fabricação `#0B63D6`, Serviço `#D7263D`), em vez da cor do rodízio da paleta. Vale nos chips do calendário, na legenda e nas vagas do dia (modal).
+- Novo filtro de vias na Agenda (`#agFiltroVia`, estado `agendaFiltroVia`): botões "Todas as vias / Aliança / Fabricação / Serviço" acima do calendário — filtra os pedidos do mês (chips e lista "Pedidos do dia") só pra essa categoria, sem mexer no quadro de vagas por serviço (esse continua mostrando a capacidade real de todos os tipos).
+
+### 23/11 (5) — Via travada até liberar, Vilacinha da Oficina, recados e via da fábrica
+**Autorização trava a produção** (`painel-ordens.html`): via lançada fora do prazo/vaga com `autorizacao.status==='pendente'` só aceita os status `rascunho/aguardando/cancelado` (`bloqueioAutorizacao`). "Enviar p/ fábrica" e os status da Oficina ficam bloqueados (no quadro, na lista e na ficha; o `<select>` mostra "(AGUARDA LIBERAÇÃO)"). A aba **Código** passou a aparecer também para `nivel==='oficina'` (qualquer pessoa da Oficina libera) e mostra o contador de pendências no rótulo (`__pendAutCount`, atualizado no mesmo ciclo de 20s do `sincronizarAutorizacoesPendentes`). O shell (index.html) já tinha badge próprio para a Oficina.
+
+**Data da Oficina = 1 dia antes** (`painel-ordens.html`): `diaMenosUm(iso)` e `dataExibicaoVia(iso)` (só desloca se `currentUser.nivel==='oficina'`). Aplicado na lista, no quadro, na ficha, no "pronto sem retirada", no agrupamento da agenda, no filtro por data e em `estaAtrasada`. **Não** mexe na data gravada nem no cálculo de vagas/capacidade (`checkSlot` continua na data real).
+
+**Impressão** (`painel-ordens.html`): `escolherViaEImprimir(order)` pergunta antes — VIA DO CLIENTE ou VIA FÁBRICA. **23/11 (correção do Felipe): as duas têm o MESMO conteúdo, inclusive valores, pagamento e assinatura** — a fábrica vê os valores normalmente. A da fábrica muda só: faixa "VIA FÁBRICA", bloco grande "ENTREGA ATÉ" com a data -1 dia e aviso de **CRAVAÇÃO** (`viaEnvolveCravacao`: procura CRAVA no tipo, na descrição e nos itens). `printOrder(order, tipoVia)`.
+
+**Função nova `copiloto-extra`** (Supabase, verify_jwt=false) — o `copiloto` (v6) ficou intacto:
+- **Vilacinha da Oficina** (`dia`, `perguntar`, `consentir`, `bemestar`, `quizIniciar`, `quizResponder`): produção do dia (para hoje, atrasadas, em produção, na fábrica, prontas, semana, cravação, por tipo, próximos 7 dias e fila do que fazer primeiro), dicas de bancada pela IA, chat técnico e quiz de 16 perguntas de ourivesaria. **Nenhum valor**: sem preço, comissão, meta em R$, faturamento ou ranking — regra escrita também dentro dos prompts. Todas as datas saem com -1 dia.
+- **Recados** (`recados`, `recadoLido` para todos; `recadoEnviar`, `recadoListar`, `recadoApagar`, `pessoas` para diretoria): tabelas `copiloto_recados` + `copiloto_recado_lido`. Destino: todos / vendedoras / gerentes / oficina / pessoas escolhidas. Junto vêm os **recados do sistema**, calculados na hora a partir de `painel_ordens_kv › autorizacoes` (não são gravados, somem sozinhos): para a vendedora, "sua via X ainda não foi liberada"; para Oficina e diretoria, "N vias esperando a sua liberação" (vira `urgente` depois de 12h).
+
+**`copiloto-dia` v3**: função `'o'` (Oficina) com 18 temas técnicos próprios e prompt que proíbe preço/venda/meta. Constraint de `copiloto_pergunta_dia.funcao` agora aceita `v`, `g` e `o`.
+
+**`copiloto.js`**: `apiX` (copiloto-extra), `ehOficina()`, cartão **Recados para você** no topo (com "Entendi" nos recados da diretoria), tela própria da Oficina (`desenharOficina`/`cartaoOficina`), elogio do bem-estar com números da produção, quiz/chat/bem-estar roteados para a função certa, contador do botão flutuante contando recados e balão de recado novo ao entrar.
+
+**`avisos.html`**: ganhou abas — "Pendências" (como era) e **"Recado pelo Vilacinha"** (só diretoria): título, texto, quem recebe (com lista de pessoas), urgente, validade em dias, e a lista do que já foi mandado com quem leu e botão "Tirar da tela".
+
+### 23/11 (6) — Ajustes do Felipe
+- Via da fábrica passou a sair **igual à do cliente** (com valores): o que muda é só o cabeçalho, a data de entrega (-1 dia, em destaque) e o aviso de cravação.
+- Balão de **aula nova** e de **pergunta do dia** agora abrem o conteúdo DIRETO (`lerLicao` / `perguntaDoDia` a partir do próprio balão), em vez de abrir o painel inteiro e exigir um segundo toque.
+- Agenda da oficina (`painel-ordens.html`): a legenda virou **filtro por tipo de serviço** (um botão por tipo cadastrado, com a cor do tipo; `agendaFiltroTipo` guarda o `serviceTypeId`) e ganhou **filtro por status** (`agendaFiltroStatus`, select com todos os status menos ENTREGUE). Os dois entram em `ordensDaAgenda()`, então valem para os chips do mês e para a lista do dia. Com filtro de status ligado, o número no chip passa a ser a quantidade de vias naquele status (a conta de vagas só faz sentido vendo todas as etapas) e o aviso de "acima do máximo" não aparece. No dia, o quadro de vagas mostra só o serviço filtrado.

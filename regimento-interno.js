@@ -5,8 +5,8 @@
 (function(){
   var TEXTO = [
 '# PREÂMBULO',
-'Art. 1. Este Regimento Interno estabelece as normas de conduta, de organização do trabalho, de disciplina e de proteção de dados aplicáveis a todos os empregados do GRUPO VILAÇA JOIAS (doravante EMPRESA), em todas as suas lojas, na Oficina, no Ecommerce e em qualquer local em que o trabalho seja prestado, com vistas a dar mais segurança aos colaboradores e à EMPRESA.',
-'§ 1º Para os fins deste Regimento, EMPREGADO ou COLABORADOR é toda pessoa física que presta serviços à EMPRESA de forma não eventual, pessoal, subordinada e onerosa (CLT, arts. 2º e 3º), em qualquer função ou nível de acesso (Diretoria, Gerência, Vendas, Oficina e demais).',
+'Art. 1. Este Regimento Interno estabelece as normas de conduta, de organização do trabalho, de disciplina e de proteção de dados aplicáveis a todos os empregados do GRUPO VILAÇA JOIAS (doravante EMPRESA), em todas as suas lojas, na Fábrica, no Ecommerce e em qualquer local em que o trabalho seja prestado, com vistas a dar mais segurança aos colaboradores e à EMPRESA.',
+'§ 1º Para os fins deste Regimento, EMPREGADO ou COLABORADOR é toda pessoa física que presta serviços à EMPRESA de forma não eventual, pessoal, subordinada e onerosa (CLT, arts. 2º e 3º), em qualquer função ou nível de acesso (Diretoria, Gerência, Vendas, Fábrica e demais).',
 '§ 2º Os casos omissos são resolvidos pela Consolidação das Leis do Trabalho (CLT), pela Constituição Federal, pela Convenção Coletiva de Trabalho (CCT) do comércio de Juiz de Fora/MG vigente, pela legislação aplicável e, no que couber, pela Diretoria.',
 '§ 3º Nenhuma regra deste Regimento reduz direito assegurado em lei ou em norma coletiva. Havendo conflito, prevalece a norma mais favorável ao empregado, observado o art. 611-A da CLT.',
 
@@ -134,7 +134,7 @@
 'I – emprestar, revelar ou usar login ou senha de outra pessoa no aplicativo; usar a senha de gerente ou de diretor para autorizar operação própria ou de terceiro sem a presença e o consentimento do titular; "entrar como" outro usuário;',
 'II – lançar venda, pedido ou orçamento em nome de outra vendedora, alterar a vendedora de uma venda ou registrar dados falsos de cliente, de pagamento ou de produto;',
 'III – conceder desconto, prazo, troca, devolução, cancelamento, cortesia ou crédito fora das regras da EMPRESA ou sem a autorização exigida pelo aplicativo;',
-'IV – retirar da loja, emprestar, usar, reservar para si ou para terceiro qualquer joia, relógio, peça de cliente, insumo da Oficina, dinheiro ou bem da EMPRESA sem registro e autorização;',
+'IV – retirar da loja, emprestar, usar, reservar para si ou para terceiro qualquer joia, relógio, peça de cliente, insumo da Fábrica, dinheiro ou bem da EMPRESA sem registro e autorização;',
 'V – entregar peça a cliente sem seguir o procedimento de retirada (código de retirada ou autorização da gerência registrada no aplicativo);',
 'VI – realizar vendas, consertos, gravações ou serviços por conta própria ou para concorrente, desviar cliente ou negociar habitualmente em concorrência com a EMPRESA (CLT, art. 482, "c");',
 'VII – enviar mensagens, fotos, orçamentos ou cobranças a clientes por número de WhatsApp pessoal ou por canal não oficial, ou enviar mensagem a cliente que pediu para não receber (MARKETING OFF); o contato com clientes deve ser feito pelos canais oficiais da EMPRESA;',
@@ -168,7 +168,7 @@
 '- GRAVES (suspensão ou justa causa): reincidência em falta média, insubordinação, procedimento que gere prejuízo, quebra de sigilo sem dolo, e as faltas do art. 38 (justa causa direta).',
 
 '# CAPÍTULO XII — DO SIGILO EMPRESARIAL',
-'Art. 40. São confidenciais todas as informações não públicas da EMPRESA a que o empregado tiver acesso, entre elas: dados de clientes (nomes, documentos, telefones, endereços, compras, saldos, créditos), listas de clientes, preços de custo, margens, fornecedores, faturamento, metas, comissões, salários, estratégias, processos internos, técnicas da Oficina, senhas e dados de acesso aos sistemas.',
+'Art. 40. São confidenciais todas as informações não públicas da EMPRESA a que o empregado tiver acesso, entre elas: dados de clientes (nomes, documentos, telefones, endereços, compras, saldos, créditos), listas de clientes, preços de custo, margens, fornecedores, faturamento, metas, comissões, salários, estratégias, processos internos, técnicas da Fábrica, senhas e dados de acesso aos sistemas.',
 '§ 1º O dever de sigilo vale durante o contrato e após o seu término, por prazo indeterminado, qualquer que seja o motivo da rescisão, e é detalhado no Termo de Confidencialidade assinado pelo empregado.',
 '§ 2º A violação de segredo da empresa constitui justa causa (CLT, art. 482, "g"), sem prejuízo da reparação dos danos e das demais medidas cíveis e criminais.',
 
@@ -186,7 +186,7 @@
 
 '# CAPÍTULO XIV — DOS SISTEMAS, DOS AVISOS E DAS AUTORIZAÇÕES NO APLICATIVO',
 'Art. 45. O aplicativo de gestão é a ferramenta oficial de trabalho e de comunicação interna. Valem como comunicação formal da EMPRESA: os avisos em destaque (com botão CIENTE), a tela de Avisos (pendências de pedidos, fichas, experiência, tarefas e compartilhamentos da Agenda), as tarefas da Agenda e as mensagens internas do CHAT.',
-'Parágrafo único. Ao abrir o aplicativo, o empregado deve verificar a Agenda e os Avisos, dar CIENTE nos que lhe forem dirigidos e tratar as pendências no prazo. Recados da Oficina são internos e não devem ser repassados ao cliente; ao cliente vai somente o recado escrito pela vendedora no próprio aplicativo.',
+'Parágrafo único. Ao abrir o aplicativo, o empregado deve verificar a Agenda e os Avisos, dar CIENTE nos que lhe forem dirigidos e tratar as pendências no prazo. Recados da Fábrica são internos e não devem ser repassados ao cliente; ao cliente vai somente o recado escrito pela vendedora no próprio aplicativo.',
 'Art. 46. As operações sensíveis exigem autorização da gerência ou da Diretoria registrada no aplicativo (senha do gestor ou código de autorização), entre elas: reabrir caixa fechado, cancelar ou editar venda ou pedido em situações restritas, editar registro de outra loja ou de outro dia, entregar peça sem o código de retirada, alterar prazo de pedido fora do padrão, acessar outra loja. O gestor que fornecer a autorização responde por ela; a autorização nunca deve ser dada sem conferir a operação.',
 'Art. 47. Toda ação no aplicativo fica registrada com o nome do usuário, data e hora (log de auditoria). Ao salvar venda, pedido ou orçamento, o sistema confirma quem está logado; o empregado deve trocar de usuário sempre que outra pessoa for operar.',
 
@@ -196,7 +196,7 @@
 'Art. 49. Só a Diretoria e a Gerência podem aplicar medidas disciplinares. Suspensão e justa causa dependem de decisão da Diretoria.',
 
 '# CAPÍTULO XVI — DA SAÚDE E SEGURANÇA DO TRABALHO',
-'Art. 50. A EMPRESA mantém o Programa de Gerenciamento de Riscos (PGR, NR-01) e o Programa de Controle Médico de Saúde Ocupacional (PCMSO, NR-07), e fornece gratuitamente os EPIs necessários (NR-06), mediante recibo, especialmente na Oficina (solda, polimento, produtos químicos, maçarico e equipamentos rotativos).',
+'Art. 50. A EMPRESA mantém o Programa de Gerenciamento de Riscos (PGR, NR-01) e o Programa de Controle Médico de Saúde Ocupacional (PCMSO, NR-07), e fornece gratuitamente os EPIs necessários (NR-06), mediante recibo, especialmente na Fábrica (solda, polimento, produtos químicos, maçarico e equipamentos rotativos).',
 'Art. 51. O uso dos EPIs é obrigatório. A recusa injustificada em usá-los ou em cumprir as instruções de segurança constitui ato faltoso (CLT, art. 158, parágrafo único).',
 'Art. 52. Em caso de assalto ou ameaça, o empregado deve preservar a própria vida e a dos clientes, não reagir, seguir os procedimentos de segurança da loja e comunicar a gerência e a autoridade policial assim que possível.',
 'Art. 53. Todo acidente de trabalho, inclusive de trajeto, deve ser comunicado à gerência no mesmo dia, para emissão da CAT.',
@@ -221,7 +221,7 @@
 '§ 3º O dever de sigilo do Capítulo XII permanece após o desligamento.',
 
 '# CAPÍTULO XX — DISPOSIÇÕES FINAIS',
-'Art. 58. Os procedimentos detalhados de loja (abertura e fechamento, caixa, estoque, retirada, Oficina, atendimento) podem ser complementados por ordens de serviço e avisos no aplicativo, que integram este Regimento naquilo que não o contrariarem.',
+'Art. 58. Os procedimentos detalhados de loja (abertura e fechamento, caixa, estoque, retirada, Fábrica, atendimento) podem ser complementados por ordens de serviço e avisos no aplicativo, que integram este Regimento naquilo que não o contrariarem.',
 'Art. 59. Este Regimento entra em vigor na data da sua divulgação e revoga as disposições internas em contrário.',
   ].join('\n');
 

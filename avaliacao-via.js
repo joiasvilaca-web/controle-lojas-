@@ -27,7 +27,7 @@
   function googleJaVisto(o){ try{ return localStorage.getItem(chaveG(o))==='1'; }catch(e){ return false; } }
   function marcarGoogle(o){ try{ localStorage.setItem(chaveG(o),'1'); }catch(e){} }
   function soGoogle(ov, a, fim, chamar){ etapas(ov, a, chamar||null, fim, true); }
-  function etapas(ov, a, chamar, fim, direto){
+  function etapas(ov, a, chamar, fim, direto, o){
     function etapaGoogle(depois){
       if(!a.google){ depois(); return; }
       var abriu=false;
@@ -58,6 +58,12 @@
       var bs=ov.querySelectorAll('button'); bs.forEach(function(b){ b.disabled=true; });
       var r=await chamar(pulou?{acao:'avaliar',pulou:true}:{acao:'avaliar',estrelas:est,comentario:(est<=3?ov.querySelector('[data-txt]').value:'')});
       if(!r.ok){ bs.forEach(function(b){ b.disabled=false; }); return; }
+      // 06/12 (Felipe): deu 5 estrelas → pede o Google da loja da via NA HORA (não espera mais a entrega). Uma vez por aparelho.
+      if(!pulou && est===5 && o && o.client && (o.tipo==='os' || o.tipo==='venda') && !googleJaVisto(o)){
+        var link=null;
+        try{ var g=await o.client.functions.invoke('get-order-status',{ body:{ id:o.id, tipo:o.tipo, so:'google' } }); link=g && g.data && g.data.google; }catch(e){}
+        if(link && /^https:\/\//.test(link)){ a.google=link; marcarGoogle(o); etapaGoogle(fim); return; }
+      }
       fim();
     }
     ov.querySelector('[data-pular]').onclick=function(){ enviar(true); };

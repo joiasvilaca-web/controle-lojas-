@@ -124,9 +124,15 @@ Deno.serve(async (req: Request) => {
         const p = r.payload || {}; const epl = (p.estoquePorLoja && typeof p.estoquePorLoja === "object") ? p.estoquePorLoja : {};
         const minhas = ehDiretoria ? Object.keys(epl) : minhasLojas;
         const estoque = minhas.reduce((a: number, l: string) => a + (Number(epl[l]) || 0), 0);
-        const preco = p.precoVenda != null && p.precoVenda !== "" ? "R$ " + Number(p.precoVenda).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : "";
+        // 10/12 (R-213): promoção do produto vigente (janela em horário de Brasília) — mostra o valor promocional.
+        const pr = p.promocao; const tab = Number(p.precoVenda); const agora = Date.now();
+        const noAr = !!pr && !pr.encerrada && tab > 0 && !(Date.parse(pr.inicio) > agora) && !(Date.parse(pr.fim) <= agora) && (Number(pr.valorVenda) > 0 || Number(pr.desconto) > 0);
+        const vProm = !noAr ? 0 : (pr.modo === "valor" && Number(pr.valorVenda) > 0 ? Math.round(Number(pr.valorVenda)) : Math.round(tab * (1 - Math.min(100, Math.max(0, Number(pr.desconto) || 0)) / 100)));
+        const emPromo = noAr && vProm > 0 && vProm < tab;
+        const brl2 = (n: number) => "R$ " + n.toLocaleString("pt-BR", { minimumFractionDigits: 2 });
+        const preco = p.precoVenda != null && p.precoVenda !== "" ? (emPromo ? brl2(vProm) + " (promoção, tabela " + brl2(tab) + ")" : brl2(tab)) : "";
         itens.push({ tipo: "produto", id: r.id, titulo: p.nome || "—", sub: [p.codigoInterno ? "cód. " + p.codigoInterno : "", preco, `estoque ${estoque}`].filter(Boolean).join(" · "),
-          produto: { nome: p.nome || "", codigo: p.codigoInterno || "", precoVenda: p.precoVenda ?? null, estoque, porLoja: minhas.map((l: string) => ({ loja: lojaNome(l) || l, qtd: Number(epl[l]) || 0 })) } });
+          produto: { nome: p.nome || "", codigo: p.codigoInterno || "", precoVenda: p.precoVenda ?? null, promocaoValor: emPromo ? vProm : null, promocaoFim: emPromo ? pr.fim : null, estoque, porLoja: minhas.map((l: string) => ({ loja: lojaNome(l) || l, qtd: Number(epl[l]) || 0 })) } });
       }
     }
 

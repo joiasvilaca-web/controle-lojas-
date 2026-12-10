@@ -20,6 +20,6 @@ module.exports = { casos: [
     t.ok(/openClienteModalCadastro\(it\.cliente, false\)/.test(b), 'cliente abre o cadastro para editar');
     t.ok(/abrirRegistroEncontrado\(it\.viaTipo/.test(b) && /abrirConsultaPreco\(/.test(b) && /selecionarModulo\('agenda'\)/.test(b), 'via, produto e tarefa abrem no lugar certo');
     const s = ler('index.html');
-    t.ok(/<script src="buscador\.js"><\/script>/.test(s) && /Buscador\.html\(\)/.test(s) && /Buscador\.ligar\(\)/.test(s), 'na barra do PDV');
+    t.ok(/<script src="buscador\.js"><\/script>/.test(s) && /Buscador\.buscar\(termo, 'tudo'/.test(s) && /Buscador\.abrir\(\)/.test(s), 'busca única usa o Buscador (R-069)');
   } },
 ] };

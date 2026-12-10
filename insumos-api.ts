@@ -1,22 +1,26 @@
+// insumos-api v20 (06/12, Felipe — REGRAS.md R-175): FÁBRICA (ex-Fábrica) — via nova (pesoObrigatorio) só sai da fábrica (LIBERADO PELA FÁBRICA)
+//   com o peso de saída de todo item de metal. SERVIÇO: perda de acabamento = entrada × perdaAcabamentoPct (_config, padrão 4%) sai do saldo
+//   da fábrica para o local "purificacao" (recupera no fim do ano: PERDA_ACABAMENTO, par); ajuste = saída − (entrada − perda): positivo =
+//   metal colocado pela fábrica (já sai do saldo da loja pelo peso); negativo = quebra acima do esperado → observação para a fábrica e a diretoria.
 // insumos-api v15 (22/11): op `editar` — corrige quantidade/observação de um lançamento (qualquer status da via), com MOTIVO obrigatório.
 //   Nada é apagado: estorna o original (ESTORNO, obs "Edição: motivo") e lança o corrigido (payload.editadoDe, motivoEdicao). Envio/Retorno corrigem o par.
-//   Pode: a OFICINA (qualquer tipo) e quem tem Movimentos (CONSUMO: baixa da via). Não pode: ESTORNO e peso de peça (PECA_*). perm.editarMov vai no init.
-// insumos-api v14 (18/11): PESO DAS PEÇAS. Cada item do Pedido pode ter peso de entrada e de saída (g). Com a via na Oficina
-//   (enviado p/ fábrica em diante), a entrada SOMA ao saldo de metal em poder da Oficina (tipo PECA_ENTRADA) e a saída ABATE (PECA_SAIDA),
+//   Pode: a FÁBRICA (qualquer tipo) e quem tem Movimentos (CONSUMO: baixa da via). Não pode: ESTORNO e peso de peça (PECA_*). perm.editarMov vai no init.
+// insumos-api v14 (18/11): PESO DAS PEÇAS. Cada item do Pedido pode ter peso de entrada e de saída (g). Com a via na Fábrica
+//   (enviado p/ fábrica em diante), a entrada SOMA ao saldo de metal em poder da Fábrica (tipo PECA_ENTRADA) e a saída ABATE (PECA_SAIDA),
 //   na loja da via. O metal vem do tipo do produto (ouro → OURO 18K, prata → PRATA 925; muda em insumos._config.pesoMetal).
 //   op pesoVia {osId} acerta os lançamentos pelo que está gravado na via (pode chamar quantas vezes quiser: só lança a diferença);
-//   viaAtualizar aceita pesos:[{id|idx, saida}] (a Oficina informa a saída na baixa) e acerta sozinho. Pesos não são obrigatórios.
-// insumos-api v12 (09/11: Envio Felipe com escolha das lojas, inclui Reforma Joias; 06/11: Envio Felipe) — card OFICINA: vias (O.S.) de todas as lojas + insumos (ouro, prata, cobre, pedras…).
-// v13 (10/11): a Oficina só muda o status de via ENVIADA P/ FÁBRICA / EM PRODUÇÃO / PENDÊNCIA (aguardando saiu); grava statusEm.
-// v2: ops vias / via / viaAtualizar. A Oficina atende todas as lojas, então vê as vias de todas,
-// v3: status da Oficina = oficina_pronto ou pendencia; serviço × fabricação vem do tipo da via.
-// v5: quebra padrão (insumos._config.quebraPadraoPct, padrão 5%) e contagem real da Oficina (insumos_contagens):
+//   viaAtualizar aceita pesos:[{id|idx, saida}] (a Fábrica informa a saída na baixa) e acerta sozinho. Pesos não são obrigatórios.
+// insumos-api v12 (09/11: Envio Felipe com escolha das lojas, inclui Reforma Joias; 06/11: Envio Felipe) — card FÁBRICA: vias (O.S.) de todas as lojas + insumos (ouro, prata, cobre, pedras…).
+// v13 (10/11): a Fábrica só muda o status de via ENVIADA P/ FÁBRICA / EM PRODUÇÃO / PENDÊNCIA (aguardando saiu); grava statusEm.
+// v2: ops vias / via / viaAtualizar. A Fábrica atende todas as lojas, então vê as vias de todas,
+// v3: status da Fábrica = oficina_pronto ou pendencia; serviço × fabricação vem do tipo da via.
+// v5: quebra padrão (insumos._config.quebraPadraoPct, padrão 5%) e contagem real da Fábrica (insumos_contagens):
 //     saldo bruto × saldo com quebra × real contado → quebra real; "acertar" distribui a diferença entre as lojas (PERDA/AJUSTE proporcional).
-// v4: status enviado_fabrica (via na Oficina, em processo) — é o que a Oficina enxerga por padrão.
-// A Oficina só pode mexer em: status (aguardando/pendencia/oficina_pronto), local da peça (loja/fabrica) e
+// v4: status enviado_fabrica (via na Fábrica, em processo) — é o que a Fábrica enxerga por padrão.
+// A Fábrica só pode mexer em: status (aguardando/pendencia/oficina_pronto), local da peça (loja/fabrica) e
 // observações internas (que a loja vê no Pedido; "avisar a loja" notifica quem é da loja da via).
-// A Oficina não tem CNPJ: cada insumo PERTENCE a uma loja (quem comprou, dona fiscal) e fica
-// em um de dois lugares: na própria loja (local "loja") ou em poder da Oficina (local "oficina").
+// A Fábrica não tem CNPJ: cada insumo PERTENCE a uma loja (quem comprou, dona fiscal) e fica
+// em um de dois lugares: na própria loja (local "loja") ou em poder da Fábrica (local "oficina").
 // Saldo = soma das quantidades por (insumo, loja, local). Tudo é lançamento (Kardex): nada é
 // apagado; corrigir = estornar (lança o movimento contrário).
 //   COMPRA  +q  na loja dona (local escolhido; normalmente já "oficina")   [dados da nota]
@@ -46,7 +50,7 @@ const ABAS = ["vias", "saldos", "movimentos", "cadastro", "baixaVia"];
 const finalidadeDoTipo = (nome: string) => /SERVI|RELOG|GRAVA|CONSERT/i.test(String(nome || "")) ? "servico" : "fabricacao";
 
 /* ---------- PESO DAS PEÇAS (v14) ---------- */
-/** Status em que a peça já foi enviada para a Oficina (a entrada conta a partir daqui). */
+/** Status em que a peça já foi enviada para a Fábrica (a entrada conta a partir daqui). */
 const STATUS_PESO = ["enviado_fabrica", "em_producao", "pendencia", "oficina_pronto", "pronto", "entregue"];
 const PESO_METAL_PADRAO: Record<string, string> = { ouro: "ins_ouro750", prata: "ins_prata925" };
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
@@ -55,12 +59,13 @@ const pesoNum = (v: unknown) => { const n = num(v); return Number.isFinite(n) &&
 function metalDoItem(it: any): string {
   const m = String((it && it.pesoMetal) || "").toLowerCase();
   if (m === "ouro" || m === "prata") return m;
+  if (it && it.semMetal) return ""; // R-192: cadastro "Não controla metal"
   const n = String((it && (it.produto || it.descricao)) || "").toUpperCase();
   if (/(^|[^A-ZÀ-Ú])OURO([^A-ZÀ-Ú]|$)/.test(n)) return "ouro";
   if (/(^|[^A-ZÀ-Ú])PRATA([^A-ZÀ-Ú]|$)/.test(n)) return "prata";
   return "";
 }
-/** alvo[insumoId] = { ent, sai } em gramas, pelo que está gravado na via. Via fora da Oficina (rascunho, aprovado, cancelado) = tudo zero. */
+/** alvo[insumoId] = { ent, sai } em gramas, pelo que está gravado na via. Via fora da Fábrica (rascunho, aprovado, cancelado) = tudo zero. */
 function alvoPesos(o: any, mapa: Record<string, string>) {
   const conta = STATUS_PESO.includes(String((o && o.status) || ""));
   const alvo: Record<string, { ent: number; sai: number }> = {};
@@ -98,7 +103,7 @@ function permissoes(user: any) {
   const m = user.permissoes && user.permissoes.insumos;
   const ativo = m && typeof m.ativo === "boolean" ? m.ativo : ativoPadrao;
   const out: Record<string, boolean> = { ativo };
-  // "Envio Felipe": quem lança movimentos, ou a Oficina (06/11)
+  // "Envio Felipe": quem lança movimentos, ou a Fábrica (06/11)
   out.envioFelipe = ativo && (nivel === "oficina" || nivel === "diretoria" || nivel === "gerente" || !!(m && m.abas && m.abas.movimentos === true));
   // aba salva no acesso vale; sem ela, o padrão do nível (com módulo ligado à mão numa vendedora, as abas salvas no DP decidem)
   for (const a of ABAS) out[a] = ativo && (m && m.abas && typeof m.abas[a] === "boolean" ? m.abas[a] : (ativoPadrao ? padrao[a] : !!(m && m.ativo)));
@@ -124,8 +129,8 @@ function montarSaldos(movs: any[]) {
   const s: Record<string, Record<string, any>> = {};
   for (const m of movs) {
     const a = (s[m.insumo_id] ||= {});
-    const l = (a[m.loja_id] ||= { loja: 0, oficina: 0, _q: 0, _v: 0 });
-    l[m.local] = Math.round((l[m.local] + Number(m.quantidade)) * 10000) / 10000;
+    const l = (a[m.loja_id] ||= { loja: 0, oficina: 0, purificacao: 0, _q: 0, _v: 0 });
+    l[m.local] = Math.round(((l[m.local] || 0) + Number(m.quantidade)) * 10000) / 10000;
     if (m.tipo === "COMPRA" && m.valor_unit != null && Number(m.quantidade) > 0) { l._q += Number(m.quantidade); l._v += Number(m.quantidade) * Number(m.valor_unit); }
   }
   for (const a of Object.values(s)) for (const l of Object.values(a)) { l.custoMedio = l._q > 0 ? Math.round((l._v / l._q) * 10000) / 10000 : null; delete l._q; delete l._v; }
@@ -162,12 +167,14 @@ Deno.serve(async (req: Request) => {
       const l = (s[insumoId] && s[insumoId][lojaId]) || { loja: 0, oficina: 0, custoMedio: null };
       return { saldo: Number(l[local] || 0), custoMedio: l.custoMedio };
     };
+    const cfgInsumos = async (): Promise<any> => { const { data } = await admin.from("insumos").select("payload").eq("id", "_config").maybeSingle(); return (data && data.payload) || {}; };
+    const perdaAcabamento = async (): Promise<number> => { const v = Number((await cfgInsumos()).perdaAcabamentoPct); return Number.isFinite(v) && v >= 0 ? v : 4; };
     const quebraPadrao = async (): Promise<number> => {
       const { data } = await admin.from("insumos").select("payload").eq("id", "_config").maybeSingle();
       const v = Number(data && data.payload && data.payload.quebraPadraoPct);
       return Number.isFinite(v) && v >= 0 ? v : 5;
     };
-    /** total em poder da Oficina (todas as lojas) de um insumo */
+    /** total em poder da Fábrica (todas as lojas) de um insumo */
     const totalOficina = async (insumoId: string) => {
       const movs = await todosMovimentos((q) => q.eq("insumo_id", insumoId));
       const s = montarSaldos(movs)[insumoId] || {};
@@ -209,7 +216,52 @@ Deno.serve(async (req: Request) => {
         finalidade: finalidadeDoTipo(o.serviceTypeName || ""), payload: { por: quem, peso: true, tipoOrdem: o.serviceTypeName || "", status: o.status || "",
           obs: d.tipo === "PECA_ENTRADA" ? (d.q > 0 ? "Peso de entrada da peça" : "Acerto do peso de entrada") : (d.q < 0 ? "Peso de saída da peça" : "Acerto do peso de saída") } }));
       if (rows.length) await inserir(rows);
-      return { ok: true, lancados: rows.length, semMetal };
+      // v20: perda de acabamento (serviço, via nova) — par oficina(−) / purificacao(+), sempre acertado pela diferença
+      let perdaRows: any[] = [];
+      const ehServico = finalidadeDoTipo(o.serviceTypeName || "") === "servico" || (Array.isArray(o.itens) && o.itens.some((it: any) => it && it.tipoItem === "servico"));
+      const conta = STATUS_PESO.includes(String(o.status || ""));
+      const pct = await perdaAcabamento();
+      const querPerda: Record<string, number> = {};
+      const alertas: string[] = [];
+      const antesQ = JSON.stringify((Array.isArray(o.itens) ? o.itens : []).map((i: any) => (i && i.quebraServico) || null));
+      if (o.pesoObrigatorio && ehServico && lojaValida(lojaId)) {
+        for (const it of (Array.isArray(o.itens) ? o.itens : [])) {
+          if (!it || it.devolvido || it.tipoItem === "produto") continue;
+          const e = pesoNum(it.pesoEntrada), sd = pesoNum(it.pesoSaida);
+          const ins = mapa[metalDoItem(it)];
+          if (!e || !sd || !ins || !existe.has(ins)) continue;
+          const perda = r4(e * pct / 100);
+          const ajuste = r4(sd - (e - perda));
+          it.quebraServico = { pct, perdaEsperada: perda, ajuste, tipo: ajuste > 0.00005 ? "metal_colocado" : ajuste < -0.00005 ? "quebra_extra" : "ok" };
+          if (conta) querPerda[ins] = r4((querPerda[ins] || 0) + perda);
+          if (ajuste < -0.00005 && !it.avisoQuebraEm) {
+            it.avisoQuebraEm = Date.now();
+            alertas.push(`${String(it.produto || "item").replace(/^\d+\s*-?\s*/, "")}: entrou ${e} g, saiu ${sd} g; perda esperada ${perda} g (${pct}%), quebra acima do esperado ${r4(-ajuste)} g`);
+          }
+        }
+      }
+      const { data: movP } = await admin.from("insumos_movimentos").select("insumo_id,local,quantidade").eq("os_id", osRef.id).eq("tipo", "PERDA_ACABAMENTO");
+      const jaP: Record<string, number> = {};
+      for (const m of movP || []) if (m.local === "purificacao") jaP[m.insumo_id] = r4((jaP[m.insumo_id] || 0) + Number(m.quantidade));
+      for (const ins of new Set([...Object.keys(jaP), ...Object.keys(querPerda)])) {
+        const d = r4((querPerda[ins] || 0) - (jaP[ins] || 0));
+        if (Math.abs(d) < 0.00005) continue;
+        const par = crypto.randomUUID(), pl = { por: quem, par, peso: true, obs: d > 0 ? `Perda de acabamento (${pct}%) — recupera na purificação` : "Acerto da perda de acabamento" };
+        perdaRows.push({ insumo_id: ins, loja_id: lojaId, local: "oficina", tipo: "PERDA_ACABAMENTO", quantidade: -d, os_id: osRef.id, codigo_via: codigoVia, finalidade: "servico", payload: pl });
+        perdaRows.push({ insumo_id: ins, loja_id: lojaId, local: "purificacao", tipo: "PERDA_ACABAMENTO", quantidade: d, os_id: osRef.id, codigo_via: codigoVia, finalidade: "servico", payload: pl });
+      }
+      if (perdaRows.length) await inserir(perdaRows);
+      const mudouQ = antesQ !== JSON.stringify((Array.isArray(o.itens) ? o.itens : []).map((i: any) => (i && i.quebraServico) || null));
+      if (o.pesoObrigatorio && ehServico && os && (mudouQ || alertas.length)) {
+        if (alertas.length) {
+          const avisar = (config.users || []).filter((u: any) => !u.bloqueado && (u.nivel === "oficina" || u.nivel === "diretoria")).map((u: any) => u.id);
+          o.observacoes = Array.isArray(o.observacoes) ? o.observacoes : [];
+          o.observacoes.push({ id: "obs_" + crypto.randomUUID().slice(0, 12), nome: "SISTEMA", descricao: "[QUEBRA] QUEBRA ACIMA DO ESPERADO — " + alertas.join(" · ").toUpperCase(),
+            notificarPara: avisar, criadoEm: Date.now(), ciente: false, cienteNome: null, cienteEm: null, fotos: [], origem: "sistema" });
+        }
+        await admin.from("ordens_servico").update({ payload: o }).eq("id", osRef.id);
+      }
+      return { ok: true, lancados: rows.length + perdaRows.length, semMetal, quebraExtra: alertas };
     };
 
     if (op === "pesoVia") {   // qualquer pessoa com o módulo: os valores vêm da via gravada, não da tela
@@ -223,7 +275,7 @@ Deno.serve(async (req: Request) => {
       if (!perm.cadastro) q = q.eq("ativo", true);
       const { data, error } = await q;
       if (error) throw error;
-      return json({ ok: true, perm, lojas, quebraPadraoPct: await quebraPadrao(), insumos: (data || []).map((r: any) => ({ id: r.id, ativo: r.ativo, ...r.payload })) });
+      return json({ ok: true, perm, lojas, quebraPadraoPct: await quebraPadrao(), perdaAcabamentoPct: await perdaAcabamento(), insumos: (data || []).map((r: any) => ({ id: r.id, ativo: r.ativo, ...r.payload })) });
     }
 
     if (op === "salvarInsumo") {
@@ -246,11 +298,13 @@ Deno.serve(async (req: Request) => {
 
     if (op === "salvarConfig") {
       if (!perm.cadastro && !perm.movimentos) throw Object.assign(new Error("Seu acesso não permite alterar a quebra padrão."), { status: 403 });
-      const v = num(p.quebraPadraoPct);
-      if (!(v >= 0 && v <= 100)) return json({ error: "Informe a quebra padrão entre 0 e 100%." }, 400);
-      const { error } = await admin.from("insumos").upsert({ id: "_config", payload: { quebraPadraoPct: v }, ativo: false, updated_at: new Date().toISOString() });
+      const atual = await cfgInsumos();
+      const novo: any = { ...atual };
+      if (p.quebraPadraoPct !== undefined) { const v = num(p.quebraPadraoPct); if (!(v >= 0 && v <= 100)) return json({ error: "Informe a quebra padrão entre 0 e 100%." }, 400); novo.quebraPadraoPct = v; }
+      if (p.perdaAcabamentoPct !== undefined) { const v = num(p.perdaAcabamentoPct); if (!(v >= 0 && v <= 30)) return json({ error: "Informe a perda de acabamento entre 0 e 30%." }, 400); novo.perdaAcabamentoPct = v; }
+      const { error } = await admin.from("insumos").upsert({ id: "_config", payload: novo, ativo: false, updated_at: new Date().toISOString() });
       if (error) throw error;
-      return json({ ok: true, quebraPadraoPct: v });
+      return json({ ok: true, quebraPadraoPct: novo.quebraPadraoPct, perdaAcabamentoPct: novo.perdaAcabamentoPct });
     }
 
     if (op === "contar") {
@@ -259,7 +313,7 @@ Deno.serve(async (req: Request) => {
       if (!ins || ins.id === "_config") return json({ error: "Insumo não encontrado." }, 400);
       if (ins.payload.categoria !== "metal") return json({ error: "A contagem com quebra vale só para metais." }, 400);
       const real = num(p.quantidade);
-      if (!(real >= 0)) return json({ error: "Informe a quantidade real contada na Oficina." }, 400);
+      if (!(real >= 0)) return json({ error: "Informe a quantidade real contada na Fábrica." }, 400);
       const { total } = await totalOficina(ins.id);
       const pct = await quebraPadrao();
       const { data, error } = await admin.from("insumos_contagens").insert({ insumo_id: ins.id, quantidade_real: Math.round(real * 10000) / 10000, saldo_sistema: total, quebra_padrao_pct: pct, payload: { por: quem, obs: texto(p.obs, 300) } }).select("id").single();
@@ -285,13 +339,13 @@ Deno.serve(async (req: Request) => {
       const { data: mais } = await admin.from("insumos_contagens").select("id").eq("insumo_id", c.insumo_id).gt("id", c.id).limit(1);
       if (mais && mais.length) return json({ error: "Há uma contagem mais recente deste insumo. Acerte a mais recente." }, 409);
       const { total, porLoja } = await totalOficina(c.insumo_id);
-      if (Math.abs(total - Number(c.saldo_sistema)) > 0.0001) return json({ error: `O saldo da Oficina mudou desde a contagem (era ${c.saldo_sistema}, agora ${total}). Faça uma nova contagem.` }, 409);
+      if (Math.abs(total - Number(c.saldo_sistema)) > 0.0001) return json({ error: `O saldo da Fábrica mudou desde a contagem (era ${c.saldo_sistema}, agora ${total}). Faça uma nova contagem.` }, 409);
       const dif = Math.round((Number(c.quantidade_real) - total) * 10000) / 10000; // negativo = quebra
       if (dif === 0) { await admin.from("insumos_contagens").update({ acertada: true }).eq("id", c.id); return json({ ok: true, nada: true }); }
       const lojasComSaldo = Object.entries(porLoja).filter(([, v]) => v > 0);
       let rows: any[] = [];
       if (dif < 0) {
-        if (total <= 0) return json({ error: "Não há saldo na Oficina para distribuir a quebra." }, 400);
+        if (total <= 0) return json({ error: "Não há saldo na Fábrica para distribuir a quebra." }, 400);
         let resto = -dif;
         lojasComSaldo.forEach(([lj, v], i) => {
           const parte = i === lojasComSaldo.length - 1 ? resto : Math.round((-dif) * (v / total) * 10000) / 10000;
@@ -299,7 +353,7 @@ Deno.serve(async (req: Request) => {
           if (parte > 0) rows.push({ insumo_id: c.insumo_id, loja_id: lj, local: "oficina", tipo: "PERDA", quantidade: -parte, payload: { por: quem, obs: `Quebra real da contagem #${c.id}`, quebra: true, contagemId: c.id } });
         });
       } else {
-        // sobra: soma à loja com mais saldo na Oficina (ou à primeira loja com movimento)
+        // sobra: soma à loja com mais saldo na Fábrica (ou à primeira loja com movimento)
         const alvo = (lojasComSaldo.sort((a, b) => b[1] - a[1])[0] || Object.entries(porLoja)[0] || [null])[0];
         if (!alvo) return json({ error: "Sem loja para lançar a sobra." }, 400);
         rows.push({ insumo_id: c.insumo_id, loja_id: alvo, local: "oficina", tipo: "AJUSTE", quantidade: dif, payload: { por: quem, obs: `Sobra real da contagem #${c.id}`, contagemId: c.id } });
@@ -337,7 +391,7 @@ Deno.serve(async (req: Request) => {
       if (!ins) return json({ error: "Insumo não encontrado." }, 400);
       if (tipo === "ENVIO_FELIPE") {
         // 06/11: a quantidade entra no crédito de Vilaça (loja_mc), JV (loja_jb) e Jardim Norte (loja_jn), dividida igualmente.
-        // 09/11: a Oficina pode marcar também a Reforma Joias (loja_rj): `p.lojas` = lojas que recebem (padrão: as 3 de sempre)
+        // 09/11: a Fábrica pode marcar também a Reforma Joias (loja_rj): `p.lojas` = lojas que recebem (padrão: as 3 de sempre)
         let qt = num(p.quantidade);
         if (!(qt > 0)) return json({ error: "Informe uma quantidade maior que zero." }, 400);
         qt = Math.round(qt * 10000) / 10000;
@@ -355,7 +409,7 @@ Deno.serve(async (req: Request) => {
         return json({ ok: true, ids: r.map((x: any) => x.id), cota, resto });
       }
       const lojaId = texto(p.lojaId, 60);
-      if (!lojaValida(lojaId)) return json({ error: "Escolha a loja dona do insumo (a Oficina não é dona de estoque)." }, 400);
+      if (!lojaValida(lojaId)) return json({ error: "Escolha a loja dona do insumo (a Fábrica não é dona de estoque)." }, 400);
       let q = num(p.quantidade);
       if (!(q > 0)) return json({ error: "Informe uma quantidade maior que zero." }, 400);
       q = Math.round(q * 10000) / 10000;
@@ -364,7 +418,7 @@ Deno.serve(async (req: Request) => {
       const pl = { por: quem, obs: texto(p.obs, 300) };
       const conferir = async (lugar: string) => {
         const { saldo } = await saldoDe(ins.id, lojaId, lugar);
-        if (saldo < q && p.forcar !== true) throw Object.assign(new Error(`Saldo insuficiente (${saldo} ${ins.payload.unidade || ""} ${lugar === "oficina" ? "na Oficina" : "na loja"}).`), { status: 409, saldo });
+        if (saldo < q && p.forcar !== true) throw Object.assign(new Error(`Saldo insuficiente (${saldo} ${ins.payload.unidade || ""} ${lugar === "oficina" ? "na Fábrica" : "na loja"}).`), { status: 409, saldo });
       };
       if (tipo === "COMPRA") {
         const v = num(p.valorUnit);
@@ -415,12 +469,12 @@ Deno.serve(async (req: Request) => {
         if (!(q > 0)) return json({ error: `Quantidade inválida para ${ins.payload.nome}.` }, 400);
         q = Math.round(q * 10000) / 10000;
         const { saldo, custoMedio } = await saldoDe(ins.id, lojaId, "oficina");
-        if (saldo < q) faltas.push(`${ins.payload.nome}: saldo na Oficina ${saldo} ${ins.payload.unidade || ""}`);
+        if (saldo < q) faltas.push(`${ins.payload.nome}: saldo na Fábrica ${saldo} ${ins.payload.unidade || ""}`);
         rows.push({ insumo_id: ins.id, loja_id: lojaId, local: "oficina", tipo: "CONSUMO", quantidade: -q, valor_unit: custoMedio,
           os_id: os.id, codigo_via: codigoVia, finalidade: finalidadeVia,
           payload: { por: quem, obs: texto(it.obs, 300), tipoOrdem: (os.payload && os.payload.serviceTypeName) || "" } });
       }
-      if (faltas.length && p.forcar !== true) return json({ error: "Saldo insuficiente na Oficina para a loja da via.", faltas }, 409);
+      if (faltas.length && p.forcar !== true) return json({ error: "Saldo insuficiente na Fábrica para a loja da via.", faltas }, 409);
       const r = await inserir(rows);
       return json({ ok: true, ids: r.map((x: any) => x.id) });
     }
@@ -431,7 +485,7 @@ Deno.serve(async (req: Request) => {
       if (!m) return json({ error: "Lançamento não encontrado." }, 404);
       precisa(m.tipo === "CONSUMO" ? "baixaVia" : "movimentos");
       if (m.tipo === "ESTORNO") return json({ error: "Um estorno não pode ser estornado." }, 400);
-      if (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA") return json({ error: "Peso de peça não se estorna aqui: corrija o peso no item da via (Pedido ou baixa da Oficina) e o lançamento se acerta sozinho." }, 400);
+      if (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA" || m.tipo === "PERDA_ACABAMENTO") return json({ error: "Peso de peça não se estorna aqui: corrija o peso no item da via (Pedido ou baixa da Fábrica) e o lançamento se acerta sozinho." }, 400);
       // movimentos em par (envio/retorno) são estornados juntos
       let alvo: any[] = [m];
       if (m.payload && m.payload.par) {
@@ -454,7 +508,7 @@ Deno.serve(async (req: Request) => {
       const { data: m } = await admin.from("insumos_movimentos").select("*").eq("id", id).maybeSingle();
       if (!m) return json({ error: "Lançamento não encontrado." }, 404);
       if (m.tipo === "ESTORNO") return json({ error: "Um estorno não pode ser editado." }, 400);
-      if (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA") return json({ error: "Peso de peça se corrige no item da via (Pedido ou baixa da Oficina)." }, 400);
+      if (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA" || m.tipo === "PERDA_ACABAMENTO") return json({ error: "Peso de peça se corrige no item da via (Pedido ou baixa da Fábrica)." }, 400);
       if (m.payload && m.payload.estornado) return json({ error: "Esse lançamento já foi estornado ou editado. Edite o lançamento novo." }, 409);
       const pode = perm.oficina || (m.tipo === "CONSUMO" ? perm.baixaVia : m.tipo === "ENVIO_FELIPE" ? (perm.envioFelipe || perm.movimentos) : perm.movimentos);
       if (!perm.ativo || !pode) return json({ error: "Seu acesso não permite editar este lançamento." }, 403);
@@ -493,17 +547,17 @@ Deno.serve(async (req: Request) => {
       const obs = Array.isArray(o.observacoes) ? o.observacoes : [];
       const itensRaw = Array.isArray(o.itens) ? o.itens : [];
       const itens = itensRaw.map((i: any, idx: number) => ({ id: String(i.id || ""), idx, descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1,
-        metal: String(i.metal || ""), obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, pesoSaida: pesoNum(i.pesoSaida) || null, pesoMetal: metalDoItem(i),
+        metal: String(i.metal || ""), obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, pesoSaida: pesoNum(i.pesoSaida) || null, pesoLoja: pesoNum(i.pesoLoja) || null, quebra: i.quebraServico || null, pesoMetal: metalDoItem(i),
         fotos: (Array.isArray(i.fotos) ? i.fotos : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter(Boolean).slice(0, 8) }));
       const fotos = (Array.isArray(o.fotos) ? o.fotos : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter(Boolean).slice(0, 8);
       const v: any = { id: r.id, codigoVia: o.codigoVia || o.via || "", via: o.via || "", numero: o.numero || "", cliente: o.cliente || "", telefone: o.telefone || "",
         lojaId: o.lojaId || "", serviceTypeId: o.serviceTypeId || "",
         serviceTypeName: o.serviceTypeName || "", data: o.data || "", status: o.status || "", descricao: o.descricao || "", infoInterna: o.infoInterna || "", localAtual: o.localAtual || "loja",
-        criadoEm: o.criadoEm || null, vendedora: o.vendedora || "", encaixe: !!o.encaixe, finalidade: finalidadeDoTipo(o.serviceTypeName || ""), itens, fotos,
+        criadoEm: o.criadoEm || null, pesoObrigatorio: !!o.pesoObrigatorio, vendedora: o.vendedora || "", encaixe: !!o.encaixe, finalidade: finalidadeDoTipo(o.serviceTypeName || ""), itens, fotos,
         observacoes: obs.map((x: any) => ({ id: x.id, nome: x.nome, descricao: x.descricao, criadoEm: x.criadoEm, ciente: !!x.ciente, cienteNome: x.cienteNome || null, avisaLoja: (x.notificarPara || []).length > 0, origem: x.origem || "" })),
         historicoOficina: Array.isArray(o.historicoOficina) ? o.historicoOficina.slice(-20) : [],
         historicoLocal: Array.isArray(o.historicoLocal) ? o.historicoLocal.slice(-20) : [] };
-      // texto para a busca livre da Oficina (qualquer dado da via, sem valores/CPF/pagamentos)
+      // texto para a busca livre da Fábrica (qualquer dado da via, sem valores/CPF/pagamentos)
       v.busca = [v.codigoVia, v.via, v.numero, v.cliente, v.telefone, v.serviceTypeName, v.data, v.status, v.descricao, v.infoInterna, v.vendedora, v.lojaId,
         ...itens.map((i: any) => i.descricao + " " + i.metal + " " + i.obs), ...v.observacoes.map((x: any) => x.descricao + " " + x.nome)].join(" ");
       return v;
@@ -549,11 +603,11 @@ Deno.serve(async (req: Request) => {
       const hist = Array.isArray(o.historicoOficina) ? o.historicoOficina : [];
       const mudou: string[] = [];
       if (p.status !== undefined && p.status !== o.status) {
-        // a Oficina só marca Oficina pronto ou Pendência (em vias ainda abertas); pronto/entregue/cancelado são da loja
-        // aguardando também é aceito: a peça chegou na Oficina sem a loja ter marcado "Enviado p/ fábrica"
-        // 10/11 (v13): a Oficina só mexe em via ENVIADA P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA (PRODUZIDO e os demais status são só leitura para ela)
+        // a Fábrica só marca Fábrica pronto ou Pendência (em vias ainda abertas); pronto/entregue/cancelado são da loja
+        // aguardando também é aceito: a peça chegou na Fábrica sem a loja ter marcado "Enviado p/ fábrica"
+        // 10/11 (v13): a Fábrica só mexe em via ENVIADA P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA (PRODUZIDO e os demais status são só leitura para ela)
         if (!["em_producao", "pendencia", "oficina_pronto"].includes(p.status) || !["enviado_fabrica", "em_producao", "pendencia"].includes(o.status))
-          return json({ error: "Pela Oficina, a via só muda de status quando está ENVIADA P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA (e só para EM PRODUÇÃO, PENDÊNCIA ou PRODUZIDO)." }, 400);
+          return json({ error: "Pela Fábrica, a via só muda de status quando está ENVIADA P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA (e só para EM PRODUÇÃO, PENDÊNCIA ou PRODUZIDO)." }, 400);
         hist.push({ em: agora, por: quem.nome, de: o.status, para: p.status });
         o.status = p.status; o.statusEm = agora; mudou.push("status");
         if ((o.localAtual || "loja") !== "fabrica") {
@@ -567,7 +621,7 @@ Deno.serve(async (req: Request) => {
         o.historicoLocal.push({ local: p.localAtual, em: agora, por: quem.nome });
         mudou.push("local");
       }
-      // v14: a Oficina informa o peso de saída de cada item na baixa (vazio = sem peso; não é obrigatório)
+      // v14: a Fábrica informa o peso de saída de cada item na baixa (vazio = sem peso; não é obrigatório)
       if (Array.isArray(p.pesos) && Array.isArray(o.itens)) {
         let alterou = false;
         for (const x of p.pesos.slice(0, 60)) {
@@ -592,13 +646,18 @@ Deno.serve(async (req: Request) => {
           notificarPara: avisar, criadoEm: agora, ciente: false, cienteNome: null, cienteEm: null, fotos: [], origem: "oficina" });
         mudou.push(avisar.length ? "observação (loja avisada)" : "observação");
       }
+      // v20: via nova (pesoObrigatorio) só sai da fábrica com o peso de saída de todo item de metal
+      if (o.pesoObrigatorio && o.status === "oficina_pronto" && mudou.includes("status")) {
+        const falta = (Array.isArray(o.itens) ? o.itens : []).filter((it: any) => it && !it.devolvido && metalDoItem(it) && !pesoNum(it.pesoSaida)).map((it: any) => String(it.produto || "item").replace(/^\d+\s*-?\s*/, ""));
+        if (falta.length) return json({ error: "Peso de saída obrigatório para liberar a via: " + falta.join(", ") + ". Pese cada peça e informe em gramas." }, 400);
+      }
       if (!mudou.length) return json({ ok: true, via: resumoVia(row), nada: true });
       o.historicoOficina = hist.slice(-50);
       const { error } = await admin.from("ordens_servico").update({ payload: o, updated_at: new Date().toISOString() }).eq("id", id);
       if (error) throw error;
-      // v14: status ou peso mudou → acerta o saldo de metal da Oficina (falha aqui não desfaz a via; a tela avisa)
+      // v14: status ou peso mudou → acerta o saldo de metal da Fábrica (falha aqui não desfaz a via; a tela avisa)
       let peso: any = null;
-      if (mudou.includes("status") || mudou.includes("peso de saída")) { try { peso = await reconciliarPeso(id); } catch (e) { console.error("peso da via", e); peso = { ok: false, erro: "A via foi salva, mas o peso não entrou no saldo da Oficina. Abra a via e salve de novo." }; } }
+      if (mudou.includes("status") || mudou.includes("peso de saída")) { try { peso = await reconciliarPeso(id); } catch (e) { console.error("peso da via", e); peso = { ok: false, erro: "A via foi salva, mas o peso não entrou no saldo da Fábrica. Abra a via e salve de novo." }; } }
       return json({ ok: true, mudou, via: resumoVia({ id, payload: o }), peso });
     }
 

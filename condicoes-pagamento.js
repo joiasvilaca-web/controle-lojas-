@@ -1,6 +1,8 @@
 /* Condições de pagamento — à vista x parcelado no cartão (Venda, Pedido, Reserva, Orçamento).
  * Regra (Felipe, 01/nov):
- *  - À vista (Dinheiro, PIX, Ouro, Fiado, Crédito, Cashback): 1x, valor após o desconto.
+ *  - À vista (Dinheiro, PIX, Ouro, Crédito, Cashback): 1x, valor após o desconto.
+ *  - Fiado = preço do cartão (Felipe, 02/nov, confirmado 29/11 — REGRAS.md R-020). Só a Venda oferece Fiado (CondPag.fiadoPrazo=true);
+ *    o "pagar depois" do Pedido (__fiado com saldoDepois) é saldo, não fiado.
  *  - Cartão: sempre 20% acima do à vista (mesmo em 1x), em até 12x sem acréscimo.
  *    LINK ECO (link de pagamento do e-commerce, 04/nov) conta como cartão; a nota sai pela Ecommerce.
  *  - No pagamento com cartão, `valor` é o que passa na maquininha (com os 20%);

@@ -1,5 +1,6 @@
 /* 12/11 (Felipe): ouro entregue a mais — a SOBRA vira crédito do cliente e NÃO entra no caixa nem na comissão no dia da entrega;
-   entra quando o crédito de ouro for usado (pagamento __credito com creditoOuro). Crédito de cancelamento/recarga usado continua fora. */
+   entra quando o crédito de ouro for usado (pagamento __credito com creditoOuro). Crédito de cancelamento/recarga usado continua fora.
+   30/11 (Felipe, R-049): mudou — TODO crédito usado conta como venda na comissão (cancelamento que vira crédito já descontou no dia). O Caixa (dinheiro) não muda. */
 const CaixaCalc = require('../../caixa-calc.js');
 const { pegar } = require('../lib/ts-func.js');
 const BUG = 'sobra do ouro contava na comissão e no caixa no dia da entrega';
@@ -24,11 +25,11 @@ module.exports = { casos: [
       { lojaId: 'loja_mc', vendedora: 'ANA', data: '2026-11-10', pagamentos: [{ formaId: '__credito', valor: 80, creditoOuro: 50, data: '2026-11-10' }], itens: [] },
     ] };
     const r = f.calcularAutoCompleto('2026-11', base);
-    t.igual(r.vend.ANA.lojas.MARECHAL.venda, 150, '100 na entrega + 50 do crédito de ouro usado');
+    t.igual(r.vend.ANA.lojas.MARECHAL.venda, 180, '100 na entrega + 80 do crédito usado (30/11, R-049: todo crédito usado conta como venda; antes só os 50 de ouro)');
   } },
   { nome: 'DP (comissão) e telas: regra única no código', bug: BUG, rodar: async ({ t, ler }) => {
     const dp = ler('dp.html');
-    t.ok(/function comValorEntrada\(p\)\{ return p && p\.formaId==='__credito' \? comCreditoOuro\(p\) : comNumBR\(p && p\.valor\); \}/.test(dp), 'DP conta só o valor usado e o crédito de ouro no uso');
+    t.ok(/function comValorEntrada\(p\)\{ return comNumBR\(p && p\.valor\); \}/.test(dp) && /const COM_FORMAS_NAO_RECEBIDAS = \['__fiado','__sem_custo','__cashback'\];/.test(dp), 'DP: todo crédito usado conta como venda (30/11, R-049)');
     t.ok(/CreditoOuro\.distribuir\(venda\.pagamentos/.test(ler('vendas.html')) && /CreditoOuro\.distribuir\(v\.pagamentos/.test(ler('vendas.html')), 'Venda nova e edição marcam o crédito de ouro');
     t.ok(/CreditoOuro\.distribuir\(novaOrdem\.pagamentos/.test(ler('painel-ordens.html')), 'Pedido novo marca o crédito de ouro');
   } },
