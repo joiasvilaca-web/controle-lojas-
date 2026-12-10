@@ -1618,6 +1618,7 @@ async function pmPedidos(){
       <div class="muted">${e.tipo==='correios' ? 'Correios '+escapeHtml(e.servico||'')+' → '+escapeHtml([e.endereco&&e.endereco.logradouro, e.endereco&&e.endereco.numero, e.endereco&&e.endereco.bairro, e.endereco&&e.endereco.cidade, e.endereco&&e.endereco.uf, e.endereco&&e.endereco.cep].filter(Boolean).join(', '))+(e.codigoRastreio?' · rastreio <b>'+escapeHtml(e.codigoRastreio)+'</b>':'') : 'Retira na '+escapeHtml(pmNomeLoja(e.lojaRetiradaId))}${p.pagamento&&p.pagamento.codigoVia?' · venda '+escapeHtml(p.pagamento.codigoVia):''}${p.pagamento&&p.pagamento.numeroNota?' · nota nº '+escapeHtml(p.pagamento.numeroNota):''}${p.pagamento&&p.pagamento.estorno?' · <b>dinheiro devolvido</b>':''}</div>
       ${(p.historico||[]).length ? '<details class="muted"><summary>Histórico</summary>'+(p.historico||[]).map(x=>'<div>'+escapeHtml(String(x.em||'').replace('T',' ').slice(0,16))+' · '+escapeHtml(x.acao||'')+(x.por?' ('+escapeHtml(x.por)+')':'')+'</div>').join('')+'</details>' : ''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+        <button class="btn btn-ghost btn-sm" data-pmver="${p.id}" type="button">Ver dados completos</button>
         ${['pago','conferido'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
         ${e.tipo==='correios' && ['conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
@@ -1625,6 +1626,7 @@ async function pmPedidos(){
         ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar venda</button>` : ''}
       </div></div>`; }).join('') : '<div class="card">Nenhum pedido ainda.</div>';
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
+  box.querySelectorAll('[data-pmver]').forEach(b=> b.onclick = ()=> pmDadosCompletos((r.pedidos||[]).find(x=>x.id===b.dataset.pmver), nomes));
   box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admEtiqueta', { id:b.dataset.pmet }), 'Etiqueta gerada.'));
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
@@ -1634,6 +1636,42 @@ async function pmPedidos(){
     try{ await pmApi('admCancelar', { id:b.dataset.pmcan, motivo:motivo.trim() }); showToast('Venda cancelada e valor devolvido.'); pmPedidos(); }
     catch(e){ if(/Nada foi cancelado/.test(e.message) && confirm(e.message+'\n\nJá estornou pelo painel do gateway? OK = cancelar a venda marcando que o estorno foi feito à mão.')){ try{ await pmApi('admCancelar', { id:b.dataset.pmcan, motivo:motivo.trim(), estornadoManual:true }); showToast('Cancelado (estorno manual).'); pmPedidos(); }catch(e2){ showToast(e2.message, 6000); } } else showToast(e.message, 8000); }
   });
+}
+
+/* R-218: "Ver dados completos" do pedido da Promoção */
+function pmDadosCompletos(p, nomes){
+  if(!p) return;
+  const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{}, pg = p.pagamento||{}, cad = p.cadastro||{};
+  const fmtEnd = x=> (x && (x.cep||x.logradouro||x.endereco)) ? [ (x.logradouro||x.endereco||'')+(x.numero?', '+x.numero:'')+(x.complemento?' — '+x.complemento:''), x.bairro, [x.cidade, x.uf||x.estado].filter(Boolean).join('/'), x.cep?'CEP '+x.cep:'' ].filter(Boolean).join(' · ') : '—';
+  const endNormal = (c.endereco && c.endereco.cep) ? c.endereco : (cad.cep ? cad : null);
+  const endNota = (cad.notaMesmo===false && cad.nota && cad.nota.cep) ? cad.nota : endNormal;
+  const endEntrega = e.tipo==='correios' ? e.endereco : null;
+  const quandoT = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '—';
+  const tel = String(c.telefone||'').replace(/\D/g,'');
+  const pagTxt = pg.metodo==='cartao' ? 'Cartão de crédito — '+(pg.parcelas||1)+'x de '+pmMoeda((Number(pg.totalCobrado)||Number(p.total))/(pg.parcelas||1)) : pg.metodo==='pix' ? 'Pix (à vista)' : '—';
+  const L = (t,v)=> '<div style="display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--line,#eee);"><div class="muted" style="min-width:130px;">'+t+'</div><div style="flex:1;">'+v+'</div></div>';
+  const podeNota = ['pago','conferido'].includes(p.status);
+  openModal(`<h3>Pedido #${p.numero} — dados completos</h3>
+    ${L('Situação', escapeHtml(nomes[p.status]||p.status))}
+    ${L('Data', quandoT(p.created_at)+(pg.pagoEm?' · pago em '+quandoT(pg.pagoEm):''))}
+    ${L('Nome completo', escapeHtml(c.nome||'—'))}
+    ${L('CPF', escapeHtml(c.cpf||'—'))}
+    ${L('E-mail', c.email?'<a href="mailto:'+escapeHtml(c.email)+'">'+escapeHtml(c.email)+'</a>':'—')}
+    ${L('WhatsApp', tel?'<a href="https://wa.me/'+(tel.length<=11?'55':'')+tel+'" target="_blank" rel="noopener">'+escapeHtml(c.telefone)+'</a>':'—')}
+    ${L('Endereço do cadastro', escapeHtml(fmtEnd(endNormal)))}
+    ${L('Endereço da nota fiscal', escapeHtml(fmtEnd(endNota)))}
+    ${L('Endereço de entrega', e.tipo==='correios' ? escapeHtml(fmtEnd(endEntrega))+'<div class="muted">'+escapeHtml(e.servico||'')+(e.prazoDias?' · até '+e.prazoDias+' dias úteis':'')+'</div>' : 'Retira na '+escapeHtml(pmNomeLoja(e.lojaRetiradaId)))}
+    ${L('Produto', escapeHtml(it.nome||'—'))}
+    ${L('Valor', 'Peça '+pmMoeda(p.subtotal)+(Number(p.frete)?' + frete '+pmMoeda(p.frete):'')+' = <b>'+pmMoeda(p.total)+'</b>'+(pg.metodo==='cartao'?'<div class="muted">Total no cartão: '+pmMoeda(pg.totalCobrado)+'</div>':''))}
+    ${L('Pagamento', escapeHtml(pagTxt)+(pg.gateway?' · '+escapeHtml(pg.gateway==='yapay'?'Yapay':'Vindi'):''))}
+    ${L('Venda no PDV', pg.codigoVia?escapeHtml(pg.codigoVia):'—')}
+    ${L('Nº da nota fiscal', (pg.numeroNota?'<b>'+escapeHtml(pg.numeroNota)+'</b>':'<span class="muted">ainda não lançada</span>')+(podeNota?' <button class="btn btn-accent btn-sm" id="pmVerNota" type="button">'+(pg.numeroNota?'Corrigir':'Lançar nota')+'</button>':''))}
+    ${L('Rastreio', e.codigoRastreio?'<b>'+escapeHtml(e.codigoRastreio)+'</b>'+((e.eventos||[]).length?'<div class="muted">'+escapeHtml((e.eventos[0].descricao||'')+(e.eventos[0].local?' — '+e.eventos[0].local:''))+'</div>':''):'<span class="muted">'+(e.tipo==='correios'?'preenche sozinho quando a etiqueta é gerada':'não se aplica (retirada)')+'</span>')}
+    <div style="display:flex;justify-content:flex-end;margin-top:12px;"><button class="btn btn-ghost" id="pmVerFechar" type="button">Fechar</button></div>`);
+  document.getElementById('pmVerFechar').onclick = closeModal;
+  const bn = document.getElementById('pmVerNota');
+  if(bn) bn.onclick = async ()=>{ const n = prompt('Número da nota fiscal emitida para este pedido:', pg.numeroNota||''); if(!n || !n.trim()) return;
+    try{ await pmApi('admConferir', { id:p.id, numeroNota:n.trim() }); showToast('Nota lançada.'); closeModal(); pmPedidos(); }catch(err){ showToast(err.message, 6000); } };
 }
 function pmConfig(){
   const box = document.getElementById('pmCorpo'); const c = PM.config || {}; const lj = c.lojas || {}; const sg = PM.segredos || {}; const dir = PM.diretoria;

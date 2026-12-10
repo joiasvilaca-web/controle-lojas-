@@ -498,7 +498,9 @@ async function opAdm(op: string, b: any, user: any) {
   if (op === "admTestarCorreios") { tokenCorreios = null; await correiosToken(); const pc = await promoConfig(); const cep = await cepDaLoja(LOJA_EC); const f = await cotarFrete(pc, cep, cep, 100); return { ok: true, exemplo: f }; }
   if (op === "admPedidos") {
     const { data } = await admin.from("site_pedidos").select("*").eq("origem", "promo").order("created_at", { ascending: false }).limit(200);
-    return { ok: true, pedidos: data || [] };
+    const ids = [...new Set((data || []).map((p: any) => p.pagamento && p.pagamento.clienteId).filter(Boolean))]; const cad: any = {};   // R-218: cadastro do cliente (endereço normal e da nota) para "ver dados completos"
+    if (ids.length) { const { data: cs } = await admin.from("clientes_cadastro").select("id,payload").in("id", ids as string[]); for (const c of cs || []) cad[c.id] = c.payload; }
+    return { ok: true, pedidos: (data || []).map((p: any) => ({ ...p, cadastro: cad[p.pagamento && p.pagamento.clienteId] || null })) };
   }
   if (op === "admEtiqueta") {
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
