@@ -26,10 +26,18 @@ function sessaoValida(u: any, senha: string): boolean {
 async function gestaoConfig(): Promise<any> { const { data } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); return (data && data.payload) || {}; }
 async function promoConfig(): Promise<any> { const { data } = await admin.from("site_config").select("payload").eq("id", "promocao").maybeSingle(); return (data && data.payload) || {}; }
 async function salvarPromoConfig(p: any) { const { error } = await admin.from("site_config").upsert({ id: "promocao", payload: p, updated_at: new Date().toISOString() }); if (error) throw error; }
-async function segredo(chave: string): Promise<string> { const { data } = await admin.from("site_segredos").select("valor").eq("chave", chave).maybeSingle(); return (data && data.valor) || ""; }
+// Credenciais dos Correios: a mesma conta do Serviço On Line (reforma_config id=segredos) serve à Promoção — vale a da Promoção se houver, senão a do Serviço On Line.
+const CORREIOS_REFORMA: Record<string, string> = { correios_usuario: "correiosUsuario", correios_codigo_acesso: "correiosCodigoAcesso", correios_cartao_postagem: "correiosCartao" };
+async function segredo(chave: string): Promise<string> {
+  const { data } = await admin.from("site_segredos").select("valor").eq("chave", chave).maybeSingle();
+  if (data && data.valor) return data.valor;
+  if (CORREIOS_REFORMA[chave]) { const { data: r } = await admin.from("reforma_config").select("payload").eq("id", "segredos").maybeSingle(); return (r && r.payload && r.payload[CORREIOS_REFORMA[chave]]) || ""; }
+  return "";
+}
 async function segredosLista(prefixos: string[]): Promise<Record<string, boolean>> {
   const { data } = await admin.from("site_segredos").select("chave,valor"); const out: Record<string, boolean> = {};
   for (const r of data || []) if (prefixos.some((p) => r.chave.startsWith(p))) out[r.chave] = !!r.valor;
+  if (prefixos.includes("correios_")) for (const k of Object.keys(CORREIOS_REFORMA)) if (!out[k]) out[k] = !!(await segredo(k));
   return out;
 }
 
