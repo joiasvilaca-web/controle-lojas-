@@ -1562,6 +1562,21 @@ async function pmApi(op, params){
   let j = null; try{ j = await r.json(); }catch(e){}
   if(!r.ok || !j || j.error) throw new Error((j && j.error) || 'Sem conexão.'); return j;
 }
+/* R-221: etiqueta dos Correios em PDF (formato oficial), pronta para imprimir */
+const PM_ROTULO_URL = SUPABASE_URL + '/functions/v1/promo-rotulo';
+async function pmImprimirEtiqueta(id, layout){
+  const w = window.open('', '_blank');   // abre já no clique (senão o navegador bloqueia)
+  if(w) w.document.write('<p style="font-family:sans-serif">Preparando a etiqueta dos Correios…</p>');
+  try{
+    const r = await fetch(PM_ROTULO_URL, { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ id, layout, senha: __senha }) });
+    const j = await r.json().catch(()=>null);
+    if(!j || !j.ok){ if(w) w.close(); throw new Error((j && j.error) || 'Não consegui a etiqueta agora.'); }
+    const bin = atob(j.base64), u8 = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u8], { type:'application/pdf' }));
+    if(w) w.location.href = url; else { const a = document.createElement('a'); a.href = url; a.download = j.nome || 'etiqueta.pdf'; a.click(); }
+    showToast('Etiqueta pronta para imprimir.');
+  }catch(e){ showToast(e.message, 7000); }
+}
 const pmMoeda = v => 'R$ ' + (Number(v)||0).toFixed(2).replace('.', ',');
 const pmNomeLoja = id => ((PM && PM.lojas || []).find(l=>l.id===id) || {}).nome || id;
 document.addEventListener('click', e=>{ const b = e.target.closest('[data-pv]'); if(!b) return; pmVista = b.dataset.pv; document.querySelectorAll('[data-pv]').forEach(x=>{ x.classList.toggle('btn-accent', x===b); x.classList.toggle('btn-ghost', x!==b); }); pmDesenhar(); });
@@ -1621,13 +1636,15 @@ async function pmPedidos(){
         <button class="btn btn-ghost btn-sm" data-pmver="${p.id}" type="button">Ver dados completos</button>
         ${['pago','conferido'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
         ${e.tipo==='correios' && ['conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
+        ${e.tipo==='correios' && e.codigoRastreio && !['cancelado','expirado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmimp="${p.id}" type="button" title="PDF no formato dos Correios, pronto para imprimir (A4)">Imprimir etiqueta</button><button class="btn btn-ghost btn-sm" data-pmimp="${p.id}" data-lay="LINEAR_100_150" type="button" title="Etiqueta para impressora térmica 10x15">Térmica 10x15</button>` : ''}
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
         ${e.tipo==='retirada' && ['conferido','separado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">Entregue (código)</button>` : ''}
         ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar venda</button>` : ''}
       </div></div>`; }).join('') : '<div class="card">Nenhum pedido ainda.</div>';
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
   box.querySelectorAll('[data-pmver]').forEach(b=> b.onclick = ()=> pmDadosCompletos((r.pedidos||[]).find(x=>x.id===b.dataset.pmver), nomes));
-  box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admEtiqueta', { id:b.dataset.pmet }), 'Etiqueta gerada.'));
+  box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = async ()=>{ try{ await pmApi('admEtiqueta', { id:b.dataset.pmet }); showToast('Etiqueta gerada.'); await pmPedidos(); pmImprimirEtiqueta(b.dataset.pmet, 'PADRAO'); }catch(e){ showToast(e.message, 6000); } });
+  box.querySelectorAll('[data-pmimp]').forEach(b=> b.onclick = ()=> pmImprimirEtiqueta(b.dataset.pmimp, b.dataset.lay || 'PADRAO'));
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
   box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=> pmModalNota(b.dataset.pmconf, b.dataset.nota||'', 'Conferido. Pode embalar e despachar.'));
