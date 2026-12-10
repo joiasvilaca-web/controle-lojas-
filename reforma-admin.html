@@ -1621,12 +1621,14 @@ function pmFormulario(p){
     try{ await pmApi('admSalvarPromo', { promo:{ ...pmEdit, titulo:v('pmTit'), descricao:v('pmDesc'), preco_cheio:v('pmCheio').replace(',','.'), preco_promo:v('pmPreco').replace(',','.'), quantidade_total:v('pmQtd'), tipo_provador:v('pmTipo'), inicio:iso(v('pmIni')), fim:iso(v('pmFim')) } }); showToast('Promoção salva.'); pmCarregar(); }catch(e){ showToast(e.message, 5000); }
   };
 }
+let pmVerExp=false;
 async function pmPedidos(){
   const box = document.getElementById('pmCorpo'); box.innerHTML = '<div class="carregando">Carregando pedidos…</div>';
   let r; try{ r = await pmApi('admPedidos'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div>'; return; }
   const nomes = { reservado:'Reservado', aguardando_pagamento:'Aguardando pagamento', pago:'PAGO — financeiro conferir', conferido:'Conferido — embalar e despachar', separado:'Embalado', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Expirado' };
   const quando = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
-  box.innerHTML = (r.pedidos||[]).length ? (r.pedidos||[]).map(p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{};
+  const pmTodos = r.pedidos||[], pmNExp = pmTodos.filter(x=>x.status==='expirado').length; r.pedidos = pmVerExp ? pmTodos : pmTodos.filter(x=>x.status!=='expirado');
+  box.innerHTML = (pmNExp ? `<div class="muted" style="margin-bottom:8px;"><button class="btn btn-ghost btn-sm" id="pmTogExp" type="button">${pmVerExp?'Esconder':'Mostrar'} expirados (${pmNExp})</button></div>` : '') + ((r.pedidos||[]).length ? (r.pedidos||[]).map(p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{};
     return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
       <div>${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
       <div class="muted">${escapeHtml(c.nome||'')} · ${escapeHtml(c.telefone||'')} · ${escapeHtml(c.email||'')}</div>
@@ -1640,7 +1642,8 @@ async function pmPedidos(){
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
         ${e.tipo==='retirada' && ['conferido','separado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">Entregue (código)</button>` : ''}
         ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar venda</button>` : ''}
-      </div></div>`; }).join('') : '<div class="card">Nenhum pedido ainda.</div>';
+      </div></div>`; }).join('') : '<div class="card">Nenhum pedido ativo.</div>');
+  const tg = document.getElementById('pmTogExp'); if(tg) tg.onclick = ()=>{ pmVerExp = !pmVerExp; pmPedidos(); };
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
   box.querySelectorAll('[data-pmver]').forEach(b=> b.onclick = ()=> pmDadosCompletos((r.pedidos||[]).find(x=>x.id===b.dataset.pmver), nomes));
   box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = async ()=>{ try{ await pmApi('admEtiqueta', { id:b.dataset.pmet }); showToast('Etiqueta gerada.'); await pmPedidos(); pmImprimirEtiqueta(b.dataset.pmet, 'PADRAO'); }catch(e){ showToast(e.message, 6000); } });
