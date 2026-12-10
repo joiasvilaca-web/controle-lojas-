@@ -12,4 +12,9 @@ module.exports = { casos: [
   t.ok(/cadastro-rapido-cliente\.js/.test(h), 'carrega o cadastro rápido');
   t.ok(/"cliente" in t \|\| "produto" in t \|\| "retorno" in t/.test(a) && /clienteOk/.test(a) && /op === "retornoEnviado"/.test(a), 'servidor guarda e não apaga por outras telas');
 } },
+{ nome: 'R-220: tarefa nova aceita foto/anexo na criação', bug: 'só dava para anexar depois de salvar', rodar: async ({ t, ler }) => {
+  const h = ler('agenda.html');
+  t.ok(/id="agNvFoto"/.test(h) && /id="agNvInArq"/.test(h) && /nvPend/.test(h), 'botões de foto/arquivo na tarefa nova');
+  t.ok(/op:'comentar', id:salvo\.id/.test(h), 'anexos vão como comentário ao salvar');
+} },
 ] };
