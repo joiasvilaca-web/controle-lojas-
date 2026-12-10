@@ -95,7 +95,7 @@
       acao = '<button class="btn btn-accent" id="bdAbrir" type="button">Abrir a via</button>';
     } else if(it.tipo === 'produto'){
       var p = it.produto || {};
-      corpo = '<div class="bd-ficha">' + linha('Código', p.codigo) + linha('Preço', p.precoVenda != null ? brl(p.precoVenda) : '') + linha('Estoque (suas lojas)', String(p.estoque))
+      corpo = '<div class="bd-ficha">' + linha('Código', p.codigo) + linha('Preço', p.precoVenda != null ? brl(p.precoVenda) : '') + (p.promocaoValor ? linha('Em promoção', brl(p.promocaoValor) + (p.promocaoFim ? ' até ' + String(p.promocaoFim).slice(8,10) + '/' + String(p.promocaoFim).slice(5,7) : '')) : '') + linha('Estoque (suas lojas)', String(p.estoque))
         + ((p.porLoja || []).length ? '<div class="bd-l"><span>Por loja</span><b>' + p.porLoja.map(function(x){ return esc(x.loja) + ': ' + x.qtd; }).join('<br>') + '</b></div>' : '') + '</div>';
       acao = '<button class="btn btn-accent" id="bdAbrir" type="button">Consultar preço e estoque</button>';
     } else if(it.tipo === 'tarefa'){
