@@ -5,7 +5,7 @@ module.exports = { casos: [
     t.ok(/FATOR_CARTAO = 1\.2/.test(f) && /totalCartaoPedido = \(p: any\) => r2\(cartaoDe\(p\.subtotal\) \+ num\(p\.frete\)\)/.test(f), 'cartão = subtotal × 1,2 + frete');
     t.ok(/amount: metodo === "cartao" \? totalCartaoPedido\(p\)/.test(f), 'Vindi cobra o total do cartão');
     t.ok(/price_unit: String\(metodo === "cartao" \? cartaoDe\(it\.preco\)/.test(f) && /shipping_price: String\(r2\(num\(p\.frete\)\)\)/.test(f), 'Yapay: peça × 1,2 e frete por fora');
-    t.ok(/valorBase: num\(p\.total\)/.test(f) && /totalCobrado/.test(f), 'venda PDV: valor da maquininha e valorBase');
+    t.ok(/valorBase: num\(pg\.totalCobrado\)/.test(f) && /totalCobrado/.test(f), 'venda PDV: valor da maquininha e valorBase');
     t.ok(/tCart/.test(h) && /r\.total - sub0/.test(h) && !/sem juros/.test(h), 'tela: parcelas do total do cartão com frete por fora, sem "sem juros"');
   } },
 ] };
