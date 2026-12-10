@@ -104,31 +104,52 @@
     boxEndereco();
     $('fDados').onsubmit = function(e){ e.preventDefault(); reservar(); };
   }
+  function blocoEnd(x){
+    return '<label for="'+x+'Cep">CEP</label><input id="'+x+'Cep" inputmode="numeric" placeholder="00000-000" required>'
+      + '<label for="'+x+'Rua">Rua</label><input id="'+x+'Rua" autocomplete="address-line1" required>'
+      + '<div class="dupla"><div><label for="'+x+'Num">Número</label><input id="'+x+'Num" required></div><div><label for="'+x+'Comp">Complemento</label><input id="'+x+'Comp"></div></div>'
+      + '<label for="'+x+'Bairro">Bairro</label><input id="'+x+'Bairro" required>'
+      + '<div class="dupla"><div><label for="'+x+'Cid">Cidade</label><input id="'+x+'Cid" required></div><div><label for="'+x+'Uf">UF</label><input id="'+x+'Uf" maxlength="2" required></div></div>';
+  }
+  function lerEnd(x){ return { cep:$(x+'Cep').value, logradouro:$(x+'Rua').value, numero:$(x+'Num').value, complemento:$(x+'Comp').value, bairro:$(x+'Bairro').value, cidade:$(x+'Cid').value, uf:$(x+'Uf').value }; }
+  function cepFrete(){ var x = $('mesmoEnt').checked ? 'e' : 'x'; var cep = $(x+'Cep').value.replace(/\D/g,''); if (cep.length !== 8) { $('fretes').textContent = ''; st.servico = null; return; } calcularFrete(cep); }
+  function ligarCep(x){
+    $(x+'Cep').addEventListener('input', function(){
+      var cep = this.value.replace(/\D/g,''); if (cep.length !== 8) return;
+      fetch('https://viacep.com.br/ws/'+cep+'/json/').then(function(r){ return r.json(); }).then(function(c){ if (c && !c.erro){ $(x+'Rua').value = c.logradouro||''; $(x+'Bairro').value = c.bairro||''; $(x+'Cid').value = c.localidade||''; $(x+'Uf').value = c.uf||''; $(x+'Num').focus(); } }).catch(function(){});
+      if (($('mesmoEnt').checked ? 'e' : 'x') === x) calcularFrete(cep);
+    });
+  }
+  function calcularFrete(cep){
+    $('fretes').textContent = 'Calculando o frete…';
+    chamar('frete', { cep:cep }).then(function(r){
+      if (!r || r.error) { $('fretes').textContent = (r && r.error) || 'Não foi possível calcular o frete.'; st.servico = null; return; }
+      r.opcoes = r.opcoes.filter(function(o){ return !r.opcoes.some(function(x){ return x !== o && x.valor <= o.valor && (x.prazoDias||99) <= (o.prazoDias||99) && (x.valor < o.valor || (x.prazoDias||99) < (o.prazoDias||99)); }); }).sort(function(x,y){ return x.valor - y.valor; });   // R-215: opção mais cara e mais lenta que outra não aparece
+      st.servico = r.opcoes[0] && r.opcoes[0].codigo;
+      $('fretes').innerHTML = r.opcoes.map(function(o, i){ return '<label class="opc'+(i?'':' sel')+'" data-s="'+esc(o.codigo)+'"><input type="radio" name="srv"'+(i?'':' checked')+'> '+esc(o.servico)+' — '+(o.valor ? moeda(o.valor) : 'grátis')+(o.prazoDias ? ' · até '+o.prazoDias+' dias úteis' : '')+'</label>'; }).join('');
+      [].forEach.call(document.querySelectorAll('.opc[data-s]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-s]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.servico = o.getAttribute('data-s'); }; });
+    });
+  }
+  // R-217: "Seu endereço" (cadastro) + "entregar neste mesmo endereço?" — se não, abre o endereço de entrega (etiqueta dos Correios)
   function boxEndereco(){
     if (st.receber !== 'correios') { $('boxEnd').innerHTML = ''; return; }
-    $('boxEnd').innerHTML = '<label for="eCep">CEP</label><input id="eCep" inputmode="numeric" placeholder="00000-000" required>'
-      + '<div id="fretes" class="muted"></div>'
-      + '<label for="eRua">Rua</label><input id="eRua" autocomplete="address-line1" required>'
-      + '<div class="dupla"><div><label for="eNum">Número</label><input id="eNum" required></div><div><label for="eComp">Complemento</label><input id="eComp"></div></div>'
-      + '<label for="eBairro">Bairro</label><input id="eBairro" required>'
-      + '<div class="dupla"><div><label for="eCid">Cidade</label><input id="eCid" required></div><div><label for="eUf">UF</label><input id="eUf" maxlength="2" required></div></div>';
-    $('eCep').addEventListener('input', function(){
-      var cep = this.value.replace(/\D/g,''); if (cep.length !== 8) return;
-      fetch('https://viacep.com.br/ws/'+cep+'/json/').then(function(r){ return r.json(); }).then(function(c){ if (c && !c.erro){ $('eRua').value = c.logradouro||''; $('eBairro').value = c.bairro||''; $('eCid').value = c.localidade||''; $('eUf').value = c.uf||''; $('eNum').focus(); } }).catch(function(){});
-      $('fretes').textContent = 'Calculando o frete…';
-      chamar('frete', { cep:cep }).then(function(r){
-        if (!r || r.error) { $('fretes').textContent = (r && r.error) || 'Não foi possível calcular o frete.'; st.servico = null; return; }
-        r.opcoes = r.opcoes.filter(function(o){ return !r.opcoes.some(function(x){ return x !== o && x.valor <= o.valor && (x.prazoDias||99) <= (o.prazoDias||99) && (x.valor < o.valor || (x.prazoDias||99) < (o.prazoDias||99)); }); }).sort(function(x,y){ return x.valor - y.valor; });   // R-215: opção mais cara e mais lenta que outra não aparece
-        st.servico = r.opcoes[0] && r.opcoes[0].codigo;
-        $('fretes').innerHTML = r.opcoes.map(function(o, i){ return '<label class="opc'+(i?'':' sel')+'" data-s="'+esc(o.codigo)+'"><input type="radio" name="srv"'+(i?'':' checked')+'> '+esc(o.servico)+' — '+(o.valor ? moeda(o.valor) : 'grátis')+(o.prazoDias ? ' · até '+o.prazoDias+' dias úteis' : '')+'</label>'; }).join('');
-        [].forEach.call(document.querySelectorAll('.opc[data-s]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-s]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.servico = o.getAttribute('data-s'); }; });
-      });
-    });
+    $('boxEnd').innerHTML = '<h2 style="margin-top:16px">Seu endereço</h2>' + blocoEnd('e')
+      + '<label class="opc sel" id="optMesmo" style="margin-top:12px"><input type="checkbox" id="mesmoEnt" checked> Entregar neste mesmo endereço</label>'
+      + '<div id="boxEnt" class="oculto"><h2 style="margin-top:12px">Endereço de entrega</h2>' + blocoEnd('x') + '</div>'
+      + '<div id="fretes" class="muted"></div>';
+    ligarCep('e'); ligarCep('x');
+    $('mesmoEnt').onchange = function(){
+      var m = this.checked; $('optMesmo').classList.toggle('sel', m); $('boxEnt').classList.toggle('oculto', m);
+      [].forEach.call($('boxEnt').querySelectorAll('input'), function(i){ i.required = !m; });
+      cepFrete();
+    };
+    [].forEach.call($('boxEnt').querySelectorAll('input'), function(i){ i.required = false; });
   }
   function reservar(){
     var cliente = { nome:$('dNome').value, telefone:$('dTel').value, cpf:$('dCpf').value, email:$('dEmail').value };
+    if (st.receber === 'correios') cliente.endereco = lerEnd('e');
     var receber = st.receber === 'correios'
-      ? { tipo:'correios', servico:st.servico, endereco:{ cep:$('eCep').value, logradouro:$('eRua').value, numero:$('eNum').value, complemento:$('eComp').value, bairro:$('eBairro').value, cidade:$('eCid').value, uf:$('eUf').value } }
+      ? { tipo:'correios', servico:st.servico, endereco: lerEnd($('mesmoEnt').checked ? 'e' : 'x') }
       : { tipo:'retirada', lojaId: st.receber.split(':')[1] };
     if (receber.tipo === 'correios' && !st.servico) { $('mDados').textContent = 'Informe o CEP e espere o frete aparecer.'; return; }
     $('btReservar').disabled = true; $('mDados').textContent = '';

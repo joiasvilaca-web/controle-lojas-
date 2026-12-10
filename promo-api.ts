@@ -172,9 +172,12 @@ async function sincronizarCliente(cli: any, env: any, lojaId: string): Promise<s
       achado = sem.find((r: any) => String(r.payload.nome || "").toUpperCase() === nome) || sem.find((r: any) => String(r.payload.nome || "").toUpperCase().split(" ")[0] === nome.split(" ")[0]) || null;
     }
   }
-  const e = (env && env.endereco) || {};
+  // R-217: endereço normal do cadastro = o que o cliente digitou como "seu endereço"; o de entrega (etiqueta dos Correios) fica à parte quando for outro.
+  const entrega = (env && env.endereco) || {}; const e = (cli.endereco && cli.endereco.cep) ? cli.endereco : entrega;
   const novo: any = { nome, cpf, email, telefone: tel };
-  if (e.cep) Object.assign(novo, { cep: fmtCep(so(e.cep)), endereco: String(e.logradouro || "").toUpperCase(), numero: String(e.numero || ""), complemento: String(e.complemento || "").toUpperCase(), bairro: String(e.bairro || "").toUpperCase(), cidade: String(e.cidade || "").toUpperCase(), estado: String(e.uf || "").toUpperCase() });
+  const blocoCad = (x: any) => ({ cep: fmtCep(so(x.cep)), endereco: String(x.logradouro || "").toUpperCase(), numero: String(x.numero || ""), complemento: String(x.complemento || "").toUpperCase(), bairro: String(x.bairro || "").toUpperCase(), cidade: String(x.cidade || "").toUpperCase(), estado: String(x.uf || "").toUpperCase() });
+  if (e.cep) Object.assign(novo, blocoCad(e));
+  if (entrega.cep) { const igual = mesmoEnd(e, entrega); novo.entregaMesmo = igual; novo.entrega = igual ? null : blocoCad(entrega); }
   if (achado) {
     const payload = { ...achado.payload, ...novo, lojasImportadas: Array.from(new Set([...(achado.payload.lojasImportadas || []), lojaId])) };
     const { error } = await admin.from("clientes_cadastro").update({ payload, updated_at: new Date().toISOString() }).eq("id", achado.id); if (error) throw error;
@@ -280,6 +283,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
     codigoVia, criadoEm: Date.now(), criadoPor: "PROMOÇÃO ONLINE", vendedora: "PROMOÇÃO ONLINE", itens, estoqueConsumido: { [it.produtoId]: 1 }, estoqueLojaId: p.loja_id, clienteId: clienteId || undefined, valorTotal: pg.metodo === "cartao" ? (num(pg.totalCobrado) || num(p.total)) : num(p.total), ...(pg.metodo === "cartao" ? { valorAVista: num(p.total), acrescimoCartao: r2((num(pg.totalCobrado) || num(p.total)) - num(p.total)) } : {}), descTotalR: "",
     pagamentos: [{ data: hojeBR(), valor: num(pg.totalCobrado) || num(p.total), ...(pg.metodo === "cartao" ? { valorBase: num(pg.totalCobrado) || num(p.total), noTotal: true } : {}), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: pg.gateway || "vindi", vindiBillId: pg.vindiBillId || null, yapayToken: pg.yapayToken || null }],
     emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", promoPedidoId: p.id,
+    ...(env.tipo === "correios" && env.endereco ? { enderecoEntrega: { ...env.endereco, servico: env.servico || "" } } : {}),
     pgConfirmado: { em: new Date().toISOString(), adquirente, metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: valorPago, transacao: String(pg.yapayId || pg.vindiBillId || "") },
     historico: [{ em: new Date().toISOString(), por: "PROMOÇÃO ONLINE", acao: `Venda criada pela promoção online (pedido #${p.numero}, ${origem}) — via ${codigoVia}` },
       { em: new Date().toISOString(), por: adquirente.toUpperCase(), acao: `PG — Pagamento confirmado e autorizado pela adquirente (${adquirente}): ${pg.metodo === "cartao" ? "cartão " + (pg.parcelas || 1) + "x" : "Pix"} — R$ ${valorPago.toFixed(2).replace(".", ",")}${pg.yapayId || pg.vindiBillId ? " — transação " + (pg.yapayId || pg.vindiBillId) : ""}` }] };
@@ -319,9 +323,11 @@ async function opFrete(b: any) {
   return { ok: true, opcoes, ...(b.debug === "1" ? { raw: rawFrete } : {}) };
 }
 function cpfOk(c: string) { if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false; for (const t of [9, 10]) { let s = 0; for (let i = 0; i < t; i++) s += Number(c[i]) * (t + 1 - i); if (((s * 10) % 11) % 10 !== Number(c[t])) return false; } return true; }
+const endSan = (e: any) => ({ cep: so(e && e.cep), logradouro: txt(e && e.logradouro, 120), numero: txt(e && e.numero, 20), complemento: txt(e && e.complemento, 60), bairro: txt(e && e.bairro, 80), cidade: txt(e && e.cidade, 80), uf: txt(e && e.uf, 2).toUpperCase() });
+const mesmoEnd = (a: any, b: any) => !!a && !!b && so(a.cep) === so(b.cep) && String(a.numero || "").trim() === String(b.numero || "").trim() && String(a.complemento || "").trim().toUpperCase() === String(b.complemento || "").trim().toUpperCase();
 async function opReservar(b: any) {
   const pc = await promoConfig(); const promo = await promoAtiva(); if (!promo) return { error: "A promoção não está ativa." };
-  const c = b.cliente || {}; const cliente = { nome: txt(c.nome, 120), telefone: so(c.telefone).slice(0, 13), cpf: so(c.cpf), email: txt(c.email, 120).toLowerCase() };
+  const c = b.cliente || {}; const cliente = { nome: txt(c.nome, 120), telefone: so(c.telefone).slice(0, 13), cpf: so(c.cpf), email: txt(c.email, 120).toLowerCase(), endereco: c.endereco ? endSan(c.endereco) : null as any };   // R-217: endereço do cadastro (normal), separado do de entrega
   if (cliente.nome.split(/\s+/).length < 2) return { error: "Informe o nome completo." };
   if (cliente.telefone.length < 10) return { error: "WhatsApp inválido." };
   if (!cpfOk(cliente.cpf)) return { error: "CPF inválido." };

@@ -4668,6 +4668,7 @@ function normalizarPerfilRede(t){
 }
 /* 22/11: ig.me/m/ só abre o direct de conta comercial com mensagens liberadas (deu erro em perfil pessoal). O perfil abre sempre (no celular, no app) e o botão Mensagem fica a um toque. */
 function linkDirectInstagram(u){ return 'https://www.instagram.com/' + encodeURIComponent(u) + '/'; }
+function lerBlocoEndCli(px){ const g=id=>document.getElementById('cc'+px+id).value; return { cep:g('Cep').trim(), endereco:maiuscCli(g('Ender')), numero:g('Num').trim(), complemento:maiuscCli(g('Comp')), bairro:maiuscCli(g('Bairro')), cidade:maiuscCli(g('Cidade')), estado:g('Estado').trim().toUpperCase() }; }
 function clienteModalHtml(c){
   c = c||{};
   const tel = separarTelefoneCli(c.telefone);
@@ -4699,6 +4700,28 @@ function clienteModalHtml(c){
       <div class="field"><label for="ccBairro">Bairro</label><input id="ccBairro" value="${escapeHtml(c.bairro||'')}"></div>
       <div class="field"><label for="ccCidade">Cidade</label><input id="ccCidade" value="${escapeHtml(c.cidade||'')}"></div>
       <div class="field"><label for="ccEstado">Estado (UF)</label><input id="ccEstado" maxlength="2" style="text-transform:uppercase;" value="${escapeHtml((c.estado||'').toUpperCase())}"></div>
+    </div>
+    <div class="section-label">Endereço de entrega <span class="muted" style="font-weight:400;">— usado na etiqueta dos Correios e nas entregas</span></div>
+    <label class="field" style="display:flex;gap:8px;align-items:center;font-weight:600;"><input type="checkbox" id="ccEntMesmo" ${c.entregaMesmo===false?'':'checked'}> Mesmo do endereço acima</label>
+    <div class="grid-3" id="ccEntBox" ${c.entregaMesmo===false?'':'style="display:none;"'}>
+      <div class="field"><label for="ccEntCep">CEP</label><input id="ccEntCep" inputmode="numeric" value="${escapeHtml(((c.entrega||{}).cep)||'')}"></div>
+      <div class="field" style="grid-column:span 2;"><label for="ccEntEnder">Rua</label><input id="ccEntEnder" value="${escapeHtml(((c.entrega||{}).endereco)||'')}"></div>
+      <div class="field"><label for="ccEntNum">Número</label><input id="ccEntNum" value="${escapeHtml(((c.entrega||{}).numero)||'')}"></div>
+      <div class="field" style="grid-column:span 2;"><label for="ccEntComp">Complemento</label><input id="ccEntComp" value="${escapeHtml(((c.entrega||{}).complemento)||'')}"></div>
+      <div class="field"><label for="ccEntBairro">Bairro</label><input id="ccEntBairro" value="${escapeHtml(((c.entrega||{}).bairro)||'')}"></div>
+      <div class="field"><label for="ccEntCidade">Cidade</label><input id="ccEntCidade" value="${escapeHtml(((c.entrega||{}).cidade)||'')}"></div>
+      <div class="field"><label for="ccEntEstado">Estado (UF)</label><input id="ccEntEstado" maxlength="2" style="text-transform:uppercase;" value="${escapeHtml((((c.entrega||{}).estado)||'').toUpperCase())}"></div>
+    </div>
+    <div class="section-label">Endereço da nota fiscal</div>
+    <label class="field" style="display:flex;gap:8px;align-items:center;font-weight:600;"><input type="checkbox" id="ccNfMesmo" ${c.notaMesmo===false?'':'checked'}> Mesmo do endereço acima</label>
+    <div class="grid-3" id="ccNfBox" ${c.notaMesmo===false?'':'style="display:none;"'}>
+      <div class="field"><label for="ccNfCep">CEP</label><input id="ccNfCep" inputmode="numeric" value="${escapeHtml(((c.nota||{}).cep)||'')}"></div>
+      <div class="field" style="grid-column:span 2;"><label for="ccNfEnder">Rua</label><input id="ccNfEnder" value="${escapeHtml(((c.nota||{}).endereco)||'')}"></div>
+      <div class="field"><label for="ccNfNum">Número</label><input id="ccNfNum" value="${escapeHtml(((c.nota||{}).numero)||'')}"></div>
+      <div class="field" style="grid-column:span 2;"><label for="ccNfComp">Complemento</label><input id="ccNfComp" value="${escapeHtml(((c.nota||{}).complemento)||'')}"></div>
+      <div class="field"><label for="ccNfBairro">Bairro</label><input id="ccNfBairro" value="${escapeHtml(((c.nota||{}).bairro)||'')}"></div>
+      <div class="field"><label for="ccNfCidade">Cidade</label><input id="ccNfCidade" value="${escapeHtml(((c.nota||{}).cidade)||'')}"></div>
+      <div class="field"><label for="ccNfEstado">Estado (UF)</label><input id="ccNfEstado" maxlength="2" style="text-transform:uppercase;" value="${escapeHtml((((c.nota||{}).estado)||'').toUpperCase())}"></div>
     </div>
     <div id="ccFiscal" ${c.tipoPessoa==='PJ'?'':'style="display:none;"'}>
     <div class="section-label">Dados fiscais <span class="muted" style="font-weight:400;">— só para pessoa jurídica (CNPJ)</span></div>
@@ -5266,6 +5289,17 @@ function openClienteModalCadastro(cli, somenteVer){
     document.querySelectorAll('#modalBox input, #modalBox textarea').forEach(el=> el.disabled = true);
     return;
   }
+  // R-217: entrega e nota fiscal — "mesmo do endereço acima" esconde os campos; senão abre para digitar
+  ['Ent','Nf'].forEach(px=>{
+    const chk = document.getElementById('cc'+px+'Mesmo'), box = document.getElementById('cc'+px+'Box');
+    chk.addEventListener('change', ()=>{ box.style.display = chk.checked ? 'none' : ''; });
+    document.getElementById('cc'+px+'Cep').addEventListener('blur', async ()=>{
+      const d = document.getElementById('cc'+px+'Cep').value.replace(/\D/g,''); if(d.length!==8) return;
+      try{ const data = await (await fetch(`https://viacep.com.br/ws/${d}/json/`)).json();
+        if(!data.erro){ document.getElementById('cc'+px+'Ender').value = data.logradouro||''; document.getElementById('cc'+px+'Bairro').value = data.bairro||''; document.getElementById('cc'+px+'Cidade').value = data.localidade||''; document.getElementById('cc'+px+'Estado').value = data.uf||''; }
+      }catch(e){}
+    });
+  });
   // CEP auto-fill
   document.getElementById('ccCep').addEventListener('blur', async ()=>{
     const d = document.getElementById('ccCep').value.replace(/\D/g,'');
@@ -5316,6 +5350,10 @@ function openClienteModalCadastro(cli, somenteVer){
       bairro: maiuscCli(document.getElementById('ccBairro').value),
       cidade: maiuscCli(document.getElementById('ccCidade').value),
       estado: document.getElementById('ccEstado').value.trim().toUpperCase(),
+      entregaMesmo: document.getElementById('ccEntMesmo').checked,
+      entrega: document.getElementById('ccEntMesmo').checked ? null : lerBlocoEndCli('Ent'),
+      notaMesmo: document.getElementById('ccNfMesmo').checked,
+      nota: document.getElementById('ccNfMesmo').checked ? null : lerBlocoEndCli('Nf'),
       tipoPessoa: document.getElementById('ccTipoPessoa').value,
       redesSociais: (window.__ccRedes || []).slice(0, 10),
       cnpj: document.getElementById('ccCnpj').value.trim(),
