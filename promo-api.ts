@@ -1,4 +1,4 @@
-// promo-api v9 (10/12/2026, R-211/R-212/R-214/R-215) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v10 (10/12/2026, R-211/R-212/R-214/R-215) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -271,8 +271,8 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const codigoVia = `${ab}${n}V`, vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
   const it = (p.itens || [])[0] || {}; const pg = p.pagamento || {}; const env = p.envio || {};
   const formaId = pg.metodo === "pix" ? "pt_pix" : ((cfg.formasPagamento || []).find((f: any) => /^CART/i.test(f.nome || "")) || {}).id || "pt_ms62v6266b21r";
-  const itens: any[] = [{ id: "it_" + vendaId.slice(6), produto: it.nome, produtoEstoqueId: it.produtoId, quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: num(it.preco), avulso: false, observacaoItem: "PROMOÇÃO ONLINE #" + p.numero, estoqueConsumidoItem: { [it.produtoId]: 1 } }];
-  if (num(p.frete) > 0) itens.push({ id: "it_frete_" + vendaId.slice(6), produto: "FRETE CORREIOS " + (env.servico || ""), avulso: true, quantidade: 1, precoOriginal: num(p.frete), valorUnitario: num(p.frete), observacaoItem: "" });
+  const itens: any[] = [{ id: "it_" + vendaId.slice(6), produto: it.nome, produtoEstoqueId: it.produtoId, quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + num(p.frete)), avulso: false, observacaoItem: "PROMOÇÃO ONLINE #" + p.numero, estoqueConsumidoItem: { [it.produtoId]: 1 } }];
+  // R-215: o frete NÃO é item separado — entra no valor da peça (a loja não tem produto "frete"; o valor varia por pedido)
   const cli = p.cliente || {};
   let clienteId: string | null = null; try { clienteId = await sincronizarCliente(cli, env, p.loja_id); } catch (e) { console.error("sync cliente", e); }
   const payload = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
