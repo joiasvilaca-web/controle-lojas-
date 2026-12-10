@@ -404,6 +404,15 @@
   <div class="acoes"><button class="btn btn-ghost btn-sm" id="cvCalibrar"><i data-ic="regua"></i> Calibrar nesta foto</button><span class="muted" id="cvEscala" style="font-size:12.5px;"></span></div>
 </div></div>
 
+<!-- ===== 09/12/2026 (R-211): PROMOÇÃO RELÂMPAGO (vilaca.app/promo) — parte adm do /cliente; só Diretoria/Gerente ===== -->
+<div class="tab-content" id="tab-promo">
+  <div class="page-head"><div><h1 class="page-title">Promoção</h1><p class="page-sub">Uma peça por vez em <b>vilaca.app/promo</b> (card no /cliente). Vende quem tem estoque e está habilitado; o Ecommerce só envia.</p></div></div>
+  <div class="card" style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button type="button" class="btn btn-accent btn-sm" data-pv="promo">Promoção</button><button type="button" class="btn btn-ghost btn-sm" data-pv="pedidos">Pedidos</button><button type="button" class="btn btn-ghost btn-sm" data-pv="config">Configurações</button>
+  </div>
+  <div id="pmCorpo"><div class="carregando">Abra esta aba para carregar.</div></div>
+</div>
+
 <!-- ===== 06/12 (R-184): ESTATÍSTICA DA PÁGINA DE LINKS (vilaca.app/cliente) — só interno, Diretoria/Gerente ===== -->
 <div class="tab-content" id="tab-links">
   <div class="page-head"><div><h1 class="page-title">Links (estatística)</h1><p class="page-sub">Quem abriu <b>vilaca.app/cliente</b> e em que tocou. Só a equipe vê; o cliente não vê nada disso.</p></div></div>
@@ -1515,7 +1524,7 @@ function setTab(id){
     document.querySelectorAll('.tab-content').forEach(t=>t.classList.toggle('active', t.id==='tab-fila'));
     parent.postMessage({ type:'activeTab', modulo:'reforma', tabId:'pedidos' }, '*'); buscarPedidos(); return;
   }
-  if(id==='inicio') carregarResumo(); if(id==='links') carregarLinksEstat();
+  if(id==='inicio') carregarResumo(); if(id==='links') carregarLinksEstat(); if(id==='promo') pmCarregar();
   currentTab = id; document.querySelectorAll('.tab-content').forEach(t=>t.classList.toggle('active', t.id==='tab-'+id)); parent.postMessage({ type:'activeTab', modulo:'reforma', tabId:id }, '*'); if(id==='config') renderConfig(); if(id==='calc') renderCalc(); if(id==='est') buscarEstimativas(); }
 function atualizarFaixaLoja(){ const faixa = document.getElementById('lojaFaixa'); if(!faixa) return; if(window.__lojaAtual && window.__lojaAtual.nome){ faixa.style.display='block'; faixa.style.setProperty('--loja-cor', window.__lojaAtual.cor || 'var(--accent)'); faixa.textContent = window.__lojaAtual.nome; } else faixa.style.display='none'; }
 function preencherSelects(){
@@ -1536,7 +1545,7 @@ window.addEventListener('message', async ev=>{
     try{ INIT = await api('init'); }catch(e){ if(MODO_FATOR) showToast(e.message, 5000); else document.getElementById('lista').innerHTML = erroHtml(e.message); return; }
     if(MODO_FATOR){ iniciarModoFator(); return; }   // 01/12 (R-075): Calcular fator do Orçamento — só a calculadora
     preencherSelects(); renderChips();
-    const tabs = [ { id:'inicio', label:'Início', icon:'' }, { id:'pedidos', label:'Pedidos', icon:'' }, { id:'est', label:'Estimativas', icon:'' } ]; if(INIT.gestao) tabs.push({ id:'links', label:'Links (estatística)', icon:'' }); if(INIT.gestao) tabs.push({ id:'config', label:'Configurações', icon:'' });
+    const tabs = [ { id:'inicio', label:'Início', icon:'' }, { id:'pedidos', label:'Pedidos', icon:'' }, { id:'est', label:'Estimativas', icon:'' } ]; if(INIT.gestao) tabs.push({ id:'links', label:'Links (estatística)', icon:'' }); if(INIT.gestao) tabs.push({ id:'promo', label:'Promoção', icon:'' }); if(INIT.gestao) tabs.push({ id:'config', label:'Configurações', icon:'' });
     parent.postMessage({ type:'tabs', modulo:'reforma', tabs, active:'inicio' }, '*'); carregarResumo();
   }
   if(d.type==='gotoTab' && d.tabId) setTab(d.tabId);
@@ -1545,6 +1554,116 @@ window.addEventListener('message', async ev=>{
   if(d.type==='lojaAtual'){ window.__lojaAtual = { id:d.lojaId||null, cor:d.cor||null, nome:d.nome||null }; atualizarFaixaLoja(); if(INIT) preencherSelects(); }
 });
 window.addEventListener('load', ()=>{ parent.postMessage({ type:'ready', modulo:'reforma' }, '*'); });
+/* ============ 09/12/2026 (R-211): PROMOÇÃO RELÂMPAGO — adm ============ */
+const PM_URL = SUPABASE_URL + '/functions/v1/promo-api';
+let PM = null, pmVista = 'promo', pmEdit = null;
+async function pmApi(op, params){
+  const r = await fetch(PM_URL, { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, params: params||{}, senha: __senha }) });
+  let j = null; try{ j = await r.json(); }catch(e){}
+  if(!r.ok || !j || j.error) throw new Error((j && j.error) || 'Sem conexão.'); return j;
+}
+const pmMoeda = v => 'R$ ' + (Number(v)||0).toFixed(2).replace('.', ',');
+const pmNomeLoja = id => ((PM && PM.lojas || []).find(l=>l.id===id) || {}).nome || id;
+document.addEventListener('click', e=>{ const b = e.target.closest('[data-pv]'); if(!b) return; pmVista = b.dataset.pv; document.querySelectorAll('[data-pv]').forEach(x=>{ x.classList.toggle('btn-accent', x===b); x.classList.toggle('btn-ghost', x!==b); }); pmDesenhar(); });
+async function pmCarregar(){
+  const box = document.getElementById('pmCorpo'); if(!box) return;
+  if(!(INIT && INIT.gestao)){ box.innerHTML = '<div class="card">Só Diretoria e Gerente mexem na promoção.</div>'; return; }
+  box.innerHTML = '<div class="carregando">Carregando…</div>';
+  try{ PM = await pmApi('admInit'); pmDesenhar(); }catch(e){ box.innerHTML = '<div class="card" role="alert"><b>Não foi possível carregar.</b> '+escapeHtml(e.message)+'</div>'; }
+}
+function pmDesenhar(){ if(!PM) return; if(pmVista==='pedidos') return pmPedidos(); if(pmVista==='config') return pmConfig(); pmPromo(); }
+function pmPromo(){
+  const box = document.getElementById('pmCorpo'); const ativa = (PM.promos||[]).find(p=>p.ativa);
+  box.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><b>${ativa ? 'No ar: '+escapeHtml(ativa.titulo||'') : 'Nenhuma promoção no ar'}</b><button class="btn btn-accent btn-sm" id="pmNova" type="button">+ Nova promoção</button></div></div>
+    <div id="pmForm"></div>
+    <div class="card"><b>Promoções</b>${(PM.promos||[]).length ? (PM.promos||[]).map(p=>`<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;"><div><b>${escapeHtml(p.titulo||'')}</b> · ${pmMoeda(p.preco_promo)} · ${p.quantidade_total} un.${p.ativa?' · <span style="color:var(--ok);font-weight:700">NO AR</span>':''}</div><div style="display:flex;gap:6px;"><button class="btn btn-ghost btn-sm" data-pmed="${escapeHtml(p.id)}" type="button">Editar</button><button class="btn ${p.ativa?'btn-danger':'btn-accent'} btn-sm" data-pmlig="${escapeHtml(p.id)}" data-v="${p.ativa?0:1}" type="button">${p.ativa?'Tirar do ar':'Colocar no ar'}</button></div></div>`).join('') : '<p class="muted">Nenhuma ainda.</p>'}</div>`;
+  document.getElementById('pmNova').onclick = ()=> pmFormulario({ midias:[], quantidade_total:1 });
+  box.querySelectorAll('[data-pmed]').forEach(b=> b.onclick = ()=> pmFormulario(JSON.parse(JSON.stringify((PM.promos||[]).find(p=>p.id===b.dataset.pmed)))));
+  box.querySelectorAll('[data-pmlig]').forEach(b=> b.onclick = async ()=>{ try{ await pmApi('admLigar', { id:b.dataset.pmlig, ativa: b.dataset.v==='1' }); showToast(b.dataset.v==='1' ? 'Promoção no ar.' : 'Promoção fora do ar.'); pmCarregar(); }catch(e){ showToast(e.message, 5000); } });
+}
+function pmFormulario(p){
+  pmEdit = p; const f = document.getElementById('pmForm');
+  const tipos = ['anel','brinco','colar','pulseira','pingente','relogio'];
+  f.innerHTML = `<div class="card"><b>${p.id ? 'Editar promoção' : 'Nova promoção'}</b>
+    <label class="muted" style="display:block;margin-top:8px;">Peça do estoque (nome ou código)</label><input class="inp" id="pmBusca" placeholder="ex.: anel solitário" value="">
+    <div id="pmAchados"></div><div id="pmPeca" class="muted" style="margin:6px 0;">${p.produto_id ? 'Peça: <b>'+escapeHtml(p.titulo||p.produto_id)+'</b>' : 'Nenhuma peça escolhida.'}</div>
+    <label class="muted">Título na página</label><input class="inp" id="pmTit" value="${escapeHtml(p.titulo||'')}">
+    <label class="muted">Descrição</label><textarea class="inp" id="pmDesc" rows="3">${escapeHtml(p.descricao||'')}</textarea>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;"><div><label class="muted">Preço cheio</label><input class="inp" id="pmCheio" inputmode="decimal" value="${p.preco_cheio??''}"></div><div><label class="muted">Preço da promoção</label><input class="inp" id="pmPreco" inputmode="decimal" value="${p.preco_promo??''}"></div><div><label class="muted">Quantidade</label><input class="inp" id="pmQtd" inputmode="numeric" value="${p.quantidade_total||1}"></div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;"><div><label class="muted">Tipo (Experimentar)</label><select class="inp" id="pmTipo"><option value="">Sem Experimentar</option>${tipos.map(t=>`<option ${p.tipo_provador===t?'selected':''}>${t}</option>`).join('')}</select></div><div><label class="muted">Início (opcional)</label><input class="inp" type="datetime-local" id="pmIni" value="${p.inicio?String(p.inicio).slice(0,16):''}"></div><div><label class="muted">Fim (opcional)</label><input class="inp" type="datetime-local" id="pmFim" value="${p.fim?String(p.fim).slice(0,16):''}"></div></div>
+    <label class="muted">Fotos e vídeo</label><div id="pmMidias" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+    <input type="file" id="pmArq" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple style="margin:8px 0;">
+    <div class="modal-actions"><button class="btn btn-ghost" id="pmCancelar" type="button">Cancelar</button><button class="btn btn-accent" id="pmSalvar" type="button">Salvar</button></div></div>`;
+  const midias = ()=>{ document.getElementById('pmMidias').innerHTML = (pmEdit.midias||[]).map((m,i)=>`<div style="position:relative;width:90px;height:90px;border:1px solid var(--line);border-radius:8px;overflow:hidden;">${m.tipo==='video'?'<video src="'+escapeHtml(m.url)+'" muted style="width:100%;height:100%;object-fit:cover"></video>':'<img src="'+escapeHtml(m.url)+'" style="width:100%;height:100%;object-fit:cover">'}<button type="button" data-pmx="${i}" style="position:absolute;top:2px;right:2px;border:0;border-radius:50%;width:22px;height:22px;cursor:pointer;">×</button></div>`).join('') || '<span class="muted">Nenhuma.</span>'; document.querySelectorAll('[data-pmx]').forEach(b=> b.onclick = ()=>{ pmEdit.midias.splice(Number(b.dataset.pmx),1); midias(); }); };
+  midias();
+  let tBusca = null;
+  document.getElementById('pmBusca').oninput = e=>{ clearTimeout(tBusca); const q = e.target.value; tBusca = setTimeout(async ()=>{ try{ const r = await pmApi('admProdutos', { q }); document.getElementById('pmAchados').innerHTML = (r.itens||[]).map(it=>`<div style="padding:6px 0;border-bottom:1px solid var(--line);cursor:pointer;" data-pmp="${escapeHtml(JSON.stringify(it))}"><b>${escapeHtml(it.nome)}</b> ${escapeHtml(it.codigo)} · ${pmMoeda(it.preco)} · EC: ${Number((it.estoque||{}).loja_ec)||0}</div>`).join(''); document.querySelectorAll('[data-pmp]').forEach(d=> d.onclick = ()=>{ const it = JSON.parse(d.dataset.pmp); pmEdit.produto_id = it.id; document.getElementById('pmTit').value = document.getElementById('pmTit').value || it.nome; document.getElementById('pmCheio').value = document.getElementById('pmCheio').value || it.preco; (it.fotos||[]).forEach(u=>{ const url = typeof u==='string' ? u : (u && u.url); if(/^https:\/\//.test(url||'') && !pmEdit.midias.some(m=>m.url===url)) pmEdit.midias.push({ tipo:'foto', url }); }); document.getElementById('pmPeca').innerHTML = 'Peça: <b>'+escapeHtml(it.nome)+'</b> · estoque: '+Object.entries(it.estoque||{}).filter(([k,v])=>Number(v)>0).map(([k,v])=>escapeHtml(pmNomeLoja(k))+' '+v).join(', '); document.getElementById('pmAchados').innerHTML=''; midias(); }); }catch(err){ showToast(err.message); } }, 350); };
+  document.getElementById('pmArq').onchange = async e=>{ for(const arq of e.target.files){ try{ showToast('Enviando '+arq.name+'…'); const b64 = await new Promise((ok,er)=>{ const fr = new FileReader(); fr.onload = ()=> ok(String(fr.result).split(',')[1]); fr.onerror = er; fr.readAsDataURL(arq); }); const r = await pmApi('admUpload', { base64:b64, mime:arq.type }); pmEdit.midias.push({ tipo:r.tipo, url:r.url }); midias(); }catch(err){ showToast(err.message, 5000); } } e.target.value=''; };
+  document.getElementById('pmCancelar').onclick = ()=>{ f.innerHTML = ''; };
+  document.getElementById('pmSalvar').onclick = async ()=>{
+    const v = id=> document.getElementById(id).value;
+    const iso = x=> x ? new Date(x).toISOString() : null;
+    try{ await pmApi('admSalvarPromo', { promo:{ ...pmEdit, titulo:v('pmTit'), descricao:v('pmDesc'), preco_cheio:v('pmCheio').replace(',','.'), preco_promo:v('pmPreco').replace(',','.'), quantidade_total:v('pmQtd'), tipo_provador:v('pmTipo'), inicio:iso(v('pmIni')), fim:iso(v('pmFim')) } }); showToast('Promoção salva.'); pmCarregar(); }catch(e){ showToast(e.message, 5000); }
+  };
+}
+async function pmPedidos(){
+  const box = document.getElementById('pmCorpo'); box.innerHTML = '<div class="carregando">Carregando pedidos…</div>';
+  let r; try{ r = await pmApi('admPedidos'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div>'; return; }
+  const nomes = { reservado:'Reservado', aguardando_pagamento:'Aguardando pagamento', pago:'PAGO — separar', separado:'Separado', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Expirado' };
+  const quando = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
+  box.innerHTML = (r.pedidos||[]).length ? (r.pedidos||[]).map(p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{};
+    return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
+      <div>${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
+      <div class="muted">${escapeHtml(c.nome||'')} · ${escapeHtml(c.telefone||'')} · ${escapeHtml(c.email||'')}</div>
+      <div class="muted">${e.tipo==='correios' ? 'Correios '+escapeHtml(e.servico||'')+' → '+escapeHtml([e.endereco&&e.endereco.logradouro, e.endereco&&e.endereco.numero, e.endereco&&e.endereco.bairro, e.endereco&&e.endereco.cidade, e.endereco&&e.endereco.uf, e.endereco&&e.endereco.cep].filter(Boolean).join(', '))+(e.codigoRastreio?' · rastreio <b>'+escapeHtml(e.codigoRastreio)+'</b>':'') : 'Retira na '+escapeHtml(pmNomeLoja(e.lojaRetiradaId))}${p.pagamento&&p.pagamento.codigoVia?' · venda '+escapeHtml(p.pagamento.codigoVia):''}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+        ${e.tipo==='correios' && ['pago','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
+        ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
+        ${e.tipo==='retirada' && ['pago','separado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">Entregue (código)</button>` : ''}
+        ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar</button>` : ''}
+      </div></div>`; }).join('') : '<div class="card">Nenhum pedido ainda.</div>';
+  const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
+  box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admEtiqueta', { id:b.dataset.pmet }), 'Etiqueta gerada.'));
+  box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
+  box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
+  box.querySelectorAll('[data-pmcan]').forEach(b=> b.onclick = ()=>{ if(confirm('Cancelar este pedido? Se já foi pago, estorne na Vindi e cancele a venda no PDV.')) acao(()=> pmApi('admStatus', { id:b.dataset.pmcan, status:'cancelado' }), 'Cancelado.'); });
+}
+function pmConfig(){
+  const box = document.getElementById('pmCorpo'); const c = PM.config || {}; const lj = c.lojas || {}; const sg = PM.segredos || {}; const dir = PM.diretoria;
+  const tem = k=> sg[k] ? '<span style="color:var(--ok)">gravada ✓</span>' : '<span class="muted">não gravada</span>';
+  const lojasHtml = (PM.lojas||[]).map(l=>{ const x = lj[l.id] || {}; const ec = l.id==='loja_ec';
+    return `<div style="padding:8px 0;border-bottom:1px solid var(--line);"><b>${escapeHtml(l.nome)}</b> · Vindi ${tem('vindi_api_key_'+l.id)}${x.vindiTestadoEm?' · testada em '+new Date(x.vindiTestadoEm).toLocaleDateString('pt-BR')+' ('+escapeHtml((x.vindiMetodos||[]).join(', '))+')':''}
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:4px;"><label><input type="checkbox" data-cv="${l.id}" ${x.vende?'checked':''} ${x.vindiTestadoEm?'':'disabled'}> Vende na promoção</label>${ec?'<span class="muted">Só envio (sem retirada)</span>':`<label><input type="checkbox" data-cr="${l.id}" ${x.retirada?'checked':''}> Cliente pode retirar aqui</label>`}</div>
+      ${dir?`<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;"><input class="inp" data-ck="vindi_api_key_${l.id}" placeholder="Chave PRIVADA da API Vindi (fica escondida)" autocomplete="off"><input class="inp" data-cpub="${l.id}" placeholder="Chave PÚBLICA Vindi (cartão)" value="${escapeHtml(x.vindiChavePublica||'')}"></div><button class="btn btn-ghost btn-sm" data-ctest="${l.id}" type="button" style="margin-top:6px;">Testar Vindi desta loja</button>`:''}</div>`; }).join('');
+  const sv = (c.correios && c.correios.servicos) || [];
+  const lig = c.ligada !== false;
+  box.innerHTML = `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><div><b>Promoção ${lig?'LIGADA':'DESLIGADA'}</b><div class="muted">${lig?'Clientes veem a promoção em /promo e no /cliente.':'Fora do ar para o cliente (some do /promo e do /cliente). Pedidos já pagos continuam sendo processados.'}</div></div><button class="btn ${lig?'btn-ghost':'btn-accent'}" id="cfChave" type="button">${lig?'Desligar':'Ligar'}</button></div>
+    <div class="card"><b>Lojas</b><p class="muted">Só vende a loja com a Vindi gravada, testada e marcada. Quem tem a peça em estoque aparece para o cliente; zerou, some.</p>${lojasHtml}</div>
+    <div class="card"><b>Regras</b><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
+      <div><label class="muted">Parcelas máx.</label><input class="inp" id="cfParc" inputmode="numeric" value="${c.parcelasMax||1}"></div>
+      <div><label class="muted">Frete grátis acima de R$</label><input class="inp" id="cfFG" inputmode="decimal" value="${c.freteGratisAcima??''}" placeholder="vazio = nunca"></div>
+      <div><label class="muted">Limite por CPF</label><input class="inp" id="cfCpf" inputmode="numeric" value="${c.limitePorCpf??1}" placeholder="0 = sem limite"></div>
+      <div><label class="muted">Reserva (min)</label><input class="inp" id="cfRes" inputmode="numeric" value="${c.reservaMin||15}"></div></div>
+      <label class="muted">Pacote (peso g · comprimento · largura · altura cm)</label><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;"><input class="inp" id="cfPeso" value="${(c.pacote||{}).pesoG||300}"><input class="inp" id="cfC" value="${(c.pacote||{}).comprimento||16}"><input class="inp" id="cfL" value="${(c.pacote||{}).largura||11}"><input class="inp" id="cfA" value="${(c.pacote||{}).altura||5}"></div>
+      <label class="muted">Serviços dos Correios do contrato (nome:código, um por linha)</label><textarea class="inp" id="cfSrv" rows="2">${escapeHtml(sv.map(s=>s.nome+':'+s.codigo).join('\n'))}</textarea>
+      <label class="muted">Ambiente Vindi</label><select class="inp" id="cfAmb"><option value="producao" ${c.vindiAmbiente!=='sandbox'?'selected':''}>Produção</option><option value="sandbox" ${c.vindiAmbiente==='sandbox'?'selected':''}>Sandbox (teste)</option></select></div>
+    ${dir?`<div class="card"><b>Correios (contrato)</b> <span class="muted">${tem('correios_usuario')} · código ${tem('correios_codigo_acesso')} · cartão ${tem('correios_cartao_postagem')}</span>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;"><input class="inp" data-ck="correios_usuario" placeholder="Usuário Meu Correios" autocomplete="off"><input class="inp" data-ck="correios_codigo_acesso" placeholder="Código de acesso às APIs" autocomplete="off"><input class="inp" data-ck="correios_cartao_postagem" placeholder="Cartão de postagem" autocomplete="off"><input class="inp" data-ck="correios_contrato" placeholder="Contrato" autocomplete="off"><input class="inp" data-ck="correios_dr" placeholder="DR" autocomplete="off"></div>
+      <button class="btn btn-ghost btn-sm" id="cfTestC" type="button" style="margin-top:6px;">Testar Correios</button></div>
+    <div class="card"><b>Webhook da Vindi</b><p class="muted">Cadastre este endereço na Vindi (Configurações › Webhooks), eventos de fatura paga/cancelada.</p><button class="btn btn-ghost btn-sm" id="cfWh" type="button">Mostrar endereço</button> <span id="cfWhUrl" style="word-break:break-all;"></span></div>`:'<div class="card muted">As chaves da Vindi e dos Correios só a diretoria vê e grava.</div>'}
+    <div class="modal-actions"><button class="btn btn-accent" id="cfSalvar" type="button">Salvar configurações</button></div>`;
+  box.querySelectorAll('[data-ctest]').forEach(b=> b.onclick = async ()=>{ try{ const r = await pmApi('admTestarVindi', { lojaId:b.dataset.ctest }); showToast('Vindi OK. Pix: '+(r.pix?'sim':'NÃO')+' · Cartão: '+(r.cartao?'sim':'NÃO'), 6000); pmCarregar().then(()=>{ pmVista='config'; pmDesenhar(); }); }catch(e){ showToast(e.message, 6000); } });
+  const bc = document.getElementById('cfTestC'); if(bc) bc.onclick = async ()=>{ try{ const r = await pmApi('admTestarCorreios'); showToast('Correios OK: '+(r.exemplo||[]).map(x=>x.servico+' '+pmMoeda(x.valor)).join(' · '), 6000); }catch(e){ showToast(e.message, 6000); } };
+  const bw = document.getElementById('cfWh'); if(bw) bw.onclick = async ()=>{ try{ const r = await pmApi('admWebhook'); document.getElementById('cfWhUrl').textContent = r.url; }catch(e){ showToast(e.message, 5000); } };
+  document.getElementById('cfChave').onclick = async ()=>{ try{ await pmApi('admChave', { ligada: !lig }); showToast(!lig?'Promoção ligada.':'Promoção desligada.'); await pmCarregar(); pmVista='config'; pmDesenhar(); }catch(e){ showToast(e.message, 5000); } };
+  document.getElementById('cfSalvar').onclick = async ()=>{
+    const v = id=> document.getElementById(id).value;
+    const lojas = {}; (PM.lojas||[]).forEach(l=>{ const cv = box.querySelector('[data-cv="'+l.id+'"]'), cr = box.querySelector('[data-cr="'+l.id+'"]'), cp = box.querySelector('[data-cpub="'+l.id+'"]'); lojas[l.id] = { vende: !!(cv && cv.checked), retirada: !!(cr && cr.checked), vindiChavePublica: cp ? cp.value : ((c.lojas||{})[l.id]||{}).vindiChavePublica }; });
+    const segredos = {}; box.querySelectorAll('[data-ck]').forEach(i=>{ if(i.value.trim()) segredos[i.dataset.ck] = i.value.trim(); });
+    const servicos = v('cfSrv').split('\n').map(x=>x.split(':')).filter(x=>x[0]&&x[1]).map(x=>({ nome:x[0].trim(), codigo:x[1].trim() }));
+    try{ await pmApi('admConfig', { config:{ lojas, parcelasMax:v('cfParc'), freteGratisAcima:v('cfFG').replace(',','.'), limitePorCpf:v('cfCpf'), reservaMin:v('cfRes'), pacote:{ pesoG:v('cfPeso'), comprimento:v('cfC'), largura:v('cfL'), altura:v('cfA') }, correios:{ servicos }, vindiAmbiente:v('cfAmb') }, segredos }); showToast('Configurações salvas.'); await pmCarregar(); pmVista='config'; pmDesenhar(); }catch(e){ showToast(e.message, 6000); }
+  };
+}
 /* ============ 06/12 (R-184): ESTATÍSTICA DOS LINKS (vilaca.app/cliente) ============ */
 function lkHoje(){ return new Intl.DateTimeFormat('en-CA', { timeZone:'America/Sao_Paulo' }).format(new Date()); }
 function lkMenosDias(iso, n){ const d = new Date(iso+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()-n); return d.toISOString().slice(0,10); }

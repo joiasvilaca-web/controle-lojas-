@@ -1,0 +1,375 @@
+// promo-api v1 (09/12/2026, R-211) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo).
+// Público (sem login): ver, frete, reservar, pagar, status. Webhook da Vindi: POST ?vindi=<segredo>.
+// Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
+// Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
+// preço/frete sempre calculados aqui; venda no PDV só nasce com o pagamento CONFIRMADO pela Vindi.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const num = (v: any) => { const n = Number(String(v ?? "").replace(",", ".")); return isFinite(n) ? n : 0; };
+const so = (v: any) => String(v ?? "").replace(/\D/g, "");
+const txt = (v: any, n = 200) => String(v ?? "").trim().slice(0, n);
+const hojeBR = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+const LOJA_EC = "loja_ec";
+
+// ---------- sessão do app ----------
+function sessaoValida(u: any, senha: string): boolean {
+  if (!u || !senha || typeof senha !== "string" || !senha.startsWith("sess_") || u.bloqueado) return false;
+  const agora = Date.now();
+  if (u.senha === senha && (!u.sessaoExpiraEm || Number(u.sessaoExpiraEm) > agora)) return true;
+  return (Array.isArray(u.sessoes) ? u.sessoes : []).some((s: any) => s && s.token === senha && (!s.exp || Number(s.exp) > agora));
+}
+async function gestaoConfig(): Promise<any> { const { data } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); return (data && data.payload) || {}; }
+async function promoConfig(): Promise<any> { const { data } = await admin.from("site_config").select("payload").eq("id", "promocao").maybeSingle(); return (data && data.payload) || {}; }
+async function salvarPromoConfig(p: any) { const { error } = await admin.from("site_config").upsert({ id: "promocao", payload: p, updated_at: new Date().toISOString() }); if (error) throw error; }
+async function segredo(chave: string): Promise<string> { const { data } = await admin.from("site_segredos").select("valor").eq("chave", chave).maybeSingle(); return (data && data.valor) || ""; }
+async function segredosLista(prefixos: string[]): Promise<Record<string, boolean>> {
+  const { data } = await admin.from("site_segredos").select("chave,valor"); const out: Record<string, boolean> = {};
+  for (const r of data || []) if (prefixos.some((p) => r.chave.startsWith(p))) out[r.chave] = !!r.valor;
+  return out;
+}
+
+// ---------- lojas habilitadas e saldo ----------
+async function lojasHabilitadas(pc: any): Promise<string[]> {
+  const out: string[] = [];
+  for (const [id, l] of Object.entries<any>(pc.lojas || {})) if (l && l.vende && l.vindiTestadoEm && await segredo("vindi_api_key_" + id)) out.push(id);
+  return out;
+}
+async function promoAtiva(): Promise<any> {
+  const pcg = await promoConfig(); if (pcg.ligada === false) return null;   // chave geral desligada (R-212)
+  const { data } = await admin.from("promocoes").select("*").eq("ativa", true).maybeSingle();
+  if (!data) return null;
+  const agora = Date.now();
+  if (data.inicio && new Date(data.inicio).getTime() > agora) return null;
+  if (data.fim && new Date(data.fim).getTime() < agora) return null;
+  return data;
+}
+async function saldos(promo: any, lojas: string[]) {
+  const { data: prod } = await admin.from("produtos_estoque").select("payload").eq("id", promo.produto_id).maybeSingle();
+  const est = (prod && prod.payload && prod.payload.estoquePorLoja) || {};
+  const { data: res } = await admin.from("estoque_reservas").select("loja_id,quantidade").eq("produto_id", promo.produto_id).eq("status", "ativa");
+  const { count: usados } = await admin.from("site_pedidos").select("id", { count: "exact", head: true }).eq("origem", "promo").eq("itens->0->>promoId", promo.id).not("status", "in", "(expirado,cancelado)");
+  const porLoja: Record<string, number> = {};
+  for (const l of lojas) { const r = (res || []).filter((x: any) => x.loja_id === l).reduce((s: number, x: any) => s + num(x.quantidade), 0); porLoja[l] = Math.max(0, Math.floor(num(est[l]) - r)); }
+  const somaLojas = Object.values(porLoja).reduce((a, b) => a + b, 0);
+  const restam = Math.max(0, Math.min(somaLojas, promo.quantidade_total - (usados || 0)));
+  return { porLoja, restam, produto: prod && prod.payload };
+}
+
+// ---------- Correios (API oficial com contrato) ----------
+let tokenCorreios: { token: string; exp: number } | null = null;
+async function correiosToken(): Promise<string> {
+  if (tokenCorreios && tokenCorreios.exp > Date.now() + 60e3) return tokenCorreios.token;
+  const usuario = await segredo("correios_usuario"), codigo = await segredo("correios_codigo_acesso"), cartao = await segredo("correios_cartao_postagem");
+  if (!usuario || !codigo || !cartao) throw new Error("Envio pelos Correios ainda não configurado.");
+  const r = await fetch("https://api.correios.com.br/token/v1/autentica/cartaopostagem", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(usuario + ":" + codigo) }, body: JSON.stringify({ numero: cartao }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.token) throw new Error("Correios recusou o acesso: " + (j.msgs || j.message || r.status));
+  tokenCorreios = { token: j.token, exp: j.expiraEm ? new Date(j.expiraEm).getTime() : Date.now() + 3600e3 };
+  return j.token;
+}
+async function correiosGet(path: string) {
+  const t = await correiosToken();
+  const r = await fetch("https://api.correios.com.br" + path, { headers: { Authorization: "Bearer " + t, Accept: "application/json" } });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Correios: " + JSON.stringify(j.msgs || j).slice(0, 200)); return j;
+}
+async function cotarFrete(pc: any, cepOrigem: string, cepDestino: string, valorDeclarado: number) {
+  const pk = pc.pacote || {}; const out: any[] = [];
+  for (const s of (pc.correios && pc.correios.servicos) || []) {
+    const q = `cepOrigem=${so(cepOrigem)}&cepDestino=${so(cepDestino)}`;
+    const preco = await correiosGet(`/preco/v1/nacional/${s.codigo}?${q}&psObjeto=${pk.pesoG || 300}&tpObjeto=2&comprimento=${pk.comprimento || 16}&largura=${pk.largura || 11}&altura=${pk.altura || 5}&vlDeclarado=${r2(valorDeclarado)}`);
+    const prazo = await correiosGet(`/prazo/v1/nacional/${s.codigo}?${q}`).catch(() => ({}));
+    let valor = num(preco.pcFinal);
+    if (pc.freteGratisAcima && valorDeclarado >= num(pc.freteGratisAcima)) valor = 0;
+    out.push({ servico: s.nome, codigo: s.codigo, valor: r2(valor), prazoDias: num(prazo.prazoEntrega) || null });
+  }
+  return out;
+}
+
+// ---------- Vindi ----------
+async function vindiBase(pc: any) { return pc.vindiAmbiente === "sandbox" ? "https://sandbox-app.vindi.com.br/api/v1" : "https://app.vindi.com.br/api/v1"; }
+async function vindi(pc: any, lojaId: string, metodo: string, path: string, body?: any) {
+  const key = await segredo("vindi_api_key_" + lojaId); if (!key) throw new Error("Pagamento desta loja ainda não configurado.");
+  const r = await fetch((await vindiBase(pc)) + path, { method: metodo, headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(key + ":") }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error("Vindi: " + ((j.errors || []).map((e: any) => e.message).join("; ") || r.status));
+  return j;
+}
+function pixDaBill(bill: any) {
+  const ch = (bill && bill.charges && bill.charges[0]) || {}; const f = (ch.last_transaction && ch.last_transaction.gateway_response_fields) || {};
+  return { copiaCola: f.qrcode_original_path || f.qrcode || "", qrImagem: f.qrcode_path || "", chargeId: ch.id || null };
+}
+
+// ---------- pagamento confirmado → venda no PDV ----------
+async function confirmarPago(pedidoId: string, origem: string) {
+  const { data: p } = await admin.from("site_pedidos").update({ status: "pago", updated_at: new Date().toISOString() }).eq("id", pedidoId).in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("*").maybeSingle();
+  if (!p) return { ja: true };   // já confirmado antes (webhook repetido)
+  const cfg = await gestaoConfig(); const loja = (cfg.lojas || []).find((l: any) => l.id === p.loja_id) || {};
+  const ab = String(loja.abreviacao || "EC").toUpperCase();
+  const { data: n } = await admin.rpc("incrementar_via_sequence", { p_chave: `codigo_${ab}_venda` });
+  const codigoVia = `${ab}${n}V`, vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
+  const it = (p.itens || [])[0] || {}; const pg = p.pagamento || {}; const env = p.envio || {};
+  const formaId = pg.metodo === "pix" ? "pt_pix" : ((cfg.formasPagamento || []).find((f: any) => /^CART/i.test(f.nome || "")) || {}).id || "pt_ms62v6266b21r";
+  const itens: any[] = [{ id: "it_" + vendaId.slice(6), produto: it.nome, produtoEstoqueId: it.produtoId, quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: num(it.preco), avulso: false, observacaoItem: "PROMOÇÃO ONLINE #" + p.numero, estoqueConsumidoItem: { [it.produtoId]: 1 } }];
+  if (num(p.frete) > 0) itens.push({ id: "it_frete_" + vendaId.slice(6), produto: "FRETE CORREIOS " + (env.servico || ""), avulso: true, quantidade: 1, precoOriginal: num(p.frete), valorUnitario: num(p.frete), observacaoItem: "" });
+  const cli = p.cliente || {};
+  const payload = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
+    codigoVia, criadoEm: Date.now(), criadoPor: "PROMOÇÃO ONLINE", vendedora: "PROMOÇÃO ONLINE", itens, valorTotal: num(p.total), descTotalR: "",
+    pagamentos: [{ data: hojeBR(), valor: num(p.total), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: "vindi", vindiBillId: pg.vindiBillId || null }],
+    emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", promoPedidoId: p.id,
+    historico: [{ em: new Date().toISOString(), por: "PROMOÇÃO ONLINE", acao: `Venda criada pela promoção online (pedido #${p.numero}, ${origem}) — via ${codigoVia}` }] };
+  const { error: ev } = await admin.from("vendas_pdv").insert({ id: vendaId, payload }); if (ev) throw ev;
+  await admin.rpc("registrar_movimento_estoque", { p_produto_id: it.produtoId, p_loja_id: p.loja_id, p_tipo_movimento: "venda", p_quantidade: -1, p_usuario: "PROMOÇÃO ONLINE", p_referencia_id: vendaId, p_observacao: "Promoção online #" + p.numero });
+  await admin.from("estoque_reservas").update({ status: "baixada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
+  const hist = [...(p.historico || []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""}) — venda ${codigoVia} no PDV` }];
+  const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(Math.floor(100000 + Math.random() * 900000)) } : env;
+  await admin.from("site_pedidos").update({ historico: hist, envio, pagamento: { ...pg, pagoEm: new Date().toISOString(), vendaId, codigoVia }, updated_at: new Date().toISOString() }).eq("id", p.id);
+  return { ok: true, codigoVia };
+}
+
+// ---------- público ----------
+async function opVer() {
+  const pc = await promoConfig(); const promo = await promoAtiva();
+  if (!promo) return { ok: true, ativa: false };
+  const lojas = await lojasHabilitadas(pc); const s = await saldos(promo, lojas); const cfg = await gestaoConfig();
+  const nomeLoja = (id: string) => { const l = (cfg.lojas || []).find((x: any) => x.id === id) || {}; return l.nomePublico || l.nomeFantasia || l.nome || id; };
+  const comSaldo = lojas.filter((l) => s.porLoja[l] > 0);
+  const vendedora = comSaldo[0] || null;
+  return { ok: true, ativa: true, promo: { id: promo.id, titulo: promo.titulo, descricao: promo.descricao, precoPromo: num(promo.preco_promo), precoCheio: num(promo.preco_cheio), midias: promo.midias || [], tipo: promo.tipo_provador, fim: promo.fim },
+    restam: s.restam, esgotado: s.restam <= 0, envio: !!vendedora,
+    retirada: comSaldo.filter((l) => l !== LOJA_EC && pc.lojas[l] && pc.lojas[l].retirada).map((l) => ({ id: l, nome: nomeLoja(l), restam: s.porLoja[l] })),
+    parcelasMax: num(pc.parcelasMax) || 1, freteGratisAcima: pc.freteGratisAcima || null,
+    vindiChavePublica: vendedora ? (pc.lojas[vendedora].vindiChavePublica || "") : "", vindiAmbiente: pc.vindiAmbiente || "producao" };
+}
+async function escolherLojaEnvio(promo: any, pc: any) { const lojas = await lojasHabilitadas(pc); const s = await saldos(promo, lojas); return lojas.find((l) => s.porLoja[l] > 0) || null; }
+async function cepDaLoja(lojaId: string) { const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === lojaId) || {}; return so(l.cep); }
+
+async function opFrete(b: any) {
+  const pc = await promoConfig(); const promo = await promoAtiva(); if (!promo) return { error: "A promoção não está ativa." };
+  const loja = await escolherLojaEnvio(promo, pc); if (!loja) return { error: "Esgotado." };
+  const cep = so(b.cep); if (cep.length !== 8) return { error: "CEP inválido." };
+  return { ok: true, opcoes: await cotarFrete(pc, await cepDaLoja(loja), cep, num(promo.preco_promo)) };
+}
+function cpfOk(c: string) { if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false; for (const t of [9, 10]) { let s = 0; for (let i = 0; i < t; i++) s += Number(c[i]) * (t + 1 - i); if (((s * 10) % 11) % 10 !== Number(c[t])) return false; } return true; }
+async function opReservar(b: any) {
+  const pc = await promoConfig(); const promo = await promoAtiva(); if (!promo) return { error: "A promoção não está ativa." };
+  const c = b.cliente || {}; const cliente = { nome: txt(c.nome, 120), telefone: so(c.telefone).slice(0, 13), cpf: so(c.cpf), email: txt(c.email, 120).toLowerCase() };
+  if (cliente.nome.split(/\s+/).length < 2) return { error: "Informe o nome completo." };
+  if (cliente.telefone.length < 10) return { error: "WhatsApp inválido." };
+  if (!cpfOk(cliente.cpf)) return { error: "CPF inválido." };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cliente.email)) return { error: "E-mail inválido." };
+  const rec = b.receber || {}; let lojaId: string | null = null; let frete = 0; let envio: any;
+  if (rec.tipo === "retirada") {
+    lojaId = String(rec.lojaId || "");
+    if (lojaId === LOJA_EC || !(pc.lojas && pc.lojas[lojaId] && pc.lojas[lojaId].retirada)) return { error: "Retirada não disponível nesta loja." };
+    if (!(await lojasHabilitadas(pc)).includes(lojaId)) return { error: "Esta loja ainda não vende pela promoção." };
+    envio = { tipo: "retirada", lojaRetiradaId: lojaId };
+  } else {
+    lojaId = await escolherLojaEnvio(promo, pc); if (!lojaId) return { error: "Esgotado." };
+    const e = rec.endereco || {}; const cep = so(e.cep); if (cep.length !== 8) return { error: "CEP inválido." };
+    const ops = await cotarFrete(pc, await cepDaLoja(lojaId), cep, num(promo.preco_promo));
+    const op = ops.find((o) => o.codigo === String(rec.servico || "")) || ops[0]; if (!op) return { error: "Frete indisponível para este CEP." };
+    frete = op.valor;
+    envio = { tipo: "correios", servico: op.servico, codigoServico: op.codigo, prazoDias: op.prazoDias, valor: op.valor,
+      endereco: { cep, logradouro: txt(e.logradouro, 120), numero: txt(e.numero, 20), complemento: txt(e.complemento, 60), bairro: txt(e.bairro, 80), cidade: txt(e.cidade, 80), uf: txt(e.uf, 2).toUpperCase() } };
+    if (!envio.endereco.logradouro || !envio.endereco.numero || !envio.endereco.cidade || envio.endereco.uf.length !== 2) return { error: "Endereço incompleto." };
+  }
+  const { data: prod } = await admin.from("produtos_estoque").select("payload").eq("id", promo.produto_id).maybeSingle();
+  const preco = num(promo.preco_promo);
+  const itens = [{ promoId: promo.id, produtoId: promo.produto_id, nome: promo.titulo || (prod && prod.payload && prod.payload.nome) || "Peça", preco, precoCheio: num(promo.preco_cheio) }];
+  const { data, error } = await admin.rpc("promo_reservar", { p_promo_id: promo.id, p_loja_id: lojaId, p_cpf: cliente.cpf, p_limite_cpf: num(pc.limitePorCpf) || 0, p_minutos: num(pc.reservaMin) || 15,
+    p_pedido: { cliente, itens, subtotal: preco, frete, total: r2(preco + frete), envio } });
+  if (error) throw error; if (data && data.erro) return { error: data.erro };
+  return { ok: true, token: data.token, numero: data.numero, total: r2(preco + frete), expiraEm: data.expiraEm };
+}
+async function pedidoPorToken(token: string) { const { data } = await admin.from("site_pedidos").select("*").eq("token", String(token || "")).eq("origem", "promo").maybeSingle(); return data; }
+async function opPagar(b: any) {
+  const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
+  if (p.status === "pago") return { ok: true, pago: true };
+  if (!["reservado", "aguardando_pagamento"].includes(p.status)) return { error: "Este pedido não pode mais ser pago (" + p.status + ")." };
+  if (p.pagamento && p.pagamento.expiraEm && new Date(p.pagamento.expiraEm).getTime() < Date.now()) return { error: "O tempo para pagar acabou. Faça de novo." };
+  const pc = await promoConfig(); const metodo = b.metodo === "cartao" ? "cartao" : "pix";
+  const parcelas = metodo === "cartao" ? Math.max(1, Math.min(num(b.parcelas) || 1, num(pc.parcelasMax) || 1)) : 1;
+  const cli = p.cliente || {}; const lojaCfg = (pc.lojas || {})[p.loja_id] || {};
+  if (!lojaCfg.vindiProdutoId) return { error: "Pagamento desta loja ainda não configurado." };
+  const achado = await vindi(pc, p.loja_id, "GET", "/customers?query=" + encodeURIComponent("registry_code:" + cli.cpf));
+  let custId = achado.customers && achado.customers[0] && achado.customers[0].id;
+  if (!custId) { const c = await vindi(pc, p.loja_id, "POST", "/customers", { name: cli.nome, email: cli.email, registry_code: cli.cpf, code: "cpf_" + cli.cpf, phones: [{ phone_type: "mobile", number: "55" + cli.telefone }] }); custId = c.customer.id; }
+  const bill: any = { customer_id: custId, payment_method_code: metodo === "pix" ? "pix" : "credit_card", installments: parcelas, code: "promo_" + p.numero + "_" + Date.now(),
+    bill_items: [{ product_id: lojaCfg.vindiProdutoId, amount: num(p.total), description: ((p.itens || [])[0] || {}).nome || "Promoção" }] };
+  if (metodo === "cartao") { if (!b.gatewayToken) return { error: "Cartão não informado." }; bill.payment_profile = { gateway_token: String(b.gatewayToken) }; }
+  const r = await vindi(pc, p.loja_id, "POST", "/bills", bill); const bl = r.bill || {};
+  const pix = metodo === "pix" ? pixDaBill(bl) : null;
+  const pagamento = { ...(p.pagamento || {}), metodo, parcelas, vindiBillId: bl.id, vindiStatus: bl.status, pix };
+  await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento, updated_at: new Date().toISOString() }).eq("id", p.id);
+  if (bl.status === "paid") { await confirmarPago(p.id, "cartão aprovado na hora"); return { ok: true, pago: true }; }
+  if (metodo === "cartao" && ["canceled", "rejected"].includes(String(bl.status))) return { error: "O cartão foi recusado. Tente outro cartão ou o Pix." };
+  return { ok: true, pago: false, pix };
+}
+async function opStatus(b: any) {
+  const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
+  const env = p.envio || {}; const pg = p.pagamento || {};
+  return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, expiraEm: pg.expiraEm, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
+    envio: { tipo: env.tipo, servico: env.servico, prazoDias: env.prazoDias, codigoRastreio: env.codigoRastreio || null, eventos: env.eventos || [], codigoRetirada: p.status === "pago" || p.status === "separado" ? env.codigoRetirada || null : null } };
+}
+
+// ---------- gestão ----------
+async function opAdm(op: string, b: any, user: any) {
+  const diretoria = user.nivel === "diretoria";
+  if (op === "admInit") {
+    const pc = await promoConfig(); const cfg = await gestaoConfig();
+    const { data: promos } = await admin.from("promocoes").select("*").order("created_at", { ascending: false }).limit(30);
+    const lojas = (cfg.lojas || []).filter((l: any) => l && l.id && l.id !== "loja_of").map((l: any) => ({ id: l.id, nome: l.nomePublico || l.nome, cep: l.cep || "" }));
+    return { ok: true, diretoria, config: pc, lojas, promos: promos || [], segredos: await segredosLista(["vindi_api_key_", "correios_"]), webhook: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api?vindi=" + (await segredo("vindi_webhook_token") ? "••••" : "(salve as configurações)") };
+  }
+  if (op === "admProdutos") {
+    const q = txt(b.q, 60); if (q.length < 2) return { ok: true, itens: [] };
+    const { data } = await admin.from("produtos_estoque").select("id,payload").or(`payload->>nome.ilike.%${q.replace(/[%,()]/g, "")}%,payload->>codigoInterno.ilike.%${q.replace(/[%,()]/g, "")}%`).limit(20);
+    return { ok: true, itens: (data || []).map((r: any) => ({ id: r.id, nome: r.payload.nome, codigo: r.payload.codigoInterno || "", preco: num(r.payload.precoVenda), fotos: r.payload.fotos || [], estoque: r.payload.estoquePorLoja || {} })) };
+  }
+  if (op === "admSalvarPromo") {
+    const p = b.promo || {}; const id = txt(p.id, 40) || "promo_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+    if (!p.produto_id || !(num(p.preco_promo) > 0) || !(num(p.quantidade_total) >= 1)) return { error: "Escolha a peça, o preço da promoção e a quantidade." };
+    const row = { id, produto_id: txt(p.produto_id, 80), titulo: txt(p.titulo, 120), descricao: txt(p.descricao, 1000), preco_promo: r2(num(p.preco_promo)), preco_cheio: p.preco_cheio ? r2(num(p.preco_cheio)) : null,
+      quantidade_total: Math.floor(num(p.quantidade_total)), midias: Array.isArray(p.midias) ? p.midias.filter((m: any) => m && /^https:\/\//.test(m.url)).slice(0, 12) : [],
+      tipo_provador: txt(p.tipo_provador, 20) || null, inicio: p.inicio || null, fim: p.fim || null, criado_por: user.nome, updated_at: new Date().toISOString() };
+    const { error } = await admin.from("promocoes").upsert(row); if (error) throw error; return { ok: true, id };
+  }
+  if (op === "admLigar") {
+    const id = txt(b.id, 40);
+    if (b.ativa) { await admin.from("promocoes").update({ ativa: false }).neq("id", id).eq("ativa", true); }
+    const { error } = await admin.from("promocoes").update({ ativa: !!b.ativa, updated_at: new Date().toISOString() }).eq("id", id); if (error) throw error; return { ok: true };
+  }
+  if (op === "admUpload") {
+    const mime = txt(b.mime, 40); if (!/^(image\/(jpeg|png|webp)|video\/(mp4|webm|quicktime))$/.test(mime)) return { error: "Formato não aceito (foto JPG/PNG/WEBP ou vídeo MP4)." };
+    const bin = Uint8Array.from(atob(String(b.base64 || "")), (c) => c.charCodeAt(0)); if (bin.length > 30 * 1024 * 1024) return { error: "Arquivo maior que 30 MB." };
+    const nome = crypto.randomUUID() + "." + (mime.split("/")[1].replace("quicktime", "mov").replace("jpeg", "jpg"));
+    const { error } = await admin.storage.from("promocoes").upload(nome, bin, { contentType: mime }); if (error) throw error;
+    return { ok: true, url: admin.storage.from("promocoes").getPublicUrl(nome).data.publicUrl, tipo: mime.startsWith("video") ? "video" : "foto" };
+  }
+  if (op === "admChave") {
+    const atual = await promoConfig(); await salvarPromoConfig({ ...atual, ligada: !!b.ligada }); return { ok: true, ligada: !!b.ligada };
+  }
+  if (op === "admConfig") {
+    const atual = await promoConfig(); const n = b.config || {};
+    const lojas: any = {};
+    for (const [id, l] of Object.entries<any>(n.lojas || atual.lojas || {})) {
+      const ant = (atual.lojas || {})[id] || {};
+      const querVender = !!l.vende;
+      if (querVender && !ant.vindiTestadoEm) return { error: "Antes de ligar a venda em " + id + ", teste a conexão da Vindi dessa loja." };
+      lojas[id] = { ...ant, vende: querVender, retirada: id === LOJA_EC ? false : !!l.retirada, vindiChavePublica: txt(l.vindiChavePublica ?? ant.vindiChavePublica, 200) };
+    }
+    const nova = { ...atual, lojas, parcelasMax: Math.max(1, Math.min(12, num(n.parcelasMax) || 1)), freteGratisAcima: n.freteGratisAcima ? num(n.freteGratisAcima) : null,
+      limitePorCpf: Math.max(0, Math.floor(num(n.limitePorCpf))), reservaMin: Math.max(5, Math.min(60, num(n.reservaMin) || 15)),
+      pacote: { pesoG: num(n.pacote && n.pacote.pesoG) || 300, comprimento: num(n.pacote && n.pacote.comprimento) || 16, largura: num(n.pacote && n.pacote.largura) || 11, altura: num(n.pacote && n.pacote.altura) || 5 },
+      correios: { ...(atual.correios || {}), servicos: Array.isArray(n.correios && n.correios.servicos) ? n.correios.servicos.map((s: any) => ({ nome: txt(s.nome, 20), codigo: so(s.codigo) })).filter((s: any) => s.nome && s.codigo) : (atual.correios || {}).servicos },
+      vindiAmbiente: n.vindiAmbiente === "sandbox" ? "sandbox" : "producao" };
+    await salvarPromoConfig(nova);
+    if (b.segredos && Object.keys(b.segredos).length) {
+      if (!diretoria) return { error: "Só a diretoria grava as chaves (Vindi e Correios)." };
+      for (const [k, v] of Object.entries<any>(b.segredos)) {
+        if (!/^(vindi_api_key_loja_[a-z0-9_]+|correios_(usuario|codigo_acesso|cartao_postagem|contrato|dr))$/.test(k) || !String(v || "").trim()) continue;
+        await admin.from("site_segredos").upsert({ chave: k, valor: String(v).trim(), updated_at: new Date().toISOString() });
+        if (k.startsWith("vindi_api_key_")) { const id = k.replace("vindi_api_key_", ""); if (nova.lojas[id]) { nova.lojas[id].vindiTestadoEm = null; nova.lojas[id].vende = false; } }
+      }
+      if (!(await segredo("vindi_webhook_token"))) await admin.from("site_segredos").upsert({ chave: "vindi_webhook_token", valor: crypto.randomUUID().replace(/-/g, ""), updated_at: new Date().toISOString() });
+      await salvarPromoConfig(nova);
+    }
+    return { ok: true };
+  }
+  if (op === "admWebhook") { if (!diretoria) return { error: "Só a diretoria vê o endereço do webhook." }; return { ok: true, url: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api?vindi=" + (await segredo("vindi_webhook_token")) }; }
+  if (op === "admTestarVindi") {
+    const lojaId = txt(b.lojaId, 40); const pc = await promoConfig();
+    const pm = await vindi(pc, lojaId, "GET", "/payment_methods"); const codes = (pm.payment_methods || []).filter((m: any) => m.status === "active").map((m: any) => m.code);
+    const busca = await vindi(pc, lojaId, "GET", "/products?query=" + encodeURIComponent("code:PROMO-ONLINE"));
+    let prodId = busca.products && busca.products[0] && busca.products[0].id;
+    if (!prodId) { const c = await vindi(pc, lojaId, "POST", "/products", { name: "Promoção online", code: "PROMO-ONLINE", status: "active", pricing_schema: { price: 1, schema_type: "flat" } }); prodId = c.product.id; }
+    pc.lojas = pc.lojas || {}; pc.lojas[lojaId] = { ...(pc.lojas[lojaId] || {}), vindiTestadoEm: new Date().toISOString(), vindiProdutoId: prodId, vindiMetodos: codes };
+    await salvarPromoConfig(pc);
+    return { ok: true, metodos: codes, pix: codes.includes("pix"), cartao: codes.includes("credit_card") };
+  }
+  if (op === "admTestarCorreios") { tokenCorreios = null; await correiosToken(); const pc = await promoConfig(); const cep = await cepDaLoja(LOJA_EC); const f = await cotarFrete(pc, cep, cep, 100); return { ok: true, exemplo: f }; }
+  if (op === "admPedidos") {
+    const { data } = await admin.from("site_pedidos").select("*").eq("origem", "promo").order("created_at", { ascending: false }).limit(200);
+    return { ok: true, pedidos: data || [] };
+  }
+  if (op === "admEtiqueta") {
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    const env = p.envio || {}; if (env.tipo !== "correios") return { error: "Este pedido é de retirada." };
+    if (!["pago", "separado"].includes(p.status)) return { error: "Só gera etiqueta de pedido pago." };
+    if (env.codigoRastreio) return { ok: true, codigoRastreio: env.codigoRastreio, idPrePostagem: env.idPrePostagem };
+    const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {}; const pc = await promoConfig(); const pk = pc.pacote || {};
+    const tel = so(l.telefone), telC = so((p.cliente || {}).telefone), e = env.endereco || {};
+    const corpo = { idCorreios: await segredo("correios_usuario"),
+      remetente: { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } },
+      destinatario: { nome: (p.cliente || {}).nome, cpfCnpj: (p.cliente || {}).cpf, dddCelular: telC.slice(-11, -9), celular: telC.slice(-9), email: (p.cliente || {}).email, endereco: { cep: e.cep, logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cidade: e.cidade, uf: e.uf } },
+      codigoServico: env.codigoServico, pesoInformado: String(pk.pesoG || 300), codigoFormatoObjetoInformado: "2", alturaInformada: String(pk.altura || 5), larguraInformada: String(pk.largura || 11), comprimentoInformado: String(pk.comprimento || 16),
+      cienteObjetoNaoProibido: "1", numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
+      itensDeclaracaoConteudo: [{ conteudo: ((p.itens || [])[0] || {}).nome || "JOIA", quantidade: "1", valor: String(num(p.subtotal)) }] };
+    const t = await correiosToken();
+    const r = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens", { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+    const j = await r.json().catch(() => ({})); if (!r.ok || !j.codigoObjeto) return { error: "Correios não gerou a etiqueta: " + JSON.stringify(j.msgs || j).slice(0, 300) };
+    const novoEnv = { ...env, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id };
+    await admin.from("site_pedidos").update({ envio: novoEnv, status: "separado", historico: [...(p.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Etiqueta gerada — rastreio " + j.codigoObjeto }], updated_at: new Date().toISOString() }).eq("id", p.id);
+    return { ok: true, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id };
+  }
+  if (op === "admRastrear") {
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p || !(p.envio || {}).codigoRastreio) return { error: "Sem código de rastreio." };
+    const j = await correiosGet("/srorastro/v1/objetos/" + p.envio.codigoRastreio + "?resultado=T");
+    const ev = (((j.objetos || [])[0] || {}).eventos || []).map((e: any) => ({ em: e.dtHrCriado, descricao: e.descricao, local: e.unidade && e.unidade.endereco ? (e.unidade.endereco.cidade + "/" + e.unidade.endereco.uf) : "" }));
+    const entregue = ev.some((e: any) => /entregue ao destinat/i.test(e.descricao || ""));
+    await admin.from("site_pedidos").update({ envio: { ...p.envio, eventos: ev }, status: entregue ? "entregue" : (ev.length ? "enviado" : p.status), updated_at: new Date().toISOString() }).eq("id", p.id);
+    return { ok: true, eventos: ev, entregue };
+  }
+  if (op === "admStatus") {
+    const novo = txt(b.status, 20); if (!["separado", "enviado", "entregue", "cancelado"].includes(novo)) return { error: "Status inválido." };
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    if (novo === "entregue" && (p.envio || {}).tipo === "retirada" && String(b.codigo || "") !== String((p.envio || {}).codigoRetirada || "")) return { error: "Código de retirada não confere." };
+    if (novo === "cancelado") {
+      if (["pago", "separado", "enviado", "entregue"].includes(p.status) && !diretoria) return { error: "Pedido pago: só a diretoria cancela (e precisa estornar na Vindi e cancelar a venda no PDV)." };
+      await admin.from("estoque_reservas").update({ status: "liberada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
+    }
+    await admin.from("site_pedidos").update({ status: novo, historico: [...(p.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Status: " + novo }], updated_at: new Date().toISOString() }).eq("id", p.id);
+    return { ok: true };
+  }
+  return { error: "op desconhecida: " + op };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    const url = new URL(req.url);
+    // ----- webhook da Vindi (bill_paid etc.) -----
+    if (url.searchParams.has("vindi")) {
+      const tok = await segredo("vindi_webhook_token"); if (!tok || url.searchParams.get("vindi") !== tok) return json({ error: "não autorizado" }, 401);
+      const ev = await req.json().catch(() => ({})); const tipo = ev && ev.event && ev.event.type; const bill = ev && ev.event && ev.event.data && ev.event.data.bill;
+      if (!bill || !bill.id) return json({ ok: true, ignorado: tipo || "sem bill" });
+      const { data: p } = await admin.from("site_pedidos").select("id,loja_id,status").eq("origem", "promo").eq("pagamento->>vindiBillId", String(bill.id)).maybeSingle();
+      if (!p) return json({ ok: true, ignorado: "pedido não achado" });
+      const pc = await promoConfig(); const conf = await vindi(pc, p.loja_id, "GET", "/bills/" + bill.id);   // confere direto na Vindi (não confia só no aviso)
+      if (conf.bill && conf.bill.status === "paid") return json(await confirmarPago(p.id, "aviso da Vindi"));
+      if (conf.bill && ["canceled"].includes(conf.bill.status) && ["reservado", "aguardando_pagamento"].includes(p.status)) {
+        await admin.from("site_pedidos").update({ status: "cancelado", updated_at: new Date().toISOString() }).eq("id", p.id);
+        await admin.from("estoque_reservas").update({ status: "liberada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
+      }
+      return json({ ok: true });
+    }
+    const b = await req.json().catch(() => ({})); const op = String(b.op || ""); const params = b.params || b;
+    if (op === "ver") return json(await opVer());
+    if (op === "frete") return json(await opFrete(params));
+    if (op === "reservar") return json(await opReservar(params));
+    if (op === "pagar") return json(await opPagar(params));
+    if (op === "status") return json(await opStatus(params));
+    if (op.startsWith("adm")) {
+      const cfg = await gestaoConfig(); const user = (cfg.users || []).find((u: any) => sessaoValida(u, b.senha));
+      if (!user) return json({ error: "Sessão inválida ou expirada." }, 401);
+      if (!(user.nivel === "diretoria" || user.nivel === "gerente")) return json({ error: "Só a gestão mexe na promoção." }, 403);
+      const r = await opAdm(op, params, user); return json(r, r && (r as any).error ? 400 : 200);
+    }
+    return json({ error: "op desconhecida" }, 400);
+  } catch (e) { console.error(e); return json({ error: String((e as any)?.message || e) }, 500); }
+});
