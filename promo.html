@@ -73,7 +73,7 @@
   var P = null, st = { receber:'correios', servico:null, metodo:'pix', token:null, poll:null };
   var qs = new URLSearchParams(location.search);
 
-  if (qs.get('pedido')) { var _pt = qs.get('pedido'); mostrarPedido(_pt); setInterval(function(){ if (!document.hidden) mostrarPedido(_pt); }, 60000); return; }
+  if (qs.get('pedido')) { var _pt = qs.get('pedido'); mostrarPedido(_pt); setInterval(function(){ var f = document.getElementById('devForm'); if (!document.hidden && !(f && !f.classList.contains('oculto'))) mostrarPedido(_pt); }, 60000); return; }
 
   chamar('ver').then(function(d){
     if (!d || !d.ativa) { $('app').innerHTML = '<div class="card"><h2>Sem promoção agora</h2><p>Fique de olho no nosso Instagram para a próxima.</p><a class="bt vinho" href="/cliente">Voltar</a></div>'; return; }
@@ -216,6 +216,48 @@
     }).catch(function(e){ $('btPagar').disabled = false; $('mPag').textContent = e.message; });
   }
 
+
+  // ---------- devolução em 7 dias (R-225) ----------
+  function chamarDev(op, params){ return fetch(window.SUPABASE_URL + '/functions/v1/promo-devolucao', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:op, params:params }) }).then(function(r){ return r.json().catch(function(){ return { error:'Sem conexão.' }; }); }); }
+  function dhf(t){ if(!t) return ''; var d = new Date(t); if(isNaN(d)) return esc(String(t).replace('T',' ').slice(0,16)); return d.toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}); }
+  function devolucao(token, s){
+    var box = $('devBox'); if (!box) return;
+    chamarDev('ver', { token:token }).then(function(r){
+      if (!r || r.error || !box) return;
+      var d = r.devolucao;
+      if (d) {
+        var st = d.status, ordem = ['solicitada','postada','recebida','conferida','reembolsada'];
+        var passos = [ ['Devolução solicitada', d.solicitadaEm, true], ['Postada nos Correios', (d.eventos||[]).length ? d.eventos[d.eventos.length-1].em : null, st!=='solicitada'], ['Recebida na loja', d.recebidaEm, ['recebida','conferida','pendencia','reembolsada'].indexOf(st)>=0], ['Conferência', d.conferencia && d.conferencia.em, !!d.conferencia] ];
+        if (st === 'reembolsada') passos.push(['Dinheiro devolvido', d.reembolsoEm, true]);
+        var achou = false;
+        var lis = passos.map(function(p){ var ok = !!p[2]; var cls = ok ? 'ok' : 'pend'; if (!ok && !achou) { cls += ' agora'; achou = true; } return '<li class="'+cls+'"><i></i><b>'+esc(p[0])+'</b>'+(ok && p[1] ? '<span class="quando">'+dhf(p[1])+'</span>' : '')+'</li>'; }).join('');
+        var msg = '';
+        if (st === 'solicitada' || st === 'postada') msg = '<p><b>Como funciona:</b> embale a peça com cuidado e leve a uma agência dos Correios. No balcão, informe o código abaixo (ou diga que é uma <b>postagem reversa pré-autorizada</b>). Você não paga nada pelo envio.</p><div class="copia" style="text-align:center;font-size:20px;font-weight:700;letter-spacing:1px">'+esc(d.codigoReverso||'')+'</div><p class="muted">Guarde o comprovante de postagem. O valor da compra é devolvido depois que a loja receber e conferir a peça.</p>';
+        else if (st === 'recebida') msg = '<p><b>Recebemos sua peça.</b> Agora vamos conferir se está tudo certo. Avisamos aqui o resultado.</p>';
+        else if (st === 'conferida') msg = '<p><b>Conferência concluída: tudo certo.</b> Estamos devolvendo o valor pelo mesmo meio de pagamento.</p>';
+        else if (st === 'pendencia') msg = '<div class="alert"><b>Encontramos uma pendência na conferência:</b><ul>'+((d.conferencia&&d.conferencia.pendencias)||[]).map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ul>'+(d.conferencia&&d.conferencia.relato ? '<p>'+esc(d.conferencia.relato)+'</p>' : '')+'<p>Nossa equipe vai falar com você para resolver.</p></div>';
+        else if (st === 'reembolsada') msg = '<p><b>Valor devolvido.</b> O prazo para aparecer no extrato depende do banco ou do cartão.</p>';
+        var evs = (d.eventos||[]).slice().reverse();
+        box.innerHTML = '<h3 style="font-family:var(--serif);color:var(--vinho);margin:18px 0 8px">Sua devolução</h3>'+msg+'<ul class="linha">'+lis+'</ul>'+(evs.length ? '<ul class="linha" style="margin-top:6px"><li class="ok" style="padding-bottom:0"><i></i><b>Rastreio da devolução</b><ul>'+evs.map(function(v){ return '<li><b style="font-size:14px">'+esc(v.descricao)+'</b><span class="quando">'+dhf(v.em)+(v.local?' · '+esc(v.local):'')+'</span></li>'; }).join('')+'</ul></li></ul>' : '');
+        return;
+      }
+      if (r.elegivel) {
+        var ate = r.prazoAte ? new Date(r.prazoAte).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}) : '';
+        box.innerHTML = '<div style="margin-top:16px;border-top:1px solid var(--linha);padding-top:14px"><p class="muted">Você pode devolver este pedido até <b>'+esc(ate)+'</b> (7 dias após o recebimento).</p><button class="bt ouro" id="devAbrir" type="button">Devolver</button><div id="devForm" class="oculto"></div></div>';
+        $('devAbrir').onclick = function(){ var f = $('devForm'); f.classList.remove('oculto'); $('devAbrir').classList.add('oculto');
+          f.innerHTML = '<div class="alert" style="background:#FFF6E5;border:1px solid var(--ouro);border-radius:12px;padding:12px;margin:8px 0;font-size:14px"><b>Antes de continuar, leia:</b><br>Aceitamos a devolução em até 7 dias após o recebimento, sem precisar justificar. <b>Não aceitamos</b> peças com sinais de uso inadequado, danos, riscos, deformações, ou sem os itens que acompanham a peça. Se a conferência encontrar algo assim, <b>não faremos o reembolso</b> e entraremos em contato (a peça pode ser devolvida a você ou trocada). O valor só retorna depois que recebermos e conferirmos a peça.</div>'
+            + '<label for="devMot">Motivo</label><select id="devMot">'+(r.motivos||[]).map(function(m){ return '<option>'+esc(m)+'</option>'; }).join('')+'</select>'
+            + '<label for="devObs">Conte mais (opcional)</label><textarea id="devObs" rows="3" style="width:100%;padding:12px;border:1px solid var(--linha);border-radius:10px;font:16px var(--sans)"></textarea>'
+            + '<label style="display:flex;gap:8px;align-items:flex-start;margin:12px 0"><input id="devOk" type="checkbox" style="width:auto;margin-top:3px"><span>Li e concordo com as condições acima.</span></label><div class="msg" id="devMsg"></div>'
+            + '<button class="bt vinho" id="devEnviar" type="button">Gerar código de postagem</button>';
+          $('devEnviar').onclick = function(){ var bt = $('devEnviar'); if (!$('devOk').checked) { $('devMsg').textContent = 'Marque que leu e concorda.'; return; } bt.disabled = true; $('devMsg').textContent = 'Gerando o código…';
+            chamarDev('solicitar', { token:token, motivo:$('devMot').value, obs:$('devObs').value, aceitou:true }).then(function(x){ if (x && x.ok) devolucao(token, s); else { bt.disabled = false; $('devMsg').textContent = (x && x.error) || 'Não consegui agora. Tente de novo.'; } }); };
+        };
+        return;
+      }
+      if (s.status === 'entregue' && r.aviso) box.innerHTML = '<p class="muted" style="margin-top:14px">'+esc(r.aviso)+'</p>';
+    });
+  }
   // ---------- card do pedido ----------
   function mostrarPedido(token){
     Promise.all([ chamar('status', { token:token }), fetch(window.SUPABASE_URL + '/functions/v1/promo-marcos', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ token:token }) }).then(function(r){ return r.json(); }).catch(function(){ return {}; }) ]).then(function(rs){ var s = rs[0]; if (s && !s.error) s.marcos = (rs[1] && rs[1].marcos) || {};
@@ -237,7 +279,8 @@
         + (cancel ? '<p class="muted">Este pedido está '+(s.status==='cancelado'?'cancelado':'com o tempo de pagamento esgotado')+'.</p>' : '')
         + '<h3 style="font-family:var(--serif);color:var(--vinho);margin:16px 0 8px">Acompanhe seu pedido</h3><ul class="linha">'+lis+'</ul>'
         + (!correios && e.codigoRetirada ? '<p>Código de retirada: <b style="font-size:22px">'+esc(e.codigoRetirada)+'</b></p>' : '')
-        + '<p class="muted" style="margin-top:14px">Guarde este link: a situação se atualiza sozinha.</p></div></div><a class="bt vinho" href="/cliente">Vilaça Joias</a>';
+        + '<div id="devBox"></div><p class="muted" style="margin-top:14px">Guarde este link: a situação se atualiza sozinha.</p></div></div><a class="bt vinho" href="/cliente">Vilaça Joias</a>';
+      if (correios && (s.status === 'entregue' || s.envio)) devolucao(token, s);
     });
   }
 })();

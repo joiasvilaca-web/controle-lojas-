@@ -1644,6 +1644,12 @@ async function pmPedidos(){
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
         ${e.tipo==='retirada' && ['conferido','separado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">Entregue (código)</button>` : ''}
         ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar venda</button>` : ''}
+        ${p.devolucao ? `<div style="flex-basis:100%;border-top:1px dashed var(--border);padding-top:8px;"><b>Devolução: ${escapeHtml(({solicitada:'solicitada — aguardando postagem',postada:'postada — a caminho da loja',recebida:'peça recebida — conferir',conferida:'conferida OK — pode devolver o dinheiro',pendencia:'conferida COM PENDÊNCIA',reembolsada:'dinheiro devolvido'})[p.devolucao.status]||p.devolucao.status)}</b> <span class="muted">· motivo: ${escapeHtml(p.devolucao.motivo||'')} · código ${escapeHtml(p.devolucao.codigoReverso||'')}${p.devolucao.obs?' · "'+escapeHtml(p.devolucao.obs)+'"':''}</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+            ${['solicitada','postada'].includes(p.devolucao.status) ? `<button class="btn btn-ghost btn-sm" data-pmdev="admReceber" data-id="${p.id}" type="button">Peça chegou na loja</button>` : ''}
+            ${['recebida','pendencia'].includes(p.devolucao.status) ? `<button class="btn btn-accent btn-sm" data-pmdev="ok" data-id="${p.id}" type="button">Conferência OK</button><button class="btn btn-ghost btn-sm" data-pmdev="pend" data-id="${p.id}" type="button">Há pendência</button>` : ''}
+            ${p.devolucao.status==='conferida' ? `<button class="btn btn-danger btn-sm" data-pmdev="reemb" data-id="${p.id}" type="button">Devolver dinheiro</button>` : ''}
+          </div></div>` : ''}
       </div></div>`; }).join('') : '<div class="card">Nenhum pedido ativo.</div>');
   const tg = document.getElementById('pmTogExp'); if(tg) tg.onclick = ()=>{ pmVerExp = !pmVerExp; pmPedidos(); };
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
@@ -1651,6 +1657,15 @@ async function pmPedidos(){
   box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = async ()=>{ try{ await pmApi('admEtiqueta', { id:b.dataset.pmet }); showToast('Etiqueta gerada.'); await pmPedidos(); pmImprimirEtiqueta(b.dataset.pmet, 'PADRAO'); }catch(e){ showToast(e.message, 6000); } });
   box.querySelectorAll('[data-pmrolo]').forEach(b=> b.onclick = ()=>{ const novo = pmLayoutRolo()==='LINEAR_100_80' ? 'LINEAR_100_150' : 'LINEAR_100_80'; try{ localStorage.setItem('pmRolo', novo); }catch(e){} showToast('Rolo '+(novo==='LINEAR_100_80'?'10x8':'10x15')+' salvo neste aparelho.'); pmPedidos(); });
   box.querySelectorAll('[data-pmimp]').forEach(b=> b.onclick = ()=> pmImprimirEtiqueta(b.dataset.pmimp, b.dataset.lay || 'PADRAO'));
+  const devApi = (op, params)=> fetch(window.SUPABASE_URL + '/functions/v1/promo-devolucao', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op, params, senha: __senha }) }).then(async r=>{ const j = await r.json().catch(()=>({})); if(!r.ok || j.error){ const e = new Error(j.error||'Erro'); e.precisaManual = j.precisaManual; throw e; } return j; });
+  box.querySelectorAll('[data-pmdev]').forEach(b=> b.onclick = async ()=>{ const id = b.dataset.id, k = b.dataset.pmdev;
+    try{
+      if(k==='admReceber'){ await devApi('admReceber', { id }); showToast('Marcada como recebida.'); }
+      else if(k==='ok'){ await devApi('admConferir', { id, ok:true }); showToast('Conferência OK. Agora pode devolver o dinheiro.'); }
+      else if(k==='pend'){ const t = prompt('Descreva a pendência encontrada (uma por linha: ex. riscos, sinais de uso, falta de item):'); if(!t) return; await devApi('admConferir', { id, ok:false, pendencias:t.split('\n').map(x=>x.trim()).filter(Boolean), relato:'' }); showToast('Pendência registrada. O cliente vê no card.'); }
+      else if(k==='reemb'){ if(!confirm('Devolver o dinheiro? Estorna na adquirente, cancela a venda e a peça volta ao estoque. Não gera crédito.')) return; try{ await devApi('admReembolsar', { id }); }catch(e){ if(e.precisaManual && confirm(e.message+'\n\nJá estornou pelo painel da adquirente? OK = seguir marcando que o estorno foi feito à mão.')) await devApi('admReembolsar', { id, estornadoManual:true }); else throw e; } showToast('Dinheiro devolvido e venda cancelada.'); }
+      pmPedidos();
+    }catch(e){ showToast(e.message, 8000); } });
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
   box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=> pmModalNota(b.dataset.pmconf, b.dataset.nota||'', 'Conferido. Pode embalar e despachar.'));
