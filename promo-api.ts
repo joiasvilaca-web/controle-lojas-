@@ -36,7 +36,11 @@ async function segredosLista(prefixos: string[]): Promise<Record<string, boolean
 // ---------- lojas habilitadas e saldo ----------
 async function lojasHabilitadas(pc: any): Promise<string[]> {
   const out: string[] = [];
-  for (const [id, l] of Object.entries<any>(pc.lojas || {})) if (l && l.gateway !== "yapay" && l.vende && l.vindiTestadoEm && await segredo("vindi_api_key_" + id)) out.push(id);
+  for (const [id, l] of Object.entries<any>(pc.lojas || {})) {
+    if (!l || !l.vende) continue;
+    if (l.gateway === "yapay") { if (l.yapayTestadoEm && await segredo("yapay_token_" + id)) out.push(id); }
+    else if (l.vindiTestadoEm && await segredo("vindi_api_key_" + id)) out.push(id);
+  }
   return out;
 }
 async function promoAtiva(): Promise<any> {
@@ -104,6 +108,38 @@ function pixDaBill(bill: any) {
   return { copiaCola: f.qrcode_original_path || f.qrcode || "", qrImagem: f.qrcode_path || "", chargeId: ch.id || null };
 }
 
+// ---------- Yapay Intermediador (docs: developers.vindi.com.br/reference/criacao-de-transacoes) ----------
+let ipReq = "";
+async function tokenWebhookYapay(): Promise<string> { let t = await segredo("yapay_webhook_token"); if (!t) { t = crypto.randomUUID().replace(/-/g, ""); await admin.from("site_segredos").upsert({ chave: "yapay_webhook_token", valor: t, updated_at: new Date().toISOString() }); } return t; }
+const yapayBase = (pc: any) => pc.yapayAmbiente === "sandbox" ? "https://api.intermediador.sandbox.yapay.com.br" : "https://api.intermediador.yapay.com.br";
+async function yapayToken(lojaId: string): Promise<string> { const t = await segredo("yapay_token_" + lojaId); if (!t) throw new Error("Pagamento desta loja ainda não configurado."); return t; }
+function yapayErro(j: any): string {
+  const er = (j && j.error_response) || {}; const l = [...(er.validation_errors || []), ...(er.general_errors || [])];
+  return l.map((e: any) => e.message_complete || e.message).filter(Boolean).join("; ") || "recusado";
+}
+const yapayTx = (j: any) => (j && j.data_response && (j.data_response.transaction || j.data_response)) || (j && j.transaction) || j || {};
+async function yapayConsultar(pc: any, lojaId: string, tokenTransacao: string) {
+  const q = "token_account=" + encodeURIComponent(await yapayToken(lojaId)) + "&token_transaction=" + encodeURIComponent(tokenTransacao);
+  const r = await fetch(yapayBase(pc) + "/api/v3/transactions/get_by_token?" + q, { headers: { Accept: "application/json" } });
+  const j = await r.json().catch(() => ({})); return { ok: r.ok, status: r.status, j };
+}
+async function yapayCobrar(pc: any, p: any, metodo: string, parcelas: number, cartao: any, fingerprint: string) {
+  const cli = p.cliente || {}; const env = p.envio || {}; const e = env.endereco || {}; const it = (p.itens || [])[0] || {};
+  const tok = await tokenWebhookYapay();
+  const corpo: any = { token_account: await yapayToken(p.loja_id), finger_print: fingerprint || undefined,
+    customer: { name: cli.nome, email: cli.email, cpf: cli.cpf, contacts: [{ type_contact: "M", number_contact: cli.telefone }],
+      addresses: e.cep ? [{ type_address: "D", postal_code: so(e.cep), street: e.logradouro, number: e.numero, completion: e.complemento || "", neighborhood: e.bairro, city: e.cidade, state: e.uf }] : undefined },
+    transaction: { order_number: "promo_" + p.numero, customer_ip: ipReq || undefined, shipping_price: String(r2(num(p.frete))), shipping_type: env.servico || "Frete", max_split_transaction: String(num(pc.parcelasMax) || 1),
+      url_notification: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api?yapay=" + tok },
+    transaction_product: [{ description: it.nome || "Promoção", quantity: "1", price_unit: String(r2(num(it.preco))) }],
+    payment: metodo === "pix" ? { payment_method_id: "27" } : { payment_method_id: String(cartao.metodoId || "3"), split: String(parcelas), card_name: cartao.nome, card_number: so(cartao.numero), card_expdate_month: cartao.mes, card_expdate_year: cartao.ano, card_cvv: cartao.cvv } };
+  const r = await fetch(yapayBase(pc) + "/api/v3/transactions/payment", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { erro: yapayErro(j) };
+  const t = yapayTx(j); return { t, pay: t.payment || {} };
+}
+const METODO_CARTAO: Record<string, string> = { visa: "3", mastercard: "4", american_express: "5", elo: "16", discover: "15", jcb: "19", aura: "18", hipercard: "20", hiper: "25" };
+
 // ---------- pagamento confirmado → venda no PDV ----------
 async function confirmarPago(pedidoId: string, origem: string) {
   const { data: p } = await admin.from("site_pedidos").update({ status: "pago", updated_at: new Date().toISOString() }).eq("id", pedidoId).in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("*").maybeSingle();
@@ -119,7 +155,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const cli = p.cliente || {};
   const payload = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
     codigoVia, criadoEm: Date.now(), criadoPor: "PROMOÇÃO ONLINE", vendedora: "PROMOÇÃO ONLINE", itens, valorTotal: num(p.total), descTotalR: "",
-    pagamentos: [{ data: hojeBR(), valor: num(p.total), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: "vindi", vindiBillId: pg.vindiBillId || null }],
+    pagamentos: [{ data: hojeBR(), valor: num(p.total), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: pg.gateway || "vindi", vindiBillId: pg.vindiBillId || null, yapayToken: pg.yapayToken || null }],
     emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", promoPedidoId: p.id,
     historico: [{ em: new Date().toISOString(), por: "PROMOÇÃO ONLINE", acao: `Venda criada pela promoção online (pedido #${p.numero}, ${origem}) — via ${codigoVia}` }] };
   const { error: ev } = await admin.from("vendas_pdv").insert({ id: vendaId, payload }); if (ev) throw ev;
@@ -143,7 +179,8 @@ async function opVer() {
     restam: s.restam, esgotado: s.restam <= 0, envio: !!vendedora,
     retirada: comSaldo.filter((l) => l !== LOJA_EC && pc.lojas[l] && pc.lojas[l].retirada).map((l) => ({ id: l, nome: nomeLoja(l), restam: s.porLoja[l] })),
     parcelasMax: num(pc.parcelasMax) || 1, freteGratisAcima: pc.freteGratisAcima || null,
-    vindiChavePublica: vendedora ? (pc.lojas[vendedora].vindiChavePublica || "") : "", vindiAmbiente: pc.vindiAmbiente || "producao" };
+    gateway: vendedora ? (pc.lojas[vendedora].gateway === "yapay" ? "yapay" : "vindi") : "vindi", yapayAmbiente: pc.yapayAmbiente || "producao",
+    vindiChavePublica: vendedora && pc.lojas[vendedora].gateway !== "yapay" ? (pc.lojas[vendedora].vindiChavePublica || "") : "", vindiAmbiente: pc.vindiAmbiente || "producao" };
 }
 async function escolherLojaEnvio(promo: any, pc: any) { const lojas = await lojasHabilitadas(pc); const s = await saldos(promo, lojas); return lojas.find((l) => s.porLoja[l] > 0) || null; }
 async function cepDaLoja(lojaId: string) { const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === lojaId) || {}; return so(l.cep); }
@@ -195,6 +232,25 @@ async function opPagar(b: any) {
   const pc = await promoConfig(); const metodo = b.metodo === "cartao" ? "cartao" : "pix";
   const parcelas = metodo === "cartao" ? Math.max(1, Math.min(num(b.parcelas) || 1, num(pc.parcelasMax) || 1)) : 1;
   const cli = p.cliente || {}; const lojaCfg = (pc.lojas || {})[p.loja_id] || {};
+  if (lojaCfg.gateway === "yapay") {
+    let cartao: any = null;
+    if (metodo === "cartao") {
+      const c = b.cartao || {}; const m = String(c.validade || "").match(/^(\d{1,2})\s*\/\s*(\d{4})$/);
+      if (!m || !so(c.numero) || !txt(c.nome, 60) || !so(c.cvv)) return { error: "Confira os dados do cartão." };
+      cartao = { nome: txt(c.nome, 60), numero: so(c.numero), mes: m[1].padStart(2, "0"), ano: m[2], cvv: so(c.cvv), metodoId: METODO_CARTAO[String(c.bandeira || "")] || "3" };
+    }
+    const rr: any = await yapayCobrar(pc, p, metodo, parcelas, cartao, txt(b.fingerprint, 200));
+    if (rr.erro) return { error: metodo === "cartao" ? "Cartão não aprovado: " + rr.erro : "Não foi possível gerar o Pix: " + rr.erro };
+    const sid = num(rr.t.status_id); const pay = rr.pay || {};
+    const a = String(pay.qrcode_path || ""), bq = String(pay.qrcode_original_path || "");
+    const img = /^https?:/i.test(a) ? a : (/^https?:/i.test(bq) ? bq : ""); const copia = [a, bq].find((x) => x && !/^https?:/i.test(x)) || "";
+    const pix = metodo === "pix" ? { copiaCola: copia, qrImagem: img } : null;
+    const pagamento = { ...(p.pagamento || {}), gateway: "yapay", metodo, parcelas, yapayToken: rr.t.token_transaction, yapayId: rr.t.transaction_id, yapayStatus: sid, pix };
+    await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento, updated_at: new Date().toISOString() }).eq("id", p.id);
+    if (sid === 6) { await confirmarPago(p.id, "yapay aprovado na hora"); return { ok: true, pago: true }; }
+    if (metodo === "cartao" && [7, 89].includes(sid)) return { error: "O cartão foi recusado. Tente outro cartão ou o Pix." };
+    return { ok: true, pago: false, pix };
+  }
   if (!lojaCfg.vindiProdutoId) return { error: "Pagamento desta loja ainda não configurado." };
   const achado = await vindi(pc, p.loja_id, "GET", "/customers?query=" + encodeURIComponent("registry_code:" + cli.cpf));
   let custId = achado.customers && achado.customers[0] && achado.customers[0].id;
@@ -261,29 +317,41 @@ async function opAdm(op: string, b: any, user: any) {
       const ant = (atual.lojas || {})[id] || {};
       const querVender = !!l.vende;
       const gateway = l.gateway === "yapay" ? "yapay" : "vindi";
-      if (gateway === "yapay" && querVender) return { error: "A venda pela Yapay ainda não foi liberada. Use a Vindi nesta loja por enquanto." };
-      if (querVender && !ant.vindiTestadoEm) return { error: "Antes de ligar a venda em " + id + ", teste a conexão da Vindi dessa loja." };
+      if (querVender && gateway === "yapay" && !ant.yapayTestadoEm) return { error: "Antes de ligar a venda em " + id + ", clique em Testar Yapay dessa loja." };
+      if (querVender && gateway === "vindi" && !ant.vindiTestadoEm) return { error: "Antes de ligar a venda em " + id + ", teste a conexão da Vindi dessa loja." };
       lojas[id] = { ...ant, gateway, vende: querVender, retirada: id === LOJA_EC ? false : !!l.retirada, vindiChavePublica: txt(l.vindiChavePublica ?? ant.vindiChavePublica, 200) };
     }
     const nova = { ...atual, lojas, parcelasMax: Math.max(1, Math.min(12, num(n.parcelasMax) || 1)), freteGratisAcima: n.freteGratisAcima ? num(n.freteGratisAcima) : null,
       limitePorCpf: Math.max(0, Math.floor(num(n.limitePorCpf))), reservaMin: Math.max(5, Math.min(60, num(n.reservaMin) || 15)),
       pacote: { pesoG: num(n.pacote && n.pacote.pesoG) || 300, comprimento: num(n.pacote && n.pacote.comprimento) || 16, largura: num(n.pacote && n.pacote.largura) || 11, altura: num(n.pacote && n.pacote.altura) || 5 },
       correios: { ...(atual.correios || {}), servicos: Array.isArray(n.correios && n.correios.servicos) ? n.correios.servicos.map((s: any) => ({ nome: txt(s.nome, 20), codigo: so(s.codigo) })).filter((s: any) => s.nome && s.codigo) : (atual.correios || {}).servicos },
-      vindiAmbiente: n.vindiAmbiente === "sandbox" ? "sandbox" : "producao" };
+      vindiAmbiente: n.vindiAmbiente === "sandbox" ? "sandbox" : "producao", yapayAmbiente: n.yapayAmbiente === "sandbox" ? "sandbox" : "producao" };
     await salvarPromoConfig(nova);
     if (b.segredos && Object.keys(b.segredos).length) {
       if (!diretoria) return { error: "Só a diretoria grava as chaves (Vindi e Correios)." };
       for (const [k, v] of Object.entries<any>(b.segredos)) {
         if (!/^(vindi_api_key_loja_[a-z0-9_]+|yapay_token_loja_[a-z0-9_]+|correios_(usuario|codigo_acesso|cartao_postagem|contrato|dr))$/.test(k) || !String(v || "").trim()) continue;
         await admin.from("site_segredos").upsert({ chave: k, valor: String(v).trim(), updated_at: new Date().toISOString() });
+        if (k.startsWith("yapay_token_")) { const id = k.replace("yapay_token_", ""); if (nova.lojas[id]) { nova.lojas[id].yapayTestadoEm = null; if (nova.lojas[id].gateway === "yapay") nova.lojas[id].vende = false; } }
         if (k.startsWith("vindi_api_key_")) { const id = k.replace("vindi_api_key_", ""); if (nova.lojas[id]) { nova.lojas[id].vindiTestadoEm = null; nova.lojas[id].vende = false; } }
       }
+      if (!(await segredo("yapay_webhook_token"))) await admin.from("site_segredos").upsert({ chave: "yapay_webhook_token", valor: crypto.randomUUID().replace(/-/g, ""), updated_at: new Date().toISOString() });
       if (!(await segredo("vindi_webhook_token"))) await admin.from("site_segredos").upsert({ chave: "vindi_webhook_token", valor: crypto.randomUUID().replace(/-/g, ""), updated_at: new Date().toISOString() });
       await salvarPromoConfig(nova);
     }
     return { ok: true };
   }
-  if (op === "admWebhook") { if (!diretoria) return { error: "Só a diretoria vê o endereço do webhook." }; return { ok: true, url: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api?vindi=" + (await segredo("vindi_webhook_token")) }; }
+  if (op === "admWebhook") { if (!diretoria) return { error: "Só a diretoria vê o endereço do webhook." }; const base = (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api"; return { ok: true, url: base + "?vindi=" + (await segredo("vindi_webhook_token")), urlYapay: base + "?yapay=" + (await tokenWebhookYapay()) }; }
+  if (op === "admTestarYapay") {
+    const lojaId = txt(b.lojaId, 40); const pc = await promoConfig();
+    const rr = await yapayConsultar(pc, lojaId, "teste-conexao-vilaca");
+    const msg = yapayErro(rr.j); const invalido = /001001|token/i.test(JSON.stringify((rr.j || {}).error_response || {})) && /invál|invalid|001001/i.test(msg + JSON.stringify((rr.j || {}).error_response || {}));
+    if (rr.status === 401 || rr.status === 403 || invalido) return { error: "A Yapay não aceitou o token desta loja (" + (msg || rr.status) + ")." };
+    if (rr.status >= 500) return { error: "A Yapay não respondeu (" + rr.status + "). Tente de novo." };
+    pc.lojas = pc.lojas || {}; pc.lojas[lojaId] = { ...(pc.lojas[lojaId] || {}), gateway: "yapay", yapayTestadoEm: new Date().toISOString() };
+    await salvarPromoConfig(pc);
+    return { ok: true, resposta: rr.status, detalhe: msg };
+  }
   if (op === "admTestarVindi") {
     const lojaId = txt(b.lojaId, 40); const pc = await promoConfig();
     const pm = await vindi(pc, lojaId, "GET", "/payment_methods"); const codes = (pm.payment_methods || []).filter((m: any) => m.status === "active").map((m: any) => m.code);
@@ -355,6 +423,23 @@ Deno.serve(async (req: Request) => {
       const pc = await promoConfig(); const conf = await vindi(pc, p.loja_id, "GET", "/bills/" + bill.id);   // confere direto na Vindi (não confia só no aviso)
       if (conf.bill && conf.bill.status === "paid") return json(await confirmarPago(p.id, "aviso da Vindi"));
       if (conf.bill && ["canceled"].includes(conf.bill.status) && ["reservado", "aguardando_pagamento"].includes(p.status)) {
+        await admin.from("site_pedidos").update({ status: "cancelado", updated_at: new Date().toISOString() }).eq("id", p.id);
+        await admin.from("estoque_reservas").update({ status: "liberada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
+      }
+      return json({ ok: true });
+    }
+    ipReq = String(req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+    if (url.searchParams.has("yapay")) {
+      const tok = await segredo("yapay_webhook_token"); if (!tok || url.searchParams.get("yapay") !== tok) return json({ error: "não autorizado" }, 401);
+      const raw = await req.text(); const f = new URLSearchParams(raw); let tt = f.get("token_transaction") || f.get("transaction[transaction_token]") || "";
+      if (!tt) { try { const jj = JSON.parse(raw); tt = jj.token_transaction || ""; } catch (_) { /* form */ } }
+      if (!tt) return json({ ok: true, ignorado: "sem token_transaction" });
+      const { data: p } = await admin.from("site_pedidos").select("id,loja_id,status").eq("origem", "promo").eq("pagamento->>yapayToken", tt).maybeSingle();
+      if (!p) return json({ ok: true, ignorado: "pedido não achado" });
+      const pc = await promoConfig(); const rr = await yapayConsultar(pc, p.loja_id, tt);   // confere direto na Yapay (não confia só no aviso)
+      const sid = num(yapayTx(rr.j).status_id);
+      if (sid === 6) return json(await confirmarPago(p.id, "aviso da Yapay"));
+      if ([7, 89].includes(sid) && ["reservado", "aguardando_pagamento"].includes(p.status)) {
         await admin.from("site_pedidos").update({ status: "cancelado", updated_at: new Date().toISOString() }).eq("id", p.id);
         await admin.from("estoque_reservas").update({ status: "liberada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
       }
