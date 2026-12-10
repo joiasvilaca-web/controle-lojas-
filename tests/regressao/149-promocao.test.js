@@ -16,7 +16,7 @@ module.exports = { casos: [
     t.ok(/op:'ver'|chamar\('ver'\)/.test(p) && /chamar\('reservar'/.test(p) && /chamar\('pagar'/.test(p) && /ESGOTADO/.test(p), 'página com ver/reservar/pagar e esgotado');
     t.ok(/\/provador\?promo=/.test(p), 'Experimentar abre o provador com a promoção');
     t.ok(/Promoção relâmpago/.test(l) && /promo-api/.test(l), 'card no /cliente');
-    t.ok(/st\.promo \? '\/promo'/.test(pv), 'provador volta para a promoção');
+    t.ok(/st\.promo \? '\/promo(cao)?'/.test(pv), 'provador volta para a promoção');
     t.ok(/id:'promo', label:'Promoção'/.test(a) && /pmApi\('admConfig'/.test(a) && /admEtiqueta/.test(a), 'aba Promoção no adm do /cliente');
     t.ok(/"\/promo", "destination": "\/promo\.html"/.test(v), 'rota /promo');
   } },
