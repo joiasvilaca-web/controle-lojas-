@@ -1630,7 +1630,7 @@ async function pmPedidos(){
   box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admEtiqueta', { id:b.dataset.pmet }), 'Etiqueta gerada.'));
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
-  box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=>{ const n = prompt('Número da nota fiscal emitida para este pedido:', b.dataset.nota||''); if(n && n.trim()) acao(()=> pmApi('admConferir', { id:b.dataset.pmconf, numeroNota:n.trim() }), 'Conferido. Pode embalar e despachar.'); });
+  box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=> pmModalNota(b.dataset.pmconf, b.dataset.nota||'', 'Conferido. Pode embalar e despachar.'));
   box.querySelectorAll('[data-pmcan]').forEach(b=> b.onclick = async ()=>{
     const motivo = prompt('Cancelar a venda? Se já foi paga, o dinheiro é devolvido ao cliente pelo gateway (Pix/cartão), a venda do PDV é cancelada e a peça volta ao estoque.\n\nMotivo do cancelamento:'); if(motivo===null) return;
     try{ await pmApi('admCancelar', { id:b.dataset.pmcan, motivo:motivo.trim() }); showToast('Venda cancelada e valor devolvido.'); pmPedidos(); }
@@ -1638,6 +1638,29 @@ async function pmPedidos(){
   });
 }
 
+/* R-218: "Ver dados completos" do pedido da Promoção */
+
+/* R-219: modal do app (sem prompt() nativo) para lançar/corrigir o nº da nota — serve também a automação de navegador */
+function pmModalNota(id, atual, msgOk){
+  openModal(`<h3>Número da nota fiscal</h3>
+    <p class="muted">Nota emitida para este pedido (somente números).</p>
+    <div class="field"><label for="pmNotaNum">Nº da nota fiscal</label><input id="pmNotaNum" type="text" inputmode="numeric" autocomplete="off" maxlength="20" value="${escapeHtml(atual||'')}"></div>
+    <p class="msg" id="pmNotaMsg" role="alert" style="color:#b00020;min-height:18px;"></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;"><button class="btn btn-ghost" id="pmNotaCancelar" type="button">Cancelar</button><button class="btn btn-accent" id="pmNotaOk" type="button">Confirmar</button></div>`);
+  const inp = document.getElementById('pmNotaNum'), msg = document.getElementById('pmNotaMsg');
+  inp.focus(); inp.select();
+  document.getElementById('pmNotaCancelar').onclick = closeModal;
+  const salvar = async ()=>{
+    const n = inp.value.trim();
+    if(!n){ msg.textContent = 'Informe o número da nota.'; return; }
+    if(!/^\d+$/.test(n)){ msg.textContent = 'Somente números.'; return; }
+    const bt = document.getElementById('pmNotaOk'); bt.disabled = true;
+    try{ await pmApi('admConferir', { id, numeroNota:n }); showToast(msgOk); closeModal(); pmPedidos(); }
+    catch(e){ bt.disabled = false; msg.textContent = e.message; }
+  };
+  document.getElementById('pmNotaOk').onclick = salvar;
+  inp.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); salvar(); } });
+}
 /* R-218: "Ver dados completos" do pedido da Promoção */
 function pmDadosCompletos(p, nomes){
   if(!p) return;
@@ -1670,8 +1693,7 @@ function pmDadosCompletos(p, nomes){
     <div style="display:flex;justify-content:flex-end;margin-top:12px;"><button class="btn btn-ghost" id="pmVerFechar" type="button">Fechar</button></div>`);
   document.getElementById('pmVerFechar').onclick = closeModal;
   const bn = document.getElementById('pmVerNota');
-  if(bn) bn.onclick = async ()=>{ const n = prompt('Número da nota fiscal emitida para este pedido:', pg.numeroNota||''); if(!n || !n.trim()) return;
-    try{ await pmApi('admConferir', { id:p.id, numeroNota:n.trim() }); showToast('Nota lançada.'); closeModal(); pmPedidos(); }catch(err){ showToast(err.message, 6000); } };
+  if(bn) bn.onclick = ()=> pmModalNota(p.id, pg.numeroNota||'', 'Nota lançada.');
 }
 function pmConfig(){
   const box = document.getElementById('pmCorpo'); const c = PM.config || {}; const lj = c.lojas || {}; const sg = PM.segredos || {}; const dir = PM.diretoria;

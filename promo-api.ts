@@ -323,6 +323,8 @@ async function opFrete(b: any) {
   return { ok: true, opcoes, ...(b.debug === "1" ? { raw: rawFrete } : {}) };
 }
 function cpfOk(c: string) { if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false; for (const t of [9, 10]) { let s = 0; for (let i = 0; i < t; i++) s += Number(c[i]) * (t + 1 - i); if (((s * 10) % 11) % 10 !== Number(c[t])) return false; } return true; }
+// R-219: o nº da nota é UM só valor — o painel da Promoção grava `numeroNota` e o SITE > Pedidos grava `notaFiscal`; aqui os dois sempre andam juntos.
+const notaDe = (pg: any) => String((pg && (pg.numeroNota || pg.notaFiscal)) || "");
 const endSan = (e: any) => ({ cep: so(e && e.cep), logradouro: txt(e && e.logradouro, 120), numero: txt(e && e.numero, 20), complemento: txt(e && e.complemento, 60), bairro: txt(e && e.bairro, 80), cidade: txt(e && e.cidade, 80), uf: txt(e && e.uf, 2).toUpperCase() });
 const mesmoEnd = (a: any, b: any) => !!a && !!b && so(a.cep) === so(b.cep) && String(a.numero || "").trim() === String(b.numero || "").trim() && String(a.complemento || "").trim().toUpperCase() === String(b.complemento || "").trim().toUpperCase();
 async function opReservar(b: any) {
@@ -402,7 +404,7 @@ async function opPagar(b: any) {
 async function opStatus(b: any) {
   const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
   const env = p.envio || {}; const pg = p.pagamento || {};
-  return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, expiraEm: pg.expiraEm, notaNumero: pg.numeroNota || null, estornado: !!pg.estorno, parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
+  return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, expiraEm: pg.expiraEm, notaNumero: notaDe(pg) || null, estornado: !!pg.estorno, parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
     envio: { tipo: env.tipo, servico: env.servico, prazoDias: env.prazoDias, codigoRastreio: env.codigoRastreio || null, eventos: env.eventos || [], codigoRetirada: ["pago", "conferido", "separado"].includes(p.status) ? env.codigoRetirada || null : null } };
 }
 
@@ -500,7 +502,14 @@ async function opAdm(op: string, b: any, user: any) {
     const { data } = await admin.from("site_pedidos").select("*").eq("origem", "promo").order("created_at", { ascending: false }).limit(200);
     const ids = [...new Set((data || []).map((p: any) => p.pagamento && p.pagamento.clienteId).filter(Boolean))]; const cad: any = {};   // R-218: cadastro do cliente (endereço normal e da nota) para "ver dados completos"
     if (ids.length) { const { data: cs } = await admin.from("clientes_cadastro").select("id,payload").in("id", ids as string[]); for (const c of cs || []) cad[c.id] = c.payload; }
-    return { ok: true, pedidos: (data || []).map((p: any) => ({ ...p, cadastro: cad[p.pagamento && p.pagamento.clienteId] || null })) };
+    const peds: any[] = [];
+    for (const p of data || []) {   // R-219: unifica o nº da nota (SITE > Pedidos x Promoção) e leva para a venda do PDV
+      let pg = p.pagamento || {}; const n = notaDe(pg);
+      if (n && (pg.numeroNota !== n || pg.notaFiscal !== n)) { pg = { ...pg, numeroNota: n, notaFiscal: n }; await admin.from("site_pedidos").update({ pagamento: pg }).eq("id", p.id); }
+      if (n && pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); if (v && String(v.payload.numeroNota || "") !== n) await admin.from("vendas_pdv").update({ payload: { ...v.payload, numeroNota: n, historico: [...(v.payload.historico || []), { em: new Date().toISOString(), por: "SISTEMA", acao: "Nota fiscal nº " + n + " sincronizada do pedido da Promoção" }] } }).eq("id", pg.vendaId); }
+      peds.push({ ...p, pagamento: pg, cadastro: cad[pg.clienteId] || null });
+    }
+    return { ok: true, pedidos: peds };
   }
   if (op === "admEtiqueta") {
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
@@ -527,12 +536,12 @@ async function opAdm(op: string, b: any, user: any) {
     return { ok: true, ...(await atualizarRastreio(p)) };
   }
   if (op === "admConferir") {
-    const nota = txt(b.numeroNota, 40); if (!nota) return { error: "Informe o número da nota fiscal." };
+    const nota = so(txt(b.numeroNota, 40)); if (!nota || nota !== txt(b.numeroNota, 40)) return { error: "Informe o número da nota fiscal (somente números)." };
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
     if (!["pago", "conferido"].includes(p.status)) return { error: "Só confere pedido pago (situação atual: " + p.status + ")." };
     const pg = p.pagamento || {};
     if (pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); if (v) await admin.from("vendas_pdv").update({ payload: { ...v.payload, numeroNota: nota, historico: [...(v.payload.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Nota fiscal nº " + nota + " informada (conferência do financeiro)" }] } }).eq("id", pg.vendaId); }
-    await admin.from("site_pedidos").update({ status: "conferido", pagamento: { ...pg, numeroNota: nota, conferidoPor: user.nome, conferidoEm: new Date().toISOString() }, historico: [...(p.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Conferido pelo financeiro — nota nº " + nota }], updated_at: new Date().toISOString() }).eq("id", p.id);
+    await admin.from("site_pedidos").update({ status: "conferido", pagamento: { ...pg, numeroNota: nota, notaFiscal: nota, conferidoPor: user.nome, conferidoEm: new Date().toISOString() }, historico: [...(p.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Conferido pelo financeiro — nota nº " + nota }], updated_at: new Date().toISOString() }).eq("id", p.id);
     return { ok: true };
   }
   if (op === "admCancelar") {
