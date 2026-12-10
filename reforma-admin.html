@@ -1564,6 +1564,7 @@ async function pmApi(op, params){
 }
 /* R-221: etiqueta dos Correios em PDF (formato oficial), pronta para imprimir */
 const PM_ROTULO_URL = SUPABASE_URL + '/functions/v1/promo-rotulo';
+function pmLayoutRolo(){ try{ return localStorage.getItem('pmRolo')==='LINEAR_100_80' ? 'LINEAR_100_80' : 'LINEAR_100_150'; }catch(e){ return 'LINEAR_100_150'; } }
 async function pmImprimirEtiqueta(id, layout){
   const w = window.open('', '_blank');   // abre já no clique (senão o navegador bloqueia)
   if(w) w.document.write('<p style="font-family:sans-serif">Preparando a etiqueta dos Correios…</p>');
@@ -1638,7 +1639,7 @@ async function pmPedidos(){
         <button class="btn btn-ghost btn-sm" data-pmver="${p.id}" type="button">Ver dados completos</button>
         ${['pago','conferido'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
         ${e.tipo==='correios' && ['conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
-        ${e.tipo==='correios' && e.codigoRastreio && !['cancelado','expirado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmimp="${p.id}" type="button" title="PDF no formato dos Correios, pronto para imprimir (A4)">Imprimir etiqueta</button><button class="btn btn-ghost btn-sm" data-pmimp="${p.id}" data-lay="LINEAR_100_150" type="button" title="Etiqueta para impressora térmica 10x15">Térmica 10x15</button>` : ''}
+        ${e.tipo==='correios' && e.codigoRastreio && !['cancelado','expirado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmimp="${p.id}" data-lay="${pmLayoutRolo()}" type="button" title="Etiqueta para impressora de rolo, uma por folha">Imprimir etiqueta (rolo)</button><button class="btn btn-ghost btn-sm" data-pmimp="${p.id}" data-lay="PADRAO" type="button" title="Folha A4">A4</button><button class="btn btn-ghost btn-sm" data-pmrolo="1" type="button" title="Trocar o tamanho do rolo">Rolo: ${pmLayoutRolo()==='LINEAR_100_80'?'10x8':'10x15'} ⚙</button>` : ''}
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
         ${e.tipo==='retirada' && ['conferido','separado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">Entregue (código)</button>` : ''}
         ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar venda</button>` : ''}
@@ -1647,6 +1648,7 @@ async function pmPedidos(){
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
   box.querySelectorAll('[data-pmver]').forEach(b=> b.onclick = ()=> pmDadosCompletos((r.pedidos||[]).find(x=>x.id===b.dataset.pmver), nomes));
   box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = async ()=>{ try{ await pmApi('admEtiqueta', { id:b.dataset.pmet }); showToast('Etiqueta gerada.'); await pmPedidos(); pmImprimirEtiqueta(b.dataset.pmet, 'PADRAO'); }catch(e){ showToast(e.message, 6000); } });
+  box.querySelectorAll('[data-pmrolo]').forEach(b=> b.onclick = ()=>{ const novo = pmLayoutRolo()==='LINEAR_100_80' ? 'LINEAR_100_150' : 'LINEAR_100_80'; try{ localStorage.setItem('pmRolo', novo); }catch(e){} showToast('Rolo '+(novo==='LINEAR_100_80'?'10x8':'10x15')+' salvo neste aparelho.'); pmPedidos(); });
   box.querySelectorAll('[data-pmimp]').forEach(b=> b.onclick = ()=> pmImprimirEtiqueta(b.dataset.pmimp, b.dataset.lay || 'PADRAO'));
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
