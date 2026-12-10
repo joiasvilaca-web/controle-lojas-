@@ -41,9 +41,9 @@ Deno.serve(async (req: Request) => {
     const user = ((cf && cf.payload && cf.payload.users) || []).find((u: any) => sessaoValida(u, String(b.senha || "")));
     if (!user) return json({ error: "Sessão inválida ou expirada." }, 401);
     if (!(user.nivel === "diretoria" || user.nivel === "gerente")) return json({ error: "Só a gestão imprime etiqueta." }, 403);
-    const { data: p } = await admin.from("site_pedidos").select("id,numero,envio").eq("id", txt(b.id, 60)).eq("origem", "promo").maybeSingle();
+    const { data: p } = await admin.from("site_pedidos").select("id,numero,envio,devolucao").eq("id", txt(b.id, 60)).eq("origem", "promo").maybeSingle();
     if (!p) return json({ error: "Pedido não encontrado." }, 404);
-    const codigo = txt((p.envio || {}).codigoRastreio, 30);
+    const codigo = txt(b.alvo === "devolucao" ? (((p as any).devolucao || {}).envioDevolucao || {}).codigoRastreio : (p.envio || {}).codigoRastreio, 30);   // R-226: alvo "devolucao" = etiqueta da peça voltando ao cliente
     if (!codigo) return json({ error: "Este pedido ainda não tem código de rastreio. Gere a etiqueta primeiro." }, 400);
     const layout = ["PADRAO", "LINEAR_100_80", "LINEAR_100_150"].includes(String(b.layout)) ? String(b.layout) : "PADRAO";
     const token = await correiosToken(), cartao = await segredo("correios_cartao_postagem"), usuario = await segredo("correios_usuario");

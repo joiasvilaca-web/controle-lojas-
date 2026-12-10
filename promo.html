@@ -220,6 +220,23 @@
   // ---------- devolução em 7 dias (R-225) ----------
   function chamarDev(op, params){ return fetch(window.SUPABASE_URL + '/functions/v1/promo-devolucao', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:op, params:params }) }).then(function(r){ return r.json().catch(function(){ return { error:'Sem conexão.' }; }); }); }
   function dhf(t){ if(!t) return ''; var d = new Date(t); if(isNaN(d)) return esc(String(t).replace('T',' ').slice(0,16)); return d.toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}); }
+  var chatRascunho = '';
+  function chamarDisp(op, params){ return fetch(window.SUPABASE_URL + '/functions/v1/promo-disputa', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:op, params:params }) }).then(function(r){ return r.json().catch(function(){ return { error:'Sem conexão.' }; }); }); }
+  function disputa(token, box){
+    chamarDisp('chat', { token:token }).then(function(c){
+      if (!c || c.error || !box) return;
+      var extra = '';
+      if (c.status === 'devolvida') extra = '<div class="alert" style="background:#EEF7EE;border:1px solid #9CC79C;border-radius:12px;padding:12px;margin:8px 0"><b>Estamos devolvendo a sua peça.</b>'+(c.devolvida && c.devolvida.codigoRastreio ? '<br>Código de rastreio: <b>'+esc(c.devolvida.codigoRastreio)+'</b>' : '')+'</div>';
+      else if (c.status === 'cancelada') extra = '<div class="alert" style="background:#EEF7EE;border:1px solid #9CC79C;border-radius:12px;padding:12px;margin:8px 0"><b>Cancelamento aceito.</b> O valor está sendo devolvido pelo mesmo meio de pagamento'+(c.canceladaEm ? ' ('+dhf(c.canceladaEm)+')' : '')+'.</div>';
+      var msgs = (c.msgs||[]).map(function(m){ var eu = m.de === 'cliente'; return '<div style="display:flex;justify-content:'+(eu?'flex-end':'flex-start')+';margin:6px 0"><div style="max-width:82%;padding:9px 12px;border-radius:14px;'+(eu?'background:var(--vinho);color:#fff':'background:#F3ECE4;color:#2b2b2b')+';font-size:15px;line-height:1.35"><b style="font-size:12px;opacity:.8">'+esc(eu ? 'Você' : (m.nome||'Vilaça Joias'))+'</b><br>'+esc(m.texto)+'<div style="font-size:11px;opacity:.7;margin-top:3px">'+dhf(m.em)+'</div></div></div>'; }).join('');
+      var form = c.aberto ? '<div style="margin-top:10px"><textarea id="chatTxt" rows="3" maxlength="600" placeholder="Escreva sua mensagem…" style="display:block;width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--linha);border-radius:10px;font:16px var(--sans);margin-bottom:8px"></textarea><button class="bt vinho" id="chatEnv" type="button">Enviar mensagem</button></div><div class="msg" id="chatMsg"></div>' : '';
+      var el = document.getElementById('devChat'); if (!el) { el = document.createElement('div'); el.id = 'devChat'; box.appendChild(el); }
+      el.innerHTML = extra + '<h3 style="font-family:var(--serif);color:var(--vinho);margin:16px 0 6px">Conversa com a loja</h3><div id="chatLista" style="max-height:320px;overflow:auto">'+(msgs || '<p class="muted">Ainda não há mensagens. Escreva para nós se tiver dúvidas.</p>')+'</div>'+form;
+      var ta = document.getElementById('chatTxt'); if (ta) { ta.value = chatRascunho || ''; ta.oninput = function(){ chatRascunho = ta.value; };
+        document.getElementById('chatEnv').onclick = function(){ var t = ta.value.trim(); if (!t) return; var b = document.getElementById('chatEnv'); b.disabled = true; chamarDisp('msg', { token:token, texto:t }).then(function(x){ b.disabled = false; if (x && x.ok) { chatRascunho = ''; disputa(token, box); } else document.getElementById('chatMsg').textContent = (x && x.error) || 'Não consegui enviar agora.'; }); }; }
+      var l = document.getElementById('chatLista'); if (l) l.scrollTop = l.scrollHeight;
+    });
+  }
   function devolucao(token, s){
     var box = $('devBox'); if (!box) return;
     chamarDev('ver', { token:token }).then(function(r){
@@ -227,18 +244,21 @@
       var d = r.devolucao;
       if (d) {
         var st = d.status, ordem = ['solicitada','postada','recebida','conferida','reembolsada'];
-        var passos = [ ['Devolução solicitada', d.solicitadaEm, true], ['Postada nos Correios', (d.eventos||[]).length ? d.eventos[d.eventos.length-1].em : null, st!=='solicitada'], ['Recebida na loja', d.recebidaEm, ['recebida','conferida','pendencia','reembolsada'].indexOf(st)>=0], ['Conferência', d.conferencia && d.conferencia.em, !!d.conferencia] ];
+        var passos = [ ['Devolução solicitada', d.solicitadaEm, true], ['Postada nos Correios', (d.eventos||[]).length ? d.eventos[d.eventos.length-1].em : null, st!=='solicitada'], ['Recebida na loja', d.recebidaEm, ['recebida','conferida','pendencia','reembolsada','cancelada','devolvida'].indexOf(st)>=0], ['Conferência', d.conferencia && d.conferencia.em, !!d.conferencia] ];
         if (st === 'reembolsada') passos.push(['Dinheiro devolvido', d.reembolsoEm, true]);
+        if (st === 'cancelada') passos.push(['Cancelamento aceito · dinheiro devolvido', d.canceladaEm, true]);
+        if (st === 'devolvida') passos.push(['Peça devolvida a você', d.envioDevolucao && d.envioDevolucao.em, true]);
         var achou = false;
         var lis = passos.map(function(p){ var ok = !!p[2]; var cls = ok ? 'ok' : 'pend'; if (!ok && !achou) { cls += ' agora'; achou = true; } return '<li class="'+cls+'"><i></i><b>'+esc(p[0])+'</b>'+(ok && p[1] ? '<span class="quando">'+dhf(p[1])+'</span>' : '')+'</li>'; }).join('');
         var msg = '';
         if (st === 'solicitada' || st === 'postada') msg = '<p><b>Como funciona:</b> embale a peça com cuidado e leve a uma agência dos Correios. No balcão, informe o código abaixo (ou diga que é uma <b>postagem reversa pré-autorizada</b>). Você não paga nada pelo envio.</p><div class="copia" style="text-align:center;font-size:20px;font-weight:700;letter-spacing:1px">'+esc(d.codigoReverso||'')+'</div><p class="muted">Guarde o comprovante de postagem. O valor da compra é devolvido depois que a loja receber e conferir a peça.</p>';
         else if (st === 'recebida') msg = '<p><b>Recebemos sua peça.</b> Agora vamos conferir se está tudo certo. Avisamos aqui o resultado.</p>';
         else if (st === 'conferida') msg = '<p><b>Conferência concluída: tudo certo.</b> Estamos devolvendo o valor pelo mesmo meio de pagamento.</p>';
-        else if (st === 'pendencia') msg = '<div class="alert"><b>Encontramos uma pendência na conferência:</b><ul>'+((d.conferencia&&d.conferencia.pendencias)||[]).map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ul>'+(d.conferencia&&d.conferencia.relato ? '<p>'+esc(d.conferencia.relato)+'</p>' : '')+'<p>Nossa equipe vai falar com você para resolver.</p></div>';
+        else if (st === 'pendencia') msg = '<div class="alert"><b>Encontramos uma pendência na conferência:</b><ul>'+((d.conferencia&&d.conferencia.pendencias)||[]).map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ul>'+(d.conferencia&&d.conferencia.relato ? '<p>'+esc(d.conferencia.relato)+'</p>' : '')+'<p>Vamos resolver aqui mesmo, pela conversa abaixo.</p></div>';
         else if (st === 'reembolsada') msg = '<p><b>Valor devolvido.</b> O prazo para aparecer no extrato depende do banco ou do cartão.</p>';
         var evs = (d.eventos||[]).slice().reverse();
         box.innerHTML = '<h3 style="font-family:var(--serif);color:var(--vinho);margin:18px 0 8px">Sua devolução</h3>'+msg+'<ul class="linha">'+lis+'</ul>'+(evs.length ? '<ul class="linha" style="margin-top:6px"><li class="ok" style="padding-bottom:0"><i></i><b>Rastreio da devolução</b><ul>'+evs.map(function(v){ return '<li><b style="font-size:14px">'+esc(v.descricao)+'</b><span class="quando">'+dhf(v.em)+(v.local?' · '+esc(v.local):'')+'</span></li>'; }).join('')+'</ul></li></ul>' : '');
+        if (['pendencia','devolvida','cancelada'].indexOf(st) >= 0) disputa(token, box);
         return;
       }
       if (r.elegivel) {
