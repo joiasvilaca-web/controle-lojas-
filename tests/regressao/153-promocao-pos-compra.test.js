@@ -14,6 +14,11 @@ module.exports = { casos: [
     t.ok(/data-pmconf/.test(a) && /pmApi\('admCancelar'/.test(a) && /estornadoManual/.test(a), 'tela: Conferir (nº da nota) e Cancelar venda');
     t.ok(/Nota fiscal/.test(p) && /_pt/.test(p), 'cliente vê a nota e a página se atualiza sozinha');
   } },
+  { nome: 'R-215: frete não é item separado no PDV — entra no valor da peça', bug: 'venda do PDV saía com item FRETE CORREIOS avulso (a loja não tem produto frete)', rodar: async ({ t, ler }) => {
+    const f = ler('promo-api.ts');
+    t.ok(/valorUnitario: r2\(num\(it\.preco\) \+ num\(p\.frete\)\)/.test(f), 'valor da peça = preço + frete');
+    t.ok(!/FRETE CORREIOS "/.test(f), 'sem item de frete avulso');
+  } },
   { nome: 'R-215: rastreio automático a cada 30 min', bug: 'cliente só via o rastreio se alguém clicasse em Atualizar', rodar: async ({ t, ler }) => {
     const f = ler('promo-api.ts');
     t.ok(/op === "cronRastrear"/.test(f) && /promo_cron_token/.test(f) && /atualizarRastreio\(p\)/.test(f), 'cronRastrear protegido por token');
