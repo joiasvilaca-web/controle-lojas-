@@ -919,11 +919,44 @@
             + '</div>';
         }).join('') + '</div>';
   }
+  /* 10/12 (R-220, diretoria): pedido da Promoção PAGO e ainda sem conferência vira recado do sistema para a diretoria e as gerentes (some sozinho quando o financeiro confere e lança a nota). */
+  async function apiAg(body){
+    try{ var r = await fetch(URL_FN('agenda-tarefas'), { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify(Object.assign({ senha:S.senha }, body)) }); return await r.json(); }
+    catch(e){ return { ok:false }; }
+  }
+  async function recadosPromo(){
+    if(!(S.user && (S.user.nivel === 'diretoria' || S.user.nivel === 'gerente'))) return [];
+    var r = await apiAg({ op:'avisoPromo' });
+    var itens = (r && r.ok && Array.isArray(r.itens)) ? r.itens : [];
+    return itens.map(function(p){
+      return { id:'sis:promo:' + p.numero, tipo:'pendencia', origem:'sistema', de:'Sistema', podeMarcarLido:false,
+        titulo:'Pagamento confirmado: pedido #' + p.numero + ' da Promoção',
+        texto:(p.cliente ? p.cliente + ' pagou' : 'Pedido pago') + (p.item ? ' (' + p.item + ')' : '') + '. Falta o financeiro conferir e lançar o nº da nota em PDV > Serviço On Line > Promoção > Pedidos.' };
+    });
+  }
   async function carregarRecados(){
     var r = await apiX({ op:'recados' });
-    S.recados = (r && r.ok && Array.isArray(r.recados)) ? r.recados : [];
+    var lista = (r && r.ok && Array.isArray(r.recados)) ? r.recados : [];
+    try{ lista = (await recadosPromo()).concat(lista); }catch(e){}
+    S.recados = lista;
     pintarFab();
     return S.recados;
+  }
+  /* exceção à pausa (R-174): avisa no balão, no máx. 1x por hora, quando há pagamento da Promoção esperando conferência */
+  async function avisarPromoPago(){
+    try{
+      if(S.aberto || !(S.user && (S.user.nivel === 'diretoria' || S.user.nivel === 'gerente'))) return;
+      await carregarCientes();
+      var P = (S.recados || []).filter(function(x){ return String(x.id).indexOf('sis:promo:') === 0; });
+      if(!P.length) return;
+      var k = 'sis:promopago:' + P.map(function(x){ return x.id; }).sort().join(',');
+      if(silenciado(k)) return;
+      var kh = 'copiloto_promopago_' + S.user.id, ult = Number(ls(kh) || 0);
+      if(Date.now() - ult < 3600000) return;
+      ls(kh, String(Date.now()));
+      balao('<div class="cp-txt"><b>' + (P.length === 1 ? 'Pagamento confirmado na Promoção:' : P.length + ' pagamentos confirmados na Promoção:') + '</b> ' + esc(P.length === 1 ? P[0].titulo.replace('Pagamento confirmado: ', '') + '. ' : '') + 'falta conferir e lançar a nota.</div>',
+        '<button type="button" class="cp-b" data-cp="abrir">Ver</button>', true, 25000, { key:k, prio:2, rotulo:'Ciente', servidor:true });
+    }catch(e){ console.error('copiloto promo', e); }
   }
   function ligarRecados(c){
     c.querySelectorAll('[data-cp-cient]').forEach(function(b){ b.onclick = function(){ silenciar(b.dataset.cpCient, true); fecharBalao(); desenhar(); }; });
@@ -1286,11 +1319,11 @@
     var b = document.createElement('button'); b.type = 'button'; b.id = 'cpFab'; b.className = 'cp-fab';
     b.onclick = function(){ if(S.aberto) fecharPainel(); else abrirPainel(); };
     document.body.appendChild(b); pintarFab();
-    if(!ehOficina()) carregarRecados().catch(function(){});   // recado/pendência já aparece no contador do botão
+    if(!ehOficina()) carregarRecados().then(function(){ avisarPromoPago(); }).catch(function(){});   // recado/pendência já aparece no contador do botão; 10/12 (R-220): avisa pagamento da Promoção
     if(ehAdm()){ carregarControles().then(function(){ talvezDica(); }).catch(function(){}); }   // 23/11
     else setTimeout(talvezDica, 9000);   // saudação do dia; as outras dicas vêm ao abrir os módulos
     setTimeout(function(){ avisosIniciais().catch(function(){}); }, 3500);   // v6: aula nova / avisos da diretoria
-    clearInterval(vigia); vigia = setInterval(function(){ if(!document.hidden && !S.aberto){ carregarRecados().catch(function(){}); if(ehAdm()) carregarControles().catch(function(){}); else if(!ehOficina()) carregarLicoes().catch(function(){}); } }, 10*60000);
+    clearInterval(vigia); vigia = setInterval(function(){ if(!document.hidden && !S.aberto){ carregarRecados().then(function(){ avisarPromoPago(); }).catch(function(){}); if(ehAdm()) carregarControles().catch(function(){}); else if(!ehOficina()) carregarLicoes().catch(function(){}); } }, 10*60000);
   }
   function parar(){
     clearInterval(vigia); vigia = null; clearTimeout(S._balaoAdiado); fecharBalao(); fecharPainel();

@@ -8,6 +8,7 @@
 <script src="formato.js"></script>
 <script src="avisos-core.js"></script>
 <script src="recado-cliente.js"></script>
+<script src="cadastro-rapido-cliente.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Agenda — Gestão e Controle</title>
@@ -910,6 +911,7 @@ function agCardHtml(t){
       ${t.origem==='chat'?`<span class="ag-chat" title="Esta tarefa foi criada numa conversa do CHAT">${icn('mensagem',{tam:12})}CHAT</span>`:''}
       ${t.classificacao!=='normal'?`<span class="ag-cls c-${t.classificacao}">${AG_CLASSES[t.classificacao]}</span>`:''}
       ${t.data?`<span class="dt">${icn('calendario',{tam:12})}${agFmtData(t.data)}${t.hora?' '+escapeHtml(t.hora):''}</span>`:''}
+      ${t.cliente?`<span class="ag-tag" title="Cliente para avisar${t.produto?': '+escapeHtml(t.produto.nome):''}">${escapeHtml(t.cliente.nome)}${t.produto?' · '+escapeHtml(t.produto.nome):''}${t.retorno&&t.retorno.enviadoEm?' · avisado ✓':(t.retorno&&t.retorno.mensagem?' · falta avisar':'')}</span>`:''}
       ${quem?`<span>${escapeHtml(quem)}</span>`:''}
       ${((estado.ag.cont||{})[t.id]||{}).c?`<span title="Comentários">${((estado.ag.cont||{})[t.id]).c} coment.</span>`:''}${((estado.ag.cont||{})[t.id]||{}).a?`<span title="Anexos">${((estado.ag.cont||{})[t.id]).a} anexo(s)</span>`:''}
     </div>
@@ -1103,6 +1105,21 @@ function agEditar(t, dataPadrao, modelo){
     ${!souCriador?`<p class="muted" style="margin:-6px 0 10px;">Criada por <b>${escapeHtml(t.criador_nome||'—')}</b>. Você pode mudar o andamento e os detalhes; quem enxerga a tarefa só quem criou muda.</p>`:''}
     <div class="field"><label>Título</label><input id="agfTitulo" maxlength="200" value="${escapeHtml(t.titulo||'')}" placeholder="Ex.: Ligar para a cliente da O.S. MC12P"></div>
     <div class="field"><label>Detalhes</label><textarea id="agfDesc" rows="3" maxlength="4000" placeholder="Opcional">${escapeHtml(t.descricao||'')}</textarea></div>
+    <div class="field" id="agfCliBox" style="border:1px dashed var(--line-strong);border-radius:10px;padding:10px 12px;">
+      <label>Cliente e retorno <span class="muted" style="font-weight:400;">(para avisar o cliente de algo que ele pediu)</span></label>
+      <div id="agfCliSel"></div>
+      <input id="agfCliBusca" autocomplete="off" placeholder="Buscar cliente por nome ou telefone" style="margin-top:6px;">
+      <div id="agfCliLista" style="max-height:170px;overflow:auto;"></div>
+      <div id="agfCliNovo"></div>
+      <div id="agfProdSel" style="margin-top:8px;"></div>
+      <input id="agfProdBusca" autocomplete="off" placeholder="Produto (opcional): buscar no cadastro ou digitar o nome" style="margin-top:6px;">
+      <div id="agfProdLista" style="max-height:170px;overflow:auto;"></div>
+      <label style="margin-top:8px;display:block;">Mensagem para o cliente <span class="muted" style="font-weight:400;">(use a Data abaixo como o dia de avisar)</span></label>
+      <textarea id="agfRetMsg" rows="3" maxlength="1000" placeholder="Ex.: Sua aliança já chegou! Pode passar na loja quando quiser.">${escapeHtml((t.retorno && t.retorno.mensagem) || '')}</textarea>
+      <div id="agfRetPrevia" class="muted" style="white-space:pre-wrap;font-size:12.5px;margin-top:6px;"></div>
+      <div id="agfRetStatus" class="muted" style="font-size:12.5px;margin-top:6px;"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;"><button type="button" class="btn btn-accent btn-sm" id="agfRetEnviar">Enviar agora pelo WhatsApp</button></div>
+    </div>
     <div class="field"><label>Quem vê</label><div class="ag-tipo-op" id="agfTipo">
       ${Object.entries(AG_TIPOS).map(([k,x])=>`<label class="t-${k} ${t.tipo===k?'on':''}"><input type="radio" name="agfTipo" value="${k}" ${t.tipo===k?'checked':''} ${souCriador?'':'disabled'}><b>${x.nome}</b>${x.desc}</label>`).join('')}
     </div></div>
@@ -1143,26 +1160,121 @@ function agEditar(t, dataPadrao, modelo){
     if(!r || !r.ok){ showToast((r && r.error) || 'Não consegui excluir.'); return; }
     estado.ag.tarefas = estado.ag.tarefas.filter(x=>x.id!==t.id); fecharModal(); agRender(); showToast('Tarefa excluída');
   };
-  document.getElementById('agfSalvar').onclick = async ()=>{
-    const tarefa = {
-      id: t.id || undefined,
-      titulo: document.getElementById('agfTitulo').value.trim(),
-      descricao: document.getElementById('agfDesc').value.trim(),
-      tipo: tipoAtual(),
-      loja_id: document.getElementById('agfLoja').value,
-      participantes: [...document.querySelectorAll('#agfPessoasBox input:checked')].map(x=>x.value),
-      classificacao: document.getElementById('agfCls').value,
-      coluna: document.getElementById('agfCol').value,
-      data: document.getElementById('agfData').value || null,
-      hora: document.getElementById('agfHora').value || null,
-      concluida_em: t.concluida_em || undefined,
-    };
-    const erro = document.getElementById('agfErro');
+  /* ---- R-220: cliente + produto + mensagem de retorno ---- */
+  let cliSel = t.cliente || null, prodSel = t.produto || null, retEnviado = (t.retorno && t.retorno.enviadoEm) ? t.retorno : null;
+  const telDig = v=> String(v||'').replace(/\D/g,'');
+  const telFmt = v=>{ let d = telDig(v); if(d.length===13 && d.startsWith('55')) d = d.slice(2); return d.length===11 ? `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}` : String(v||''); };
+  const pintaCli = ()=>{
+    document.getElementById('agfCliSel').innerHTML = cliSel ? `<div class="ag-tag" style="display:inline-flex;gap:8px;align-items:center;padding:6px 10px;"><b>${escapeHtml(cliSel.nome)}</b> · ${escapeHtml(telFmt(cliSel.telefone)||'sem telefone')} <button type="button" class="btn btn-ghost btn-sm" id="agfCliTirar">Trocar</button></div>` : '';
+    const tir = document.getElementById('agfCliTirar'); if(tir) tir.onclick = ()=>{ cliSel = null; pintaCli(); previa(); };
+    document.getElementById('agfCliBusca').style.display = cliSel ? 'none' : '';
+    document.getElementById('agfCliNovo').style.display = cliSel ? 'none' : '';
+    if(cliSel) document.getElementById('agfCliLista').innerHTML = '';
+  };
+  const pintaProd = ()=>{
+    document.getElementById('agfProdSel').innerHTML = prodSel ? `<div class="ag-tag" style="display:inline-flex;gap:8px;align-items:center;padding:6px 10px;">Produto: <b>${escapeHtml(prodSel.nome)}</b>${prodSel.codigo?' · '+escapeHtml(prodSel.codigo):''} <button type="button" class="btn btn-ghost btn-sm" id="agfProdTirar">Tirar</button></div>` : '';
+    const tir = document.getElementById('agfProdTirar'); if(tir) tir.onclick = ()=>{ prodSel = null; pintaProd(); previa(); };
+    document.getElementById('agfProdBusca').style.display = prodSel ? 'none' : '';
+    if(prodSel) document.getElementById('agfProdLista').innerHTML = '';
+  };
+  const primeiroNome = n=>{ const x = String(n||'').trim().split(/\s+/)[0]||''; return x ? x.charAt(0).toUpperCase()+x.slice(1).toLowerCase() : ''; };
+  const textoRetorno = ()=>{
+    const msg = document.getElementById('agfRetMsg').value.trim(); if(!msg || !cliSel) return '';
+    const u = currentUser || {}; const loja = agNomeLoja(document.getElementById('agfLoja').value) || '';
+    return `Olá, ${primeiroNome(cliSel.nome)}!\n\n${msg}${prodSel ? '\n\nProduto: '+prodSel.nome : ''}\n\n—\n${(u.apelido||u.nome||'')}${loja?' · '+loja:''}\nPara continuar a conversa, é só responder esta mensagem.`;
+  };
+  const previa = ()=>{
+    const tx = textoRetorno();
+    document.getElementById('agfRetPrevia').textContent = tx ? 'Como o cliente vai receber:\n'+tx : '';
+    const st = document.getElementById('agfRetStatus');
+    st.textContent = retEnviado ? 'Enviada em '+new Date(retEnviado.enviadoEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+(retEnviado.enviadoPor?' por '+retEnviado.enviadoPor:'')+'. Se mudar o texto, dá para enviar de novo.' : '';
+    document.getElementById('agfRetEnviar').disabled = !tx;
+  };
+  document.getElementById('agfRetMsg').addEventListener('input', ()=>{ if(retEnviado && document.getElementById('agfRetMsg').value.trim() !== ((t.retorno||{}).mensagem||'')) retEnviado = null; previa(); });
+  document.getElementById('agfLoja').addEventListener('change', previa);
+  pintaCli(); pintaProd(); previa();
+  // busca de cliente no cadastro (regra única de busca do app) + cadastro rápido (nome e celular)
+  let cliTimer = null;
+  document.getElementById('agfCliBusca').addEventListener('input', ()=>{
+    clearTimeout(cliTimer); const box = document.getElementById('agfCliLista'); const termo = document.getElementById('agfCliBusca').value.trim();
+    if(termo.length < 2){ box.innerHTML = ''; return; }
+    cliTimer = setTimeout(async ()=>{
+      const rs = await Busca.clientes(SUPABASE_URL + '/functions/v1/db-gateway', SUPABASE_ANON_KEY, __gatewaySenha, { op:'searchClients', params:{ termo } });
+      const lista = ((rs && rs.data) || []).slice(0, 12);
+      box.innerHTML = lista.length ? lista.map((c,k)=>`<button type="button" class="msg-salva-item" data-k="${k}" style="width:100%;text-align:left;cursor:pointer;background:none;padding:6px 4px;border:0;border-bottom:1px solid var(--line);"><b>${escapeHtml(c.nome||'')}</b> <span class="muted">${escapeHtml(telFmt(c.telefone)||'sem telefone')}</span></button>`).join('') : '<div class="muted" style="padding:6px 2px;">Não achei no cadastro. Use "Cadastrar cliente novo" abaixo.</div>';
+      box.querySelectorAll('[data-k]').forEach(b=> b.onclick = ()=>{ const c = lista[Number(b.dataset.k)]; cliSel = { id:c.id||null, nome:c.nome||'', telefone:c.telefone||'' }; box.innerHTML=''; document.getElementById('agfCliBusca').value=''; pintaCli(); previa(); });
+    }, 200);
+  });
+  if(window.CadastroRapidoCliente) CadastroRapidoCliente.montar(document.getElementById('agfCliNovo'), { gatewayCall: gatewayAg,
+    nomeAtual: ()=>{ const v = document.getElementById('agfCliBusca').value.trim(); return /\d{4}/.test(v) ? '' : v; },
+    aoCriar: c=>{ cliSel = { id:c.id||null, nome:c.nome||'', telefone:c.telefone||'' }; document.getElementById('agfCliLista').innerHTML=''; document.getElementById('agfCliBusca').value=''; pintaCli(); previa(); } });
+  // produto: busca no cadastro de produtos (carrega 1x ao digitar); se não achar, usa o texto digitado
+  const produtosCad = async ()=>{
+    if(estado.ag.prods) return estado.ag.prods;
+    const linhas = [];
+    for(let pg=0; pg<100; pg++){ const r = await gatewayAg({ op:'selectPage', table:'produtos_estoque', params:{ from: linhas.length, tamanho: 1000 } }); const lote = (r && r.data) || []; linhas.push(...lote); if(!r || r.error || r.fim || lote.length===0) break; }
+    return (estado.ag.prods = linhas.map(x=>x.payload).filter(Boolean).map(p=>({ id:p.id||'', nome:p.nome||'', codigo:p.codigoInterno||p.codigo||'' })));
+  };
+  let prodTimer = null;
+  document.getElementById('agfProdBusca').addEventListener('input', ()=>{
+    clearTimeout(prodTimer); const box = document.getElementById('agfProdLista'); const termo = document.getElementById('agfProdBusca').value.trim();
+    if(termo.length < 2){ box.innerHTML = ''; return; }
+    prodTimer = setTimeout(async ()=>{
+      box.innerHTML = '<div class="muted" style="padding:6px 2px;">Procurando…</div>';
+      const todos = await produtosCad(); if(document.getElementById('agfProdBusca').value.trim() !== termo) return;
+      const lista = Busca.filtrar(todos, termo, p=>[p.nome,p.codigo], { limite:15 });
+      box.innerHTML = lista.map((p,k)=>`<button type="button" data-k="${k}" style="width:100%;text-align:left;cursor:pointer;background:none;padding:6px 4px;border:0;border-bottom:1px solid var(--line);"><b>${escapeHtml(p.nome)}</b> <span class="muted">${escapeHtml(p.codigo||'')}</span></button>`).join('')
+        + `<button type="button" data-livre="1" style="width:100%;text-align:left;cursor:pointer;background:none;padding:6px 4px;border:0;">Usar o texto digitado: <b>${escapeHtml(termo)}</b></button>`;
+      box.querySelectorAll('[data-k]').forEach(b=> b.onclick = ()=>{ const p = lista[Number(b.dataset.k)]; prodSel = { id:p.id||null, nome:p.nome, codigo:p.codigo||null }; box.innerHTML=''; document.getElementById('agfProdBusca').value=''; pintaProd(); previa(); });
+      box.querySelector('[data-livre]').onclick = ()=>{ prodSel = { id:null, nome:termo, codigo:null }; box.innerHTML=''; document.getElementById('agfProdBusca').value=''; pintaProd(); previa(); };
+    }, 250);
+  });
+  const montaTarefa = ()=>({
+    id: t.id || undefined,
+    titulo: document.getElementById('agfTitulo').value.trim(),
+    descricao: document.getElementById('agfDesc').value.trim(),
+    tipo: tipoAtual(),
+    loja_id: document.getElementById('agfLoja').value,
+    participantes: [...document.querySelectorAll('#agfPessoasBox input:checked')].map(x=>x.value),
+    classificacao: document.getElementById('agfCls').value,
+    coluna: document.getElementById('agfCol').value,
+    data: document.getElementById('agfData').value || null,
+    hora: document.getElementById('agfHora').value || null,
+    concluida_em: t.concluida_em || undefined,
+    cliente: cliSel, produto: prodSel,
+    retorno: { data: document.getElementById('agfData').value || null, mensagem: document.getElementById('agfRetMsg').value.trim() },
+  });
+  const gravar = async ()=>{
+    const tarefa = montaTarefa(); const erro = document.getElementById('agfErro');
     const r = await tarefasApi({ op:'salvar', tarefa });
-    if(!r || !r.ok){ erro.textContent = (r && r.error) || 'Não consegui salvar.'; erro.style.display='block'; return; }
-    const salvo = { ...r.data, posso_excluir: nova ? true : t.posso_excluir };
+    if(!r || !r.ok){ erro.textContent = (r && r.error) || 'Não consegui salvar.'; erro.style.display='block'; return null; }
+    erro.style.display='none';
+    const salvo = { ...r.data, posso_excluir: (t.id ? t.posso_excluir : true) };
     const i = estado.ag.tarefas.findIndex(x=>x.id===salvo.id);
     if(i>=0) estado.ag.tarefas[i] = salvo; else estado.ag.tarefas.push(salvo);
+    t = salvo; return salvo;
+  };
+  document.getElementById('agfRetEnviar').onclick = async function(){
+    const b = this, tx = textoRetorno(); if(!tx) return;
+    if(!telDig(cliSel.telefone)){ showToast('Este cliente não tem telefone: complete o cadastro.'); return; }
+    b.disabled = true;
+    try{
+      const salvo = await gravar(); if(!salvo) return;
+      let r = null;
+      try{
+        const res = await fetch(SUPABASE_URL + '/functions/v1/enviar-via', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY },
+          body: JSON.stringify({ senha:__gatewaySenha, telefone:cliSel.telefone, cliente:cliSel.nome||'', texto:tx, tipo:'chamar_cliente', registroId:cliSel.id||salvo.id, via:'RETORNO AGENDA' }) });
+        r = await res.json().catch(()=>({}));
+      }catch(e){ r = { erro:'Sem conexão.' }; }
+      if(r && r.ok){
+        const m = await tarefasApi({ op:'retornoEnviado', id:salvo.id });
+        if(m && m.ok){ const i = estado.ag.tarefas.findIndex(x=>x.id===salvo.id); if(i>=0) estado.ag.tarefas[i] = m.data; retEnviado = m.data.retorno; t = m.data; }
+        showToast('Mensagem enviada ✓', 4000); previa(); agRender();
+      } else showToast('Não enviou: ' + ((r && (r.erro||r.error)) || 'erro desconhecido') + ' Tente de novo.', 6000);
+    } finally { b.disabled = !textoRetorno(); }
+  };
+  document.getElementById('agfSalvar').onclick = async ()=>{
+    const salvo = await gravar(); if(!salvo) return;
     fecharModal(); agRender(); showToast(nova ? 'Tarefa criada' : 'Tarefa salva');
   };
   document.getElementById('agfTitulo').focus();

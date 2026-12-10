@@ -4,12 +4,14 @@
 //   privada       → só quem criou
 //   loja          → quem criou + gerente (das lojas dele; sem lojas = todas) + diretoria
 //   compartilhada → quem criou + participantes
+// v15 (10/12, R-220): TAREFA COM CLIENTE — `cliente` {id,nome,telefone}, `produto` {id,nome,codigo} e `retorno` {data,mensagem,enviadoEm,enviadoPor} (aviso ao cliente do que ele pediu; compartilha como qualquer tarefa).
+//   op `retornoEnviado` grava que a mensagem saiu (quem vê a tarefa pode enviar, sempre por clique). op `avisoPromo` (diretoria/gerência) = pedidos da Promoção pagos e sem conferência, para o Vilacinha.
 // v14 (25/11): BAIXAR tarefa finalizada. op `baixar` (só tarefa em "feito"): quem criou baixa para TODOS (baixada_em); colaborador baixa só para si (baixada_por[id]).
 //   op `reativar` devolve a tarefa ao quadro em outro andamento (criador limpa a baixa de todos; colaborador só a dele). listar devolve baixada_para_mim, baixada_data,
 //   baixada_global, posso_reativar. Sair de "feito" (mover/salvar/sincCrm) limpa as baixas.
 // v13 (23/11): minhasVias devolve serviceTypeId nos pedidos (os três ramos), para o filtro por tipo de serviço no calendário.
 // v12 (18/11): minhasVias aceita `escopo` (minhas | loja | todas) para o calendário.
-// Ops: init, listar, salvar, mover, baixar, reativar, excluir, lembretes, minhasVias, avisos, agendaCiente
+// Ops: init, listar, salvar, mover, baixar, reativar, excluir, lembretes, minhasVias, avisos, agendaCiente, retornoEnviado, avisoPromo
 // v11 (18/11): AVISOS da agenda (PAINEL › Avisos). op `avisos` devolve o que a pessoa (criadora ou participante, tarefa não feita) precisa ver ao abrir o sistema:
 //   compartilhada = recebeu um compartilhamento há menos de 24 h e ainda não deu ciente (`cientes`; início em `participantes_em`);
 //   amanha = vence amanhã; hoje = vence hoje; atrasada = venceu nos últimos 7 dias. Datas no fuso de São Paulo. op `agendaCiente` dá o ciente (função SQL atômica).
@@ -43,6 +45,9 @@ function lojasDaSessao(u: any, token: string): string[] {
 }
 const texto = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
 const dataOk = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null;
+const soDig = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+const clienteOk = (c: any) => (c && texto(c.nome, 120)) ? { id: texto(c.id, 80) || null, nome: texto(c.nome, 120), telefone: texto(c.telefone, 30) } : null;
+const produtoOk = (p: any) => (p && texto(p.nome, 200)) ? { id: texto(p.id, 80) || null, nome: texto(p.nome, 200), codigo: texto(p.codigo, 60) || null } : null;
 const horaOk = (v: unknown) => /^\d{2}:\d{2}$/.test(String(v || "")) ? String(v) : null;
 
 Deno.serve(async (req: Request) => {
@@ -142,6 +147,13 @@ Deno.serve(async (req: Request) => {
         coluna, data: dataOk(t.data), hora: horaOk(t.hora), updated_at: new Date().toISOString(),
         concluida_em: coluna === "feito" ? (t.concluida_em || new Date().toISOString()) : null,
       };
+      // v15 (R-220): cliente + produto + mensagem de retorno (o que já foi enviado fica gravado e não se perde ao editar)
+      if ("cliente" in t || "produto" in t || "retorno" in t) {   // só quando a tela da Agenda manda (outras telas não apagam)
+        campos.cliente = clienteOk(t.cliente); campos.produto = produtoOk(t.produto);
+        const rt = t.retorno || {}; const msg = texto(rt.mensagem, 1000);
+        if (campos.cliente && !soDig((campos.cliente as any).telefone) && msg) return json({ error: "Este cliente não tem telefone: complete o cadastro para enviar a mensagem." }, 400);
+        campos.retorno = (msg || dataOk(rt.data)) ? { data: dataOk(rt.data), mensagem: msg || null } : null;
+      }
       if (coluna !== "feito") { campos.baixada_em = null; campos.baixada_por = {}; }   // v14: saiu de "feito" → volta ao quadro de todos
       if (t.id) {
         const { data: atual } = await admin.from("agenda_tarefas").select("*").eq("id", t.id).maybeSingle();
@@ -151,6 +163,7 @@ Deno.serve(async (req: Request) => {
           for (const id of parts) if (!em[id] || !(atual.participantes || []).includes(id)) { em[id] = agoraIso; delete ci[id]; }
           for (const id of Object.keys(em)) if (!parts.includes(id)) { delete em[id]; delete ci[id]; }
           campos.participantes_em = em; campos.cientes = ci; }
+        if (campos.retorno && (campos.retorno as any).mensagem && atual.retorno && atual.retorno.enviadoEm && atual.retorno.mensagem === (campos.retorno as any).mensagem) campos.retorno = { ...(campos.retorno as any), enviadoEm: atual.retorno.enviadoEm, enviadoPor: atual.retorno.enviadoPor || null };
         const { data, error } = await admin.from("agenda_tarefas").update(campos).eq("id", t.id).select().single();
         if (error) throw error;
         return json({ ok: true, data });
@@ -162,6 +175,22 @@ Deno.serve(async (req: Request) => {
       const { data, error } = await admin.from("agenda_tarefas").insert({ ...campos, criador_id: meuId, criador_nome: meuNome }).select().single();
       if (error) throw error;
       return json({ ok: true, data });
+    }
+
+    if (b.op === "retornoEnviado") {
+      const { data: atual } = await admin.from("agenda_tarefas").select("*").eq("id", String(b.id || "")).maybeSingle();
+      if (!atual || !podeVer(atual)) return json({ error: "Tarefa não encontrada." }, 404);
+      if (!atual.retorno || !atual.retorno.mensagem) return json({ error: "Esta tarefa não tem mensagem de retorno." }, 400);
+      const retorno = { ...atual.retorno, enviadoEm: new Date().toISOString(), enviadoPor: meuNome };
+      const { data, error } = await admin.from("agenda_tarefas").update({ retorno, updated_at: new Date().toISOString() }).eq("id", atual.id).select().single();
+      if (error) throw error;
+      return json({ ok: true, data: { ...data, ...extras(data) } });
+    }
+
+    if (b.op === "avisoPromo") {
+      if (!(ehDiretoria || ehGerente)) return json({ ok: true, itens: [] });
+      const { data: ps } = await admin.from("site_pedidos").select("numero,cliente,itens,pagamento,created_at").eq("origem", "promo").eq("status", "pago").order("created_at", { ascending: true }).limit(30);
+      return json({ ok: true, itens: (ps || []).map((p: any) => ({ numero: p.numero, cliente: String((p.cliente || {}).nome || ""), item: String(((p.itens || [])[0] || {}).nome || ""), pagoEm: (p.pagamento || {}).pagoEm || p.created_at })) });
     }
 
     if (b.op === "mover") {
