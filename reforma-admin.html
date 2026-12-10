@@ -1609,24 +1609,31 @@ function pmFormulario(p){
 async function pmPedidos(){
   const box = document.getElementById('pmCorpo'); box.innerHTML = '<div class="carregando">Carregando pedidos…</div>';
   let r; try{ r = await pmApi('admPedidos'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div>'; return; }
-  const nomes = { reservado:'Reservado', aguardando_pagamento:'Aguardando pagamento', pago:'PAGO — separar', separado:'Separado', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Expirado' };
+  const nomes = { reservado:'Reservado', aguardando_pagamento:'Aguardando pagamento', pago:'PAGO — financeiro conferir', conferido:'Conferido — embalar e despachar', separado:'Embalado', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Expirado' };
   const quando = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
   box.innerHTML = (r.pedidos||[]).length ? (r.pedidos||[]).map(p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{};
     return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
       <div>${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
       <div class="muted">${escapeHtml(c.nome||'')} · ${escapeHtml(c.telefone||'')} · ${escapeHtml(c.email||'')}</div>
-      <div class="muted">${e.tipo==='correios' ? 'Correios '+escapeHtml(e.servico||'')+' → '+escapeHtml([e.endereco&&e.endereco.logradouro, e.endereco&&e.endereco.numero, e.endereco&&e.endereco.bairro, e.endereco&&e.endereco.cidade, e.endereco&&e.endereco.uf, e.endereco&&e.endereco.cep].filter(Boolean).join(', '))+(e.codigoRastreio?' · rastreio <b>'+escapeHtml(e.codigoRastreio)+'</b>':'') : 'Retira na '+escapeHtml(pmNomeLoja(e.lojaRetiradaId))}${p.pagamento&&p.pagamento.codigoVia?' · venda '+escapeHtml(p.pagamento.codigoVia):''}</div>
+      <div class="muted">${e.tipo==='correios' ? 'Correios '+escapeHtml(e.servico||'')+' → '+escapeHtml([e.endereco&&e.endereco.logradouro, e.endereco&&e.endereco.numero, e.endereco&&e.endereco.bairro, e.endereco&&e.endereco.cidade, e.endereco&&e.endereco.uf, e.endereco&&e.endereco.cep].filter(Boolean).join(', '))+(e.codigoRastreio?' · rastreio <b>'+escapeHtml(e.codigoRastreio)+'</b>':'') : 'Retira na '+escapeHtml(pmNomeLoja(e.lojaRetiradaId))}${p.pagamento&&p.pagamento.codigoVia?' · venda '+escapeHtml(p.pagamento.codigoVia):''}${p.pagamento&&p.pagamento.numeroNota?' · nota nº '+escapeHtml(p.pagamento.numeroNota):''}${p.pagamento&&p.pagamento.estorno?' · <b>dinheiro devolvido</b>':''}</div>
+      ${(p.historico||[]).length ? '<details class="muted"><summary>Histórico</summary>'+(p.historico||[]).map(x=>'<div>'+escapeHtml(String(x.em||'').replace('T',' ').slice(0,16))+' · '+escapeHtml(x.acao||'')+(x.por?' ('+escapeHtml(x.por)+')':'')+'</div>').join('')+'</details>' : ''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-        ${e.tipo==='correios' && ['pago','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
+        ${['pago','conferido'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
+        ${e.tipo==='correios' && ['conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
-        ${e.tipo==='retirada' && ['pago','separado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">Entregue (código)</button>` : ''}
-        ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar</button>` : ''}
+        ${e.tipo==='retirada' && ['conferido','separado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">Entregue (código)</button>` : ''}
+        ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar venda</button>` : ''}
       </div></div>`; }).join('') : '<div class="card">Nenhum pedido ainda.</div>';
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
   box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admEtiqueta', { id:b.dataset.pmet }), 'Etiqueta gerada.'));
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
-  box.querySelectorAll('[data-pmcan]').forEach(b=> b.onclick = ()=>{ if(confirm('Cancelar este pedido? Se já foi pago, estorne na Vindi e cancele a venda no PDV.')) acao(()=> pmApi('admStatus', { id:b.dataset.pmcan, status:'cancelado' }), 'Cancelado.'); });
+  box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=>{ const n = prompt('Número da nota fiscal emitida para este pedido:', b.dataset.nota||''); if(n && n.trim()) acao(()=> pmApi('admConferir', { id:b.dataset.pmconf, numeroNota:n.trim() }), 'Conferido. Pode embalar e despachar.'); });
+  box.querySelectorAll('[data-pmcan]').forEach(b=> b.onclick = async ()=>{
+    const motivo = prompt('Cancelar a venda? Se já foi paga, o dinheiro é devolvido ao cliente pelo gateway (Pix/cartão), a venda do PDV é cancelada e a peça volta ao estoque.\n\nMotivo do cancelamento:'); if(motivo===null) return;
+    try{ await pmApi('admCancelar', { id:b.dataset.pmcan, motivo:motivo.trim() }); showToast('Venda cancelada e valor devolvido.'); pmPedidos(); }
+    catch(e){ if(/Nada foi cancelado/.test(e.message) && confirm(e.message+'\n\nJá estornou pelo painel do gateway? OK = cancelar a venda marcando que o estorno foi feito à mão.')){ try{ await pmApi('admCancelar', { id:b.dataset.pmcan, motivo:motivo.trim(), estornadoManual:true }); showToast('Cancelado (estorno manual).'); pmPedidos(); }catch(e2){ showToast(e2.message, 6000); } } else showToast(e.message, 8000); }
+  });
 }
 function pmConfig(){
   const box = document.getElementById('pmCorpo'); const c = PM.config || {}; const lj = c.lojas || {}; const sg = PM.segredos || {}; const dir = PM.diretoria;

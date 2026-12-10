@@ -61,7 +61,7 @@
   var P = null, st = { receber:'correios', servico:null, metodo:'pix', token:null, poll:null };
   var qs = new URLSearchParams(location.search);
 
-  if (qs.get('pedido')) { mostrarPedido(qs.get('pedido')); return; }
+  if (qs.get('pedido')) { var _pt = qs.get('pedido'); mostrarPedido(_pt); setInterval(function(){ if (!document.hidden) mostrarPedido(_pt); }, 60000); return; }
 
   chamar('ver').then(function(d){
     if (!d || !d.ativa) { $('app').innerHTML = '<div class="card"><h2>Sem promoção agora</h2><p>Fique de olho no nosso Instagram para a próxima.</p><a class="bt vinho" href="/cliente">Voltar</a></div>'; return; }
@@ -74,7 +74,7 @@
       + (m.length > 1 ? '<div class="pontos" id="pontos">' + m.map(function(_,i){ return '<i'+(i?'':' class="on"')+'></i>'; }).join('') + '</div>' : '')
       + '<h1>'+esc(p.titulo)+'</h1>' + (p.descricao ? '<p class="desc">'+esc(p.descricao)+'</p>' : '')
       + '<div class="preco">' + (p.precoCheio > p.precoPromo ? '<s>'+moeda(p.precoCheio)+'</s>' : '') + '<b>'+moeda(p.precoPromo)+'</b></div>'
-      + (P.parcelasMax > 1 ? '<div class="muted">ou '+P.parcelasMax+'x de '+moeda(Math.round(p.precoPromo*(P.fatorCartao||1.2)*100)/100/P.parcelasMax)+' no cartão</div>' : '')
+      + (P.parcelasMax > 1 ? '<div class="muted">ou '+P.parcelasMax+'x de '+moeda(Math.round(p.precoPromo*(P.fatorCartao||1.2)*100)/100/P.parcelasMax)+' no cartão (+ frete)</div>' : '')
       + '<div class="restam'+(P.esgotado?' zero':'')+'">' + (P.esgotado ? 'ESGOTADO' : (P.restam === 1 ? 'Resta 1 peça!' : 'Restam '+P.restam+' peças')) + '</div>'
       + (p.fim ? '<div class="muted" id="contagem"></div>' : '')
       + (p.tipo ? '<a class="bt ouro" href="/provador?promo='+encodeURIComponent(p.id)+'">Experimentar</a>' : '')
@@ -118,6 +118,7 @@
       $('fretes').textContent = 'Calculando o frete…';
       chamar('frete', { cep:cep }).then(function(r){
         if (!r || r.error) { $('fretes').textContent = (r && r.error) || 'Não foi possível calcular o frete.'; st.servico = null; return; }
+        r.opcoes = r.opcoes.filter(function(o){ return !r.opcoes.some(function(x){ return x !== o && x.valor <= o.valor && (x.prazoDias||99) <= (o.prazoDias||99) && (x.valor < o.valor || (x.prazoDias||99) < (o.prazoDias||99)); }); }).sort(function(x,y){ return x.valor - y.valor; });   // R-215: opção mais cara e mais lenta que outra não aparece
         st.servico = r.opcoes[0] && r.opcoes[0].codigo;
         $('fretes').innerHTML = r.opcoes.map(function(o, i){ return '<label class="opc'+(i?'':' sel')+'" data-s="'+esc(o.codigo)+'"><input type="radio" name="srv"'+(i?'':' checked')+'> '+esc(o.servico)+' — '+(o.valor ? moeda(o.valor) : 'grátis')+(o.prazoDias ? ' · até '+o.prazoDias+' dias úteis' : '')+'</label>'; }).join('');
         [].forEach.call(document.querySelectorAll('.opc[data-s]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-s]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.servico = o.getAttribute('data-s'); }; });
@@ -140,7 +141,7 @@
 
   // ---------- passo 2: pagar ----------
   function passoPagar(r){
-    var tCart = Math.round(r.total*(P.fatorCartao||1.2)*100)/100; var parc = ''; for (var i = 1; i <= (P.parcelasMax||1); i++) parc += '<option value="'+i+'">'+i+'x de '+moeda(tCart/i)+'</option>';
+    var sub0 = P.promo.precoPromo, tCart = Math.round(sub0*(P.fatorCartao||1.2)*100)/100 + Math.round((r.total - sub0)*100)/100; var parc = ''; for (var i = 1; i <= (P.parcelasMax||1); i++) parc += '<option value="'+i+'">'+i+'x de '+moeda(tCart/i)+'</option>';
     $('checkout').innerHTML = '<div class="card"><h2>Pagamento</h2>'
       + '<div class="resumo total"><span>Total</span><span>'+moeda(r.total)+'</span></div>'
       + '<p class="muted">Sua peça está reservada até <b id="ate"></b>. Pedido nº '+esc(r.numero)+'.</p>'
@@ -186,16 +187,18 @@
   function mostrarPedido(token){
     chamar('status', { token:token }).then(function(s){
       if (!s || s.error) { $('app').innerHTML = '<div class="card"><h2>Pedido não encontrado</h2></div>'; return; }
-      var nomes = { reservado:'Aguardando pagamento', aguardando_pagamento:'Aguardando pagamento', pago:'Pago — preparando', separado:'Separado para envio', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Tempo de pagamento esgotado' };
+      var nomes = { reservado:'Aguardando pagamento', aguardando_pagamento:'Aguardando pagamento', pago:'Pagamento aprovado — em conferência', conferido:'Confirmado — preparando o envio', separado:'Embalado — saindo para envio', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Tempo de pagamento esgotado' };
       var e = s.envio || {};
       $('app').innerHTML = '<div class="card"><h2>Pedido nº '+esc(s.numero)+'</h2><p><b>'+esc(s.item)+'</b></p>'
         + '<div class="resumo"><span>Situação</span><b>'+esc(nomes[s.status]||s.status)+'</b></div>'
-        + '<div class="resumo"><span>Total</span><span>'+moeda(s.total)+'</span></div>'
+        + '<div class="resumo"><span>Total'+(s.pagoComo==='cartao' ? ' no cartão ('+(s.parcelas||1)+'x)' : (s.pagoComo==='pix' ? ' no Pix' : ''))+'</span><span>'+moeda(s.totalPago||s.total)+'</span></div>'
+        + (s.notaNumero ? '<div class="resumo"><span>Nota fiscal</span><b>nº '+esc(s.notaNumero)+'</b></div>' : '')
+        + (s.estornado ? '<p class="muted">O valor foi devolvido no seu meio de pagamento (o prazo para aparecer depende do banco/cartão).</p>' : '')
         + (e.tipo === 'correios' ? '<div class="resumo"><span>Envio</span><span>'+esc(e.servico||'Correios')+(e.prazoDias ? ' · até '+e.prazoDias+' dias úteis' : '')+'</span></div>'
           + (e.codigoRastreio ? '<div class="resumo"><span>Rastreio</span><b>'+esc(e.codigoRastreio)+'</b></div>' : '<p class="muted">O código de rastreio aparece aqui quando a peça for postada.</p>')
           + ((e.eventos||[]).length ? '<ul class="eventos">' + e.eventos.map(function(v){ return '<li><b>'+esc(v.descricao)+'</b><br><span class="muted">'+esc(String(v.em||'').replace('T',' ').slice(0,16))+' '+esc(v.local||'')+'</span></li>'; }).join('') + '</ul>' : '')
           : (e.codigoRetirada ? '<p>Código de retirada: <b style="font-size:22px">'+esc(e.codigoRetirada)+'</b></p>' : ''))
-        + '<p class="muted">Guarde este link para acompanhar o pedido.</p></div><a class="bt vinho" href="/cliente">Vilaça Joias</a>';
+        + '<p class="muted">Guarde este link: a situação se atualiza sozinha.</p></div><a class="bt vinho" href="/cliente">Vilaça Joias</a>';
     });
   }
 })();
