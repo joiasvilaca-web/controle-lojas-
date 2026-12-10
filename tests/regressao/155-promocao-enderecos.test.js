@@ -2,7 +2,7 @@
 module.exports = { casos: [
 { nome: 'R-217: link da Promoção tem "mesmo endereço" e entrega separada', bug: 'cliente não escolhia outro endereço de entrega', rodar: async ({ t, ler }) => {
   const f = ler('promo.html');
-  t.ok(/id="mesmoEnt"/.test(f) && /Entregar neste mesmo endereço/.test(f) && /lerEnd\(\$\('mesmoEnt'\)\.checked \? 'e' : 'x'\)/.test(f), 'checkbox e endereço de entrega');
+  t.ok(/data-mesmo="1"/.test(f) && /O endereço de entrega é o mesmo de correspondência\?/.test(f) && /lerEnd\(st\.mesmo === false \? 'x' : 'e'\)/.test(f), 'pergunta Sim/Não e endereço de entrega (R-234 substitui o checkbox)');
 } },
 { nome: 'R-217: servidor separa endereço do cadastro e de entrega e grava na venda', bug: 'via sem endereço de entrega', rodar: async ({ t, ler }) => {
   const f = ler('promo-api.ts');
