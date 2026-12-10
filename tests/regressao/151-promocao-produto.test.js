@@ -15,12 +15,14 @@ module.exports = { casos: [
     t.ok(P.paraIso('2026-12-10T08:00') === '2026-12-10T08:00:00-03:00' && P.deIso('2026-12-10T08:00:00-03:00') === '2026-12-10T08:00' && P.fmt(ini) === '10/12/2026 08:00', 'datas em horário de Brasília');
   } },
   { nome: 'R-213: botão no produto, PDV, etiqueta, consulta e site usam a promoção', bug: 'promoção definida mas ignorada em alguma tela', rodar: async ({ t, ler }) => {
-    const i = ler('index.html'), v = ler('vendas.html'), c = ler('consulta-preco.html'), s = ler('site-public.ts');
+    const o = ler('orcamentos.html'), b = ler('buscador-api.ts'), i = ler('index.html'), v = ler('vendas.html'), c = ler('consulta-preco.html'), s = ler('site-public.ts');
     t.ok(/id="pe_promoWrap"/.test(i) && /id="pe_btnPromo"/.test(i) && /id="pe_btnPromoFim"/.test(i) && /'Em promoção'/.test(i), 'botões Em promoção / Finalizar no produto');
     t.ok(/currentUser\.nivel==='diretoria' \|\| currentUser\.nivel==='gerente'/.test(i.split('function renderPromoProduto')[1].slice(0, 400)), 'só gerente e diretoria');
     t.ok(/promocao: \(d\.promocao && !d\.promocao\.encerrada\) \? d\.promocao : null/.test(i) && /PromoProduto\.calcular\(d, valorProduto, vt\.desconto\)/.test(i), 'salva no produto e troca desconto atual/valor de venda');
     t.ok(/PromoProduto\.calcular\(produto, tabela, desc\)/.test(i), 'etiqueta usa a promoção');
     t.ok(/PromoProduto\.calcular\(produto, _b, _d\)/.test(v) && /promo-produto\.js/.test(v), 'PDV aplica o desconto da promoção');
+    t.ok(/PromoProduto\.calcular\(produto, _b, _d\)/.test(o) && /promo-produto\.js/.test(o), 'Orçamento aplica o desconto da promoção');
+    t.ok(/emPromo \? brl2\(vProm\)/.test(b) && /promocaoValor/.test(b), 'assistente de busca mostra o valor promocional');
     t.ok(/precoHtml\(p\)/.test(c) && /promo-produto\.js/.test(c), 'consulta de preço mostra a promoção');
     t.ok(/"promocao"\]/.test(s) && /precoDe: preco < base \? base/.test(s), 'site mostra preço promocional e o antigo riscado');
   } },
