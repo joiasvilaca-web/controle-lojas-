@@ -6,6 +6,7 @@
 <script src="leitor-codigo.js"></script>
 <script src="maiusculas.js"></script>
 <script src="icones.js"></script>
+<script src="promo-produto.js"></script>
 <script src="cupom.js"></script>
 <script src="formato.js"></script>
 <script src="ouro-core.js"></script>
@@ -6483,6 +6484,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     estoquePorLoja: base && base.estoquePorLoja ? {...base.estoquePorLoja} : (base && base.estoque ? estoqueLegadoDivididoPorLoja(base.estoque) : {}),
     custo: base && base.custo!==undefined ? base.custo : null,
     precoVenda: base && base.precoVenda!==undefined ? base.precoVenda : null,
+    promocao: base && base.promocao ? JSON.parse(JSON.stringify(base.promocao)) : null,   // 10/12 (R-213): promoção do produto
     // Pedra (categoria PEDRA): custo base em US$, multiplicador e se a cravação já está somada no preço.
     pedraCalc: { custoUSD:0, mult:2.2, cravacao:false, ...((base && base.pedraCalc) || {}) },
   };
@@ -6645,7 +6647,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     sincronizarPrecoVendaRegra();
     const wrap = document.getElementById('pe_tipoVendaCamposWrap');
     if(!wrap) return;
-    if(!d.tipoVenda){ wrap.innerHTML = ''; return; }
+    if(!d.tipoVenda){ wrap.innerHTML = ''; renderPromoProduto(); return; }
     wrap.innerHTML = `
       <div class="grid-3 pe-calc">
         <div class="field" style="margin-bottom:0;"><label>Valor de tabela</label><input type="text" id="pe_valorProduto" disabled></div>
@@ -6668,10 +6670,63 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
       valorProduto = (fator!=null && vt.valor!=null) ? Math.round(fator*vt.valor*100)/100 : null;
     }
     // Valor de venda arredonda pro real inteiro (0,50 sobe, abaixo disso desce) — é o preço final.
-    const valorDeVenda = valorProduto!=null ? Math.round(valorProduto*(1-vt.desconto/100)) : null;
+    // R-213: promoção do produto vigente troca o desconto atual e o valor de venda (o valor de tabela não muda).
+    const calcP = PromoProduto.calcular(d, valorProduto, vt.desconto);
+    const valorDeVenda = valorProduto!=null ? calcP.valorVenda : null;
     document.getElementById('pe_valorProduto').value = valorProduto!=null ? cadBrl(valorProduto) : '—';
-    document.getElementById('pe_descontoAtual').value = String(vt.desconto).replace('.',',') + '%';
+    document.getElementById('pe_descontoAtual').value = String(calcP.desconto).replace('.',',') + '%' + (calcP.promo ? ' · PROMOÇÃO' : '');
     document.getElementById('pe_valorDeVenda').value = valorDeVenda!=null ? cadBrl(valorDeVenda) : '—';
+    renderPromoProduto();
+  }
+  /** 10/12 (R-213): botão "Em promoção" do produto — pede início e fim; dentro da janela vale o desconto/valor da promoção, fora volta ao padrão. Só gerente/diretoria. */
+  function renderPromoProduto(){
+    const box = document.getElementById('pe_promoWrap'); if(!box) return;
+    const pode = currentUser && (currentUser.nivel==='diretoria' || currentUser.nivel==='gerente');
+    const pr = d.promocao && !d.promocao.encerrada ? d.promocao : null;
+    const vig = PromoProduto.vigente(d), ag = PromoProduto.agendada(d);
+    let st = '';
+    if(pr){
+      const quando = 'de '+PromoProduto.fmt(pr.inicio)+' até '+PromoProduto.fmt(pr.fim);
+      const oque = pr.modo==='valor' ? 'valor de venda R$ '+Number(pr.valorVenda).toFixed(2).replace('.',',') : 'desconto de '+String(pr.desconto).replace('.',',')+'%';
+      const estado = vig ? 'EM PROMOÇÃO agora' : (ag ? 'Promoção agendada' : 'Promoção vencida (já voltou ao padrão)');
+      st = '<p class="cad-dica" style="margin:0 0 8px;"><b>'+estado+'</b> — '+oque+' · '+quando+'. Clique em <b>Salvar alterações</b> para valer.</p>';
+    }
+    box.innerHTML = st + (pode ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px;"><button type="button" class="btn btn-ghost" id="pe_btnPromo">'+(pr?'Editar promoção':'Em promoção')+'</button>'+(pr?'<button type="button" class="btn btn-danger" id="pe_btnPromoFim">Finalizar promoção</button>':'')+'</div>' : '');
+    const bp = document.getElementById('pe_btnPromo'); if(bp) bp.addEventListener('click', abrirPromoProduto);
+    const bf = document.getElementById('pe_btnPromoFim'); if(bf) bf.addEventListener('click', ()=>{ d.promocao = null; renderPromoProduto(); recalcularTipoVenda(); showToast('Promoção finalizada — o produto volta ao padrão. Clique em Salvar alterações.'); });
+  }
+  function abrirPromoProduto(){
+    const tabela = (()=>{ const n = parseFloat(String(d.precoVenda==null?'':d.precoVenda).replace(',','.')); return isNaN(n)?0:n; })();
+    if(!(tabela>0)){ showToast('Defina o preço de venda (valor de tabela) do produto antes da promoção.'); return; }
+    const pr = d.promocao || {};
+    const ov = document.createElement('div'); ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.innerHTML = `<div style="background:#fff;border-radius:12px;max-width:420px;width:100%;padding:18px;max-height:92vh;overflow:auto;">
+      <h3 style="margin:0 0 4px;">Em promoção</h3>
+      <p class="cad-dica" style="margin:0 0 12px;">Valor de tabela: <b>${cadBrl(tabela)}</b>. Fora das datas o produto volta ao padrão sozinho.</p>
+      <div class="field"><label>Início (horário de Brasília)</label><input type="datetime-local" id="pp_ini" value="${PromoProduto.deIso(pr.inicio)}"></div>
+      <div class="field"><label>Fim (horário de Brasília)</label><input type="datetime-local" id="pp_fim" value="${PromoProduto.deIso(pr.fim)}"></div>
+      <div class="grid-2">
+        <div class="field"><label>Desconto (%)</label><input type="text" inputmode="decimal" id="pp_desc" value="${pr.modo==='valor' ? '' : (pr.desconto!=null?String(pr.desconto).replace('.',','):'')}"></div>
+        <div class="field"><label>Valor de venda (R$)</label><input type="text" inputmode="decimal" id="pp_val" value="${pr.modo==='valor' && pr.valorVenda ? String(pr.valorVenda).replace('.',',') : ''}"></div>
+      </div>
+      <p class="cad-dica" id="pp_res" style="margin:0 0 12px;">Preencha o desconto OU o valor de venda; o outro é calculado.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" class="btn btn-ghost" id="pp_cancel">Cancelar</button><button type="button" class="btn btn-accent" id="pp_ok">Aplicar promoção</button></div></div>`;
+    document.body.appendChild(ov);
+    const $ = id=>ov.querySelector('#'+id), num = v=>{ const n=parseFloat(String(v).replace(',','.')); return isNaN(n)?null:n; };
+    const res = $('pp_res');
+    $('pp_desc').addEventListener('input', ()=>{ const x=num($('pp_desc').value); if(x==null){ return; } $('pp_val').value=''; res.textContent='Valor de venda: '+cadBrl(Math.round(tabela*(1-Math.min(100,Math.max(0,x))/100))); });
+    $('pp_val').addEventListener('input', ()=>{ const x=num($('pp_val').value); if(x==null){ return; } $('pp_desc').value=''; res.textContent='Desconto: '+String(Math.max(0,Math.round((1-Math.round(x)/tabela)*10000)/100)).replace('.',',')+'%'; });
+    $('pp_cancel').addEventListener('click', ()=>ov.remove());
+    $('pp_ok').addEventListener('click', ()=>{
+      const ini = PromoProduto.paraIso($('pp_ini').value), fim = PromoProduto.paraIso($('pp_fim').value);
+      if(!ini || !fim){ showToast('Informe a data e hora de início e de fim.'); return; }
+      if(Date.parse(fim) <= Date.parse(ini)){ showToast('O fim precisa ser depois do início.'); return; }
+      const dc = num($('pp_desc').value), vl = num($('pp_val').value);
+      if(vl!=null && vl>0){ if(vl>=tabela){ showToast('O valor da promoção precisa ser menor que o valor de tabela.'); return; } d.promocao = { modo:'valor', valorVenda:Math.round(vl), desconto:Math.round((1-Math.round(vl)/tabela)*10000)/100, inicio:ini, fim:fim }; }
+      else if(dc!=null && dc>0 && dc<100){ d.promocao = { modo:'desconto', desconto:dc, valorVenda:Math.round(tabela*(1-dc/100)), inicio:ini, fim:fim }; }
+      else { showToast('Informe o desconto (%) ou o valor de venda da promoção.'); return; }
+      ov.remove(); recalcularTipoVenda(); showToast('Promoção definida. Clique em Salvar alterações para valer.');
+    });
   }
   /** Relógio: Preço de venda = Custo compra × Fator (sempre calculado, nunca manual) — porque o
    * custo em relógios é digitado na mão (não tem cotação de metal pra calcular sozinho). */
@@ -6898,6 +6953,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
         </div>
         <p class="cad-dica" style="margin:-6px 0 10px;">O tipo liga o produto aos valores de Fator › Venda: ao escolher, aparecem o valor de tabela e o de venda.</p>
         <div id="pe_tipoVendaCamposWrap"></div>
+        <div id="pe_promoWrap" style="margin-top:8px;"></div>
         <div class="grid-2">
           <div class="field"><label>Controle de metal *</label>
             <select id="pe_controleMetal"><option value="">Escolha…</option><option value="ouro" ${d.controleMetal==='ouro'?'selected':''}>Ouro</option><option value="prata" ${d.controleMetal==='prata'?'selected':''}>Prata</option><option value="nenhum" ${d.controleMetal==='nenhum'?'selected':''}>Não controla metal</option></select>
@@ -7590,6 +7646,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
       precoVenda: (()=>{ const regra = precoPorRegraTipo({ tipoVenda:d.tipoVenda, fator:d.fator }); if(regra!=null) return regra; return d.precoVenda===null || d.precoVenda==='' || isNaN(parseFloat(String(d.precoVenda).replace(',','.'))) ? null : Math.ceil(Math.round(parseFloat(String(d.precoVenda).replace(',','.'))*100)/100 - 0.000001); })(),   // preço inteiro: centavos arredondam pra cima
       composicao: composicaoValida,
       fotos: fotosHolder.fotos,
+      promocao: (d.promocao && !d.promocao.encerrada) ? d.promocao : null,   // R-213: null = volta ao padrão do produto
       pedraCalc: ehCategoriaPedra(d.categoriaId) ? { custoUSD: pedraNum(d.pedraCalc.custoUSD), mult: pedraNum(d.pedraCalc.mult)||2.2, cravacao: !!d.pedraCalc.cravacao && pedraNum(d.pedraCalc.custoUSD)>0 } : undefined,
     };
     if(siteOrig || online.publicado || online.marketplaces.length || online.lojasAuto){
@@ -8797,7 +8854,9 @@ function precosEtiqueta(produto){
   if(!(tabela > 0)) return null;
   let desc = 0;
   try{ if(produto.tipoVenda){ const v = valorVendaFator(produto.tipoVenda); desc = Number(v.desconto)||0; } }catch(e){}
-  const avista = Math.round(tabela * (1 - desc/100));
+  const cp = PromoProduto.calcular(produto, tabela, desc);   // R-213: promoção vigente do produto
+  desc = cp.desconto;
+  const avista = cp.valorVenda;
   const parcelado = Math.round(avista * 1.2 * 100) / 100;
   const parcela = Math.round((parcelado / 12) * 100) / 100;
   return { avista, parcelado, parcela, desconto: desc };
