@@ -1634,7 +1634,7 @@ async function pmPedidos(){
   const pmTodos = r.pedidos||[], pmNExp = pmTodos.filter(x=>x.status==='expirado').length; r.pedidos = pmVerExp ? pmTodos : pmTodos.filter(x=>x.status!=='expirado');
   box.innerHTML = (pmNExp ? `<div class="muted" style="margin-bottom:8px;"><button class="btn btn-ghost btn-sm" id="pmTogExp" type="button">${pmVerExp?'Esconder':'Mostrar'} expirados (${pmNExp})</button></div>` : '') + ((r.pedidos||[]).length ? (r.pedidos||[]).map(p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{};
     return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
-      <div>${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
+      <div>${Number(it.quantidade)>1?escapeHtml(String(it.quantidade))+'x ':''}${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
       <div class="muted">${escapeHtml(c.nome||'')} · ${escapeHtml(c.telefone||'')} · ${escapeHtml(c.email||'')}</div>
       ${(()=>{ const r = pmPagResumo(p); return '<div><b style="color:'+r.cor+'">'+escapeHtml(r.sit)+'</b><div class="muted">'+escapeHtml(r.forma)+'</div></div>'; })()}
       <div class="muted">${e.tipo==='correios' ? 'Correios '+escapeHtml(e.servico||'')+' → '+escapeHtml([e.endereco&&e.endereco.logradouro, e.endereco&&e.endereco.numero, e.endereco&&e.endereco.bairro, e.endereco&&e.endereco.cidade, e.endereco&&e.endereco.uf, e.endereco&&e.endereco.cep].filter(Boolean).join(', '))+(e.codigoRastreio?' · rastreio <b>'+escapeHtml(e.codigoRastreio)+'</b>':'') : 'Retira na '+escapeHtml(pmNomeLoja(e.lojaRetiradaId))}${p.pagamento&&p.pagamento.codigoVia?' · venda '+escapeHtml(p.pagamento.codigoVia):''}${p.pagamento&&p.pagamento.numeroNota?' · nota nº '+escapeHtml(p.pagamento.numeroNota):''}${p.pagamento&&p.pagamento.estorno?' · <b>dinheiro devolvido</b>':''}</div>
@@ -1760,8 +1760,9 @@ function pmDadosCompletos(p, nomes){
     ${L('Endereço do cadastro', escapeHtml(fmtEnd(endNormal)))}
     ${L('Endereço da nota fiscal', escapeHtml(fmtEnd(endNota)))}
     ${L('Endereço de entrega', e.tipo==='correios' ? escapeHtml(fmtEnd(endEntrega))+'<div class="muted">'+escapeHtml(e.servico||'')+(e.prazoDias?' · até '+e.prazoDias+' dias úteis':'')+'</div>' : 'Retira na '+escapeHtml(pmNomeLoja(e.lojaRetiradaId)))}
-    ${L('Produto', escapeHtml(it.nome||'—'))}
-    ${L('Valor', 'Peça '+pmMoeda(p.subtotal)+(Number(p.frete)?' + frete '+pmMoeda(p.frete):'')+' = <b>'+pmMoeda(p.total)+'</b>'+(pg.metodo==='cartao'?'<div class="muted">Total no cartão: '+pmMoeda(pg.totalCobrado)+'</div>':''))}
+    ${L('Produto', (Number(it.quantidade)>1?'<b>'+escapeHtml(String(it.quantidade))+' peças</b> · ':'')+escapeHtml(it.nome||'—'))}
+    ${L('Indicação do link', escapeHtml(it.indicacaoNome||'— (pedido antigo)'))}
+    ${L('Valor', (Number(it.quantidade)>1?it.quantidade+' peças ':'Peça ')+pmMoeda(p.subtotal)+(Number(p.frete)?' + frete '+pmMoeda(p.frete):'')+' = <b>'+pmMoeda(p.total)+'</b>'+(pg.metodo==='cartao'?'<div class="muted">Total no cartão: '+pmMoeda(pg.totalCobrado)+'</div>':''))}
     ${(()=>{ const r = pmPagResumo(p); return L('Forma de pagamento', escapeHtml(r.forma)+(r.gateway?' · '+escapeHtml(r.gateway):'')) + L('Situação do pagamento', '<b style="color:'+r.cor+'">'+escapeHtml(r.sit)+'</b>'+(r.idGw?'<div class="muted">Nº na '+escapeHtml(r.gateway)+': '+escapeHtml(String(r.idGw))+(r.stGw!=null?' · código de status '+escapeHtml(String(r.stGw)):'')+'</div>':'')+(pg.conferidoPor?'<div class="muted">Conferido por '+escapeHtml(pg.conferidoPor)+(pg.conferidoEm?' em '+quandoT(pg.conferidoEm):'')+'</div>':'')); })()}
     ${L('Venda no PDV', pg.codigoVia?escapeHtml(pg.codigoVia):'—')}
     ${L('Nº da nota fiscal', (pg.numeroNota?'<b>'+escapeHtml(pg.numeroNota)+'</b>':'<span class="muted">ainda não lançada</span>')+(podeNota?' <button class="btn btn-accent btn-sm" id="pmVerNota" type="button">'+(pg.numeroNota?'Corrigir':'Lançar nota')+'</button>':''))}
@@ -1787,7 +1788,7 @@ function pmConfig(){
     <div class="card"><b>Regras</b><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
       <div><label class="muted">Parcelas máx.</label><input class="inp" id="cfParc" inputmode="numeric" value="${c.parcelasMax||1}"></div>
       <div><label class="muted">Frete grátis acima de R$</label><input class="inp" id="cfFG" inputmode="decimal" value="${c.freteGratisAcima??''}" placeholder="vazio = nunca"></div>
-      <div><label class="muted">Limite por CPF</label><input class="inp" id="cfCpf" inputmode="numeric" value="${c.limitePorCpf??1}" placeholder="0 = sem limite"></div>
+      <div><label class="muted">Limite de peças por CPF</label><input class="inp" id="cfCpf" inputmode="numeric" value="${c.limitePorCpf??1}" placeholder="0 = sem limite"></div>
       <div><label class="muted">Reserva (min)</label><input class="inp" id="cfRes" inputmode="numeric" value="${c.reservaMin||15}"></div></div>
       <label class="muted">Pacote (peso g · comprimento · largura · altura cm)</label><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;"><input class="inp" id="cfPeso" value="${(c.pacote||{}).pesoG||300}"><input class="inp" id="cfC" value="${(c.pacote||{}).comprimento||16}"><input class="inp" id="cfL" value="${(c.pacote||{}).largura||11}"><input class="inp" id="cfA" value="${(c.pacote||{}).altura||5}"></div>
       <label class="muted">Serviços dos Correios do contrato (nome:código, um por linha)</label><textarea class="inp" id="cfSrv" rows="2">${escapeHtml(sv.map(s=>s.nome+':'+s.codigo).join('\n'))}</textarea>
@@ -1864,7 +1865,7 @@ function linksEstatHtml(d){
       <div class="card"><div class="section-label">Hora do dia (visitas + cliques)</div>${horas}</div>
       <div class="card"><div class="section-label">Dia da semana</div>${semana}</div>
       <div class="card"><div class="section-label">Cartões das vendedoras</div>${cart}</div>
-      <div class="card"><div class="section-label">Promoção (vilaca.app/promocao)</div><div class="lk-kpis">${kpi(lkNum((d.promocao||{}).visitas), 'visitas à página')}${kpi(lkNum((d.promocao||{}).visitantes), 'aparelhos únicos')}${kpi(lkNum((d.promocao||{}).cliquesCard), 'cliques no card em /cliente')}${kpi(lkNum((d.promocao||{}).pedidos), 'pedidos feitos')}${kpi(lkNum((d.promocao||{}).pagos), 'pedidos pagos')}</div></div></div>
+      <div class="card"><div class="section-label">Promoção (vilaca.app/promocao)</div><div class="lk-kpis">${kpi(lkNum((d.promocao||{}).visitas), 'visitas à página')}${kpi(lkNum((d.promocao||{}).visitantes), 'aparelhos únicos')}${kpi(lkNum((d.promocao||{}).cliquesCard), 'cliques no card em /cliente')}${kpi(lkNum((d.promocao||{}).pedidos), 'pedidos feitos')}${kpi(lkNum((d.promocao||{}).pagos), 'pedidos pagos')}</div>${((d.promocao||{}).indicacoes||[]).length?'<div class="section-label" style="margin-top:14px;">Quem indicou o link da promoção</div><div class="lk-kpis">'+((d.promocao||{}).indicacoes||[]).map(x=>kpi(lkNum(x.pedidos), escapeHtml(x.nome)+' · '+lkNum(x.pagos)+' pagos')).join('')+'</div>':''}</div></div>
     <div class="card"><div class="section-label">Dia a dia</div>${dias}</div>
     <p class="lk-nota">Como é contado: cada aparelho vira um código anônimo (não guardamos IP, nome nem telefone). Robôs e pré-visualizações de link não entram. A contagem completa começou em 06/12/2026${antTot?`; antes disso havia só o total de cliques (${lkNum(antTot)} no acumulado antigo)`:''}.</p>`;
 }

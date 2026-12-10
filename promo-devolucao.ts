@@ -93,7 +93,7 @@ async function solicitar(b: any) {
     destinatario: { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } },
     codigoServico: env.codigoServico, pesoInformado: String(pk.pesoG || 300), codigoFormatoObjetoInformado: "2", alturaInformada: String(pk.altura || 5), larguraInformada: String(pk.largura || 11), comprimentoInformado: String(pk.comprimento || 16),
     cienteObjetoNaoProibido: "1", numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
-    itensDeclaracaoConteudo: [{ conteudo: ((p.itens || [])[0] || {}).nome || "JOIA", quantidade: "1", valor: String(Number(p.subtotal) || 0) }] };
+    itensDeclaracaoConteudo: [{ conteudo: ((p.itens || [])[0] || {}).nome || "JOIA", quantidade: String(Math.max(1, Math.floor(Number(((p.itens || [])[0] || {}).quantidade)) || 1)), valor: String((Number(p.subtotal) || 0) / Math.max(1, Math.floor(Number(((p.itens || [])[0] || {}).quantidade)) || 1)) }] };
   const t = await correiosToken();
   const r = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens", { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
   const j = await r.json().catch(() => ({}));

@@ -74,7 +74,7 @@
     return fetch(API, { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:op, params:params||{} }) })
       .then(function(r){ return r.json().catch(function(){ return { error:'Sem conexão.' }; }); });
   }
-  var P = null, st = { receber:'correios', servico:null, metodo:'pix', token:null, poll:null };
+  var P = null, st = { receber:'correios', servico:null, metodo:'pix', token:null, poll:null, qtd:1, indicacao:'' };
   var qs = new URLSearchParams(location.search);
 
   if (qs.get('pedido')) { var _pt = qs.get('pedido'); mostrarPedido(_pt); setInterval(function(){ var f = document.getElementById('devForm'); if (!document.hidden && !(f && !f.classList.contains('oculto'))) mostrarPedido(_pt); }, 60000); return; }
@@ -110,16 +110,35 @@
       + '<label for="dTel">WhatsApp</label><input id="dTel" inputmode="tel" autocomplete="tel" placeholder="(32) 90000-0000" required>'
       + '<label for="dCpf">CPF</label><input id="dCpf" inputmode="numeric" placeholder="000.000.000-00" required>'
       + '<label for="dEmail">E-mail</label><input id="dEmail" type="email" autocomplete="email" required>'
+      + '<label for="dIndic">Qual loja indicou este link?</label><select id="dIndic" required><option value="">Selecione…</option>' + (P.indicacoes||[]).map(function(x){ return '<option value="'+esc(x.id)+'">'+esc(x.nome)+'</option>'; }).join('') + '</select>'
+      + '<div id="boxQtd"></div>'
       + '<h2 style="margin-top:16px">Como receber</h2><div id="opcRec"></div><div id="boxEnd"></div>'
       + '<p class="msg" id="mDados" role="alert"></p><button class="bt vinho" type="submit" id="btReservar">Continuar para o pagamento</button></form>';
     var op = '';
     if (P.envio) op += '<label class="opc sel" data-r="correios"><input type="radio" name="rec" checked> Enviar pelos Correios</label>';
     (P.retirada||[]).forEach(function(l){ op += '<label class="opc" data-r="retirada:'+esc(l.id)+'"><input type="radio" name="rec"> Retirar na '+esc(l.nome)+'</label>'; });
     $('opcRec').innerHTML = op; st.receber = P.envio ? 'correios' : ((P.retirada||[])[0] ? 'retirada:'+P.retirada[0].id : '');
-    [].forEach.call(document.querySelectorAll('.opc[data-r]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-r]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.receber = o.getAttribute('data-r'); boxEndereco(); }; });
-    boxEndereco();
+    [].forEach.call(document.querySelectorAll('.opc[data-r]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-r]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.receber = o.getAttribute('data-r'); boxEndereco(); desenharQtd(); }; });
+    boxEndereco(); desenharQtd();
     $('fDados').onsubmit = function(e){ e.preventDefault(); reservar(); };
   }
+  // R-239: quantidade (até 5 peças por pedido, limite por CPF, estoque da forma de receber) — o frete é um só
+  function maxQtd(){
+    var m = Math.min(P.maxPedido || 5, P.restam || 0);
+    if (P.limitePecas > 0) m = Math.min(m, P.limitePecas);
+    if (st.receber === 'correios') m = Math.min(m, P.maxEnvio || 0);
+    else { var id = String(st.receber).split(':')[1], l = (P.retirada||[]).filter(function(x){ return x.id === id; })[0]; m = Math.min(m, l ? l.restam : 0); }
+    return Math.max(1, m);
+  }
+  function desenharQtd(){
+    var m = maxQtd(); if (st.qtd > m) st.qtd = m;
+    if (m < 2) { $('boxQtd').innerHTML = ''; st.qtd = 1; return; }
+    var op = ''; for (var i = 1; i <= m; i++) op += '<option value="'+i+'"'+(i===st.qtd?' selected':'')+'>'+i+(i===1?' peça':' peças')+'</option>';
+    $('boxQtd').innerHTML = '<label for="dQtd">Quantas peças?</label><select id="dQtd">'+op+'</select><div class="muted" id="qtdInfo"></div>';
+    $('dQtd').onchange = function(){ st.qtd = Number(this.value) || 1; infoQtd(); if (st.receber === 'correios') cepFrete(); };
+    infoQtd();
+  }
+  function infoQtd(){ var el = $('qtdInfo'); if (el) el.textContent = st.qtd > 1 ? st.qtd+' peças = '+moeda(P.promo.precoPromo * st.qtd)+' · frete único' : ''; }
   function blocoEnd(x){
     return '<label for="'+x+'Cep">CEP</label><input id="'+x+'Cep" inputmode="numeric" placeholder="00000-000" required>'
       + '<label for="'+x+'Rua">Rua</label><input id="'+x+'Rua" autocomplete="address-line1" required>'
@@ -138,7 +157,7 @@
   }
   function calcularFrete(cep){
     $('fretes').textContent = 'Calculando o frete…';
-    chamar('frete', { cep:cep }).then(function(r){
+    chamar('frete', { cep:cep, qtd:st.qtd }).then(function(r){
       if (!r || r.error) { $('fretes').textContent = (r && r.error) || 'Não foi possível calcular o frete.'; st.servico = null; return; }
       r.opcoes = (r.opcoes||[]).slice().sort(function(x,y){ return x.valor - y.valor; });   // R-234: mostra TODAS as opções (PAC e SEDEX), mesmo quando uma é mais cara e mais lenta
       var vMin = Math.min.apply(null, r.opcoes.map(function(o){ return o.valor; })), pMin = Math.min.apply(null, r.opcoes.map(function(o){ return o.prazoDias||99; }));
@@ -172,10 +191,11 @@
     var receber = st.receber === 'correios'
       ? { tipo:'correios', servico:st.servico, endereco: lerEnd(st.mesmo === false ? 'x' : 'e') }
       : { tipo:'retirada', lojaId: st.receber.split(':')[1] };
+    var indic = $('dIndic').value; if (!indic) { $('mDados').textContent = 'Escolha qual loja indicou o link (ou "Vi no Instagram").'; return; }
     if (receber.tipo === 'correios' && st.mesmo == null) { $('mDados').textContent = 'Responda se o endereço de entrega é o mesmo de correspondência (Sim ou Não).'; return; }
     if (receber.tipo === 'correios' && !st.servico) { $('mDados').textContent = 'Informe o CEP e espere o frete aparecer.'; return; }
     $('btReservar').disabled = true; $('mDados').textContent = '';
-    chamar('reservar', { cliente:cliente, receber:receber }).then(function(r){
+    chamar('reservar', { cliente:cliente, receber:receber, qtd:st.qtd, indicacao:indic }).then(function(r){
       $('btReservar').disabled = false;
       if (!r || r.error) { $('mDados').textContent = (r && r.error) || 'Não foi possível continuar.'; return; }
       st.token = r.token; passoPagar(r);
@@ -184,10 +204,10 @@
 
   // ---------- passo 2: pagar ----------
   function passoPagar(r){
-    var sub0 = P.promo.precoPromo, tCart = Math.round(sub0*(P.fatorCartao||1.2)*100)/100 + Math.round((r.total - sub0)*100)/100; var parc = ''; for (var i = 1; i <= (P.parcelasMax||1); i++) parc += '<option value="'+i+'">'+i+'x de '+moeda(tCart/i)+'</option>';
+    var q = r.qtd || 1, sub0 = P.promo.precoPromo, tCart = Math.round(sub0*(P.fatorCartao||1.2)*100)/100*q + Math.round((r.total - sub0*q)*100)/100; tCart = Math.round(tCart*100)/100; var parc = ''; for (var i = 1; i <= (P.parcelasMax||1); i++) parc += '<option value="'+i+'">'+i+'x de '+moeda(tCart/i)+'</option>';
     $('checkout').innerHTML = '<div class="card"><h2>Pagamento</h2>'
-      + '<div class="resumo total"><span>Total</span><span>'+moeda(r.total)+'</span></div>'
-      + '<p class="muted">Sua peça está reservada até <b id="ate"></b>. Pedido nº '+esc(r.numero)+'.</p>'
+      + '<div class="resumo total"><span>Total'+(q > 1 ? ' ('+q+' peças)' : '')+'</span><span>'+moeda(r.total)+'</span></div>'
+      + '<p class="muted">'+(q > 1 ? 'Suas peças estão reservadas' : 'Sua peça está reservada')+' até <b id="ate"></b>. Pedido nº '+esc(r.numero)+'.</p>'
       + '<label class="opc sel" data-m="pix"><input type="radio" name="met" checked> Pix (aprovação na hora)</label>'
       + '<label class="opc" data-m="cartao"><input type="radio" name="met"> Cartão de crédito — total '+moeda(tCart)+' em até '+(P.parcelasMax||1)+'x</label>'
       + '<div id="boxCartao" class="oculto"><label for="cNome">Nome impresso no cartão</label><input id="cNome" autocomplete="cc-name">'
@@ -303,7 +323,7 @@
       var lis = passos.map(function(p, i){ var ok = !!p[1] && !cancel || (!!p[1] && i < 2); var cls = ok ? 'ok' : 'pend'; if (!ok && !achou && !cancel) { cls += ' agora'; achou = true; }
         var extra = (i === 4 && correios && ev.length && ok) || (i === 4 && correios && ev.length) ? '<ul>' + ev.map(function(v){ return '<li><b style="font-size:14px">'+esc(v.descricao)+'</b><span class="quando">'+dh(v.em)+(v.local?' · '+esc(v.local):'')+'</span></li>'; }).join('') + '</ul>' : '';
         return '<li class="'+cls+'"><i></i><b>'+esc(p[0])+'</b>'+(p[1] && ok ? '<span class="quando">'+dh(p[1])+'</span>' : '')+extra+'</li>'; }).join('');
-      $('app').innerHTML = '<div class="pcard"><div class="pcab"><small>VILAÇA JOIAS</small><h2>Pedido nº '+esc(s.numero)+'</h2><p>'+esc(s.item)+'</p><span class="psit">'+esc(nomes[s.status]||s.status)+'</span></div><div class="pcorpo">'
+      $('app').innerHTML = '<div class="pcard"><div class="pcab"><small>VILAÇA JOIAS</small><h2>Pedido nº '+esc(s.numero)+'</h2><p>'+(s.qtd > 1 ? esc(s.qtd)+'x ' : '')+esc(s.item)+'</p><span class="psit">'+esc(nomes[s.status]||s.status)+'</span></div><div class="pcorpo">'
         + '<div class="resumo"><span>Total'+(s.pagoComo==='cartao' ? ' no cartão ('+(s.parcelas||1)+'x)' : (s.pagoComo==='pix' ? ' no Pix' : ''))+'</span><b>'+moeda(s.totalPago||s.total)+'</b></div>'
         + (correios ? '<div class="resumo"><span>Envio</span><span>'+esc(e.servico||'Correios')+(e.prazoDias ? ' · até '+e.prazoDias+' dias úteis' : '')+'</span></div>' : '')
         + (s.estornado ? '<p class="muted">O valor foi devolvido no seu meio de pagamento (o prazo para aparecer depende do banco/cartão).</p>' : '')

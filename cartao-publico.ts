@@ -342,11 +342,16 @@ Deno.serve(async (req: Request) => {
       const clicaramQueVisitaram = Array.from(cli.d).filter((d) => vis.d.has(d)).length;
       const { data: antigo } = await sb.from("site_config").select("payload").eq("id", "links_cliques").maybeSingle();
       const { count: orcs } = await sb.from("reforma_pedidos").select("id", { count: "exact", head: true }).eq("payload->>origem", "cliente").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
-      const { data: pedPromo } = await sb.from("site_pedidos").select("status").eq("origem", "promo").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
+      const { data: pedPromo } = await sb.from("site_pedidos").select("status,itens").eq("origem", "promo").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
       const pagosPromo = (pedPromo || []).filter((p: any) => ["pago", "conferido", "separado", "enviado", "entregue"].includes(String(p.status))).length;
+      // R-239: "quem indicou o link" (só métrica): pedidos/pagos por loja ou Instagram
+      const NOMES_IND: Record<string, string> = { loja_mc: "Marechal Center", loja_jb: "João Beraldo", loja_jn: "Jardim Norte", instagram: "Vi no Instagram" };
+      const indic: Record<string, { pedidos: number; pagos: number; pecas: number }> = {};
+      for (const p of pedPromo || []) { const it = ((p as any).itens || [])[0] || {}; const k = String(it.indicacao || "sem"); const o = (indic[k] = indic[k] || { pedidos: 0, pagos: 0, pecas: 0 }); const q = Math.max(1, Math.floor(Number(it.quantidade)) || 1); if (!["expirado", "cancelado"].includes(String((p as any).status))) o.pedidos++; if (["pago", "conferido", "separado", "enviado", "entregue"].includes(String((p as any).status))) { o.pagos++; o.pecas += q; } }
+      const indicacoes = Object.keys(indic).map((k) => ({ id: k, nome: NOMES_IND[k] || (k === "sem" ? "Sem resposta (pedido antigo)" : k), ...indic[k] })).sort((a, b) => b.pedidos - a.pedidos);
       const out = {
         ok: true, de, ate,
-        promocao: { visitas: promoV.n, visitantes: promoV.d.size, cliquesCard: botao.get("promocao")?.n || 0, pedidos: (pedPromo || []).length, pagos: pagosPromo },
+        promocao: { visitas: promoV.n, visitantes: promoV.d.size, cliquesCard: botao.get("promocao")?.n || 0, pedidos: (pedPromo || []).length, pagos: pagosPromo, indicacoes },
         resumo: { visitas: vis.n, visitantes: vis.d.size, cliques: cli.n, clicaram: cli.d.size, taxaClique: pct(clicaramQueVisitaram || cli.d.size, vis.d.size), cliquesPorVisitante: vis.d.size ? Math.round((cli.n / vis.d.size) * 100) / 100 : 0,
           semClique: Math.max(0, vis.d.size - clicaramQueVisitaram), voltaram, visitasPorVisitante: vis.d.size ? Math.round((vis.n / vis.d.size) * 100) / 100 : 0, orcamentosPedidos: orcs || 0 },
         porBotao: lista(botao, (k) => nomes[k] || k).map((x) => ({ ...x, aba: grupoDe[x.chave] || "Outros" })),
