@@ -37,6 +37,18 @@
   .resumo{display:flex;justify-content:space-between;margin:4px 0} .resumo.total{font-weight:700;font-size:18px;border-top:1px solid var(--linha);padding-top:8px}
   .pix img{display:block;margin:10px auto;max-width:240px;width:100%} .copia{word-break:break-all;font-size:12px;background:var(--papel);padding:10px;border-radius:8px}
   .eventos li{margin:6px 0} .muted{color:var(--suave);font-size:14px} .oculto{display:none!important}
+  .pcard{background:#fff;border:1px solid var(--linha);border-radius:18px;overflow:hidden;margin:12px 0;box-shadow:0 6px 20px rgba(91,26,43,.08)}
+  .pcab{background:linear-gradient(135deg,var(--vinho),#7a2a3f);color:#fff;padding:18px} .pcab small{letter-spacing:1.5px;opacity:.8;font-size:12px} .pcab h2{font-family:var(--serif);font-size:26px;margin:4px 0 2px;color:#fff} .pcab p{margin:0;opacity:.95}
+  .psit{display:inline-block;margin-top:10px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:5px 12px;font-size:14px;font-weight:600}
+  .pcorpo{padding:16px 18px}
+  .linha{list-style:none;margin:6px 0 4px;padding:0;position:relative} .linha li{position:relative;padding:0 0 18px 34px;min-height:26px}
+  .linha li:before{content:"";position:absolute;left:10px;top:22px;bottom:-2px;width:2px;background:var(--linha)} .linha li:last-child:before{display:none} .linha li:last-child{padding-bottom:0}
+  .linha li i{position:absolute;left:0;top:2px;width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid var(--linha);box-sizing:border-box}
+  .linha li.ok i{background:var(--esmeralda);border-color:var(--esmeralda)} .linha li.ok i:after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .linha li.ok:before{background:var(--esmeralda)} .linha li.agora i{border-color:var(--ouro);box-shadow:0 0 0 4px rgba(200,160,70,.25)}
+  .linha b{display:block;font-size:16px} .linha li.pend b{color:var(--suave);font-weight:500} .linha .quando{font-size:13px;color:var(--suave)}
+  .linha ul{list-style:none;margin:8px 0 0;padding:0} .linha ul li{padding:0 0 8px 14px;min-height:0;font-size:14px} .linha ul li:before{display:none}
+  .linha ul li:after{content:"";position:absolute;left:0;top:7px;width:6px;height:6px;border-radius:50%;background:var(--ouro)}
   footer{text-align:center;color:var(--suave);font-size:13px;margin-top:24px}
 </style>
 </head>
@@ -206,20 +218,26 @@
 
   // ---------- card do pedido ----------
   function mostrarPedido(token){
-    chamar('status', { token:token }).then(function(s){
+    Promise.all([ chamar('status', { token:token }), fetch(window.SUPABASE_URL + '/functions/v1/promo-marcos', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ token:token }) }).then(function(r){ return r.json(); }).catch(function(){ return {}; }) ]).then(function(rs){ var s = rs[0]; if (s && !s.error) s.marcos = (rs[1] && rs[1].marcos) || {};
       if (!s || s.error) { $('app').innerHTML = '<div class="card"><h2>Pedido não encontrado</h2></div>'; return; }
       var nomes = { reservado:'Aguardando pagamento', aguardando_pagamento:'Aguardando pagamento', pago:'Pagamento aprovado — em conferência', conferido:'Confirmado — preparando o envio', separado:'Embalado — saindo para envio', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Tempo de pagamento esgotado' };
-      var e = s.envio || {};
-      $('app').innerHTML = '<div class="card"><h2>Pedido nº '+esc(s.numero)+'</h2><p><b>'+esc(s.item)+'</b></p>'
-        + '<div class="resumo"><span>Situação</span><b>'+esc(nomes[s.status]||s.status)+'</b></div>'
-        + '<div class="resumo"><span>Total'+(s.pagoComo==='cartao' ? ' no cartão ('+(s.parcelas||1)+'x)' : (s.pagoComo==='pix' ? ' no Pix' : ''))+'</span><span>'+moeda(s.totalPago||s.total)+'</span></div>'
-        + (s.notaNumero ? '<div class="resumo"><span>Nota fiscal</span><b>nº '+esc(s.notaNumero)+'</b></div>' : '')
+      var e = s.envio || {}, m = s.marcos || {}, correios = e.tipo === 'correios', ev = (e.eventos||[]).slice().sort(function(x,y){ return String(y.em||'').localeCompare(String(x.em||'')); });
+      function dh(t){ if(!t) return ''; var d = new Date(t); if(isNaN(d)) return esc(String(t).replace('T',' ').slice(0,16)); return d.toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}); }
+      var passos = [ ['Pedido efetuado', m.criado], ['Pagamento confirmado', m.pago], ['Nota fiscal emitida'+(s.notaNumero?' · nº '+s.notaNumero:''), m.nota] ];
+      if (correios) passos.push(['Etiqueta gerada'+(e.codigoRastreio?' · '+e.codigoRastreio:''), m.etiqueta], ['Pedido postado nos Correios', m.postado], ['Entregue', m.entregue]);
+      else passos.push(['Embalado e pronto para retirada', ['separado','entregue'].indexOf(s.status)>=0 ? (m.etiqueta||m.nota||m.pago) : null], ['Retirado na loja', m.entregue]);
+      var cancel = s.status === 'cancelado' || s.status === 'expirado', achou = false;
+      var lis = passos.map(function(p, i){ var ok = !!p[1] && !cancel || (!!p[1] && i < 2); var cls = ok ? 'ok' : 'pend'; if (!ok && !achou && !cancel) { cls += ' agora'; achou = true; }
+        var extra = (i === 4 && correios && ev.length && ok) || (i === 4 && correios && ev.length) ? '<ul>' + ev.map(function(v){ return '<li><b style="font-size:14px">'+esc(v.descricao)+'</b><span class="quando">'+dh(v.em)+(v.local?' · '+esc(v.local):'')+'</span></li>'; }).join('') + '</ul>' : '';
+        return '<li class="'+cls+'"><i></i><b>'+esc(p[0])+'</b>'+(p[1] && ok ? '<span class="quando">'+dh(p[1])+'</span>' : '')+extra+'</li>'; }).join('');
+      $('app').innerHTML = '<div class="pcard"><div class="pcab"><small>VILAÇA JOIAS</small><h2>Pedido nº '+esc(s.numero)+'</h2><p>'+esc(s.item)+'</p><span class="psit">'+esc(nomes[s.status]||s.status)+'</span></div><div class="pcorpo">'
+        + '<div class="resumo"><span>Total'+(s.pagoComo==='cartao' ? ' no cartão ('+(s.parcelas||1)+'x)' : (s.pagoComo==='pix' ? ' no Pix' : ''))+'</span><b>'+moeda(s.totalPago||s.total)+'</b></div>'
+        + (correios ? '<div class="resumo"><span>Envio</span><span>'+esc(e.servico||'Correios')+(e.prazoDias ? ' · até '+e.prazoDias+' dias úteis' : '')+'</span></div>' : '')
         + (s.estornado ? '<p class="muted">O valor foi devolvido no seu meio de pagamento (o prazo para aparecer depende do banco/cartão).</p>' : '')
-        + (e.tipo === 'correios' ? '<div class="resumo"><span>Envio</span><span>'+esc(e.servico||'Correios')+(e.prazoDias ? ' · até '+e.prazoDias+' dias úteis' : '')+'</span></div>'
-          + (e.codigoRastreio ? '<div class="resumo"><span>Rastreio</span><b>'+esc(e.codigoRastreio)+'</b></div>' : '<p class="muted">O código de rastreio aparece aqui quando a peça for postada.</p>')
-          + ((e.eventos||[]).length ? '<ul class="eventos">' + e.eventos.map(function(v){ return '<li><b>'+esc(v.descricao)+'</b><br><span class="muted">'+esc(String(v.em||'').replace('T',' ').slice(0,16))+' '+esc(v.local||'')+'</span></li>'; }).join('') + '</ul>' : '')
-          : (e.codigoRetirada ? '<p>Código de retirada: <b style="font-size:22px">'+esc(e.codigoRetirada)+'</b></p>' : ''))
-        + '<p class="muted">Guarde este link: a situação se atualiza sozinha.</p></div><a class="bt vinho" href="/cliente">Vilaça Joias</a>';
+        + (cancel ? '<p class="muted">Este pedido está '+(s.status==='cancelado'?'cancelado':'com o tempo de pagamento esgotado')+'.</p>' : '')
+        + '<h3 style="font-family:var(--serif);color:var(--vinho);margin:16px 0 8px">Acompanhe seu pedido</h3><ul class="linha">'+lis+'</ul>'
+        + (!correios && e.codigoRetirada ? '<p>Código de retirada: <b style="font-size:22px">'+esc(e.codigoRetirada)+'</b></p>' : '')
+        + '<p class="muted" style="margin-top:14px">Guarde este link: a situação se atualiza sozinha.</p></div></div><a class="bt vinho" href="/cliente">Vilaça Joias</a>';
     });
   }
 })();
