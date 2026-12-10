@@ -36,7 +36,7 @@ async function segredosLista(prefixos: string[]): Promise<Record<string, boolean
 // ---------- lojas habilitadas e saldo ----------
 async function lojasHabilitadas(pc: any): Promise<string[]> {
   const out: string[] = [];
-  for (const [id, l] of Object.entries<any>(pc.lojas || {})) if (l && l.vende && l.vindiTestadoEm && await segredo("vindi_api_key_" + id)) out.push(id);
+  for (const [id, l] of Object.entries<any>(pc.lojas || {})) if (l && l.gateway !== "yapay" && l.vende && l.vindiTestadoEm && await segredo("vindi_api_key_" + id)) out.push(id);
   return out;
 }
 async function promoAtiva(): Promise<any> {
@@ -224,7 +224,7 @@ async function opAdm(op: string, b: any, user: any) {
     const pc = await promoConfig(); const cfg = await gestaoConfig();
     const { data: promos } = await admin.from("promocoes").select("*").order("created_at", { ascending: false }).limit(30);
     const lojas = (cfg.lojas || []).filter((l: any) => l && l.id && l.id !== "loja_of").map((l: any) => ({ id: l.id, nome: l.nomePublico || l.nome, cep: l.cep || "" }));
-    return { ok: true, diretoria, config: pc, lojas, promos: promos || [], segredos: await segredosLista(["vindi_api_key_", "correios_"]), webhook: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api?vindi=" + (await segredo("vindi_webhook_token") ? "••••" : "(salve as configurações)") };
+    return { ok: true, diretoria, config: pc, lojas, promos: promos || [], segredos: await segredosLista(["vindi_api_key_", "yapay_token_", "correios_"]), webhook: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api?vindi=" + (await segredo("vindi_webhook_token") ? "••••" : "(salve as configurações)") };
   }
   if (op === "admProdutos") {
     const q = txt(b.q, 60); if (q.length < 2) return { ok: true, itens: [] };
@@ -260,8 +260,10 @@ async function opAdm(op: string, b: any, user: any) {
     for (const [id, l] of Object.entries<any>(n.lojas || atual.lojas || {})) {
       const ant = (atual.lojas || {})[id] || {};
       const querVender = !!l.vende;
+      const gateway = l.gateway === "yapay" ? "yapay" : "vindi";
+      if (gateway === "yapay" && querVender) return { error: "A venda pela Yapay ainda não foi liberada. Use a Vindi nesta loja por enquanto." };
       if (querVender && !ant.vindiTestadoEm) return { error: "Antes de ligar a venda em " + id + ", teste a conexão da Vindi dessa loja." };
-      lojas[id] = { ...ant, vende: querVender, retirada: id === LOJA_EC ? false : !!l.retirada, vindiChavePublica: txt(l.vindiChavePublica ?? ant.vindiChavePublica, 200) };
+      lojas[id] = { ...ant, gateway, vende: querVender, retirada: id === LOJA_EC ? false : !!l.retirada, vindiChavePublica: txt(l.vindiChavePublica ?? ant.vindiChavePublica, 200) };
     }
     const nova = { ...atual, lojas, parcelasMax: Math.max(1, Math.min(12, num(n.parcelasMax) || 1)), freteGratisAcima: n.freteGratisAcima ? num(n.freteGratisAcima) : null,
       limitePorCpf: Math.max(0, Math.floor(num(n.limitePorCpf))), reservaMin: Math.max(5, Math.min(60, num(n.reservaMin) || 15)),
@@ -272,7 +274,7 @@ async function opAdm(op: string, b: any, user: any) {
     if (b.segredos && Object.keys(b.segredos).length) {
       if (!diretoria) return { error: "Só a diretoria grava as chaves (Vindi e Correios)." };
       for (const [k, v] of Object.entries<any>(b.segredos)) {
-        if (!/^(vindi_api_key_loja_[a-z0-9_]+|correios_(usuario|codigo_acesso|cartao_postagem|contrato|dr))$/.test(k) || !String(v || "").trim()) continue;
+        if (!/^(vindi_api_key_loja_[a-z0-9_]+|yapay_token_loja_[a-z0-9_]+|correios_(usuario|codigo_acesso|cartao_postagem|contrato|dr))$/.test(k) || !String(v || "").trim()) continue;
         await admin.from("site_segredos").upsert({ chave: k, valor: String(v).trim(), updated_at: new Date().toISOString() });
         if (k.startsWith("vindi_api_key_")) { const id = k.replace("vindi_api_key_", ""); if (nova.lojas[id]) { nova.lojas[id].vindiTestadoEm = null; nova.lojas[id].vende = false; } }
       }
