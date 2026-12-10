@@ -93,7 +93,7 @@ async function cotarFrete(pc: any, cepOrigem: string, cepDestino: string, valorD
   const pk = pc.pacote || {}; const out: any[] = [];
   for (const s of (pc.correios && pc.correios.servicos) || []) {
     const q = `cepOrigem=${so(cepOrigem)}&cepDestino=${so(cepDestino)}`;
-    const preco = await correiosGet(`/preco/v1/nacional/${s.codigo}?${q}&psObjeto=${pk.pesoG || 300}&tpObjeto=2&comprimento=${pk.comprimento || 16}&largura=${pk.largura || 11}&altura=${pk.altura || 5}&vlDeclarado=${r2(valorDeclarado)}`);
+    const preco = await correiosGet(`/preco/v1/nacional/${s.codigo}?${q}&psObjeto=${pk.pesoG || 300}&tpObjeto=2&comprimento=${pk.comprimento || 16}&largura=${pk.largura || 11}&altura=${pk.altura || 5}${pc.valorDeclarado ? `&servicosAdicionais=019&vlDeclarado=${r2(valorDeclarado)}` : ""}`);
     const prazo = await correiosGet(`/prazo/v1/nacional/${s.codigo}?${q}`).catch(() => ({}));
     let valor = num(preco.pcFinal);
     if (pc.freteGratisAcima && valorDeclarado >= num(pc.freteGratisAcima)) valor = 0;
