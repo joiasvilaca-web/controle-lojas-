@@ -4,7 +4,7 @@ module.exports = { casos: [
     const f = ler('promo-api.ts');
     t.ok(/notificarCompra\(\{ \.\.\.p, envio \}, codigoVia\)/.test(f) && /registro_tabela: "promo"/.test(f) && /enviarEmail\(cli\.email/.test(f), 'confirmarPago avisa por WhatsApp e e-mail');
     t.ok(/sincronizarCliente\(cli, env, p\.loja_id\)/.test(f) && /payload->>cpf\.eq/.test(f) && /!so\(r\.payload && r\.payload\.cpf\)/.test(f), 'cadastro: CPF é o principal; parecido só se sem CPF');
-    t.ok(/estoqueConsumido: \{ \[it\.produtoId\]: 1 \}/.test(f) && /clienteId: clienteId/.test(f), 'venda do PDV leva estoqueConsumido e clienteId');
+    t.ok(/estoqueConsumido: \{ \[it\.produtoId\]: qtd \}/.test(f) && /clienteId: clienteId/.test(f), 'venda do PDV leva estoqueConsumido e clienteId');
   } },
   { nome: 'R-215: financeiro confere com nº da nota, depois embala; cancelar estorna no gateway', bug: 'não havia conferência do financeiro nem cancelamento com estorno', rodar: async ({ t, ler }) => {
     const f = ler('promo-api.ts'), a = ler('reforma-admin.html'), p = ler('promo.html');
@@ -16,7 +16,7 @@ module.exports = { casos: [
   } },
   { nome: 'R-215: frete não é item separado no PDV — entra no valor da peça', bug: 'venda do PDV saía com item FRETE CORREIOS avulso (a loja não tem produto frete)', rodar: async ({ t, ler }) => {
     const f = ler('promo-api.ts');
-    t.ok(/valorUnitario: r2\(num\(it\.preco\) \+ num\(p\.frete\)\)/.test(f), 'valor da peça = preço + frete');
+    t.ok(/valorUnitario: r2\(num\(it\.preco\) \+ \(i === 0 \? num\(p\.frete\) : 0\)\)/.test(f), 'valor da peça = preço + frete');
     t.ok(!/FRETE CORREIOS "/.test(f), 'sem item de frete avulso');
   } },
   { nome: 'R-215: rastreio automático a cada 30 min', bug: 'cliente só via o rastreio se alguém clicasse em Atualizar', rodar: async ({ t, ler }) => {
