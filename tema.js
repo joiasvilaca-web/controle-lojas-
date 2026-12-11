@@ -163,3 +163,18 @@
   }
   if(document.body) ligarObservador(); else document.addEventListener('DOMContentLoaded', ligarObservador);
 })();
+
+/* R-257: trava LEVE do inspecionar nas telas da gestão (botão direito, F12, Ctrl+Shift+I/J/C, Ctrl+U).
+   Não é segurança (toda regra é conferida no servidor); só inibe curiosidade. Para liberar neste aparelho: abrir qualquer tela com ?dev=1 (diretoria). */
+(function(){
+  try{
+    if (new URLSearchParams(location.search).get('dev')==='1') { localStorage.setItem('vilaca_dev','1'); }
+    if (localStorage.getItem('vilaca_dev')==='1') return;
+  }catch(e){}
+  var bloq = function(e){ e.preventDefault(); e.stopPropagation(); return false; };
+  document.addEventListener('contextmenu', bloq, true);
+  document.addEventListener('keydown', function(e){
+    var k = (e.key||'').toUpperCase();
+    if (k==='F12' || (e.ctrlKey && e.shiftKey && (k==='I'||k==='J'||k==='C')) || (e.ctrlKey && k==='U') || (e.metaKey && e.altKey && (k==='I'||k==='J'||k==='C'))) return bloq(e);
+  }, true);
+})();
