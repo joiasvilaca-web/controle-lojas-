@@ -2,7 +2,7 @@
 module.exports = { casos: [
   { nome: 'R-215: compra paga avisa o cliente (WhatsApp oficial + e-mail), sincroniza o cadastro por CPF e leva a nota', bug: 'cliente não era avisado nem entrava no cadastro', rodar: async ({ t, ler }) => {
     const f = ler('promo-api.ts');
-    t.ok(/notificarCompra\(\{ \.\.\.p, envio \}, codigoVia\)/.test(f) && /registro_tabela: "promo"/.test(f) && /enviarEmail\(cli\.email/.test(f), 'confirmarPago avisa por WhatsApp e e-mail');
+    t.ok(/notificarCompra\(\{ \.\.\.p, envio \}, codigoVia(, vendaId)?\)/.test(f) && /registro_tabela: (vendaId \? "venda" : )?"promo"/.test(f) && /enviarEmail\(cli\.email/.test(f), 'confirmarPago avisa por WhatsApp e e-mail');
     t.ok(/sincronizarCliente\(cli, env, p\.loja_id\)/.test(f) && /payload->>cpf\.eq/.test(f) && /!so\(r\.payload && r\.payload\.cpf\)/.test(f), 'cadastro: CPF é o principal; parecido só se sem CPF');
     t.ok(/estoqueConsumido: \{ \[it\.produtoId\]: qtd \}/.test(f) && /clienteId: clienteId/.test(f), 'venda do PDV leva estoqueConsumido e clienteId');
   } },
