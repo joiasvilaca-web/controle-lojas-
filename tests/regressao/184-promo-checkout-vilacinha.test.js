@@ -9,6 +9,8 @@ module.exports = { casos: [
   t.ok(/instagram\.com\/vilacajoias/.test(h) && /LINKS = '\/cliente'/.test(h), 'Instagram e link do cliente');
   ['onde','como','reserva','pag','frete','seguro','acomp','troca','joia','loja','insta','falar'].forEach(k => t.ok(new RegExp("k:'" + k + "'").test(h), 'assunto ' + k));
   t.ok(!/functions\/v1\/(copiloto|ia-chat|gemini)/.test(h), 'sem IA paga na página pública');
+  t.ok(/\.vc-flut\{position:fixed;[^}]*width:44px/.test(h) && /pointermove/.test(h) && /sessionStorage\.setItem\('vcPos'/.test(h), 'R-251: bolinha pequena e arrastável (lugar lembrado)');
+  t.ok(/id="vcX"/.test(h) && /sessionStorage\.setItem\('vcFechado', '1'\)/.test(h), 'R-251: dá para fechar a Vilacinha');
   t.ok(/id="btComprar"/.test(h) && /id="btReservar"/.test(h) && /id="btPagar"/.test(h) && /id="btRefazer"/.test(h), 'botões do fluxo intactos');
 } },
 ] };
