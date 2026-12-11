@@ -1,4 +1,4 @@
-// promo-api v17 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254/R-255/R-256/R-258) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v18 (11/12/2026, R-260 blindagem contra cobrança em dobro, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254/R-255/R-256/R-258) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status, refazer. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -291,7 +291,11 @@ async function estornarGateway(pc: any, p: any, motivo: string): Promise<{ ok: b
 
 // R-240: cancela no gateway o Pix ainda não pago (quando a cliente troca para o cartão)
 // R-260: cancela uma transação na Yapay e CONFERE a resposta (antes o resultado era ignorado)
+// A API de cancelamento da Vindi Intermediador exige "access_token" (OAuth de parceiro); com o token_account ela responde 422 "Transação inválida ou inexistente".
+// Enquanto não houver access_token, o sistema NÃO consegue cancelar/estornar sozinho: vigia a cobrança e ALERTA a diretoria (que cancela no painel).
+const YAPAY_CANCELA_API = false;
 async function yapayCancelarTx(pc: any, lojaId: string, txId: any): Promise<{ ok: boolean; erro?: string }> {
+  if (!YAPAY_CANCELA_API) return { ok: false, erro: "cancelamento automático indisponível na Vindi (precisa access_token) — cancelar/estornar no painel" };
   try {
     const tk = await yapayToken(lojaId);
     const r = await fetch(yapayBase(pc) + "/api/v3/transactions/cancel", { method: "PATCH", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_token: tk, token_account: tk, transaction_id: Number(txId) }) });
@@ -335,7 +339,7 @@ async function tratarCobrancaExtra(pc: any, ped: any, t: any, sid: number, orige
       const motivo = "pedido já pago pela transação " + (pg.yapayId || "?");
       hist.push({ em: ag, por: "SISTEMA", acao: c.ok ? "Cobrança extra (transação " + txId + ") aprovada — " + motivo + " — ESTORNADA automaticamente (" + origem + ")" : "ALERTA: cobrança extra (transação " + txId + ") aprovada (" + motivo + ") e o estorno automático FALHOU: " + c.erro + " — estornar no painel da Vindi" });
       const novoPg: any = { ...pg, tentativas: tent };
-      if (!c.ok) novoPg.alertaAdquirente = { em: ag, texto: "cobrança duplicada " + txId + " aprovada e NÃO estornada — estornar no painel", sid };
+      if (!c.ok && !(pg.duplicidade || []).some((d: any) => String(d.transacao) === txId)) novoPg.duplicidade = [...(pg.duplicidade || []), { em: ag, transacao: txId, valor: num(t.payment && t.payment.price_payment) || null, metodo: metodoTx, resolvido: false }];
       await admin.from("site_pedidos").update({ pagamento: novoPg, historico: hist, updated_at: ag }).eq("id", ped.id);
       return { ok: true, duplicada: true, estornada: c.ok };
     }
@@ -423,7 +427,7 @@ async function expirarVencidos() {
     let c: any = { ok: false, erro: "sem resposta" }; try { c = await cancelarCobrancaPendente(pc, x); } catch (_e) { /* tenta de novo na próxima volta */ }
     if (c.aprovado) { try { await confirmarPago(id, "pagamento achado ao vencer a reserva"); } catch (e) { console.error("confirmar ao expirar", e); } continue; }
     expirar.push(id);
-    await admin.from("site_pedidos").update({ pagamento: { ...pg, cobrancaEncerrada: c.ok ? new Date().toISOString() : null }, historico: [...(x.historico || []), { em: new Date().toISOString(), por: "SISTEMA", acao: c.ok ? "Reserva vencida — cobrança " + (pg.yapayId || pg.vindiBillId) + " cancelada na adquirente (o Pix/QR antigo não vale mais)" : "Reserva vencida — NÃO consegui cancelar a cobrança " + (pg.yapayId || pg.vindiBillId) + " na adquirente (" + (c.erro || "") + "); nova tentativa automática" }] }).eq("id", id);
+    await admin.from("site_pedidos").update({ pagamento: { ...pg, cobrancaEncerrada: c.ok ? new Date().toISOString() : null }, historico: [...(x.historico || []), { em: new Date().toISOString(), por: "SISTEMA", acao: c.ok ? "Reserva vencida — cobrança " + (pg.yapayId || pg.vindiBillId) + " cancelada na adquirente (o Pix/QR antigo não vale mais)" : "Reserva vencida — cobrança " + (pg.yapayId || pg.vindiBillId) + " segue aberta na Vindi e fica VIGIADA (se for paga, o sistema confirma no mesmo pedido; se o pedido já tiver sido pago de outro jeito, alerta de duplicidade)" }] }).eq("id", id);
   }
   if (!expirar.length) return 0;
   const agora = new Date().toISOString();
@@ -439,7 +443,7 @@ function textoLembrete(p: any, passo: number, ainda: boolean, restam: number, no
   const ate = ainda && p.pagamento && p.pagamento.expiraEm ? new Date(p.pagamento.expiraEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }) : "";
   const corpo = ainda
     ? `Seu pedido nº ${p.numero} (${peca}) está reservado e pronto — só falta o pagamento, que é pelo Pix na hora. A reserva vale até ${ate}. Pague por aqui: ${link}`
-    : `Seu pedido nº ${p.numero} (${peca}) ficou pronto, só faltou o pagamento, e o tempo da reserva acabou. O Pix antigo foi cancelado e não vale mais — não pague por ele. A promoção ainda tem ${restam} peça(s): continue de onde parou pelo link, que gera um pagamento novo, sem digitar nada de novo: ${link}`;
+    : `Seu pedido nº ${p.numero} (${peca}) ficou pronto, só faltou o pagamento, e o tempo da reserva acabou. A promoção ainda tem ${restam} peça(s): continue de onde parou pelo link, sem digitar nada de novo (pague só pelo link, nunca dois códigos): ${link}`;
   const fim = (ultimo ? " Este é o último aviso: depois disso o pedido é cancelado." : "") + " Se você já pagou, pode desconsiderar esta mensagem.";
   return { primeiro, corpo: corpo + fim, assunto: ainda ? `Seu pedido ${p.numero} está pronto — falta só o pagamento` : `Sua peça da promoção ainda pode ser sua — pedido ${p.numero}`, nomeLoja };
 }
@@ -525,7 +529,7 @@ async function conferirAdquirente() {
     const pg = p.pagamento || {}; const tent: any[] = [...(pg.tentativas || [])]; let mudou = false, tratou = false;
     for (let i = 0; i < tent.length && consultas < 25; i++) {
       const x = tent[i]; if (!x || !x.yapayToken || x.final || String(x.yapayId) === String(pg.yapayId)) continue;
-      if (x.checadoEm && Date.now() - new Date(x.checadoEm).getTime() < 10 * 60e3) continue;
+      if (x.checadoEm && Date.now() - new Date(x.checadoEm).getTime() < 30 * 60e3) continue;
       consultas++; const rr = await yapayConsultar(pc, p.loja_id, x.yapayToken).catch(() => ({ ok: false, j: {} } as any)); if (!rr.ok) continue;
       const t = yapayTx(rr.j); const sid = num(t.status_id);
       if (sid === YAPAY_APROVADA) { await tratarCobrancaExtra(pc, p, { ...t, token_transaction: x.yapayToken }, sid, "conferência periódica"); (out as any).duplicadas++; tratou = true; break; }
@@ -538,7 +542,7 @@ async function conferirAdquirente() {
   const { data: mortos } = await admin.from("site_pedidos").select("*").eq("origem", "promo").in("status", ["expirado", "cancelado"]).is("pagamento->>cobrancaEncerrada", null).not("pagamento->>yapayToken", "is", null).gte("created_at", new Date(Date.now() - 4 * 86400e3).toISOString()).limit(60);
   for (const p of mortos || []) {
     if (consultas >= 40) break; const pg = p.pagamento || {}; if (pg.estorno) continue;
-    if (pg.adqConferidoEm && Date.now() - new Date(pg.adqConferidoEm).getTime() < 10 * 60e3) continue;
+    if (pg.adqConferidoEm && Date.now() - new Date(pg.adqConferidoEm).getTime() < 30 * 60e3) continue;
     consultas++; const rr = await yapayConsultar(pc, p.loja_id, pg.yapayToken).catch(() => ({ ok: false, j: {} } as any)); if (!rr.ok) continue;
     const t = yapayTx(rr.j); const sid = num(t.status_id); const ag = new Date().toISOString();
     if (sid === YAPAY_APROVADA) {
@@ -614,7 +618,7 @@ async function processarLembretes(forca = false) {
           let c: any = { ok: true }; try { c = await cancelarCobrancaPendente(pc, p); } catch (_e) { c = { ok: false }; }
           if (c.aprovado) { await confirmarPago(p.id, "pagamento achado antes do lembrete"); continue; }
           const agora = new Date().toISOString();
-          const { data: okc } = await admin.from("site_pedidos").update({ status: "cancelado", pagamento: { ...pg, cobrancaEncerrada: c.ok ? agora : null }, historico: [...(p.historico || []), { em: agora, por: "SISTEMA", acao: "Cancelado sem lembrete: a cliente concluiu a compra no pedido #" + outro[0].numero + (c.ok ? " — cobrança antiga cancelada na adquirente" : " — ATENÇÃO: cobrança antiga não cancelada na adquirente") }], updated_at: agora }).eq("id", p.id).in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("id");
+          const { data: okc } = await admin.from("site_pedidos").update({ status: "cancelado", pagamento: { ...pg, cobrancaEncerrada: c.ok ? agora : null }, historico: [...(p.historico || []), { em: agora, por: "SISTEMA", acao: "Cancelado sem lembrete: a cliente concluiu a compra no pedido #" + outro[0].numero + (c.ok ? " — cobrança antiga cancelada na adquirente" : " — cobrança antiga segue aberta na Vindi e fica vigiada") }], updated_at: agora }).eq("id", p.id).in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("id");
           if (okc && okc.length) await admin.from("estoque_reservas").update({ status: "liberada", updated_at: agora }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
           continue;
         }
@@ -660,9 +664,9 @@ async function opRefazer(b: any) {   // R-244: pedido expirado CONTINUA no mesmo
   if ((pg.yapayId || pg.vindiBillId) && !pg.cobrancaEncerrada) {
     const c = await cancelarCobrancaPendente(pc, p);
     if (c.aprovado) { await confirmarPago(p.id, "pagamento achado ao retomar"); return { ok: true, token: p.token, pago: true }; }
-    if (!c.ok) return { error: "Não conseguimos encerrar o pagamento anterior agora. Tente de novo em alguns minutos — assim você não é cobrado duas vezes." };
+    if (c.ok) pg.cobrancaEncerrada = agora;
   }
-  const tentAnt = (pg.yapayId || pg.vindiBillId) ? [{ em: agora, metodo: pg.metodo, yapayToken: pg.yapayToken || null, yapayId: pg.yapayId || null, vindiBillId: pg.vindiBillId || null, fim: "reserva vencida (pedido retomado)", final: "cancelada pelo sistema" }] : [];
+  const tentAnt = (pg.yapayId || pg.vindiBillId) ? [{ em: agora, metodo: pg.metodo, yapayToken: pg.yapayToken || null, yapayId: pg.yapayId || null, vindiBillId: pg.vindiBillId || null, pix: pg.metodo === "pix" ? (pg.pix || null) : null, fim: "reserva vencida (pedido retomado)", ...(pg.cobrancaEncerrada ? { final: "cancelada" } : {}) }] : [];
   const pagamento: any = { expiraEm: novaExp, lembretes: pg.lembretes, retomadas: [...(pg.retomadas || []), agora], tentativas: [...(pg.tentativas || []), ...tentAnt].slice(-20) };
   const { data: got } = await admin.from("site_pedidos").update({ status: "reservado", pagamento, historico: [...(p.historico || []), { em: agora, acao: "Retomado pela cliente no mesmo pedido (nova reserva)" }], updated_at: agora }).eq("id", p.id).eq("status", "expirado").select("id");
   if (!got || !got.length) return { ok: true, token: p.token, numero: p.numero };   // já foi retomado (clique duplo)
@@ -793,14 +797,27 @@ async function opPagarCobrar(b: any, p: any, pc: any, metodo: string) {
           if (pg0.metodo === "cartao") return { error: "Seu cartão ainda está em análise pela operadora. Aguarde a confirmação (normalmente poucos minutos) e atualize a página — não tente de novo para não ser cobrado duas vezes.", emAnalise: true };
           const c = await cancelarCobrancaPendente(pc, p);
           if (c.aprovado) { await confirmarPago(p.id, "pagamento achado ao tentar de novo"); return { ok: true, pago: true }; }
-          if (!c.ok) return { error: "Não conseguimos cancelar o Pix gerado antes (" + (c.erro || "sem resposta") + "). Para não cobrar duas vezes, pague o Pix já gerado ou tente de novo em alguns minutos." };
-          fim = "cancelada para nova tentativa (confirmado na adquirente)";
+          fim = c.ok ? "cancelada para nova tentativa (confirmado na adquirente)" : "trocada por nova tentativa — continua aberta na Vindi (vigiada: se for paga também, alerta de duplicidade)";
         }
       }
-      tentativas = [...tentativas, { em: new Date().toISOString(), metodo: pg0.metodo, yapayToken: pg0.yapayToken || null, yapayId: pg0.yapayId || null, vindiBillId: pg0.vindiBillId || null, fim }].slice(-10);
+      tentativas = [...tentativas, { em: new Date().toISOString(), metodo: pg0.metodo, yapayToken: pg0.yapayToken || null, yapayId: pg0.yapayId || null, vindiBillId: pg0.vindiBillId || null, pix: pg0.metodo === "pix" ? (pg0.pix || null) : null, fim }].slice(-20);
     } }
   const parcelas = metodo === "cartao" ? Math.max(1, Math.min(num(b.parcelas) || 1, num(pc.parcelasMax) || 1)) : 1;
   const cli = p.cliente || {}; const lojaCfg = (pc.lojas || {})[p.loja_id] || {};
+  // R-260: Pix — se este pedido já tem um Pix aberto na Vindi (de antes da troca/retomada), reaproveita o MESMO código em vez de gerar outro
+  if (metodo === "pix" && lojaCfg.gateway === "yapay") {
+    const ult = [...tentativas].reverse().find((x: any) => x && x.metodo === "pix" && x.yapayToken && x.pix && (x.pix.copiaCola || x.pix.qrImagem) && !x.final);
+    if (ult) {
+      const rr: any = await yapayConsultar(pc, p.loja_id, ult.yapayToken).catch(() => null); const tx = rr && rr.ok ? yapayTx(rr.j) : null; const sidU = tx ? num(tx.status_id) : -1;
+      if (sidU === YAPAY_APROVADA) { const { data: fresco } = await admin.from("site_pedidos").select("*").eq("id", p.id).maybeSingle(); await tratarCobrancaExtra(pc, fresco || p, { ...tx, token_transaction: ult.yapayToken }, sidU, "Pix antigo pago"); return { ok: true, pago: true }; }
+      if (sidU === 4) {
+        const resto = tentativas.filter((x: any) => x !== ult);
+        const pagamentoR = { ...(p.pagamento || {}), gateway: "yapay", metodo: "pix", parcelas: 1, cartaoRecusado: null, tentativas: resto, totalCobrado: num(p.total), yapayToken: ult.yapayToken, yapayId: ult.yapayId, yapayStatus: 4, pix: ult.pix };
+        await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento: pagamentoR, updated_at: new Date().toISOString() }).eq("id", p.id);
+        return { ok: true, pago: false, pix: ult.pix };
+      }
+    }
+  }
   if (lojaCfg.gateway === "yapay") {
     let cartao: any = null;
     if (metodo === "cartao") {
@@ -1000,6 +1017,14 @@ async function opAdm(op: string, b: any, user: any) {
     const pg = p.pagamento || {};
     if (pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); if (v) await admin.from("vendas_pdv").update({ payload: { ...v.payload, numeroNota: nota, historico: [...(v.payload.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Nota fiscal nº " + nota + " informada (conferência do financeiro)" }] } }).eq("id", pg.vendaId); }
     await admin.from("site_pedidos").update({ status: "conferido", pagamento: { ...pg, numeroNota: nota, notaFiscal: nota, conferidoPor: user.nome, conferidoEm: new Date().toISOString() }, historico: [...(p.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Conferido pelo financeiro — nota nº " + nota }], updated_at: new Date().toISOString() }).eq("id", p.id);
+    return { ok: true };
+  }
+  if (op === "admDuplicidadeOk") {   // R-260: diretoria marca que já estornou no painel da Vindi a cobrança em dobro
+    if (!diretoria) return { error: "Só a diretoria marca o estorno." };
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    const pg = p.pagamento || {}; const tx = txt(b.transacao, 30); const ag = new Date().toISOString();
+    const dup = (pg.duplicidade || []).map((d: any) => String(d.transacao) === tx ? { ...d, resolvido: true, resolvidoEm: ag, resolvidoPor: user.nome } : d);
+    await admin.from("site_pedidos").update({ pagamento: { ...pg, duplicidade: dup }, historico: [...(p.historico || []), { em: ag, por: user.nome, acao: "Cobrança em dobro " + tx + " estornada no painel da Vindi (marcado)" }], updated_at: ag }).eq("id", p.id);
     return { ok: true };
   }
   if (op === "admCancelar") {

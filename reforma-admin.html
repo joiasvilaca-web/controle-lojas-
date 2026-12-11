@@ -1787,6 +1787,7 @@ async function pmPedidos(soRender){
   const pmCartao = p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{}; const prog = pmProgresso(p);
     return `<div class="card" style="${p.pagamento&&p.pagamento.alertaAdquirente?'border-left:5px solid #b42318;background:rgba(180,35,24,.07);':prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
       ${prog.html}
+      ${((p.pagamento&&p.pagamento.duplicidade)||[]).filter(d=>!d.resolvido).map(d=>`<div role="alert" style="background:#b42318;color:#fff;padding:7px 10px;border-radius:8px;margin:6px 0;font-weight:700;">⚠ COBRANÇA EM DOBRO — transação ${escapeHtml(String(d.transacao))}${d.valor?' ('+pmMoeda(d.valor)+')':''} foi aprovada na Vindi além do pagamento deste pedido. Estorne no painel da Vindi. <button class="btn btn-sm" data-pmdup="${p.id}|${escapeHtml(String(d.transacao))}" type="button" style="margin-left:6px;">Já estornei</button></div>`).join('')}
       <div>${Number(it.quantidade)>1?escapeHtml(String(it.quantidade))+'x ':''}${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
       <div class="muted">${escapeHtml(c.nome||'')} · ${escapeHtml(c.telefone||'')} · ${escapeHtml(c.email||'')}</div>
       ${(()=>{ const r = pmPagResumo(p); return '<div><b style="color:'+r.cor+'">'+escapeHtml(r.sit)+'</b><div class="muted">'+escapeHtml(r.forma)+'</div></div>'; })()}
@@ -1857,6 +1858,7 @@ async function pmPedidos(soRender){
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
   box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=> pmModalNota(b.dataset.pmconf, b.dataset.nota||'', 'Conferido. Pode embalar e despachar.'));
+  box.querySelectorAll('[data-pmdup]').forEach(b=> b.onclick = ()=>{ const [id, tx] = b.dataset.pmdup.split('|'); if(!confirm('Confirma que a transação '+tx+' já foi estornada no painel da Vindi?')) return; acao(()=> pmApi('admDuplicidadeOk', { id, transacao:tx }), 'Marcado como estornado.'); });
   box.querySelectorAll('[data-pmcan]').forEach(b=> b.onclick = async ()=>{
     const motivo = prompt('Cancelar a venda? Se já foi paga, o dinheiro é devolvido ao cliente pelo gateway (Pix/cartão), a venda do PDV é cancelada e a peça volta ao estoque.\n\nMotivo do cancelamento:'); if(motivo===null) return;
     try{ await pmApi('admCancelar', { id:b.dataset.pmcan, motivo:motivo.trim() }); showToast('Venda cancelada e valor devolvido.'); pmPedidos(); }
