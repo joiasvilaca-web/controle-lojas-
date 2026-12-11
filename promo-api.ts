@@ -866,7 +866,6 @@ async function gerarEtiqueta(p: any, porNome: string): Promise<any> {   // R-264
     const env = p.envio || {}; if (env.tipo !== "correios") return { error: "Este pedido é de retirada." };
     if (!["conferido", "separado"].includes(p.status)) return { error: p.status === "pago" ? "Antes, o financeiro confere o pagamento e informa o nº da nota (botão Conferir)." : "Só gera etiqueta de pedido conferido." };
     if (env.codigoRastreio) return { ok: true, codigoRastreio: env.codigoRastreio, idPrePostagem: env.idPrePostagem };
-    { const pgN = p.pagamento || {}; if (!pgN.chaveNFe) return { error: "Anexe a nota fiscal (com a chave de acesso) antes de gerar a etiqueta." }; }
     { const bloq = await pagamentoConfirmadoAoVivo(p); if (bloq) return { error: bloq }; }   // R-256: etiqueta só com a adquirente confirmando AO VIVO
     const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {}; const pc = await promoConfig(); const pk = pc.pacote || {};
     const tel = so(l.telefone), telC = so((p.cliente || {}).telefone), e = env.endereco || {};
@@ -874,7 +873,7 @@ async function gerarEtiqueta(p: any, porNome: string): Promise<any> {   // R-264
       remetente: { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } },
       destinatario: { nome: (p.cliente || {}).nome, cpfCnpj: (p.cliente || {}).cpf, dddCelular: telC.slice(-11, -9), celular: telC.slice(-9), email: (p.cliente || {}).email, endereco: { cep: e.cep, logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cidade: e.cidade, uf: e.uf } },
       codigoServico: env.codigoServico, pesoInformado: String(pk.pesoG || 300), codigoFormatoObjetoInformado: "2", alturaInformada: String(pk.altura || 5), larguraInformada: String(pk.largura || 11), comprimentoInformado: String(pk.comprimento || 16),
-      cienteObjetoNaoProibido: "1", chaveNFe: String((p.pagamento || {}).chaveNFe || ""), numeroNotaFiscal: String(notaDe(p.pagamento || {}) || ""), numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
+      cienteObjetoNaoProibido: "1", ...((p.pagamento || {}).chaveNFe ? { chaveNFe: String(p.pagamento.chaveNFe), numeroNotaFiscal: String(notaDe(p.pagamento) || "") } : {}),   // R-264: com a nota anexada vai a NF-e; sem anexo, só a declaração de conteúdo (como antes) numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
       itensDeclaracaoConteudo: [{ conteudo: ((p.itens || [])[0] || {}).nome || "JOIA", quantidade: String(qtdDe((p.itens || [])[0])), valor: String(r2(num(p.subtotal) / qtdDe((p.itens || [])[0]))) }] };
     const t = await correiosToken();
     const r = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens", { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
