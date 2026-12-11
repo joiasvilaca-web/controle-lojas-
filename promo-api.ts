@@ -1,4 +1,4 @@
-// promo-api v16 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v17 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status, refazer. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -210,7 +210,7 @@ async function enviarEmail(to: string, assunto: string, html: string, texto: str
 }
 const esc = (v: any) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);
 const brl = (v: number) => "R$ " + num(v).toFixed(2).replace(".", ",");
-async function notificarCompra(p: any, codigoVia: string) {
+async function notificarCompra(p: any, codigoVia: string, vendaId = "") {
   const cli = p.cliente || {}; const it = (p.itens || [])[0] || {}; const env = p.envio || {}; const pg = p.pagamento || {}; const link = linkPedido(p);
   const cfg = await gestaoConfig(); const loja = (cfg.lojas || []).find((l: any) => l.id === p.loja_id) || {};
   const lojaNome = String(loja.nomePublico || loja.nomeFantasia || "Vilaça Joias").replace(/[.]/g, "");
@@ -219,8 +219,10 @@ async function notificarCompra(p: any, codigoVia: string) {
   try {   // WhatsApp pelo número oficial (fila → disparo-cloud)
     const d = so(cli.telefone); const dd = d.startsWith("55") && d.length >= 12 ? d.slice(2) : d;
     if (dd.length === 11) {
-      const texto = `Olá, ${primeiro}!\n\nAtendimento: nossa equipe · ${lojaNome}.\n\nTodas as informações do seu pedido da promoção nº ${p.numero} estão no link:\n${link}`;
-      const { data: ins, error } = await admin.from("marketing_fila").insert({ tipo: "via", campanha: "PROMOÇÃO ONLINE (API oficial)", cliente_nome: String(cli.nome || "").slice(0, 160), telefone: "55" + dd, texto, loja_id: p.loja_id, criado_por: "PROMOÇÃO ONLINE", dia_criacao: hojeBR(), status: "cloud_fila", registro_tabela: "promo", registro_id: String(p.id), rotulo: "Compra efetuada", vendedora: "nossa equipe", marcar: null, atualizado_em: new Date().toISOString() }).select("id");
+      // R-253: a MESMA mensagem da venda no PDV (modelo da via), com o link da via da venda (que leva ao acompanhamento do envio)
+      const linkVia = vendaId ? "https://vilaca.app/via.html?t=venda&id=" + encodeURIComponent(vendaId) : link;
+      const texto = `Olá, ${primeiro}!\n\nAtendimento: nossa equipe · ${lojaNome}.\n\nTodas as informações da sua via podem ser visualizadas pelo link:\n${linkVia}\n\nPara falar com a gente, é só clicar no link:\nhttps://wa.me/5532988307617`;
+      const { data: ins, error } = await admin.from("marketing_fila").insert({ tipo: "via", campanha: "PROMOÇÃO ONLINE (API oficial)", cliente_nome: String(cli.nome || "").slice(0, 160), telefone: "55" + dd, texto, loja_id: p.loja_id, criado_por: "PROMOÇÃO ONLINE", dia_criacao: hojeBR(), status: "cloud_fila", registro_tabela: vendaId ? "venda" : "promo", registro_id: vendaId || String(p.id), rotulo: vendaId ? "Venda" : "Compra efetuada", vendedora: "nossa equipe", marcar: null, atualizado_em: new Date().toISOString() }).select("id");
       if (error) throw error;
       const { data: tk } = await admin.from("atendimento_segredos").select("valor").eq("chave", "MARKETING_CRON_TOKEN").maybeSingle();
       if (tk && tk.valor) await fetch((Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/disparo-cloud", { method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.valor }, body: "{}", signal: AbortSignal.timeout(20000) }).catch(() => {});
@@ -305,7 +307,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const hist = [...(p.historico || []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""}) — venda ${codigoVia} no PDV` }];
   const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(Math.floor(100000 + Math.random() * 900000)) } : env;
   await admin.from("site_pedidos").update({ historico: hist, envio, pagamento: { ...pg, pagoEm: new Date().toISOString(), vendaId, codigoVia, clienteId }, updated_at: new Date().toISOString() }).eq("id", p.id);
-  try { await notificarCompra({ ...p, envio }, codigoVia); } catch (e) { console.error("aviso compra", e); }
+  try { await notificarCompra({ ...p, envio }, codigoVia, vendaId); } catch (e) { console.error("aviso compra", e); }
   return { ok: true, codigoVia };
 }
 
@@ -365,11 +367,38 @@ async function enviarLembrete(p: any, t: any, link: string, restam: number, aind
   } catch (e) { log.push("e-mail falhou: " + String((e as any)?.message || e).slice(0, 100)); }
   return log.join(" · ");
 }
+// R-253: PÓS-VENDA no dia em que o pedido fica ENTREGUE (Correios ou retirada) — mesmo modelo do pós-venda das vendas/pedidos
+// (pos_venda_garantia, com o botão "Avaliar no Google" da loja). Só 8h–21h (Brasília); uma vez por pedido; não manda se houve estorno.
+async function processarPosVenda() {
+  const h = horaBR(); if (h < 8 || h >= 21) return 0;
+  const { data } = await admin.from("site_pedidos").select("id,numero,cliente,loja_id,pagamento,historico,status").eq("origem", "promo").eq("status", "entregue").gte("updated_at", new Date(Date.now() - 30 * 86400e3).toISOString()).limit(100);
+  const lista = (data || []).filter((p: any) => { const pg = p.pagamento || {}; return !pg.posVendaEm && pg.vendaId && !pg.estorno; });
+  if (!lista.length) return 0;
+  const cfg = await gestaoConfig(); let n = 0;
+  const cap = (t: string) => String(t || "").trim().toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase());
+  for (const p of lista) {
+    const pg = p.pagamento || {}; const agora = new Date().toISOString();
+    const { data: got } = await admin.from("site_pedidos").update({ pagamento: { ...pg, posVendaEm: agora } }).eq("id", p.id).is("pagamento->>posVendaEm", null).select("id");
+    if (!got || !got.length) continue;   // outra execução já pegou
+    const cli = p.cliente || {}; const d = so(cli.telefone); const dd = d.startsWith("55") && d.length >= 12 ? d.slice(2) : d;
+    let log = "";
+    if (dd.length === 11) {
+      const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {}; const lojaNome = String(l.nomePublico || l.nomeFantasia || l.nome || "Vilaça Joias").replace(/[.]/g, "");
+      const texto = `Olá, ${cap(String(cli.nome || "").split(/\s+/)[0]) || "cliente"}! 💛\n\nAqui é da ${lojaNome}. A sua joia chegou e queremos saber: está tudo certo? Se precisar de qualquer ajuste, limpeza ou tiver alguma dúvida, estamos à disposição.\n\nObrigado por escolher a Vilaça Joias!\n\nPara falar com a gente, é só clicar no link:\nhttps://wa.me/5532988307617`;
+      const { error } = await admin.from("marketing_fila").insert({ tipo: "via", campanha: "PROMOÇÃO ONLINE — pós-venda", cliente_nome: String(cli.nome || "").slice(0, 160), telefone: "55" + dd, texto, loja_id: p.loja_id, criado_por: "PROMOÇÃO ONLINE", dia_criacao: hojeBR(), status: "cloud_fila", registro_tabela: "posvenda", registro_id: String(pg.vendaId), rotulo: "Pós-venda", vendedora: "nossa equipe", marcar: { tabela: "vendas_pdv", chave: "posvenda", posVenda: true }, atualizado_em: agora });
+      log = error ? "falhou: " + String(error.message || error).slice(0, 100) : "WhatsApp na fila"; if (!error) n++;
+    } else log = "telefone sem 11 dígitos";
+    await admin.from("site_pedidos").update({ historico: [...(p.historico || []), { em: agora, por: "SISTEMA", acao: "Pós-venda (entregue): " + log }] }).eq("id", p.id);
+  }
+  if (n) { try { const { data: tk } = await admin.from("atendimento_segredos").select("valor").eq("chave", "MARKETING_CRON_TOKEN").maybeSingle(); if (tk && tk.valor) await fetch((Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/disparo-cloud", { method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.valor }, body: "{}", signal: AbortSignal.timeout(20000) }).catch(() => {}); } catch (_e) { /* a fila sai no próximo disparo */ } }
+  return n;
+}
 async function processarLembretes(forca = false) {
   if (!forca && Date.now() - ultimoProcLembretes < 45000) return { pulado: true };
   ultimoProcLembretes = Date.now();
   const out = { expirados: 0, lembretes: 0, cancelados: 0 };
   out.expirados = await expirarVencidos();
+  try { (out as any).posVenda = await processarPosVenda(); } catch (e) { console.error("pós-venda", e); }
   const pc = await promoConfig(); const lc = pc.lembretes || {};
   if (lc.ligado === false) return out;
   if (!lc.desde) { pc.lembretes = { ...lc, desde: new Date().toISOString() }; await salvarPromoConfig(pc); lc.desde = pc.lembretes.desde; }   // só pedidos feitos DEPOIS de ligar (nunca retroativo)

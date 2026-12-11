@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
+// R-253 (11/12/2026): venda da Promoção (promoPedidoId) — sem avaliação do atendimento; Google só depois de entregue; link do acompanhamento do pedido.
 
 /**
  * 22/11: `comprovante` = HISTÓRICO COMPLETO da via (também pagamentos, status da Oficina, local, avisos, mensagens, prazo de retirada/abandono e fila de disparo).
@@ -149,13 +150,17 @@ async function avalInfo(tipo: string, id: string, via: any) {
   const criado = Number(via.criadoEm) || 0;
   const elegivel = criado >= AVAL_DESDE || (!criado && String(via.data || "") >= "2026-11-08");
   const li = await lojaInfo(via.lojaId);
+  // R-253: venda do SITE (Promoção) não pede avaliação do atendimento; só o Google, depois que o pedido for ENTREGUE
+  const promo = !!via.promoPedidoId; let promoEntregue = false;
+  if (promo) { try { const { data: sp } = await admin.from("site_pedidos").select("status").eq("id", String(via.promoPedidoId)).maybeSingle(); promoEntregue = !!sp && sp.status === "entregue"; } catch (_e) { /* sem Google */ } }
+  const googlePromo = promo && promoEntregue ? (li.google || (await lojaInfo("loja_mc")).google) : null;
   return {
-    pendente: !a && elegivel && via.status !== "cancelado" && via.status !== "cancelada" && via.status !== "abandonada",
+    promo, pendente: !promo && !a && elegivel && via.status !== "cancelado" && via.status !== "cancelada" && via.status !== "abandonada",
     feita: !!a, estrelas: a ? a.estrelas : null,
     resposta: a && a.resposta ? { texto: a.resposta.texto, em: a.resposta.em } : null,
     // 22/11 (Felipe): a avaliação do ATENDIMENTO vem na 1ª abertura (junto da 1ª mensagem); o GOOGLE só no PEDIDO ENTREGUE
     // (na venda o Google vai no botão da mensagem de pós-venda). Por isso o link só devolve o Google do pedido entregue.
-    google: tipo === "os" && via.status === "entregue" ? li.google : null, status: String(via.status || ""), loja: li.nome, atendente: via.vendedora || via.criadoPor || "",
+    google: promo ? googlePromo : (tipo === "os" && via.status === "entregue" ? li.google : null), status: String(via.status || ""), loja: li.nome, atendente: via.vendedora || via.criadoPor || "",
   };
 }
 async function lerReg(tipo: string, id: string) {
@@ -343,6 +348,9 @@ Deno.serve(async (req) => {
       const reg = await lerReg(tipo, id);
       const out: any = { retirada: publico(reg), encerrada: encerrada(tipo, via, reg), codigoTerceiro: encerrada(tipo, via, reg) ? null : await terceiroAtual(tipo, id, reg), ciente: cienteInfo(via, reg), avaliacao: await avalInfo(tipo, id, via), melhoria: melhoriaInfo(tipo, via) };
       if (b.resumo) out.via = await comFotos(resumoVia(tipo, via, await lojaNome(via.lojaId)));
+      if (b.resumo && via.promoPedidoId) {   // R-253: venda do site — botão para acompanhar o envio no link do pedido
+        try { const { data: sp } = await admin.from("site_pedidos").select("token,status").eq("id", String(via.promoPedidoId)).maybeSingle(); if (sp && sp.token) out.via.promo = { link: "https://vilaca.app/promocao?pedido=" + encodeURIComponent(sp.token), status: sp.status }; } catch (_e) { /* sem botão */ }
+      }
       return json(out);
     }
     if (acao === "rotativo") {
