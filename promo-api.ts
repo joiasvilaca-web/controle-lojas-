@@ -1,4 +1,4 @@
-// promo-api v17 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v17 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status, refazer. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -146,7 +146,7 @@ async function yapayCobrar(pc: any, p: any, metodo: string, parcelas: number, ca
   const corpo: any = { token_account: await yapayToken(p.loja_id), finger_print: fingerprint || undefined,
     customer: { name: cli.nome, email: cli.email, cpf: cli.cpf, contacts: [{ type_contact: "M", number_contact: cli.telefone }],
       addresses: e.cep ? [{ type_address: "D", postal_code: so(e.cep), street: e.logradouro, number: e.numero, completion: e.complemento || "", neighborhood: e.bairro, city: e.cidade, state: e.uf }] : undefined },
-    transaction: { order_number: "promo_" + p.numero, customer_ip: ipReq || undefined, shipping_price: String(r2(num(p.frete))), shipping_type: env.servico || "Frete", max_split_transaction: String(num(pc.parcelasMax) || 1),
+    transaction: { order_number: "promo_" + p.numero + "_" + Date.now().toString(36), customer_ip: ipReq || undefined, shipping_price: String(r2(num(p.frete))), shipping_type: env.servico || "Frete", max_split_transaction: String(num(pc.parcelasMax) || 1),
       url_notification: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/promo-api?yapay=" + tok },
     transaction_product: [{ description: it.nome || "Promoção", quantity: String(qtdDe(it)), price_unit: String(metodo === "cartao" ? cartaoDe(it.preco) : r2(num(it.preco))) }],
     payment: metodo === "pix" ? { payment_method_id: "27" } : { payment_method_id: String(cartao.metodoId || "3"), split: String(parcelas), card_name: cartao.nome, card_number: so(cartao.numero), card_expdate_month: cartao.mes, card_expdate_year: cartao.ano, card_cvv: cartao.cvv } };
