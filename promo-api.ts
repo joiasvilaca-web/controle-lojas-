@@ -1,4 +1,4 @@
-// promo-api v15 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v16 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status, refazer. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -340,7 +340,7 @@ function textoLembrete(p: any, passo: number, ainda: boolean, restam: number, no
   const ate = ainda && p.pagamento && p.pagamento.expiraEm ? new Date(p.pagamento.expiraEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }) : "";
   const corpo = ainda
     ? `Seu pedido nº ${p.numero} (${peca}) está reservado e pronto — só falta o pagamento, que é pelo Pix na hora. A reserva vale até ${ate}. Pague por aqui: ${link}`
-    : `Seu pedido nº ${p.numero} (${peca}) ficou pronto, só faltou o pagamento, e o tempo da reserva acabou. A promoção ainda tem ${restam} peça(s): refaça em 1 toque, sem digitar nada de novo: ${link}`;
+    : `Seu pedido nº ${p.numero} (${peca}) ficou pronto, só faltou o pagamento, e o tempo da reserva acabou. A promoção ainda tem ${restam} peça(s): continue de onde parou, sem digitar nada de novo: ${link}`;
   const fim = ultimo ? " Este é o último aviso: depois disso o pedido é cancelado." : "";
   return { primeiro, corpo: corpo + fim, assunto: ainda ? `Seu pedido ${p.numero} está pronto — falta só o pagamento` : `Sua peça da promoção ainda pode ser sua — pedido ${p.numero}`, nomeLoja };
 }
@@ -359,7 +359,7 @@ async function enviarLembrete(p: any, t: any, link: string, restam: number, aind
   } catch (e) { log.push("WhatsApp falhou: " + String((e as any)?.message || e).slice(0, 100)); }
   try {
     if (cli.email) {
-      const html = `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;border:1px solid #e6dccf;border-radius:14px;overflow:hidden"><div style="background:#5b1a2b;color:#fff;padding:18px 20px"><div style="font-size:13px;letter-spacing:1px;opacity:.8">VILAÇA JOIAS</div><div style="font-size:20px;font-weight:bold">${ainda ? "Falta só o pagamento" : "Sua peça ainda pode ser sua"}</div></div><div style="padding:18px 20px;color:#2b2b2b"><p>Olá, ${esc(t.primeiro)}!</p><p>${esc(t.corpo.replace(link, "").trim())}</p><p style="text-align:center"><a href="${esc(link)}" style="background:#5b1a2b;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;display:inline-block">${ainda ? "Pagar com Pix" : "Refazer em 1 toque"}</a></p></div></div>`;
+      const html = `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;border:1px solid #e6dccf;border-radius:14px;overflow:hidden"><div style="background:#5b1a2b;color:#fff;padding:18px 20px"><div style="font-size:13px;letter-spacing:1px;opacity:.8">VILAÇA JOIAS</div><div style="font-size:20px;font-weight:bold">${ainda ? "Falta só o pagamento" : "Sua peça ainda pode ser sua"}</div></div><div style="padding:18px 20px;color:#2b2b2b"><p>Olá, ${esc(t.primeiro)}!</p><p>${esc(t.corpo.replace(link, "").trim())}</p><p style="text-align:center"><a href="${esc(link)}" style="background:#5b1a2b;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;display:inline-block">${ainda ? "Pagar com Pix" : "Continuar meu pedido"}</a></p></div></div>`;
       await enviarEmail(cli.email, t.assunto + " · Vilaça Joias", html, t.corpo); log.push("e-mail enviado");
     }
   } catch (e) { log.push("e-mail falhou: " + String((e as any)?.message || e).slice(0, 100)); }
@@ -380,7 +380,8 @@ async function processarLembretes(forca = false) {
     const pg = p.pagamento || {}; if (pg.refeito) continue;
     const idade = (Date.now() - new Date(p.created_at).getTime()) / 60000;
     const lem = pg.lembretes || { enviados: {}, pulados: [] };
-    if (idade >= CANCELAR_APOS_MIN) {   // fim do prazo: confere o gateway, senão cancela
+    const vivo = pg.expiraEm && new Date(pg.expiraEm).getTime() > Date.now() && ["reservado", "aguardando_pagamento"].includes(p.status);   // R-244: pedido retomado com reserva valendo não é cancelado
+    if (idade >= CANCELAR_APOS_MIN && !vivo) {   // fim do prazo: confere o gateway, senão cancela
       if (await pagoNoGateway(pc, p)) { await confirmarPago(p.id, "pagamento achado no gateway antes de cancelar"); continue; }
       const agora = new Date().toISOString();
       const { data: ok } = await admin.from("site_pedidos").update({ status: "cancelado", historico: [...(p.historico || []), { em: agora, por: "SISTEMA", acao: "Cancelado automaticamente: sem pagamento em " + Math.round(CANCELAR_APOS_MIN / 60) + " h (lembretes enviados: " + Object.keys(lem.enviados || {}).length + ")" }], updated_at: agora }).eq("id", p.id).in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("id");
@@ -395,11 +396,11 @@ async function processarLembretes(forca = false) {
     const it = (p.itens || [])[0] || {};
     const semPeca = !promo || it.promoId !== promo.id || restam <= 0;
     const ainda = pg.expiraEm && new Date(pg.expiraEm).getTime() > Date.now() && ["reservado", "aguardando_pagamento"].includes(p.status);
-    // reserva ainda valendo: lembra de pagar; reserva vencida: só vale lembrar se ainda há peça (refazer em 1 toque)
+    // reserva ainda valendo: lembra de pagar; reserva vencida: só vale lembrar se ainda há peça (continuar o mesmo pedido)
     const claim = { ...pg, lembretes: { enviados: { ...(lem.enviados || {}), ...(semPeca && !ainda ? {} : { [passo]: new Date().toISOString() }) }, pulados: Array.from(new Set([...(lem.pulados || []), ...vencidos.filter((m) => m !== passo || (semPeca && !ainda))])) } };
     const { data: got } = await admin.from("site_pedidos").update({ pagamento: claim, updated_at: new Date().toISOString() }).eq("id", p.id).eq("updated_at", p.updated_at).select("id");
     if (!got || !got.length) continue;   // outra execução já pegou este lembrete (nunca envia duas vezes)
-    if (semPeca && !ainda) continue;      // sem peça para refazer: não manda nada
+    if (semPeca && !ainda) continue;      // sem peça para continuar: não manda nada
     const link = linkPedido(p); const t = textoLembrete(p, passo, !!ainda, restam, nomeLojaDe(p), link);
     const log = await enviarLembrete(p, t, link, restam, !!ainda);
     const { data: at } = await admin.from("site_pedidos").select("historico").eq("id", p.id).maybeSingle();
@@ -409,25 +410,38 @@ async function processarLembretes(forca = false) {
   return out;
 }
 const dispararLembretes = () => { try { const pr = processarLembretes().catch((e) => console.error("lembretes", e)); const er = (globalThis as any).EdgeRuntime; if (er && er.waitUntil) er.waitUntil(pr); } catch (_e) { /* best-effort */ } };
-async function opRefazer(b: any) {   // "refazer em 1 toque": novo pedido com os mesmos dados (peça, quantidade, endereço, frete)
+async function opRefazer(b: any) {   // R-244: pedido expirado CONTINUA no mesmo número (não cria pedido novo); só perde a reserva
   const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
   const pg = p.pagamento || {}; const venceu = ["reservado", "aguardando_pagamento"].includes(p.status) && pg.expiraEm && new Date(pg.expiraEm).getTime() < Date.now();
-  if (!(p.status === "expirado" || venceu)) return { error: "Este pedido não pode ser refeito." };
+  if (!(p.status === "expirado" || venceu)) return { error: "Este pedido não pode ser retomado." };
   const pc = await promoConfig();
-  if (await pagoNoGateway(pc, p)) { await confirmarPago(p.id, "pagamento achado ao refazer"); return { ok: true, token: p.token, pago: true }; }
+  if (await pagoNoGateway(pc, p)) { await confirmarPago(p.id, "pagamento achado ao retomar"); return { ok: true, token: p.token, pago: true }; }
   await expirarVencidos();
   const promo = await promoAtiva(); const it = (p.itens || [])[0] || {};
   if (!promo || promo.id !== it.promoId) return { error: "A promoção terminou." };
-  const qtd = qtdDe(it); const limCpf = Math.max(0, Math.floor(num(pc.limitePorCpf)));
-  const { data, error } = await admin.rpc("promo_reservar", { p_promo_id: promo.id, p_loja_id: p.loja_id, p_cpf: (p.cliente || {}).cpf, p_limite_cpf: limCpf, p_minutos: num(pc.reservaMin) || 15, p_qtd: qtd,
-    p_pedido: { cliente: p.cliente, itens: p.itens, subtotal: p.subtotal, frete: p.frete, total: p.total, envio: p.envio } });
-  if (error) throw error; if (data && data.erro) return { error: data.erro };
-  const agora = new Date().toISOString();
+  const qtd = qtdDe(it); const lojas = await lojasHabilitadas(pc); const s = await saldos(promo, lojas);   // saldo já desconta as reservas dos outros
+  if (s.restam < qtd) return { error: s.restam <= 0 ? "Esgotou: outra cliente ficou com a peça." : "Restam só " + s.restam + " peça(s) na promoção." };
+  if ((s.porLoja[p.loja_id] || 0) < qtd) return { error: "A peça não está mais disponível para este pedido." };
+  const limCpf = Math.max(0, Math.floor(num(pc.limitePorCpf)));
+  if (limCpf > 0) { const { data: dc } = await admin.from("site_pedidos").select("itens").eq("origem", "promo").eq("itens->0->>promoId", promo.id).eq("cliente->>cpf", (p.cliente || {}).cpf).not("status", "in", "(expirado,cancelado)"); const jaTem = (dc || []).reduce((x: number, y: any) => x + qtdDe((y.itens || [])[0]), 0); if (jaTem + qtd > limCpf) return { error: "O limite é de " + limCpf + " peça(s) por CPF nesta promoção." }; }
+  const agora = new Date().toISOString(); const novaExp = new Date(Date.now() + (num(pc.reservaMin) || 15) * 60000).toISOString();
+  // o Pix/cobrança antigo morre; a cliente paga de novo (Pix novo ou cartão) no MESMO pedido
+  const pagamento: any = { expiraEm: novaExp, lembretes: pg.lembretes, retomadas: [...(pg.retomadas || []), agora] };
+  const { data: got } = await admin.from("site_pedidos").update({ status: "reservado", pagamento, historico: [...(p.historico || []), { em: agora, acao: "Retomado pela cliente no mesmo pedido (nova reserva)" }], updated_at: agora }).eq("id", p.id).eq("status", "expirado").select("id");
+  if (!got || !got.length) return { ok: true, token: p.token, numero: p.numero };   // já foi retomado (clique duplo)
+  await admin.from("estoque_reservas").insert({ produto_id: promo.produto_id, loja_id: p.loja_id, quantidade: qtd, origem_tipo: "promo", origem_id: String(p.id), status: "ativa", usuario: "PROMOÇÃO ONLINE", observacao: "Reserva retomada da promoção #" + p.numero });
+  // conferência depois de reservar: se duas clientes disputaram a última peça ao mesmo tempo, volta atrás (nunca vende a mais)
+  const { data: us } = await admin.from("site_pedidos").select("itens").eq("origem", "promo").eq("itens->0->>promoId", promo.id).not("status", "in", "(expirado,cancelado)");
+  const usados = (us || []).reduce((x: number, y: any) => x + qtdDe((y.itens || [])[0]), 0); const s2 = await saldos(promo, lojas);
+  const { data: pr } = await admin.from("produtos_estoque").select("payload").eq("id", promo.produto_id).maybeSingle(); const estLoja = num(((pr && pr.payload && pr.payload.estoquePorLoja) || {})[p.loja_id]);
+  const { data: rs } = await admin.from("estoque_reservas").select("quantidade").eq("produto_id", promo.produto_id).eq("loja_id", p.loja_id).eq("status", "ativa"); const resLoja = (rs || []).reduce((x: number, y: any) => x + num(y.quantidade), 0);
+  if (usados > num(promo.quantidade_total) || estLoja - resLoja < 0 || s2.restam < 0) {
+    await admin.from("site_pedidos").update({ status: "expirado", pagamento: pg, historico: [...(p.historico || []), { em: agora, acao: "Retomada desfeita: a peça acabou na disputa" }], updated_at: new Date().toISOString() }).eq("id", p.id).eq("status", "reservado");
+    await admin.from("estoque_reservas").update({ status: "liberada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
+    return { error: "Esgotou: outra cliente ficou com a peça." };
+  }
   try { await cancelarCobrancaPendente(pc, p); } catch (_e) { /* Pix antigo já vencido */ }
-  await admin.from("site_pedidos").update({ pagamento: { ...pg, refeito: { numero: data.numero, em: agora } }, historico: [...(p.historico || []), { em: agora, acao: "Refeito pela cliente no pedido nº " + data.numero }], updated_at: agora }).eq("id", p.id);
-  const { data: novo } = await admin.from("site_pedidos").select("historico").eq("id", data.id).maybeSingle();
-  await admin.from("site_pedidos").update({ historico: [...((novo && novo.historico) || []), { em: agora, acao: "Refeito do pedido nº " + p.numero + " (lembrete)" }] }).eq("id", data.id);
-  return { ok: true, token: data.token, numero: data.numero };
+  return { ok: true, token: p.token, numero: p.numero, retomado: true };
 }
 
 // ---------- público ----------
