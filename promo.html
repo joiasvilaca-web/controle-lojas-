@@ -328,7 +328,8 @@
       var passos = [ ['Pedido efetuado', m.criado], ['Pagamento confirmado', m.pago], ['Nota fiscal emitida'+(s.notaNumero?' · nº '+s.notaNumero:''), m.nota] ];
       if (correios) passos.push(['Etiqueta gerada'+(e.codigoRastreio?' · '+e.codigoRastreio:''), m.etiqueta], ['Pedido postado nos Correios', m.postado], ['Entregue', m.entregue]);
       else passos.push(['Embalado e pronto para retirada', ['separado','entregue'].indexOf(s.status)>=0 ? (m.etiqueta||m.nota||m.pago) : null], ['Retirado na loja', m.entregue]);
-      var cancel = s.status === 'cancelado' || s.status === 'expirado', achou = false;
+      var pend = s.status === 'reservado' || s.status === 'aguardando_pagamento', venc = pend && s.expiraEm && new Date(s.expiraEm).getTime() < Date.now(), pagavel = pend && !venc, refazivel = s.status === 'expirado' || venc;   // R-242: o link do lembrete abre o Pix (ou o "refazer em 1 toque")
+      var cancel = s.status === 'cancelado' || s.status === 'expirado' || venc, achou = false;
       var lis = passos.map(function(p, i){ var ok = !!p[1] && !cancel || (!!p[1] && i < 2); var cls = ok ? 'ok' : 'pend'; if (!ok && !achou && !cancel) { cls += ' agora'; achou = true; }
         var extra = (i === 4 && correios && ev.length && ok) || (i === 4 && correios && ev.length) ? '<ul>' + ev.map(function(v){ return '<li><b style="font-size:14px">'+esc(v.descricao)+'</b><span class="quando">'+dh(v.em)+(v.local?' · '+esc(v.local):'')+'</span></li>'; }).join('') + '</ul>' : '';
         return '<li class="'+cls+'"><i></i><b>'+esc(p[0])+'</b>'+(p[1] && ok ? '<span class="quando">'+dh(p[1])+'</span>' : '')+extra+'</li>'; }).join('');
@@ -337,10 +338,21 @@
         + (correios ? '<div class="resumo"><span>Envio</span><span>'+esc(e.servico||'Correios')+(e.prazoDias ? ' · até '+e.prazoDias+' dias úteis' : '')+'</span></div>' : '')
         + (s.estornado ? '<p class="muted">O valor foi devolvido no seu meio de pagamento (o prazo para aparecer depende do banco/cartão).</p>' : '')
         + (cancel ? '<p class="muted">Este pedido está '+(s.status==='cancelado'?'cancelado':'com o tempo de pagamento esgotado')+'.</p>' : '')
+        + (pagavel ? '<div id="pgBox" class="card" style="margin:12px 0"><p><b>Falta só o pagamento.</b> Pague pelo Pix e seu pedido segue na hora.</p><p class="muted">⏱ Reserva até <b id="pgAte"></b></p><div id="pgPix"><p class="muted">Gerando o seu Pix…</p></div></div>' : '')
+        + (refazivel ? '<div class="card" style="margin:12px 0"><p><b>Ainda dá tempo de garantir.</b> Se a promoção ainda tem peça, refazemos o pedido com os mesmos dados (peça, endereço e frete), sem digitar nada.</p><button class="bt vinho" id="btRefazer" type="button">Refazer em 1 toque</button><p class="msg" id="mRefazer" role="alert"></p></div>' : '')
         + '<h3 style="font-family:var(--serif);color:var(--vinho);margin:16px 0 8px">Acompanhe seu pedido</h3><ul class="linha">'+lis+'</ul>'
         + (!correios && e.codigoRetirada ? '<p>Código de retirada: <b style="font-size:22px">'+esc(e.codigoRetirada)+'</b></p>' : '')
         + '<div id="devBox"></div><p class="muted" style="margin-top:14px">Guarde este link: a situação se atualiza sozinha.</p></div></div><a class="bt vinho" href="/cliente">Vilaça Joias</a>';
       if (correios && (s.status === 'entregue' || s.envio)) devolucao(token, s);
+      if (window.__pgT) { clearTimeout(window.__pgT); window.__pgT = null; }
+      if (pagavel) {
+        try { $('pgAte').textContent = new Date(s.expiraEm).toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit', timeZone:'America/Sao_Paulo' }); } catch(x){}
+        var pintarPix = function(px){ px = px || {}; $('pgPix').innerHTML = '<div class="pix">' + (urlOk(px.qrImagem) ? '<img alt="QR Code do Pix" src="'+esc(px.qrImagem)+'">' : '') + (px.copiaCola ? '<p class="muted">Pix copia e cola:</p><div class="copia">'+esc(px.copiaCola)+'</div><button class="bt ouro" id="btCopiar" type="button">Copiar código Pix</button>' : '') + '<p class="ok">Aguardando o pagamento… esta tela atualiza sozinha.</p></div>'; if ($('btCopiar')) $('btCopiar').onclick = function(){ navigator.clipboard.writeText(px.copiaCola).then(function(){ $('btCopiar').textContent = 'Copiado!'; }); }; };
+        if (s.pix && (s.pix.copiaCola || s.pix.qrImagem)) pintarPix(s.pix);
+        else if (!window.__pgGer) { window.__pgGer = 1; chamar('pagar', { token:token, metodo:'pix' }).then(function(r){ window.__pgGer = 0; if (r && r.pix) pintarPix(r.pix); else if (r && r.pago) mostrarPedido(token); else $('pgPix').innerHTML = '<p class="muted">'+esc((r && r.error) || 'Não consegui gerar o Pix agora.')+' Atualize a página.</p>'; }); }
+        window.__pgT = setTimeout(function(){ if (!document.hidden) mostrarPedido(token); }, 5000);
+      }
+      if (refazivel && $('btRefazer')) $('btRefazer').onclick = function(){ var b = $('btRefazer'); b.disabled = true; $('mRefazer').textContent = 'Refazendo…'; chamar('refazer', { token:token }).then(function(r){ if (r && r.ok && r.token) { location.href = '/promo?pedido=' + encodeURIComponent(r.token); } else { b.disabled = false; $('mRefazer').textContent = (r && r.error) || 'Não consegui agora. Tente de novo.'; } }); };
     });
   }
 })();

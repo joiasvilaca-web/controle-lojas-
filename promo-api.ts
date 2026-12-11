@@ -1,5 +1,5 @@
-// promo-api v11 (10/12/2026, R-211/R-212/R-214/R-215) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
-// Público (sem login): ver, frete, reservar, pagar, status. Webhook da Vindi: POST ?vindi=<segredo>.
+// promo-api v15 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// Público (sem login): ver, frete, reservar, pagar, status, refazer. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
 // preço/frete sempre calculados aqui; venda no PDV só nasce com o pagamento CONFIRMADO pela Vindi.
@@ -309,8 +309,130 @@ async function confirmarPago(pedidoId: string, origem: string) {
   return { ok: true, codigoVia };
 }
 
+// ---------- R-242: lembretes de pagamento (10 min · 1 h · 12 h) e cancelamento automático (13 h) ----------
+const LEMBRETE_PASSOS_MIN = [10, 60, 720];   // depois de reservar
+const CANCELAR_APOS_MIN = 780;               // 13 h sem pagar → cancela
+let ultimoProcLembretes = 0;
+const horaBR = () => new Date(Date.now() - 3 * 3600e3).getUTCHours();
+async function pagoNoGateway(pc: any, p: any): Promise<boolean> {   // confere direto no gateway antes de expirar/cancelar (não perde pagamento atrasado)
+  try {
+    const pg = p.pagamento || {};
+    if (pg.gateway === "yapay" && pg.yapayToken) { const rr = await yapayConsultar(pc, p.loja_id, pg.yapayToken); return num(yapayTx(rr.j).status_id) === 6; }
+    if (pg.vindiBillId) { const b = await vindi(pc, p.loja_id, "GET", "/bills/" + pg.vindiBillId); return !!(b.bill && b.bill.status === "paid"); }
+  } catch (_e) { /* sem resposta: trata como não pago, o aviso do gateway ainda confirma depois */ }
+  return false;
+}
+// o prazo de pagamento vencido vira "expirado" e a peça volta para o estoque (antes só acontecia quando outra cliente reservava)
+async function expirarVencidos() {
+  const { data } = await admin.from("site_pedidos").select("id,pagamento").eq("origem", "promo").in("status", ["reservado", "aguardando_pagamento"]).limit(300);
+  const ids = (data || []).filter((x: any) => x.pagamento && x.pagamento.expiraEm && new Date(x.pagamento.expiraEm).getTime() < Date.now()).map((x: any) => x.id);
+  if (!ids.length) return 0;
+  const agora = new Date().toISOString();
+  await admin.from("site_pedidos").update({ status: "expirado", updated_at: agora }).in("id", ids).in("status", ["reservado", "aguardando_pagamento"]);
+  await admin.from("estoque_reservas").update({ status: "liberada", updated_at: agora }).eq("origem_tipo", "promo").eq("status", "ativa").in("origem_id", ids.map(String));
+  return ids.length;
+}
+function textoLembrete(p: any, passo: number, ainda: boolean, restam: number, nomeLoja: string, link: string) {
+  const cli = p.cliente || {}; const cap = (t: string) => String(t || "").trim().toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase());
+  const primeiro = cap(String(cli.nome || "").split(/\s+/)[0]) || "cliente"; const it = (p.itens || [])[0] || {};
+  const peca = (qtdDe(it) > 1 ? qtdDe(it) + "x " : "") + (it.nome || "sua peça");
+  const ultimo = passo === LEMBRETE_PASSOS_MIN[LEMBRETE_PASSOS_MIN.length - 1];
+  const ate = ainda && p.pagamento && p.pagamento.expiraEm ? new Date(p.pagamento.expiraEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }) : "";
+  const corpo = ainda
+    ? `Seu pedido nº ${p.numero} (${peca}) está reservado e pronto — só falta o pagamento, que é pelo Pix na hora. A reserva vale até ${ate}. Pague por aqui: ${link}`
+    : `Seu pedido nº ${p.numero} (${peca}) ficou pronto, só faltou o pagamento, e o tempo da reserva acabou. A promoção ainda tem ${restam} peça(s): refaça em 1 toque, sem digitar nada de novo: ${link}`;
+  const fim = ultimo ? " Este é o último aviso: depois disso o pedido é cancelado." : "";
+  return { primeiro, corpo: corpo + fim, assunto: ainda ? `Seu pedido ${p.numero} está pronto — falta só o pagamento` : `Sua peça da promoção ainda pode ser sua — pedido ${p.numero}`, nomeLoja };
+}
+async function enviarLembrete(p: any, t: any, link: string, restam: number, ainda: boolean) {
+  const cli = p.cliente || {}; const log: string[] = [];
+  try {   // WhatsApp pelo número oficial: modelo aprovado "chamar_cliente" (texto livre); fila → disparo-cloud
+    const d = so(cli.telefone); const dd = d.startsWith("55") && d.length >= 12 ? d.slice(2) : d;
+    if (dd.length === 11) {
+      const texto = t.corpo + "\n\n—\nnossa equipe · " + String(t.nomeLoja || "Vilaça Joias");
+      const { error } = await admin.from("marketing_fila").insert({ tipo: "via", campanha: "PROMOÇÃO ONLINE — lembrete de pagamento", cliente_nome: String(cli.nome || "").slice(0, 160), telefone: "55" + dd, texto, loja_id: p.loja_id, criado_por: "PROMOÇÃO ONLINE", dia_criacao: hojeBR(), status: "cloud_fila", registro_tabela: "chamar_cliente", registro_id: String(p.id), rotulo: "Lembrete de pagamento", vendedora: "nossa equipe", marcar: null, atualizado_em: new Date().toISOString() });
+      if (error) throw error;
+      const { data: tk } = await admin.from("atendimento_segredos").select("valor").eq("chave", "MARKETING_CRON_TOKEN").maybeSingle();
+      if (tk && tk.valor) await fetch((Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/disparo-cloud", { method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk.valor }, body: "{}", signal: AbortSignal.timeout(20000) }).catch(() => {});
+      log.push("WhatsApp na fila");
+    } else log.push("WhatsApp: telefone sem 11 dígitos");
+  } catch (e) { log.push("WhatsApp falhou: " + String((e as any)?.message || e).slice(0, 100)); }
+  try {
+    if (cli.email) {
+      const html = `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;border:1px solid #e6dccf;border-radius:14px;overflow:hidden"><div style="background:#5b1a2b;color:#fff;padding:18px 20px"><div style="font-size:13px;letter-spacing:1px;opacity:.8">VILAÇA JOIAS</div><div style="font-size:20px;font-weight:bold">${ainda ? "Falta só o pagamento" : "Sua peça ainda pode ser sua"}</div></div><div style="padding:18px 20px;color:#2b2b2b"><p>Olá, ${esc(t.primeiro)}!</p><p>${esc(t.corpo.replace(link, "").trim())}</p><p style="text-align:center"><a href="${esc(link)}" style="background:#5b1a2b;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;display:inline-block">${ainda ? "Pagar com Pix" : "Refazer em 1 toque"}</a></p></div></div>`;
+      await enviarEmail(cli.email, t.assunto + " · Vilaça Joias", html, t.corpo); log.push("e-mail enviado");
+    }
+  } catch (e) { log.push("e-mail falhou: " + String((e as any)?.message || e).slice(0, 100)); }
+  return log.join(" · ");
+}
+async function processarLembretes(forca = false) {
+  if (!forca && Date.now() - ultimoProcLembretes < 45000) return { pulado: true };
+  ultimoProcLembretes = Date.now();
+  const out = { expirados: 0, lembretes: 0, cancelados: 0 };
+  out.expirados = await expirarVencidos();
+  const pc = await promoConfig(); const lc = pc.lembretes || {};
+  if (lc.ligado === false) return out;
+  if (!lc.desde) { pc.lembretes = { ...lc, desde: new Date().toISOString() }; await salvarPromoConfig(pc); lc.desde = pc.lembretes.desde; }   // só pedidos feitos DEPOIS de ligar (nunca retroativo)
+  const { data: lista } = await admin.from("site_pedidos").select("*").eq("origem", "promo").in("status", ["reservado", "aguardando_pagamento", "expirado"]).gte("created_at", lc.desde).limit(100);
+  const cfg = await gestaoConfig(); let promo: any = null, restam = 0, carregou = false;
+  const nomeLojaDe = (p: any) => { const it = (p.itens || [])[0] || {}; const id = LOJAS_INDICACAO.includes(it.indicacao) ? it.indicacao : p.loja_id; const l = (cfg.lojas || []).find((x: any) => x.id === id) || {}; return String(l.nomePublico || l.nomeFantasia || l.nome || "Vilaça Joias").replace(/[.]/g, ""); };
+  for (const p of lista || []) {
+    const pg = p.pagamento || {}; if (pg.refeito) continue;
+    const idade = (Date.now() - new Date(p.created_at).getTime()) / 60000;
+    const lem = pg.lembretes || { enviados: {}, pulados: [] };
+    if (idade >= CANCELAR_APOS_MIN) {   // fim do prazo: confere o gateway, senão cancela
+      if (await pagoNoGateway(pc, p)) { await confirmarPago(p.id, "pagamento achado no gateway antes de cancelar"); continue; }
+      const agora = new Date().toISOString();
+      const { data: ok } = await admin.from("site_pedidos").update({ status: "cancelado", historico: [...(p.historico || []), { em: agora, por: "SISTEMA", acao: "Cancelado automaticamente: sem pagamento em " + Math.round(CANCELAR_APOS_MIN / 60) + " h (lembretes enviados: " + Object.keys(lem.enviados || {}).length + ")" }], updated_at: agora }).eq("id", p.id).in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("id");
+      if (ok && ok.length) { await admin.from("estoque_reservas").update({ status: "liberada", updated_at: agora }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa"); try { await cancelarCobrancaPendente(pc, p); } catch (_e) { /* já vencida no gateway */ } out.cancelados++; }
+      continue;
+    }
+    const vencidos = LEMBRETE_PASSOS_MIN.filter((m) => idade >= m && !(lem.enviados || {})[m] && !(lem.pulados || []).includes(m));
+    if (!vencidos.length) continue;
+    const h = horaBR(); if (h < 8 || h >= 21) continue;   // sem mensagem de madrugada/noite: espera abrir (8h–21h, Brasília)
+    const passo = Math.max(...vencidos);
+    if (!carregou) { carregou = true; promo = await promoAtiva(); if (promo) { const s = await saldos(promo, await lojasHabilitadas(pc)); restam = s.restam; } }
+    const it = (p.itens || [])[0] || {};
+    const semPeca = !promo || it.promoId !== promo.id || restam <= 0;
+    const ainda = pg.expiraEm && new Date(pg.expiraEm).getTime() > Date.now() && ["reservado", "aguardando_pagamento"].includes(p.status);
+    // reserva ainda valendo: lembra de pagar; reserva vencida: só vale lembrar se ainda há peça (refazer em 1 toque)
+    const claim = { ...pg, lembretes: { enviados: { ...(lem.enviados || {}), ...(semPeca && !ainda ? {} : { [passo]: new Date().toISOString() }) }, pulados: Array.from(new Set([...(lem.pulados || []), ...vencidos.filter((m) => m !== passo || (semPeca && !ainda))])) } };
+    const { data: got } = await admin.from("site_pedidos").update({ pagamento: claim, updated_at: new Date().toISOString() }).eq("id", p.id).eq("updated_at", p.updated_at).select("id");
+    if (!got || !got.length) continue;   // outra execução já pegou este lembrete (nunca envia duas vezes)
+    if (semPeca && !ainda) continue;      // sem peça para refazer: não manda nada
+    const link = linkPedido(p); const t = textoLembrete(p, passo, !!ainda, restam, nomeLojaDe(p), link);
+    const log = await enviarLembrete(p, t, link, restam, !!ainda);
+    const { data: at } = await admin.from("site_pedidos").select("historico").eq("id", p.id).maybeSingle();
+    await admin.from("site_pedidos").update({ historico: [...((at && at.historico) || []), { em: new Date().toISOString(), por: "SISTEMA", acao: `Lembrete de pagamento (${passo >= 60 ? passo / 60 + " h" : passo + " min"}): ` + log }] }).eq("id", p.id);
+    out.lembretes++;
+  }
+  return out;
+}
+const dispararLembretes = () => { try { const pr = processarLembretes().catch((e) => console.error("lembretes", e)); const er = (globalThis as any).EdgeRuntime; if (er && er.waitUntil) er.waitUntil(pr); } catch (_e) { /* best-effort */ } };
+async function opRefazer(b: any) {   // "refazer em 1 toque": novo pedido com os mesmos dados (peça, quantidade, endereço, frete)
+  const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
+  const pg = p.pagamento || {}; const venceu = ["reservado", "aguardando_pagamento"].includes(p.status) && pg.expiraEm && new Date(pg.expiraEm).getTime() < Date.now();
+  if (!(p.status === "expirado" || venceu)) return { error: "Este pedido não pode ser refeito." };
+  const pc = await promoConfig();
+  if (await pagoNoGateway(pc, p)) { await confirmarPago(p.id, "pagamento achado ao refazer"); return { ok: true, token: p.token, pago: true }; }
+  await expirarVencidos();
+  const promo = await promoAtiva(); const it = (p.itens || [])[0] || {};
+  if (!promo || promo.id !== it.promoId) return { error: "A promoção terminou." };
+  const qtd = qtdDe(it); const limCpf = Math.max(0, Math.floor(num(pc.limitePorCpf)));
+  const { data, error } = await admin.rpc("promo_reservar", { p_promo_id: promo.id, p_loja_id: p.loja_id, p_cpf: (p.cliente || {}).cpf, p_limite_cpf: limCpf, p_minutos: num(pc.reservaMin) || 15, p_qtd: qtd,
+    p_pedido: { cliente: p.cliente, itens: p.itens, subtotal: p.subtotal, frete: p.frete, total: p.total, envio: p.envio } });
+  if (error) throw error; if (data && data.erro) return { error: data.erro };
+  const agora = new Date().toISOString();
+  try { await cancelarCobrancaPendente(pc, p); } catch (_e) { /* Pix antigo já vencido */ }
+  await admin.from("site_pedidos").update({ pagamento: { ...pg, refeito: { numero: data.numero, em: agora } }, historico: [...(p.historico || []), { em: agora, acao: "Refeito pela cliente no pedido nº " + data.numero }], updated_at: agora }).eq("id", p.id);
+  const { data: novo } = await admin.from("site_pedidos").select("historico").eq("id", data.id).maybeSingle();
+  await admin.from("site_pedidos").update({ historico: [...((novo && novo.historico) || []), { em: agora, acao: "Refeito do pedido nº " + p.numero + " (lembrete)" }] }).eq("id", data.id);
+  return { ok: true, token: data.token, numero: data.numero };
+}
+
 // ---------- público ----------
 async function opVer() {
+  dispararLembretes();
   const pc = await promoConfig(); const promo = await promoAtiva();
   if (!promo) return { ok: true, ativa: false };
   const lojas = await lojasHabilitadas(pc); const s = await saldos(promo, lojas); const cfg = await gestaoConfig();
@@ -431,6 +553,7 @@ async function opPagar(b: any) {
   return { ok: true, pago: false, pix };
 }
 async function opStatus(b: any) {
+  dispararLembretes();
   const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
   const env = p.envio || {}; const pg = p.pagamento || {};
   return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, qtd: qtdDe((p.itens || [])[0]), expiraEm: pg.expiraEm, notaNumero: notaDe(pg) || null, estornado: !!pg.estorno, parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
@@ -486,6 +609,7 @@ async function opAdm(op: string, b: any, user: any) {
       lojas[id] = { ...ant, gateway, vende: querVender, retirada: id === LOJA_EC ? false : !!l.retirada, vindiChavePublica: txt(l.vindiChavePublica ?? ant.vindiChavePublica, 200) };
     }
     const nova = { ...atual, lojas, parcelasMax: Math.max(1, Math.min(12, num(n.parcelasMax) || 1)), freteGratisAcima: n.freteGratisAcima ? num(n.freteGratisAcima) : null,
+      lembretes: { ...(atual.lembretes || {}), ligado: n.lembretesLigado === undefined ? (atual.lembretes || {}).ligado !== false : !!n.lembretesLigado },
       limitePorCpf: Math.max(0, Math.floor(num(n.limitePorCpf))), reservaMin: Math.max(5, Math.min(60, num(n.reservaMin) || 15)),
       pacote: { pesoG: num(n.pacote && n.pacote.pesoG) || 300, comprimento: num(n.pacote && n.pacote.comprimento) || 16, largura: num(n.pacote && n.pacote.largura) || 11, altura: num(n.pacote && n.pacote.altura) || 5 },
       correios: { ...(atual.correios || {}), servicos: Array.isArray(n.correios && n.correios.servicos) ? n.correios.servicos.map((s: any) => ({ nome: txt(s.nome, 20), codigo: so(s.codigo) })).filter((s: any) => s.nome && s.codigo) : (atual.correios || {}).servicos },
@@ -528,6 +652,7 @@ async function opAdm(op: string, b: any, user: any) {
   }
   if (op === "admTestarCorreios") { tokenCorreios = null; await correiosToken(); const pc = await promoConfig(); const cep = await cepDaLoja(LOJA_EC); const f = await cotarFrete(pc, cep, cep, 100); return { ok: true, exemplo: f }; }
   if (op === "admPedidos") {
+    dispararLembretes();
     const { data } = await admin.from("site_pedidos").select("*").eq("origem", "promo").order("created_at", { ascending: false }).limit(200);
     const ids = [...new Set((data || []).map((p: any) => p.pagamento && p.pagamento.clienteId).filter(Boolean))]; const cad: any = {};   // R-218: cadastro do cliente (endereço normal e da nota) para "ver dados completos"
     if (ids.length) { const { data: cs } = await admin.from("clientes_cadastro").select("id,payload").in("id", ids as string[]); for (const c of cs || []) cad[c.id] = c.payload; }
@@ -659,13 +784,19 @@ Deno.serve(async (req: Request) => {
       const tk = await segredo("promo_cron_token"); if (!tk || req.headers.get("x-cron-token") !== tk) return json({ error: "não autorizado" }, 401);
       const { data: ps } = await admin.from("site_pedidos").select("*").eq("origem", "promo").in("status", ["separado", "enviado"]).not("envio->>codigoRastreio", "is", null).limit(100);
       let n = 0; for (const p of ps || []) { try { await atualizarRastreio(p); n++; } catch (e) { console.error("rastreio", e); } }
-      return json({ ok: true, atualizados: n });
+      const lem = await processarLembretes(true).catch((e) => ({ erro: String(e) }));
+      return json({ ok: true, atualizados: n, lembretes: lem });
+    }
+    if (op === "cronLembretes") {   // pg_cron a cada 5 min (opcional; sem ele o 30 min do rastreio e as visitas à página já rodam)
+      const tk = await segredo("promo_cron_token"); if (!tk || req.headers.get("x-cron-token") !== tk) return json({ error: "não autorizado" }, 401);
+      return json({ ok: true, ...(await processarLembretes(true)) });
     }
     if (op === "ver") return json(await opVer());
     if (op === "frete") return json(await opFrete(params));
     if (op === "reservar") return json(await opReservar(params));
     if (op === "pagar") return json(await opPagar(params));
     if (op === "status") return json(await opStatus(params));
+    if (op === "refazer") return json(await opRefazer(params));
     if (op.startsWith("adm")) {
       const cfg = await gestaoConfig(); const user = (cfg.users || []).find((u: any) => sessaoValida(u, b.senha));
       if (!user) return json({ error: "Sessão inválida ou expirada." }, 401);
