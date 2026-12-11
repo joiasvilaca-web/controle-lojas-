@@ -214,10 +214,17 @@
       + '<label for="cNum">Número do cartão</label><input id="cNum" inputmode="numeric" autocomplete="cc-number">'
       + '<div class="dupla"><div><label for="cVal">Validade (MM/AAAA)</label><input id="cVal" placeholder="12/2030" autocomplete="cc-exp"></div><div><label for="cCvv">CVV</label><input id="cCvv" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>'
       + '<label for="cParc">Parcelas</label><select id="cParc">'+parc+'</select></div>'
-      + '<p class="msg" id="mPag" role="alert"></p><button class="bt esm" id="btPagar" type="button">Pagar</button><div id="boxPix"></div></div>';
+      + '<p class="msg" id="mPag" role="alert"></p><button class="bt esm oculto" id="btPagar" type="button">Pagar com cartão</button><div id="boxPix"><p class="muted" id="gerando">Gerando o seu Pix…</p></div></div>';
+    // R-240: contador da reserva e peças restantes (números reais)
+    try { var fimRes = new Date(r.expiraEm).getTime(), cron = document.createElement('p'); cron.className = 'muted'; cron.innerHTML = '⏱ Tempo restante: <b id="cron"></b>' + (P && P.restam > 0 ? ' · restam <b>' + P.restam + '</b> peça(s) na promoção' : ''); $('checkout').querySelector('.card').insertBefore(cron, $('checkout').querySelector('.opc'));
+      if (st.cron) clearInterval(st.cron);
+      st.cron = setInterval(function(){ var s = Math.max(0, Math.floor((fimRes - Date.now()) / 1000)); var el = $('cron'); if (!el) { clearInterval(st.cron); return; } el.textContent = Math.floor(s/60) + ':' + ('0'+(s%60)).slice(-2); if (s <= 0) { clearInterval(st.cron); el.textContent = 'acabou'; } }, 1000); } catch(e){}
     try { $('ate').textContent = new Date(r.expiraEm).toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit', timeZone:'America/Sao_Paulo' }); } catch(e){}
-    [].forEach.call(document.querySelectorAll('.opc[data-m]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-m]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.metodo = o.getAttribute('data-m'); $('boxCartao').classList.toggle('oculto', st.metodo!=='cartao'); }; });
+    [].forEach.call(document.querySelectorAll('.opc[data-m]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-m]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.metodo = o.getAttribute('data-m'); $('boxCartao').classList.toggle('oculto', st.metodo!=='cartao');
+      if (st.metodo === 'cartao') { $('btPagar').classList.remove('oculto'); $('btPagar').disabled = false; $('boxPix').classList.add('oculto'); }
+      else { $('btPagar').classList.add('oculto'); $('boxPix').classList.remove('oculto'); if (!$('btCopiar') && !$('btPagar').disabled) pagar(); } }; });   // R-240: voltar ao Pix reaproveita o mesmo código
     carregarFp(); $('btPagar').onclick = pagar;
+    st.metodo = 'pix'; setTimeout(pagar, P && P.gateway === 'yapay' ? 1500 : 0);   // R-240: o Pix já nasce pronto, sem a cliente precisar clicar
   }
   function bandeira(n){ n = String(n).replace(/\D/g,''); if (/^4/.test(n)) return 'visa'; if (/^(5[1-5]|2[2-7])/.test(n)) return 'mastercard'; if (/^3[47]/.test(n)) return 'american_express'; if (/^(4011|4312|4389|4514|4576|5041|5066|5067|509|6277|6362|6363|650|6516|6550)/.test(n)) return 'elo'; if (/^(606282|3841)/.test(n)) return 'hipercard'; if (/^3(0[0-5]|[68])/.test(n)) return 'diners_club'; return ''; }
   function fp(){ try { var e = document.querySelector('[name="finger_print"],#finger_print,[name="transaction[finger_print]"]'); return e ? e.value : ''; } catch(x){ return ''; } }
@@ -232,9 +239,10 @@
   }
   function pagar(){
     $('btPagar').disabled = true; $('mPag').textContent = '';
+    if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInterval(st.poll); }   // R-240: o Pix antigo é cancelado no servidor ao tentar o cartão
     var go = (st.metodo === 'cartao' && P.gateway === 'yapay') ? chamar('pagar', { token:st.token, metodo:'cartao', parcelas:Number($('cParc').value), fingerprint:fp(), cartao:{ nome:$('cNome').value.trim(), numero:$('cNum').value.replace(/\D/g,''), validade:$('cVal').value.trim(), cvv:$('cCvv').value.trim(), bandeira:bandeira($('cNum').value) } }) : st.metodo === 'cartao' ? tokenizar().then(function(tk){ return chamar('pagar', { token:st.token, metodo:'cartao', gatewayToken:tk, parcelas:Number($('cParc').value) }); }) : chamar('pagar', { token:st.token, metodo:'pix', fingerprint:fp() });
     go.then(function(r){
-      if (!r || r.error) { $('btPagar').disabled = false; $('mPag').textContent = (r && r.error) || 'Não foi possível pagar.'; return; }
+      if (!r || r.error) { $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); if ($('gerando')) $('gerando').textContent = ''; $('mPag').textContent = (r && r.error) || 'Não foi possível pagar.'; return; }
       if (r.pago) { location.href = '/promocao?pedido=' + encodeURIComponent(st.token); return; }
       var px = r.pix || {};
       $('btPagar').classList.add('oculto');
@@ -242,6 +250,7 @@
         + (px.copiaCola ? '<p class="muted">Pix copia e cola:</p><div class="copia" id="cc">'+esc(px.copiaCola)+'</div><button class="bt ouro" id="btCopiar" type="button">Copiar código Pix</button>' : '')
         + '<p class="ok" id="aguarda">Aguardando o pagamento… esta tela atualiza sozinha.</p></div>';
       if ($('btCopiar')) $('btCopiar').onclick = function(){ navigator.clipboard.writeText(px.copiaCola).then(function(){ $('btCopiar').textContent = 'Copiado!'; }); };
+      if (st.poll) clearInterval(st.poll);
       st.poll = setInterval(function(){ chamar('status', { token:st.token }).then(function(s){ if (s && s.status === 'pago') { clearInterval(st.poll); location.href = '/promocao?pedido=' + encodeURIComponent(st.token); } if (s && (s.status === 'expirado' || s.status === 'cancelado')) { clearInterval(st.poll); $('aguarda').textContent = 'O tempo para pagar acabou. Volte e faça de novo.'; } }); }, 5000);
     }).catch(function(e){ $('btPagar').disabled = false; $('mPag').textContent = e.message; });
   }

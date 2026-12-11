@@ -267,6 +267,13 @@ async function estornarGateway(pc: any, p: any, motivo: string): Promise<{ ok: b
   } catch (e) { return { ok: false, erro: String((e as any)?.message || e) }; }
 }
 
+// R-240: cancela no gateway o Pix ainda não pago (quando a cliente troca para o cartão)
+async function cancelarCobrancaPendente(pc: any, p: any) {
+  const pg = p.pagamento || {};
+  if (pg.gateway === "yapay" && pg.yapayId) { const tk = await yapayToken(p.loja_id); await fetch(yapayBase(pc) + "/api/v3/transactions/cancel", { method: "PATCH", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_token: tk, token_account: tk, transaction_id: Number(pg.yapayId) }) }); }
+  else if (pg.vindiBillId) await vindi(pc, p.loja_id, "DELETE", "/bills/" + pg.vindiBillId);
+}
+
 // ---------- pagamento confirmado → venda no PDV ----------
 async function confirmarPago(pedidoId: string, origem: string) {
   const { data: p } = await admin.from("site_pedidos").update({ status: "pago", updated_at: new Date().toISOString() }).eq("id", pedidoId).in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("*").maybeSingle();
@@ -383,6 +390,10 @@ async function opPagar(b: any) {
   if (!["reservado", "aguardando_pagamento"].includes(p.status)) return { error: "Este pedido não pode mais ser pago (" + p.status + ")." };
   if (p.pagamento && p.pagamento.expiraEm && new Date(p.pagamento.expiraEm).getTime() < Date.now()) return { error: "O tempo para pagar acabou. Faça de novo." };
   const pc = await promoConfig(); const metodo = b.metodo === "cartao" ? "cartao" : "pix";
+  // R-240: o Pix nasce ao reservar. Repetir o pedido de Pix devolve o MESMO código (sem cobrança duplicada); tentar o cartão cancela o Pix pendente.
+  { const pg0 = p.pagamento || {};
+    if (metodo === "pix" && p.status === "aguardando_pagamento" && pg0.metodo === "pix" && pg0.pix && (pg0.pix.copiaCola || pg0.pix.qrImagem)) return { ok: true, pago: false, pix: pg0.pix };
+    if (metodo === "cartao" && p.status === "aguardando_pagamento" && pg0.metodo === "pix") { try { await cancelarCobrancaPendente(pc, p); } catch (_e) { /* se já foi pago, o aviso do gateway confirma o pedido */ } } }
   const parcelas = metodo === "cartao" ? Math.max(1, Math.min(num(b.parcelas) || 1, num(pc.parcelasMax) || 1)) : 1;
   const cli = p.cliente || {}; const lojaCfg = (pc.lojas || {})[p.loja_id] || {};
   if (lojaCfg.gateway === "yapay") {
