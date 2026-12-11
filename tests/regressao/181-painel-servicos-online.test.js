@@ -1,20 +1,17 @@
-/* R-245 (11/12, Felipe): seção Serviços On Line no painel (contagem por dia/mês/ano + andamento fixo das vendas). */
+/* R-246 (11/12, Felipe): Serviços On Line no módulo Dashboard (compacto: entrou hoje/mês/ano, vias por processo, gráfico 12 meses). Substitui a R-245. */
 module.exports = { casos: [
-{ nome: 'R-245: painel mostra Serviços On Line com período e andamento fixo', bug: 'o painel só mostrava a promoção', rodar: async ({ t, ler }) => {
-  const h = ler('reforma-admin.html');
-  t.ok(/function pmSvMetricas\(lista, per\)/.test(h) && /async function pmSvDesenhar\(\)/.test(h) && /<div id="pnSv"><\/div>/.test(h) && /pmSvDesenhar\(\);\n\}/.test(h), 'seção ligada ao painel');
-  t.ok(/per==='dia'[\s\S]*per==='mes'[\s\S]*per==='ano'/.test(h) && /\['dia','Hoje'\],\['mes','Este mês'\],\['ano','Este ano'\],\['tudo','Tudo'\]/.test(h), 'filtro dia/mês/ano/tudo');
-  t.ok(/SV_ANDAMENTO = \[\['aprovado'[\s\S]*\['enviado'/.test(h) && !/SV_ANDAMENTO[^\n]*'entregue'/.test(h), 'andamento termina em Enviado: entregue sai da lista');
-  t.ok(/timeZone:'America\/Sao_Paulo'/.test(h.slice(h.indexOf('function pmDiaBR'), h.indexOf('function pmQtd'))) && /pmDiaBR\(new Date\(Number\(p\.criadoEm\)\)/.test(h), 'dia em Brasília');
-  // conta simulada
-  const bloco = h.slice(h.indexOf('const SV_ANDAMENTO'), h.indexOf('async function pmSvDesenhar'));
-  const pmDiaBR = iso => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-  const f = new Function('pmDiaBR', bloco + '; return { pmSvMetricas };')(pmDiaBR);
-  const agora = Date.now(), velho = agora - 400 * 86400000;
-  const L = [ { status: 'os_gerada', criadoEm: agora, valor: 100, tipo: 'servico', id: 'a' }, { status: 'entregue', criadoEm: agora, valor: 50, tipo: 'fabricacao', id: 'b' }, { status: 'enviado', criadoEm: velho, valor: 30, tipo: 'servico', id: 'c' }, { status: 'novo', criadoEm: agora, id: 'd' }, { status: 'recusado', criadoEm: agora, id: 'e' } ];
-  const m = f.pmSvMetricas(L, 'dia');
-  t.igual(m.criados, 4, 'hoje: 4 pedidos'); t.igual(m.vendas, 2, 'hoje: 2 vendas'); t.igual(m.valor, 150, 'valor 150'); t.igual(m.perdidos, 1, '1 perdido'); t.igual(m.entregues, 1, '1 entregue');
-  t.igual(m.andamento.length, 2, 'andamento fixo ignora período e tira entregue'); t.igual(m.andamento[0].id, 'c', 'mais antigo primeiro');
-  t.igual(f.pmSvMetricas(L, 'tudo').criados, 5, 'tudo: 5');
+{ nome: 'R-246: Dashboard mostra Serviços On Line', bug: 'a seção foi parar no painel da Promoção em vez do módulo Dashboard', rodar: async ({ t, ler }) => {
+  const d = ler('dashboard.html'), r = ler('reforma-admin.html');
+  t.ok(/<div class="section" id="secServOnline"><\/div>/.test(d) && /if\(mostraFinanceiro\) renderServicosOnline\(\);/.test(d), 'seção ligada na Visão geral do Dashboard');
+  t.ok(/o\.origem === "reforma"/.test(d) && /timeZone:"America\/Sao_Paulo"/.test(d), 'só vias do Serviço On Line, data de Brasília');
+  t.ok(!/pmSvDesenhar|id="pnSv"/.test(r), 'saiu do painel da Promoção (R-245 substituída)');
+  const bloco = d.slice(d.indexOf('const SOL_FIM'), d.indexOf('function renderServicosOnline'));
+  const f = new Function('vgEhCanc', 'window', bloco + '; return solMetricas;')(x => x && (x.status === 'cancelado' || x.status === 'cancelada'), {});
+  const L = [ { status: 'aguardando', data: '2026-12-11', valorTotal: 100 }, { status: 'em_producao', data: '2026-12-02', valorTotal: 50 }, { status: 'entregue', data: '2026-03-10', valorTotal: 30 }, { status: 'cancelado', data: '2026-12-11', valorTotal: 999 }, { status: 'pronto', data: '2025-12-20', valorTotal: 10 } ];
+  const m = f(L, '2026-12-11');
+  t.igual(m.dia.n, 1, 'hoje: 1 via (cancelada não conta)'); t.igual(m.dia.v, 100, 'hoje: R$ 100');
+  t.igual(m.mes.n, 2, 'mês: 2'); t.igual(m.ano.n, 3, 'ano: 3'); t.igual(m.ano.v, 180, 'ano: R$ 180');
+  t.igual(m.emAndamento, 3, 'em andamento: tira entregue e cancelada'); t.igual(m.proc.aguardando, 1, 'processo aprovado');
+  t.igual(m.meses.length, 12, '12 meses'); t.igual(m.meses[11].k, '2026-12', 'último mês = atual'); t.igual(m.meses[11].n, 2, 'dez: 2'); t.igual(m.meses[0].k, '2026-01', 'primeiro = jan'); t.igual(m.meses[2].n, 1, 'mar: 1');
 } },
 ] };
