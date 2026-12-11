@@ -1781,7 +1781,41 @@ function pmBate(p, termo){   // busca: nº, cliente, CPF, telefone, e-mail, rast
 /* R-262: relatório de postagem — na TELA (checklist clicável + "Conferido" + "Postado") e para IMPRIMIR.
    Checklist AO VIVO no servidor: pagamento na adquirente, sem estorno/alerta, venda ativa com a mesma quantidade, nota, etiqueta, endereço.
    Pedido sem etiqueta fica fora (só contado). Só aparece liberado o que está 100% ok. */
-let pmRelUlt = null;
+let pmRelUlt = null, pmNotasUlt = null;
+/* R-263: nota fiscal (PDF ou foto) de cada pedido — guardada em pasta PRIVADA; fila de impressão até o pedido ser postado */
+function pmAnexarNota(id, depois){
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/pdf,image/jpeg,image/png';
+  inp.onchange = ()=>{ const f = inp.files && inp.files[0]; if(!f) return;
+    if(f.size > 10*1024*1024){ showToast('Arquivo maior que 10 MB.'); return; }
+    const rd = new FileReader(); rd.onload = async ()=>{ try{ const b64 = String(rd.result).split(',')[1]; await pmApi('admNotaPdf', { id, base64:b64, mime:f.type, nomeArquivo:f.name }); showToast('Nota anexada.'); if(depois) depois(); }catch(e){ showToast(e.message, 8000); } };
+    rd.readAsDataURL(f); };
+  inp.click();
+}
+async function pmVerNota(id){
+  const w = window.open('', '_blank'); if(w) w.document.write('<p style="font-family:sans-serif">Abrindo a nota…</p>');
+  try{ const r = await pmApi('admNotaPdfUrl', { id }); if(w) w.location.href = r.url; else location.href = r.url; }catch(e){ if(w) w.close(); showToast(e.message, 6000); }
+}
+async function pmCarregarPdfLib(){
+  if(window.PDFLib) return window.PDFLib;
+  await new Promise((ok, erro)=>{ const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js'; sc.onload = ok; sc.onerror = ()=> erro(new Error('Não consegui carregar o juntador de PDF.')); document.head.appendChild(sc); });
+  return window.PDFLib;
+}
+async function pmImprimirNotas(lista){
+  if(!lista.length){ showToast('Nenhuma nota para imprimir.'); return; }
+  const w = window.open('', '_blank'); if(!w){ showToast('Libere pop-ups para imprimir.'); return; }
+  w.document.write('<p style="font-family:sans-serif;padding:20px">Juntando '+lista.length+' nota(s) num arquivo só…</p>');
+  try{
+    const { PDFDocument } = await pmCarregarPdfLib(); const doc = await PDFDocument.create();
+    for(const n of lista){
+      const buf = await fetch(n.url).then(r=>{ if(!r.ok) throw new Error('Não abri a nota do pedido #'+n.numero); return r.arrayBuffer(); });
+      if(n.mime === 'application/pdf'){ const src = await PDFDocument.load(buf, { ignoreEncryption:true }); const pgs = await doc.copyPages(src, src.getPageIndices()); pgs.forEach(p=> doc.addPage(p)); }
+      else { const img = n.mime === 'image/png' ? await doc.embedPng(buf) : await doc.embedJpg(buf); const A4 = [595.28, 841.89]; const pg = doc.addPage(A4); const k = Math.min((A4[0]-40)/img.width, (A4[1]-40)/img.height); pg.drawImage(img, { x:(A4[0]-img.width*k)/2, y:(A4[1]-img.height*k)/2, width:img.width*k, height:img.height*k }); }
+    }
+    const bytes = await doc.save(); w.location.href = URL.createObjectURL(new Blob([bytes], { type:'application/pdf' }));
+    await pmApi('admNotasImpressas', { ids: lista.map(n=>n.id) }).catch(()=>{});
+    lista.forEach(n=>{ n.impressaEm = new Date().toISOString(); }); if(pmRelUlt) pmRelDesenhar();
+  }catch(e){ try{ w.close(); }catch(_){} showToast(e.message, 8000); }
+}
 function pmRelImprimir(r){
   const w = window.open('', '_blank'); if(!w){ showToast('Libere pop-ups para imprimir.'); return; }
   const E = t=> escapeHtml(String(t==null?'':t));
@@ -1824,6 +1858,7 @@ function pmRelImprimir(r){
 async function pmRelatorioPostagem(){
   const box = document.getElementById('pmCorpo');
   box.innerHTML = '<div class="carregando">Conferindo cada pedido na adquirente, nota, etiqueta e endereço…</div>';
+  pmApi('admNotasFila').then(x=>{ pmNotasUlt = x; if(pmRelUlt) pmRelDesenhar(); }).catch(()=>{});
   let r; try{ r = await pmApi('admRelatorioPostagem'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div><button class="btn btn-ghost" type="button" onclick="pmPedidos()">← Voltar para pedidos</button>'; return; }
   pmRelUlt = r; pmRelDesenhar();
 }
@@ -1839,7 +1874,7 @@ function pmRelDesenhar(){
     return `<div class="card" data-relid="${E(x.id)}" style="border-left:6px solid ${x.postado?'#64748b':conf?'#1a7f37':'#b45309'};${x.postado?'opacity:.6;':''}">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline;">
         <div><b style="font-size:18px;">#${E(x.numero)}</b> <span class="muted">venda ${E(x.venda)} · nota <b>${E(x.nota)}</b></span></div>
-        <div style="font-family:Consolas,monospace;font-size:18px;font-weight:700;letter-spacing:1px;">${E(x.rastreio)} <span class="muted" style="font-family:inherit;font-size:12px;font-weight:400;">${E(x.servico)}</span></div>
+        <div style="font-family:Consolas,monospace;font-size:18px;font-weight:700;letter-spacing:1px;">${x.temNotaArquivo?`<button class="btn btn-ghost btn-sm" type="button" data-relnota="${E(x.id)}" style="font-family:inherit;">📄 nota</button>`:`<button class="btn btn-ghost btn-sm" type="button" data-relanx="${E(x.id)}" style="font-family:inherit;border-color:#b45309;color:#b45309;">📎 anexar nota</button>`} ${E(x.rastreio)} <span class="muted" style="font-family:inherit;font-size:12px;font-weight:400;">${E(x.servico)}</span></div>
       </div>
       <div style="margin:4px 0;"><b>${E(x.cliente)}</b> <span class="muted">· CPF ${E(x.cpf)} · ${E(x.telefone)}</span></div>
       <div class="muted" style="font-size:12.5px;">${E(x.endereco)}</div>
@@ -1860,11 +1895,19 @@ function pmRelDesenhar(){
       <span class="muted">Conferido na adquirente em ${E(hm(r.emitidoEm))}</span></div>
     <div class="card"><b>📦 Relatório de postagem</b> — <b style="color:#1a7f37">${L.length}</b> liberado(s) · ${pecas} peça(s) · <b>${nConf}</b> conferido(s) · ${nPost} postado(s) nesta tela · <b style="color:#b42318">${B.length}</b> com pendência${r.semEtiqueta?` · <span class="muted">${r.semEtiqueta} ainda sem etiqueta (fora do relatório)</span>`:''}${r.retiradas?` · <span class="muted">${r.retiradas} retirada(s) na loja</span>`:''}
       <div class="muted" style="font-size:12.5px;margin-top:4px;">Marque as 3 conferências físicas e clique em <b>Conferido</b> (o pagamento é reconferido na hora). Depois de postar, clique em <b>Postei nos Correios</b>.</div></div>
+    ${(()=>{ const N = (pmNotasUlt && pmNotasUlt.fila) || []; const nao = N.filter(n=>!n.impressaEm);
+      return `<details class="card" style="border-left:6px solid #5b1a2b;" ${nao.length?'open':''}><summary style="cursor:pointer;"><b>🧾 Notas fiscais para imprimir</b> — ${N.length} anexada(s), <b>${nao.length}</b> ainda não impressa(s)${pmNotasUlt&&pmNotasUlt.semArquivo?` · <span style="color:#b45309">${pmNotasUlt.semArquivo} pedido(s) com nº de nota mas sem o arquivo</span>`:''} <span class="muted">(saem daqui sozinhas quando o pedido é postado)</span></summary>
+        <div style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent btn-sm" type="button" id="relNotasNao" ${nao.length?'':'disabled'}>🖨 Imprimir as não impressas (${nao.length})</button><button class="btn btn-ghost btn-sm" type="button" id="relNotasTodas" ${N.length?'':'disabled'}>Imprimir todas (${N.length})</button></div>
+        ${N.map(n=>`<div style="padding:3px 0;border-top:1px solid #eee;">${n.impressaEm?'✔':'○'} <b>#${E(n.numero)}</b> ${E(n.cliente)} · nota ${E(n.nota)} ${n.rastreio?'· '+E(n.rastreio):'<span class="muted">· sem etiqueta</span>'} <a href="#" data-relnota="${E(n.id)}">ver</a></div>`).join('')}</details>`; })()}
     ${L.length ? L.map(card).join('') : '<div class="card">Nenhum pedido está 100% ok para postar agora.</div>'}
     ${B.length ? `<details style="margin-top:10px;" open><summary style="cursor:pointer;font-weight:700;color:#b42318;">✘ NÃO postar — pendências (${B.length})</summary>${B.map(x=>`<div class="card" style="border-left:6px solid #b42318;"><b>#${E(x.numero)}</b> ${E(x.cliente)} <span class="muted">· ${E(x.qtd)}x ${E(x.peca)} · ${E(x.rastreio)}</span>${x.checks.filter(c=>!c.ok).map(c=>`<div style="color:#b42318;">✘ <b>${E(c.nome)}</b>${c.det?' — '+E(c.det):''}</div>`).join('')}</div>`).join('')}</details>` : ''}`;
   document.getElementById('relVoltar').onclick = ()=>{ pmRelUlt = null; pmPedidos(); };
   document.getElementById('relAtual').onclick = ()=> pmRelatorioPostagem();
   document.getElementById('relPrint').onclick = ()=> pmRelImprimir(pmRelUlt);
+  { const N = (pmNotasUlt && pmNotasUlt.fila) || []; const a = document.getElementById('relNotasNao'), t = document.getElementById('relNotasTodas');
+    if(a) a.onclick = ()=> pmImprimirNotas(N.filter(n=>!n.impressaEm)); if(t) t.onclick = ()=> pmImprimirNotas(N); }
+  box.querySelectorAll('[data-relnota]').forEach(a=> a.onclick = (ev)=>{ ev.preventDefault(); pmVerNota(a.dataset.relnota); });
+  box.querySelectorAll('[data-relanx]').forEach(b=> b.onclick = ()=> pmAnexarNota(b.dataset.relanx, ()=>{ const it = (pmRelUlt.liberados||[]).find(y=>y.id===b.dataset.relanx); if(it) it.temNotaArquivo = true; pmApi('admNotasFila').then(x=>{ pmNotasUlt = x; pmRelDesenhar(); }).catch(()=> pmRelDesenhar()); }));
   box.querySelectorAll('[data-relck]').forEach(c=> c.onchange = ()=>{ const id = c.dataset.relck; const todos = [...box.querySelectorAll('[data-relck="'+id+'"]')]; const b = box.querySelector('[data-relok="'+id+'"]'); if(b) b.disabled = !todos.every(x=>x.checked); });
   box.querySelectorAll('[data-relok]').forEach(b=> b.onclick = async ()=>{ b.disabled = true; try{ const x = await pmApi('admConferirPostagem', { id:b.dataset.relok }); const it = (pmRelUlt.liberados||[]).find(y=>y.id===b.dataset.relok); if(it) it.conferencia = x.conferencia; showToast('Conferido.'); pmRelDesenhar(); }catch(e){ showToast(e.message, 8000); b.disabled = false; } });
   box.querySelectorAll('[data-relpost]').forEach(b=> b.onclick = async ()=>{ if(!confirm('Confirma que o pedido foi postado nos Correios?')) return; b.disabled = true; try{ await pmApi('admStatus', { id:b.dataset.relpost, status:'enviado' }); const it = (pmRelUlt.liberados||[]).find(y=>y.id===b.dataset.relpost); if(it) it.postado = true; showToast('Marcado como postado.'); pmRelDesenhar(); }catch(e){ showToast(e.message, 8000); b.disabled = false; } });
@@ -1886,6 +1929,7 @@ async function pmPedidos(soRender){
       ${(p.historico||[]).length ? '<details class="muted"><summary>Histórico</summary>'+(p.historico||[]).map(x=>'<div>'+escapeHtml(String(x.em||'').replace('T',' ').slice(0,16))+' · '+escapeHtml(x.acao||'')+(x.por?' ('+escapeHtml(x.por)+')':'')+'</div>').join('')+'</details>' : ''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
         <button class="btn btn-ghost btn-sm" data-pmver="${p.id}" type="button">Ver dados completos</button>
+        ${['pago','conferido','separado','enviado','entregue'].includes(p.status) ? ((p.pagamento&&p.pagamento.notaPdf) ? `<button class="btn btn-ghost btn-sm" data-pmnotaver="${p.id}" type="button">📄 Ver nota fiscal</button><button class="btn btn-ghost btn-sm" data-pmnotaanx="${p.id}" type="button" title="Trocar o arquivo da nota">↻</button>` : `<button class="btn btn-ghost btn-sm" data-pmnotaanx="${p.id}" type="button" style="border-color:#b45309;color:#b45309;">📎 Anexar nota fiscal</button>`) : ''}
         <a class="btn btn-ghost btn-sm" href="/promocao?pedido=${encodeURIComponent(p.token||'')}" target="_blank" rel="noopener">Ver card do cliente</a>
         ${['pago','conferido'].includes(p.status) ? `<button class="btn ${p.status==='pago'?'btn-accent':'btn-ghost'} btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
         ${e.tipo==='correios' && ['conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
@@ -1950,6 +1994,8 @@ async function pmPedidos(soRender){
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
   box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=> pmModalNota(b.dataset.pmconf, b.dataset.nota||'', 'Conferido. Pode embalar e despachar.'));
+  box.querySelectorAll('[data-pmnotaanx]').forEach(b=> b.onclick = ()=> pmAnexarNota(b.dataset.pmnotaanx, ()=> pmPedidos()));
+  box.querySelectorAll('[data-pmnotaver]').forEach(b=> b.onclick = ()=> pmVerNota(b.dataset.pmnotaver));
   box.querySelectorAll('[data-pmdup]').forEach(b=> b.onclick = ()=>{ const [id, tx] = b.dataset.pmdup.split('|'); if(!confirm('Confirma que a transação '+tx+' já foi estornada no painel da Vindi?')) return; acao(()=> pmApi('admDuplicidadeOk', { id, transacao:tx }), 'Marcado como estornado.'); });
   box.querySelectorAll('[data-pmcan]').forEach(b=> b.onclick = async ()=>{
     const motivo = prompt('Cancelar a venda? Se já foi paga, o dinheiro é devolvido ao cliente pelo gateway (Pix/cartão), a venda do PDV é cancelada e a peça volta ao estoque.\n\nMotivo do cancelamento:'); if(motivo===null) return;

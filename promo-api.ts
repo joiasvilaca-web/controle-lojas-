@@ -1052,10 +1052,40 @@ async function opAdm(op: string, b: any, user: any) {
         peca: it.nome || "", qtd, servico: env.servico || "", rastreio: env.codigoRastreio || "", nota, venda: pg.codigoVia || "", loja: nomeLoja(p.loja_id),
         pagamento: (pg.metodo === "cartao" ? "Cartão " + (pg.parcelas || 1) + "x" : "Pix") + " · R$ " + (num(pg.totalCobrado) || num(p.total)).toFixed(2).replace(".", ","), transacao: String(pg.yapayId || pg.vindiBillId || ""), adq: g.texto || "",
         endereco: [e.logradouro, e.numero, e.complemento, e.bairro].filter(Boolean).join(", ") + " — " + [e.cidade, e.uf].filter(Boolean).join("/") + " — CEP " + fmtCep(so(e.cep || "")),
-        checks, conferencia: (pg.conferenciaPostagem || null) };
+        checks, conferencia: (pg.conferenciaPostagem || null), temNotaArquivo: !!pg.notaPdf };
       (checks.every((c: any) => c.ok || c.aviso) ? ok : fora).push(linha);
     }
     return { ok: true, emitidoEm: new Date().toISOString(), por: user.nome, liberados: ok, bloqueados: fora, retiradas, semEtiqueta };
+  }
+  if (op === "admNotaPdf") {   // R-263: anexa o PDF (ou foto) da nota fiscal do pedido — bucket PRIVADO promo-notas
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    const mime = txt(b.mime, 40); if (!/^(application\/pdf|image\/(jpeg|png))$/.test(mime)) return { error: "Envie o PDF da nota (ou foto JPG/PNG)." };
+    const bin = Uint8Array.from(atob(String(b.base64 || "")), (c) => c.charCodeAt(0)); if (bin.length > 10 * 1024 * 1024) return { error: "Arquivo maior que 10 MB." };
+    const path = p.numero + "/" + Date.now() + (mime === "application/pdf" ? ".pdf" : mime === "image/png" ? ".png" : ".jpg");
+    const { error } = await admin.storage.from("promo-notas").upload(path, bin, { contentType: mime }); if (error) throw error;
+    const ag = new Date().toISOString(); const pg = p.pagamento || {};
+    const notaPdf = { path, mime, nome: txt(b.nomeArquivo, 120), em: ag, por: user.nome };
+    await admin.from("site_pedidos").update({ pagamento: { ...pg, notaPdf }, historico: [...(p.historico || []), { em: ag, por: user.nome, acao: (pg.notaPdf ? "Nota fiscal (arquivo) trocada" : "Nota fiscal (arquivo) anexada") + (notaDe(pg) ? " — nota " + notaDe(pg) : "") }], updated_at: ag }).eq("id", p.id);
+    return { ok: true, notaPdf };
+  }
+  if (op === "admNotaPdfUrl") {
+    const { data: p } = await admin.from("site_pedidos").select("pagamento").eq("id", txt(b.id, 60)).maybeSingle(); const np = p && p.pagamento && p.pagamento.notaPdf; if (!np) return { error: "Este pedido não tem nota anexada." };
+    const { data: u, error } = await admin.storage.from("promo-notas").createSignedUrl(np.path, 600); if (error) throw error; return { ok: true, url: u.signedUrl, mime: np.mime };
+  }
+  if (op === "admNotasFila") {   // notas anexadas de pedidos AINDA NÃO POSTADOS (ao postar, saem da fila sozinhas)
+    const { data } = await admin.from("site_pedidos").select("id,numero,status,cliente,pagamento,envio").eq("origem", "promo").in("status", ["pago", "conferido", "separado"]).order("numero", { ascending: true }).limit(300);
+    const fila: any[] = []; let semArquivo = 0;
+    for (const p of data || []) { const pg = p.pagamento || {}; const np = pg.notaPdf;
+      if (!np) { if (notaDe(pg)) semArquivo++; continue; }
+      const { data: u } = await admin.storage.from("promo-notas").createSignedUrl(np.path, 1800);
+      fila.push({ id: p.id, numero: p.numero, status: p.status, cliente: (p.cliente || {}).nome || "", nota: notaDe(pg), rastreio: (p.envio || {}).codigoRastreio || "", mime: np.mime, url: u ? u.signedUrl : "", impressaEm: np.impressaEm || null }); }
+    return { ok: true, fila, semArquivo };
+  }
+  if (op === "admNotasImpressas") {
+    const ids: string[] = (b.ids || []).map((x: any) => txt(x, 60)).slice(0, 300); const ag = new Date().toISOString(); let n = 0;
+    for (const id of ids) { const { data: p } = await admin.from("site_pedidos").select("pagamento").eq("id", id).maybeSingle(); const pg = (p && p.pagamento) || {}; if (!pg.notaPdf) continue;
+      await admin.from("site_pedidos").update({ pagamento: { ...pg, notaPdf: { ...pg.notaPdf, impressaEm: ag, impressaPor: user.nome } } }).eq("id", id); n++; }
+    return { ok: true, marcadas: n };
   }
   if (op === "admConferirPostagem") {   // R-262: conferência física na tela (peça/qtd, etiqueta = rastreio, nota na caixa) — reconfere o pagamento AO VIVO antes de gravar
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
