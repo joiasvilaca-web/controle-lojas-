@@ -78,6 +78,11 @@
     </div>
   </div>
 
+  <div class="card" id="acessosCard" style="margin-bottom:12px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><b>Acessos (R-257)</b><span class="muted" id="acessosSub">carregando…</span><button class="btn btn-sm" id="btnAcessos" type="button">Ver só acessos (7 dias)</button></div>
+    <div id="acessosNovos" class="muted" style="margin-top:6px;"></div>
+  </div>
+
   <div class="card">
     <div class="barra-filtros">
       <button class="btn" id="btnFiltros" type="button"></button>
@@ -135,7 +140,7 @@ function abrirModal(h){ $('modalBox').innerHTML=h; $('modal').style.display='fle
 function fecharModal(){ $('modal').style.display='none'; $('modalBox').innerHTML=''; }
 
 const ACOES = {
-  login:['Entrou no sistema','info'], logout:['Saiu','cinza'], login_falha:['Senha errada no login','wait'], login_bloqueado:['Usuário bloqueado','no'],
+  login:['Entrou no sistema','info'], logout:['Saiu','cinza'], login_falha:['Senha errada no login','wait'], login_bloqueado:['Usuário bloqueado','no'], login_aparelho_novo:['Entrou de um aparelho NOVO','no'],
   criar:['Criou','ok'], editar:['Editou','info'], status:['Mudou status','wait'], cancelar:['Cancelou','no'], excluir:['Excluiu','no'],
   estoque:['Movimentou estoque','wait'], config:['Alterou configuração','info'],
   outra_loja_entrou:['Entrou em outra loja','no'], outra_loja_saiu:['Voltou da outra loja','cinza'], outra_loja_senha_errada:['Senha errada (outra loja)','wait'], outra_loja_bloqueado:['Bloqueado (outra loja)','no'],
@@ -209,7 +214,7 @@ function abrirDetalhe(r){
     <div class="det-meta">
       <div><span>Quando</span>${esc(fmtQuando(r.em))}</div><div><span>Usuário</span>${esc(r.usuario_nome||'—')} (${esc(r.nivel||'—')})</div>
       <div><span>Loja da sessão</span>${esc(nomeLoja(r.loja_sessao))}${r.em_outra_loja?' — OUTRA LOJA':''}</div><div><span>Módulo</span>${esc(r.modulo||'—')}</div>
-      <div><span>Registro</span>${esc(r.registro_id||'—')}</div><div><span>Aparelho</span>${esc(r.agente||'—')}</div>
+      <div><span>Registro</span>${esc(r.registro_id||'—')}</div><div><span>Aparelho</span>${esc((d.aparelho?d.aparelho+' · ':'')+(r.agente||'—'))}</div>${d.ip?`<div><span>IP</span>${esc(d.ip)}</div>`:''}${d.aparelhoId?`<div><span>Id do aparelho</span>${esc(d.aparelhoId)}</div>`:''}
     </div>
     <div>${esc(r.resumo||'')}</div>${corpo}
     <div class="modal-actions"><button class="btn" id="mFechar" type="button">Fechar</button></div>`);
@@ -233,6 +238,13 @@ function csv(){
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt],{type:'text/csv;charset=utf-8'})); a.download = 'log-auditoria.csv';
   document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },500);
 }
+async function carregarAcessos(){   // R-257: aparelhos novos e senhas erradas dos últimos 7 dias
+  try{ const r = await gw({ op:'acessosResumo', params:{ dias:7 } }); if(!r||!r.ok) throw new Error((r&&r.error)||'erro');
+    const n = (r.aparelhosNovos||[]).length;
+    $('acessosSub').textContent = n+' acesso(s) de aparelho novo · '+r.falhas+' senha(s) errada(s) nos últimos '+r.dias+' dias'+(r.falhasPorIp&&r.falhasPorIp.length&&r.falhasPorIp[0][1]>=5?' · atenção: IP '+r.falhasPorIp[0][0]+' com '+r.falhasPorIp[0][1]+' erros':'');
+    $('acessosNovos').innerHTML = n ? (r.aparelhosNovos.slice(0,8).map(x=>'<div>'+esc(fmtQuando(x.em))+' · <b>'+esc(x.usuario_nome||'')+'</b> · '+esc((x.detalhe&&x.detalhe.aparelho)||'')+(x.detalhe&&x.detalhe.ip?' · IP '+esc(x.detalhe.ip):'')+'</div>').join('')+(n>8?'<div>… e mais '+(n-8)+'. Use "Ver só acessos".</div>':'')) : 'Nenhum aparelho novo nos últimos 7 dias.';
+  }catch(e){ $('acessosSub').textContent = 'Não carregou: '+(e.message||e); }
+}
 function iniciar(){
   $('btnFiltros').innerHTML = Icone('filtro',{tam:16}) + ' Filtros';
   $('btnBuscar').innerHTML = Icone('busca',{tam:16}) + ' Buscar';
@@ -242,6 +254,8 @@ function iniciar(){
   $('btnBuscar').addEventListener('click', ()=> buscar(false));
   $('btnMais').addEventListener('click', ()=> buscar(true));
   $('btnCsv').addEventListener('click', csv);
+  $('btnAcessos').addEventListener('click', ()=>{ $('fModulo').value='Acesso'; $('fAcao').value=''; const f=d=>d.toISOString().slice(0,10); $('fDe').value=f(new Date(Date.now()-6*86400000)); $('fAte').value=f(new Date()); buscar(false); });
+  carregarAcessos();
   ['fUsuario','fBusca'].forEach(id=> $(id).addEventListener('keydown', e=>{ if(e.key==='Enter') buscar(false); }));
   $('app').style.display = 'block';
 }
