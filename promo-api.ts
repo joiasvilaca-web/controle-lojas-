@@ -1113,6 +1113,16 @@ Deno.serve(async (req: Request) => {
               break; } catch (_e) { /* tenta a próxima loja */ }
           }
         }
+        // R-261: pedido lançado à mão pela diretoria só com o nº da transação (sem o token) — casa pelo nº e grava o token
+        if (t && t.transaction_id) {
+          const { data: porId } = await admin.from("site_pedidos").select("*").eq("origem", "promo").eq("pagamento->>yapayId", String(t.transaction_id)).is("pagamento->>yapayToken", null).maybeSingle();
+          if (porId) {
+            const sidI = num(t.status_id); const agI = new Date().toISOString();
+            await admin.from("site_pedidos").update({ pagamento: { ...(porId.pagamento || {}), yapayToken: tt, yapayStatus: sidI }, historico: [...(porId.historico || []), { em: agI, por: "SISTEMA", acao: "Aviso da Vindi ligou a transação " + t.transaction_id + " a este pedido (" + nomeStatusYapay(sidI) + ")" }], updated_at: agI }).eq("id", porId.id);
+            if (sidI === YAPAY_APROVADA && ["reservado", "aguardando_pagamento", "expirado"].includes(porId.status)) return json(await confirmarPago(porId.id, "aviso da Yapay (transação " + t.transaction_id + ")"));
+            return json({ ok: true, ligado: true, sid: sidI });
+          }
+        }
         if (!ant || !t) { console.error("yapay: cobrança sem pedido", tt); return json({ ok: true, ignorado: "pedido não achado" }); }
         return json(await tratarCobrancaExtra(pc, ant, { ...t, token_transaction: t.token_transaction || tt }, num(t.status_id), "aviso da Yapay"));
       }
