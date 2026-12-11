@@ -1790,6 +1790,7 @@ async function pmPedidos(){
         ${['pago','conferido'].includes(p.status) ? `<button class="btn ${p.status==='pago'?'btn-accent':'btn-ghost'} btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
         ${e.tipo==='correios' && ['conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
         ${e.tipo==='correios' && e.codigoRastreio && !['cancelado','expirado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmimp="${p.id}" data-lay="${pmLayoutRolo()}" type="button" title="Etiqueta para impressora de rolo, uma por folha">Imprimir etiqueta (rolo)</button><button class="btn btn-ghost btn-sm" data-pmimp="${p.id}" data-lay="PADRAO" type="button" title="Folha A4">A4</button><button class="btn btn-ghost btn-sm" data-pmrolo="1" type="button" title="Trocar o tamanho do rolo">Rolo: ${pmLayoutRolo()==='LINEAR_100_80'?'10x8':'10x15'} ⚙</button>` : ''}
+        ${e.tipo==='correios' && ['pago','conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmend="${p.id}" type="button">Corrigir endereço</button>` : ''}
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
         ${e.tipo==='correios' && e.codigoRastreio && p.status==='separado' ? `<button class="btn btn-accent btn-sm" data-pmpost="${p.id}" type="button">③ Postei nos Correios</button>` : ''}
         ${e.tipo==='retirada' && p.status==='conferido' ? `<button class="btn btn-accent btn-sm" data-pmsep="${p.id}" type="button">② Peça separada</button>` : ''}
@@ -1838,6 +1839,7 @@ async function pmPedidos(){
       else if(k==='reemb'){ if(!confirm('Devolver o dinheiro? Estorna na adquirente, cancela a venda e a peça volta ao estoque. Não gera crédito.')) return; try{ await devApi('admReembolsar', { id }); }catch(e){ if(e.precisaManual && confirm(e.message+'\n\nJá estornou pelo painel da adquirente? OK = seguir marcando que o estorno foi feito à mão.')) await devApi('admReembolsar', { id, estornadoManual:true }); else throw e; } showToast('Dinheiro devolvido e venda cancelada.'); }
       pmPedidos();
     }catch(e){ showToast(e.message, 8000); } });
+  box.querySelectorAll('[data-pmend]').forEach(b=> b.onclick = ()=>{ const p = (r.pedidos||[]).find(x=>String(x.id)===b.dataset.pmend); if(p) pmModalEndereco(p); });
   box.querySelectorAll('[data-pmpost]').forEach(b=> b.onclick = ()=>{ b.disabled = true; acao(()=> pmApi('admStatus', { id:b.dataset.pmpost, status:'enviado' }), 'Marcado como postado.'); });
   box.querySelectorAll('[data-pmsep]').forEach(b=> b.onclick = ()=>{ b.disabled = true; acao(()=> pmApi('admStatus', { id:b.dataset.pmsep, status:'separado' }), 'Peça separada.'); });
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
@@ -1852,6 +1854,27 @@ async function pmPedidos(){
 
 /* R-218: "Ver dados completos" do pedido da Promoção */
 
+/* R-258: corrigir o endereço de entrega (CEP errado) antes de gerar a etiqueta */
+function pmModalEndereco(p){
+  const e = (p.envio&&p.envio.endereco)||{}; const v = x=> escapeHtml(x||'');
+  openModal(`<h3>Corrigir endereço · pedido #${escapeHtml(String(p.numero))}</h3>
+    <p class="muted">${v((p.cliente||{}).nome)} · confirme o endereço com a cliente antes de salvar. Fica registrado no histórico.</p>
+    <div class="field"><label for="pmEcep">CEP</label><input id="pmEcep" inputmode="numeric" maxlength="9" value="${v(e.cep)}"></div>
+    <div class="field"><label for="pmErua">Rua</label><input id="pmErua" value="${v(e.logradouro)}"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><div class="field"><label for="pmEnum">Número</label><input id="pmEnum" value="${v(e.numero)}"></div><div class="field"><label for="pmEcomp">Complemento</label><input id="pmEcomp" value="${v(e.complemento)}"></div></div>
+    <div class="field"><label for="pmEbai">Bairro</label><input id="pmEbai" value="${v(e.bairro)}"></div>
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;"><div class="field"><label for="pmEcid">Cidade</label><input id="pmEcid" value="${v(e.cidade)}"></div><div class="field"><label for="pmEuf">UF</label><input id="pmEuf" maxlength="2" value="${v(e.uf)}"></div></div>
+    <p class="msg" id="pmEmsg" role="alert" style="color:#b00020;min-height:18px;"></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;"><button class="btn btn-ghost" id="pmEcancelar" type="button">Cancelar</button><button class="btn btn-accent" id="pmEok" type="button">Salvar endereço</button></div>`);
+  const g = id=> document.getElementById(id), msg = g('pmEmsg');
+  g('pmEcancelar').onclick = closeModal;
+  g('pmEcep').addEventListener('input', function(){ const c = this.value.replace(/\D/g,''); if(c.length!==8) return; msg.style.color=''; msg.textContent='Buscando o CEP…';
+    fetch('https://viacep.com.br/ws/'+c+'/json/').then(x=>x.json()).then(j=>{ if(!j||j.erro){ msg.style.color='#b00020'; msg.textContent='CEP não encontrado. Confira com a cliente.'; return; } g('pmErua').value=j.logradouro||g('pmErua').value; g('pmEbai').value=j.bairro||g('pmEbai').value; g('pmEcid').value=j.localidade||''; g('pmEuf').value=j.uf||''; msg.textContent=''; }).catch(()=>{ msg.textContent=''; }); });
+  g('pmEok').onclick = async ()=>{ const bt = g('pmEok'); bt.disabled = true; msg.style.color='#b00020'; msg.textContent='';
+    try{ const x = await pmApi('admEndereco', { id:p.id, endereco:{ cep:g('pmEcep').value, logradouro:g('pmErua').value, numero:g('pmEnum').value, complemento:g('pmEcomp').value, bairro:g('pmEbai').value, cidade:g('pmEcid').value, uf:g('pmEuf').value } });
+      closeModal(); showToast('Endereço corrigido.'+(x&&x.aviso?' '+x.aviso:''), x&&x.aviso?12000:4000); pmPedidos(); }
+    catch(err){ bt.disabled = false; msg.textContent = err.message; } };
+}
 /* R-219: modal do app (sem prompt() nativo) para lançar/corrigir o nº da nota — serve também a automação de navegador */
 function pmModalNota(id, atual, msgOk){
   openModal(`<h3>Número da nota fiscal</h3>

@@ -1,4 +1,4 @@
-// promo-api v17 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254/R-255/R-256) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v17 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254/R-255/R-256/R-258) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status, refazer. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -815,6 +815,26 @@ async function opAdm(op: string, b: any, user: any) {
     const novoEnv = { ...env, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id };
     await admin.from("site_pedidos").update({ envio: novoEnv, status: "separado", historico: [...(p.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Etiqueta gerada — rastreio " + j.codigoObjeto }], updated_at: new Date().toISOString() }).eq("id", p.id);
     return { ok: true, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id };
+  }
+  if (op === "admEndereco") {   // R-258: corrigir o endereço de entrega (CEP errado) antes da etiqueta — só gestão, tudo no histórico
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    const env = p.envio || {}; if (env.tipo !== "correios") return { error: "Este pedido é de retirada." };
+    if (!["pago", "conferido", "separado"].includes(p.status)) return { error: "Só dá para corrigir o endereço de pedido pago que ainda não foi postado (situação: " + p.status + ")." };
+    if (env.codigoRastreio) return { error: "A etiqueta já foi gerada (" + env.codigoRastreio + "). Para mudar o endereço agora, fale com a diretoria." };
+    const n = endSan(b.endereco || {});
+    if (n.cep.length !== 8) return { error: "CEP inválido (8 números)." };
+    if (!n.logradouro || !n.numero || !n.bairro || !n.cidade || n.uf.length !== 2) return { error: "Preencha rua, número, bairro, cidade e UF." };
+    const pc = await promoConfig(); const it = (p.itens || [])[0] || {};
+    let freteNovo: number | null = null; let aviso = "";
+    try { const ops = await cotarFrete(pc, await cepDaLoja(p.loja_id), n.cep, r2(num(it.preco) * qtdDe(it))); const op = ops.find((o) => o.codigo === String(env.codigoServico || "")); if (!op) return { error: "Os Correios não atendem este CEP com o serviço " + (env.servico || "") + ". Confira o CEP." }; freteNovo = op.valor; }
+    catch (e) { return { error: "Os Correios não aceitaram este CEP: " + String((e as any)?.message || e).slice(0, 160) }; }
+    const dif = r2((freteNovo || 0) - num(p.frete)); if (dif !== 0) aviso = "O frete deste CEP é " + brl(freteNovo || 0) + " (a cliente pagou " + brl(num(p.frete)) + "; diferença de " + brl(Math.abs(dif)) + (dif > 0 ? " a mais" : " a menos") + "). Nada foi cobrado nem devolvido.";
+    const ag = new Date().toISOString(); const ant = env.endereco || {};
+    const txtEnd = (e: any) => [e.logradouro, e.numero, e.complemento, e.bairro, e.cidade, e.uf, e.cep].filter(Boolean).join(", ");
+    await admin.from("site_pedidos").update({ envio: { ...env, endereco: n, enderecosAnteriores: [...(env.enderecosAnteriores || []), { ...ant, trocadoEm: ag, por: user.nome }] }, historico: [...(p.historico || []), { em: ag, por: user.nome, acao: "Endereço de entrega corrigido — de: " + txtEnd(ant) + " — para: " + txtEnd(n) + (aviso ? " — " + aviso : "") }], updated_at: ag }).eq("id", p.id);
+    const pg = p.pagamento || {};
+    if (pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); if (v) await admin.from("vendas_pdv").update({ payload: { ...v.payload, enderecoEntrega: { ...n, servico: env.servico || "" }, historico: [...(v.payload.historico || []), { em: ag, por: user.nome, acao: "Endereço de entrega corrigido no pedido da Promoção: " + txtEnd(n) }] } }).eq("id", pg.vendaId); }
+    return { ok: true, aviso, freteNovo };
   }
   if (op === "admRastrear") {
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p || !(p.envio || {}).codigoRastreio) return { error: "Sem código de rastreio." };
