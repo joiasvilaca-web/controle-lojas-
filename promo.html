@@ -430,6 +430,17 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
     go.then(function(r){
       if (!r || r.error) { $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); if ($('gerando')) $('gerando').textContent = ''; $('mPag').textContent = (r && r.error) || 'Não foi possível pagar.'; return; }
       if (r.pago) { location.href = '/promocao?pedido=' + encodeURIComponent(st.token); return; }
+      if (st.metodo === 'cartao') {   // R-255: cartão em análise no banco — não é Pix: avisa, espera e, se o banco recusar, deixa tentar outro cartão
+        $('btPagar').classList.add('oculto');
+        $('boxPix').innerHTML = '<div class="pix"><p class="ok" id="aguarda">Estamos confirmando o pagamento com o banco… não feche esta tela.</p></div>';
+        if (st.poll) clearInterval(st.poll);
+        st.poll = setInterval(function(){ chamar('status', { token:st.token }).then(function(s){
+          if (s && s.status === 'pago') { clearInterval(st.poll); location.href = '/promocao?pedido=' + encodeURIComponent(st.token); }
+          else if (s && s.status === 'reservado' && s.recusado) { clearInterval(st.poll); $('boxPix').innerHTML = ''; $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); $('mPag').textContent = 'O banco não aprovou este cartão. Confira os dados e tente de novo, use outro cartão ou escolha o Pix.'; }
+          else if (s && (s.status === 'expirado' || s.status === 'cancelado')) { clearInterval(st.poll); $('boxPix').innerHTML = ''; $('mPag').textContent = 'O tempo da reserva acabou. Volte e continue o pedido.'; }
+        }); }, 4000);
+        return;
+      }
       var px = r.pix || {};
       $('btPagar').classList.add('oculto');
       $('boxPix').innerHTML = '<div class="pix">' + (urlOk(px.qrImagem) ? '<img alt="QR Code do Pix" src="'+esc(px.qrImagem)+'">' : '')

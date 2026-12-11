@@ -1,4 +1,4 @@
-// promo-api v17 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v17 (11/12/2026, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254/R-255) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status, refazer. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -574,7 +574,7 @@ async function opPagar(b: any) {
     const a = String(pay.qrcode_path || ""), bq = String(pay.qrcode_original_path || "");
     const img = /^https?:/i.test(a) ? a : (/^https?:/i.test(bq) ? bq : ""); const copia = [a, bq].find((x) => x && !/^https?:/i.test(x)) || "";
     const pix = metodo === "pix" ? { copiaCola: copia, qrImagem: img } : null;
-    const pagamento = { ...(p.pagamento || {}), gateway: "yapay", metodo, parcelas, totalCobrado: metodo === "cartao" ? totalCartaoPedido(p) : num(p.total), yapayToken: rr.t.token_transaction, yapayId: rr.t.transaction_id, yapayStatus: sid, pix };
+    const pagamento = { ...(p.pagamento || {}), gateway: "yapay", metodo, parcelas, cartaoRecusado: null, totalCobrado: metodo === "cartao" ? totalCartaoPedido(p) : num(p.total), yapayToken: rr.t.token_transaction, yapayId: rr.t.transaction_id, yapayStatus: sid, pix };
     await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento, updated_at: new Date().toISOString() }).eq("id", p.id);
     if (sid === 6) { await confirmarPago(p.id, "yapay aprovado na hora"); return { ok: true, pago: true }; }
     if (metodo === "cartao" && [7, 89].includes(sid)) return { error: "O cartão foi recusado. Tente outro cartão ou o Pix." };
@@ -599,7 +599,7 @@ async function opStatus(b: any) {
   dispararLembretes();
   const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
   const env = p.envio || {}; const pg = p.pagamento || {};
-  return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, qtd: qtdDe((p.itens || [])[0]), expiraEm: pg.expiraEm, notaNumero: notaDe(pg) || null, estornado: !!pg.estorno, parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
+  return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, qtd: qtdDe((p.itens || [])[0]), expiraEm: pg.expiraEm, notaNumero: notaDe(pg) || null, estornado: !!pg.estorno, recusado: !!pg.cartaoRecusado, parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
     envio: { tipo: env.tipo, servico: env.servico, prazoDias: env.prazoDias, codigoRastreio: env.codigoRastreio || null, eventos: env.eventos || [], codigoRetirada: ["pago", "conferido", "separado"].includes(p.status) ? env.codigoRetirada || null : null } };
 }
 
@@ -817,6 +817,14 @@ Deno.serve(async (req: Request) => {
       const sid = num(yapayTx(rr.j).status_id);
       if (sid === 6) return json(await confirmarPago(p.id, "aviso da Yapay"));
       if ([7, 89].includes(sid) && ["reservado", "aguardando_pagamento"].includes(p.status)) {
+        { // R-255: cartão recusado depois da análise NÃO cancela o pedido: a reserva continua e a cliente tenta outro cartão ou o Pix
+          const { data: pr } = await admin.from("site_pedidos").select("pagamento,historico").eq("id", p.id).maybeSingle(); const pgr = (pr && pr.pagamento) || {};
+          if (pgr.metodo === "cartao" && pgr.expiraEm && new Date(pgr.expiraEm).getTime() > Date.now()) {
+            const ag = new Date().toISOString();
+            await admin.from("site_pedidos").update({ status: "reservado", pagamento: { ...pgr, cartaoRecusado: ag, yapayStatus: sid }, historico: [...((pr && pr.historico) || []), { em: ag, por: "SISTEMA", acao: "Cartão não aprovado pelo banco (Yapay " + sid + ") — reserva mantida, cliente pode tentar de novo" }], updated_at: ag }).eq("id", p.id);
+            return json({ ok: true, cartaoRecusado: true });
+          }
+        }
         await admin.from("site_pedidos").update({ status: "cancelado", updated_at: new Date().toISOString() }).eq("id", p.id);
         await admin.from("estoque_reservas").update({ status: "liberada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
       }
