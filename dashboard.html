@@ -1201,6 +1201,7 @@
 
       ${mostraFinanceiro ? `<div class="dash-painel" data-painel="geral" id="painel-geral" role="tabpanel">
         <div id="secAlertasRH"></div>
+        <div class="section" id="secServOnline"></div>
         <div class="section" id="secVisaoGeral"></div>
         <div class="section" id="secInteligencia"></div>
         <div class="section" id="secGraficos"></div>
@@ -1225,12 +1226,47 @@
     if(mostraFinanceiro) renderContasHoje();
     if(ehGestaoDash) renderAlertasRH();
     if(mostraFinanceiro) renderSecaoInteligencia();
+    if(mostraFinanceiro) renderServicosOnline();   // R-246
     if(!mostraFinanceiro) renderSecaoOrdens(mostraFinanceiro);
     // abre a aba lembrada (ou a primeira); se for Visão geral, ela já desenha o gráfico com a largura certa
     selecionarAbaDash(abaDashAtual || (abas[0] && abas[0][0]));
     if(mostraFinanceiro && abaDashAtual !== "geral") renderVisaoGeral();
   }
 
+
+  /* R-246 (11/12, Felipe): Serviços On Line no Dashboard — compacto: o que entrou hoje/mês/ano, vias em cada processo (só as que não terminaram) e gráfico dos últimos 12 meses.
+     Base: vias (O.S.) geradas pelo Serviço On Line (origem "reforma"), das lojas selecionadas; datas em Brasília. */
+  const SOL_FIM = ["entregue","cancelado","cancelada","abandonada","rascunho"];
+  function hojeBRDash(){ return new Date().toLocaleDateString("en-CA", { timeZone:"America/Sao_Paulo" }); }
+  function solMetricas(lista, hoje){
+    const dia = o=> (window.CaixaCalc && CaixaCalc.diaLancamento(o)) || o.data || "";
+    const vivas = lista.filter(o=> !vgEhCanc(o) && o.status !== "rascunho");
+    const soma = l=> l.reduce((t,o)=> t + (Number(o.valorTotal)||0), 0);
+    const per = pre=>{ const l = vivas.filter(o=> String(dia(o)).indexOf(pre) === 0); return { n:l.length, v:soma(l) }; };
+    const proc = {}; lista.filter(o=> !SOL_FIM.includes(o.status)).forEach(o=>{ proc[o.status] = (proc[o.status]||0) + 1; });
+    const meses = []; const [a, m] = hoje.split("-").map(Number);
+    for(let i = 11; i >= 0; i--){ const d = new Date(a, m-1-i, 1); const k = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); meses.push({ k, n: vivas.filter(o=> String(dia(o)).indexOf(k) === 0).length }); }
+    return { dia: per(hoje), mes: per(hoje.slice(0,7)), ano: per(hoje.slice(0,4)), proc, emAndamento: Object.values(proc).reduce((t,n)=> t+n, 0), meses };
+  }
+  function renderServicosOnline(){
+    const box = document.getElementById("secServOnline"); if(!box) return;
+    const lista = ordensVisiveis().filter(o=> o.origem === "reforma");
+    const m = solMetricas(lista, hojeBRDash());
+    const ordem = Object.keys(STATUS_OS_LABEL).filter(k=> m.proc[k]).concat(Object.keys(m.proc).filter(k=> !STATUS_OS_LABEL[k]));
+    const maxP = Math.max(1, ...ordem.map(k=> m.proc[k]));
+    const maxM = Math.max(1, ...m.meses.map(x=> x.n));
+    const NOMES_MES = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
+    const htmlSol = `<div class="card pad" style="margin-bottom:16px;">
+      <div class="card-head"><div><span class="card-title" style="display:flex;align-items:center;gap:8px;">${ico("caminhao")} Serviços On Line</span><span class="card-sub">Vias geradas pelo Serviço On Line · horário de Brasília</span></div></div>
+      <div class="kpis compactos">${kpiHtml("Entrou hoje", fmtNum(m.dia.n), "", fmtMoeda(m.dia.v))}${kpiHtml("Entrou no mês", fmtNum(m.mes.n), "", fmtMoeda(m.mes.v))}${kpiHtml("Entrou no ano", fmtNum(m.ano.n), "", fmtMoeda(m.ano.v))}${kpiHtml("Em andamento", fmtNum(m.emAndamento), "", "vias ainda não entregues")}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:12px;">
+        <div><b style="font-size:13px;">Vias em cada processo</b>${ordem.length ? ordem.map(k=>`<div style="display:grid;grid-template-columns:150px 1fr 32px;gap:8px;align-items:center;margin-top:6px;font-size:13px;"><span>${escapeHtml(statusOsLabel(k))}</span><div style="background:#eee;border-radius:6px;height:10px;"><div style="width:${Math.round(m.proc[k]/maxP*100)}%;height:100%;border-radius:6px;background:#7a1f3d;"></div></div><b style="text-align:right;">${m.proc[k]}</b></div>`).join("") : `<div class="vg-vazio" style="margin-top:6px;">Nenhuma via em andamento ✔</div>`}</div>
+        <div><b style="font-size:13px;">Vias que entraram por mês</b> <span class="card-sub">(últimos 12 meses)</span>
+          <div style="display:flex;align-items:flex-end;gap:4px;height:110px;margin-top:8px;">${m.meses.map(x=>`<div title="${escapeHtml(x.k.split("-").reverse().join("/"))}: ${x.n} via(s)" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;"><span style="font-size:10px;">${x.n||""}</span><div style="width:100%;height:${Math.round(x.n/maxM*85)}%;min-height:${x.n?2:0}px;background:#c9a24a;border-radius:3px 3px 0 0;"></div></div>`).join("")}</div>
+          <div style="display:flex;gap:4px;font-size:10px;color:#777;">${m.meses.map(x=>`<span style="flex:1;text-align:center;">${NOMES_MES[Number(x.k.slice(5))-1]}</span>`).join("")}</div></div>
+      </div></div>`;
+    box.innerHTML = htmlSol;
+  }
   /* ================= INTELIGÊNCIA (Curva ABC / avisos / metas / IA) ================= */
   const STATUS_ORCAMENTO_PADRAO_DASH = [
     { id:'pendente', nome:'Pendente', inicial:true, encerra:false },

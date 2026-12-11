@@ -1714,37 +1714,6 @@ function pmMetricas(todos, promo, periodo){
     porIndic: grupo(p=>((p.itens||[])[0]||{}).indicacaoNome), porLoja: grupo(p=>pmNomeLoja(p.loja_id)), horas, dias, fila };
 }
 function pmFmtMin(m){ if(m==null) return '—'; if(m<60) return Math.round(m)+' min'; if(m<1440) return (m/60).toFixed(1).replace('.',',')+' h'; return (m/1440).toFixed(1).replace('.',',')+' dias'; }
-/* R-245: seção "Serviços On Line" no painel da Promoção — contagem por dia/mês/ano + andamento fixo das vendas (some quando entrega). */
-const SV_ANDAMENTO = [['aprovado','Aprovado — falta o ciente'],['em_custodia','Peça na loja (custódia)'],['os_gerada','Via gerada — em execução'],['pronto','Pronto'],['enviado','Enviado ao cliente']];
-const SV_VENDA = ['aprovado','em_custodia','os_gerada','pronto','enviado','entregue'];
-let pmSvPer = 'mes';
-function pmSvMetricas(lista, per){
-  const hoje = pmDiaBR(new Date().toISOString()); const ini = per==='dia' ? hoje : per==='mes' ? hoje.slice(0,7) : per==='ano' ? hoje.slice(0,4) : '';
-  const L = (lista||[]).filter(p=> !ini || (p.criadoEm && pmDiaBR(new Date(Number(p.criadoEm)).toISOString()).indexOf(ini)===0));
-  const vend = L.filter(p=>SV_VENDA.includes(p.status));
-  const soma = a=>a.reduce((x,p)=>x+(Number(p.valor)||0),0);
-  const fab = a=>a.filter(p=>p.tipo==='fabricacao').length;
-  const andamento = (lista||[]).filter(p=>SV_ANDAMENTO.some(x=>x[0]===p.status)).sort((a,b)=>(a.criadoEm||0)-(b.criadoEm||0));
-  const porEtapa = {}; SV_ANDAMENTO.forEach(x=>{ porEtapa[x[0]] = andamento.filter(p=>p.status===x[0]); });
-  return { criados:L.length, aOrcar:L.filter(p=>p.status==='novo').length, aguardaAprov:L.filter(p=>p.status==='orcado').length, vendas:vend.length, valor:soma(vend), servicos:vend.length-fab(vend), fabricacoes:fab(vend),
-    entregues:L.filter(p=>p.status==='entregue').length, perdidos:L.filter(p=>['recusado','cancelado','expirado'].includes(p.status)).length, andamento, porEtapa };
-}
-async function pmSvDesenhar(){
-  const box = document.getElementById('pnSv'); if(!box) return;
-  let r; try{ r = await api('listar', { tipo:'', status:[], lojaId:'', de:'', ate:'', busca:'' }); }catch(e){ box.innerHTML = '<div class="card" role="alert">Serviços On Line: '+escapeHtml(e.message)+'</div>'; return; }
-  const m = pmSvMetricas(r.pedidos||[], pmSvPer); const kpi = (v,t,s)=>'<div class="pn-kpi"><span>'+t+'</span><b>'+v+'</b>'+(s?'<small>'+s+'</small>':'')+'</div>';
-  const dias = ms=> ms ? Math.max(0, Math.floor((Date.now()-Number(ms))/86400000)) : 0;
-  const etapas = SV_ANDAMENTO.map(x=>'<button type="button" class="btn '+(m.porEtapa[x[0]].length?'btn-accent':'btn-ghost')+' btn-sm" data-svst="'+x[0]+'" style="margin:2px">'+escapeHtml(x[1])+' ('+m.porEtapa[x[0]].length+')</button>').join('');
-  const nomeEtapa = st=>(SV_ANDAMENTO.find(x=>x[0]===st)||[0,st])[1];
-  box.innerHTML = '<h3 style="margin:18px 0 6px">Serviços On Line</h3>'
-    +'<div class="card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;"><div><label class="f" for="svPer">Período (pela data do pedido)</label><select class="inp" id="svPer">'+[['dia','Hoje'],['mes','Este mês'],['ano','Este ano'],['tudo','Tudo']].map(x=>'<option value="'+x[0]+'"'+(x[0]===pmSvPer?' selected':'')+'>'+x[1]+'</option>').join('')+'</select></div><span class="muted" style="font-size:12px;">Serviços e fabricações juntos. Base: os últimos '+(r.pedidos||[]).length+' pedidos. Horários de Brasília.</span></div>'
-    +'<div class="pn-kpis">'+kpi(m.criados,'Pedidos recebidos', m.aOrcar+' a orçar · '+m.aguardaAprov+' aguardando aprovação')+kpi(m.vendas,'Vendas aprovadas', m.servicos+' serviço(s) · '+m.fabricacoes+' fabricação(ões)')+kpi(pmMoeda(m.valor),'Valor aprovado', '')+kpi(m.entregues,'Entregues', '')+kpi(m.perdidos,'Perdidos', 'recusados, cancelados ou vencidos')+'</div>'
-    +'<div class="card" style="border-left:5px solid #b45309;"><b>Em andamento agora</b> <span class="muted">(fixo, não depende do período; sai daqui quando entrega)</span><div style="margin-top:6px">'+etapas+'</div>'
-    +(m.andamento.length ? '<table class="pn-tab"><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Valor</th><th>Parado há</th></tr>'+m.andamento.map(p=>'<tr data-svid="'+escapeHtml(p.id)+'" style="cursor:pointer"><td>'+escapeHtml(p.codigo)+' <span class="muted">'+(p.tipo==='fabricacao'?'F':'S')+'</span></td><td>'+escapeHtml((p.cliente&&p.cliente.nome)||'')+'</td><td>'+escapeHtml(nomeEtapa(p.status))+'</td><td>'+(p.valor!=null?pmMoeda(p.valor):'—')+'</td><td>'+dias(p.criadoEm)+' d</td></tr>').join('')+'</table>' : '<p class="muted" style="margin:8px 0 0">Nenhuma venda em andamento ✔</p>')+'</div>';
-  document.getElementById('svPer').onchange = e=>{ pmSvPer = e.target.value; pmSvDesenhar(); };
-  box.querySelectorAll('[data-svst]').forEach(b=>b.onclick = ()=>{ statusSel = new Set([b.dataset.svst]); renderChips(); setTab('servicos'); });
-  box.querySelectorAll('[data-svid]').forEach(tr=>tr.onclick = ()=>{ setTab('servicos'); abrirPedido(tr.dataset.svid); });
-}
 async function pmPainel(){
   const box = document.getElementById('pmCorpo'); if(!box.querySelector('.pn-kpis')) box.innerHTML = '<div class="carregando">Carregando métricas…</div>';
   let r; try{ r = await pmApi('admPedidos'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div>'; return; }
@@ -1776,11 +1745,9 @@ async function pmPainel(){
     +'<div class="card"><b>Receita por dia</b> <span class="muted">(últimos 14 dias)</span><div class="pn-cols">'+m.dias.map(x=>'<div title="'+escapeHtml(x.d.split("-").reverse().join("/"))+': '+x.n+' peça(s) · '+escapeHtml(pmMoeda(x.v))+'"><i style="height:'+Math.round(x.v/maxD*100)+'%"></i></div>').join('')+'</div><div class="pn-eixo">'+m.dias.map(x=>'<span>'+x.d.slice(8)+'</span>').join('')+'</div></div>'
     +'<div class="card"><b>Pagamentos por hora do dia</b> <span class="muted">(Brasília)</span><div class="pn-cols">'+m.horas.map((n,h)=>'<div title="'+h+'h: '+n+' pagamento(s)"><i style="height:'+Math.round(n/maxH*100)+'%"></i></div>').join('')+'</div><div class="pn-eixo">'+m.horas.map((n,h)=>'<span>'+(h%3===0?h:'')+'</span>').join('')+'</div></div>'
     +'<div class="pn-2">'+tabela('Por loja que indicou o link', m.porIndic, 'Indicação')+tabela('Por loja de saída da peça', m.porLoja, 'Loja')+'</div>'
-    +'<div class="card"><b>Em andamento (pós-venda)</b><div class="pn-kpis" style="margin:8px 0 0;">'+PM_COLS.filter(c=>c.k!=='fim').map(c=>kpi(m.fila[c.k]||0, escapeHtml(c.t), '')).join('')+'</div></div>'
-    +'<div id="pnSv"></div>';
+    +'<div class="card"><b>Em andamento (pós-venda)</b><div class="pn-kpis" style="margin:8px 0 0;">'+PM_COLS.filter(c=>c.k!=='fim').map(c=>kpi(m.fila[c.k]||0, escapeHtml(c.t), '')).join('')+'</div></div>';
   document.getElementById('pnPromo').onchange = e=>{ pmPnFiltro.promo = e.target.value; pmPainel(); };
   document.getElementById('pnPer').onchange = e=>{ pmPnFiltro.periodo = e.target.value; pmPainel(); };
-  pmSvDesenhar();
 }
 function pmColunas(lista, cartao){
   if(!lista.length) return '<div class="card">Nenhum pedido ativo.</div>';
