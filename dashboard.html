@@ -1244,11 +1244,12 @@
     const dia = o=> (window.CaixaCalc && CaixaCalc.diaLancamento(o)) || o.data || "";
     const vivas = lista.filter(o=> !vgEhCanc(o) && o.status !== "rascunho");
     const soma = l=> l.reduce((t,o)=> t + (Number(o.valorTotal)||0), 0);
-    const per = pre=>{ const l = vivas.filter(o=> String(dia(o)).indexOf(pre) === 0); return { n:l.length, v:soma(l) }; };
+    const pago = l=> l.reduce((t,o)=> t + valorRecebidoDe(o), 0);
+    const per = pre=>{ const l = vivas.filter(o=> String(dia(o)).indexOf(pre) === 0); return { n:l.length, v:soma(l), pago:pago(l) }; };
     const proc = {}; lista.filter(o=> !SOL_FIM.includes(o.status)).forEach(o=>{ proc[o.status] = (proc[o.status]||0) + 1; });
     const meses = []; const [a, m] = hoje.split("-").map(Number);
     for(let i = 11; i >= 0; i--){ const d = new Date(a, m-1-i, 1); const k = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); meses.push({ k, n: vivas.filter(o=> String(dia(o)).indexOf(k) === 0).length }); }
-    return { dia: per(hoje), mes: per(hoje.slice(0,7)), ano: per(hoje.slice(0,4)), proc, emAndamento: Object.values(proc).reduce((t,n)=> t+n, 0), meses };
+    return { dia: per(hoje), mes: per(hoje.slice(0,7)), ano: per(hoje.slice(0,4)), proc, emAndamento: Object.values(proc).reduce((t,n)=> t+n, 0), entregues: lista.filter(o=> o.status === "entregue").length, meses };
   }
   function renderServicosOnline(){
     const box = document.getElementById("secServOnline"); if(!box) return;
@@ -1260,9 +1261,9 @@
     const NOMES_MES = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
     const htmlSol = `<div class="card pad" style="margin-bottom:16px;">
       <div class="card-head"><div><span class="card-title" style="display:flex;align-items:center;gap:8px;">${ico("caminhao")} Serviços On Line</span><span class="card-sub">Vias geradas pelo Serviço On Line · horário de Brasília</span></div></div>
-      <div class="kpis compactos">${kpiHtml("Entrou hoje", fmtNum(m.dia.n), "", fmtMoeda(m.dia.v))}${kpiHtml("Entrou no mês", fmtNum(m.mes.n), "", fmtMoeda(m.mes.v))}${kpiHtml("Entrou no ano", fmtNum(m.ano.n), "", fmtMoeda(m.ano.v))}${kpiHtml("Em andamento", fmtNum(m.emAndamento), "", "vias ainda não entregues")}</div>
+      <div class="kpis compactos">${kpiHtml("Entrou hoje", fmtNum(m.dia.n), "", "total "+fmtMoeda(m.dia.v)+" · pago "+fmtMoeda(m.dia.pago))}${kpiHtml("Entrou no mês", fmtNum(m.mes.n), "", "total "+fmtMoeda(m.mes.v)+" · pago "+fmtMoeda(m.mes.pago))}${kpiHtml("Entrou no ano", fmtNum(m.ano.n), "", "total "+fmtMoeda(m.ano.v)+" · pago "+fmtMoeda(m.ano.pago))}${kpiHtml("Em andamento", fmtNum(m.emAndamento), "", "vias ainda não entregues")}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:12px;">
-        <div><b style="font-size:13px;">Vias em cada processo</b> <span class="card-sub">(fixo)</span>${ordem.length ? ordem.map(k=>`<div style="display:grid;grid-template-columns:150px 1fr 32px;gap:8px;align-items:center;margin-top:6px;font-size:13px;"><span>${escapeHtml(statusOsLabel(k))}</span><div style="background:#eee;border-radius:6px;height:10px;"><div style="width:${Math.round(m.proc[k]/maxP*100)}%;height:100%;border-radius:6px;background:#7a1f3d;"></div></div><b style="text-align:right;">${m.proc[k]}</b></div>`).join("") : `<div class="vg-vazio" style="margin-top:6px;">Nenhuma via em andamento ✔</div>`}</div>
+        <div><b style="font-size:13px;">Vias em cada processo</b> <span class="card-sub">(fixo)</span>${ordem.length ? ordem.map(k=>`<div style="display:grid;grid-template-columns:150px 1fr 32px;gap:8px;align-items:center;margin-top:6px;font-size:13px;"><span>${escapeHtml(statusOsLabel(k))}</span><div style="background:#eee;border-radius:6px;height:10px;"><div style="width:${Math.round(m.proc[k]/maxP*100)}%;height:100%;border-radius:6px;background:#7a1f3d;"></div></div><b style="text-align:right;">${m.proc[k]}</b></div>`).join("") : `<div class="vg-vazio" style="margin-top:6px;">Nenhuma via em andamento ✔</div>`}<div style="display:grid;grid-template-columns:150px 1fr 32px;gap:8px;align-items:center;margin-top:6px;font-size:13px;"><span>ENTREGUE (total)</span><div style="background:#eee;border-radius:6px;height:10px;"><div style="width:${Math.min(100, Math.round(m.entregues/maxP*100))}%;height:100%;border-radius:6px;background:#1a7f37;"></div></div><b style="text-align:right;">${m.entregues}</b></div></div>
         <div><b style="font-size:13px;">Vias que entraram por mês</b> <span class="card-sub">(últimos 12 meses)</span>
           <div style="display:flex;align-items:flex-end;gap:4px;height:110px;margin-top:8px;">${m.meses.map(x=>`<div title="${escapeHtml(x.k.split("-").reverse().join("/"))}: ${x.n} via(s)" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;"><span style="font-size:10px;">${x.n||""}</span><div style="width:100%;height:${Math.round(x.n/maxM*85)}%;min-height:${x.n?2:0}px;background:#c9a24a;border-radius:3px 3px 0 0;"></div></div>`).join("")}</div>
           <div style="display:flex;gap:4px;font-size:10px;color:#777;">${m.meses.map(x=>`<span style="flex:1;text-align:center;">${NOMES_MES[Number(x.k.slice(5))-1]}</span>`).join("")}</div></div>
@@ -1271,7 +1272,7 @@
   }
 
   /* R-247 (11/12, Felipe): Promoção no Dashboard — PAGOS hoje/mês/ano (pela data do pagamento, Brasília) e situação FIXA dos pedidos em andamento (sem período). Só Diretoria e Gerente. */
-  const PROMO_ETAPAS = [["aguardando","Aguardando pagamento",p=>["reservado","aguardando_pagamento"].includes(p.status)],["pago","① Falta nota fiscal",p=>p.status==="pago"],["conferido","② Falta etiqueta / separar",p=>p.status==="conferido"],["separado","③ Falta postar / entregar",p=>p.status==="separado"],["enviado","Enviado (a caminho)",p=>p.status==="enviado"]];
+  const PROMO_ETAPAS = [["aguardando","Aguardando pagamento",p=>["reservado","aguardando_pagamento"].includes(p.status)],["pago","① Falta nota fiscal",p=>p.status==="pago"],["conferido","② Falta etiqueta / separar",p=>p.status==="conferido"],["separado","③ Falta postar / entregar",p=>p.status==="separado"],["enviado","Enviado (a caminho)",p=>p.status==="enviado"],["entregue","Entregue (total)",p=>p.status==="entregue"]];
   const PROMO_PAGOS = ["pago","conferido","separado","enviado","entregue"];
   function promoMetricasDash(lista, hoje){
     const diaPg = p=>{ const pe = p.pagamento && p.pagamento.pagoEm; return pe ? new Date(pe).toLocaleDateString("en-CA", { timeZone:"America/Sao_Paulo" }) : ""; };
@@ -1283,7 +1284,7 @@
     const etapas = PROMO_ETAPAS.map(([k,t,f])=> ({ k, t, n: lista.filter(p=> f(p) && vivo(p)).length }));
     const meses = []; const [a, m] = hoje.split("-").map(Number);
     for(let i = 11; i >= 0; i--){ const d = new Date(a, m-1-i, 1); const k = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); meses.push({ k, n: pagos.filter(p=> diaPg(p).indexOf(k) === 0).reduce((t,p)=> t+qtd(p), 0) }); }
-    return { dia: per(hoje), mes: per(hoje.slice(0,7)), ano: per(hoje.slice(0,4)), etapas, emAndamento: etapas.reduce((t,e)=> t+e.n, 0), meses };
+    return { dia: per(hoje), mes: per(hoje.slice(0,7)), ano: per(hoje.slice(0,4)), etapas, emAndamento: etapas.filter(e=> e.k !== "entregue").reduce((t,e)=> t+e.n, 0), meses };
   }
   async function renderPromoDash(){
     const box = document.getElementById("secPromoDash"); if(!box) return;
@@ -1293,10 +1294,10 @@
     const m = promoMetricasDash(j.pedidos||[], hojeBRDash());
     const maxP = Math.max(1, ...m.etapas.map(e=> e.n)), maxM = Math.max(1, ...m.meses.map(x=> x.n));
     const NOMES_MES = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
-    const det = x=> fmtMoeda(x.v) + " · " + x.pecas + (x.pecas === 1 ? " peça" : " peças");
+    const det = x=> x.n + (x.n === 1 ? " pedido · " : " pedidos · ") + x.pecas + (x.pecas === 1 ? " peça" : " peças");
     const htmlPromo = `<div class="card pad" style="margin-bottom:16px;">
       <div class="card-head"><div><span class="card-title" style="display:flex;align-items:center;gap:8px;">${ico("joia")} Promoção</span><span class="card-sub">Pedidos pagos pela data do pagamento · horário de Brasília</span></div></div>
-      <div class="kpis compactos">${kpiHtml("Pagos hoje", fmtNum(m.dia.n), "", det(m.dia))}${kpiHtml("Pagos no mês", fmtNum(m.mes.n), "", det(m.mes))}${kpiHtml("Pagos no ano", fmtNum(m.ano.n), "", det(m.ano))}${kpiHtml("Em andamento", fmtNum(m.emAndamento), "", "pedidos ainda não entregues")}</div>
+      <div class="kpis compactos">${kpiHtml("Valor pago hoje", fmtMoeda(m.dia.v), "", det(m.dia))}${kpiHtml("Valor pago no mês", fmtMoeda(m.mes.v), "", det(m.mes))}${kpiHtml("Valor pago no ano", fmtMoeda(m.ano.v), "", det(m.ano))}${kpiHtml("Em andamento", fmtNum(m.emAndamento), "", "pedidos ainda não entregues")}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:12px;">
         <div><b style="font-size:13px;">Situação agora</b> <span class="card-sub">(fixo)</span>${m.etapas.map(e=>`<div style="display:grid;grid-template-columns:170px 1fr 32px;gap:8px;align-items:center;margin-top:6px;font-size:13px;"><span>${escapeHtml(e.t)}</span><div style="background:#eee;border-radius:6px;height:10px;"><div style="width:${Math.round(e.n/maxP*100)}%;height:100%;border-radius:6px;background:#7a1f3d;"></div></div><b style="text-align:right;">${e.n}</b></div>`).join("")}</div>
         <div><b style="font-size:13px;">Peças pagas por mês</b> <span class="card-sub">(últimos 12 meses)</span>
