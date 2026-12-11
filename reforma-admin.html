@@ -1783,13 +1783,37 @@ function pmBate(p, termo){   // busca: nº, cliente, CPF, telefone, e-mail, rast
    Pedido sem etiqueta fica fora (só contado). Só aparece liberado o que está 100% ok. */
 let pmRelUlt = null, pmNotasUlt = null;
 /* R-263: nota fiscal (PDF ou foto) de cada pedido — guardada em pasta PRIVADA; fila de impressão até o pedido ser postado */
+/* R-264: lê a chave de acesso (44 números) do PDF da nota, no próprio navegador */
+function pmChaveValida(d){ d = String(d||'').replace(/\D/g,''); if(d.length!==44) return false; let soma=0, peso=2; for(let i=42;i>=0;i--){ soma += Number(d[i])*peso; peso = peso===9?2:peso+1; } const r = soma%11; return (r<2?0:11-r) === Number(d[43]); }
+async function pmChaveDoPdf(buf){
+  if(!window.pdfjsLib){ await new Promise((ok, erro)=>{ const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js'; sc.onload = ok; sc.onerror = ()=> erro(new Error('sem leitor de PDF')); document.head.appendChild(sc); }); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; }
+  const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise; let txt = '';
+  for(let n=1; n<=Math.min(pdf.numPages, 2); n++){ const pg = await pdf.getPage(n); const c = await pg.getTextContent(); txt += ' ' + c.items.map(i=>i.str).join(' '); }
+  const cands = (txt.match(/(?:\d[\s.]?){44}/g) || []).map(x=>x.replace(/\D/g,'')).filter(x=>x.length===44);
+  const corrido = txt.replace(/\D/g,''); for(let k=0;k+44<=corrido.length;k++){ const c = corrido.slice(k,k+44); if(c.slice(20,22)==='55' && pmChaveValida(c)) cands.push(c); }
+  return cands.find(pmChaveValida) || '';
+}
 function pmAnexarNota(id, depois){
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/pdf,image/jpeg,image/png';
   inp.onchange = ()=>{ const f = inp.files && inp.files[0]; if(!f) return;
     if(f.size > 10*1024*1024){ showToast('Arquivo maior que 10 MB.'); return; }
-    const rd = new FileReader(); rd.onload = async ()=>{ try{ const b64 = String(rd.result).split(',')[1]; await pmApi('admNotaPdf', { id, base64:b64, mime:f.type, nomeArquivo:f.name }); showToast('Nota anexada.'); if(depois) depois(); }catch(e){ showToast(e.message, 8000); } };
+    const rd = new FileReader(); rd.onload = async ()=>{ try{
+      let chave = '';
+      if(f.type === 'application/pdf'){ try{ chave = await pmChaveDoPdf(await f.arrayBuffer()); }catch(_){ chave = ''; } }
+      if(!chave){ const dig = prompt('Não consegui ler a chave de acesso da nota no arquivo.\nDigite os 44 números da chave (está no DANFE, embaixo do código de barras).\nSem a chave a etiqueta não é gerada.\n\n(deixe em branco para anexar só o arquivo)') || ''; chave = dig.replace(/\D/g,''); if(chave && !pmChaveValida(chave)){ showToast('Chave inválida — confira os 44 números.', 7000); return; } }
+      const b64 = String(rd.result).split(',')[1];
+      const r = await pmApi('admNotaPdf', { id, base64:b64, mime:f.type, nomeArquivo:f.name, chave });
+      if(r.aviso) showToast('Arquivo anexado, mas: '+r.aviso, 12000);
+      else if(r.semChave) showToast('Arquivo anexado SEM a chave — a etiqueta não será gerada até informar a chave.', 9000);
+      else showToast('Nota '+r.nota+' anexada'+(r.conferido?' e pedido conferido':'')+(r.etiquetaAuto?'. Etiqueta dos Correios sai sozinha em 5 min.':'.'), 8000);
+      if(depois) depois(); }catch(e){ showToast(e.message, 8000); } };
     rd.readAsDataURL(f); };
   inp.click();
+}
+async function pmInformarChave(id, depois){
+  const dig = (prompt('Digite os 44 números da chave de acesso da nota (DANFE):') || '').replace(/\D/g,''); if(!dig) return;
+  if(!pmChaveValida(dig)){ showToast('Chave inválida — confira os 44 números.', 7000); return; }
+  try{ const r = await pmApi('admNotaChave', { id, chave:dig }); showToast('Chave ligada — nota '+r.nota+(r.etiquetaAuto?'. Etiqueta sai sozinha em 5 min.':'.'), 8000); if(depois) depois(); }catch(e){ showToast(e.message, 9000); }
 }
 async function pmVerNota(id){
   const w = window.open('', '_blank'); if(w) w.document.write('<p style="font-family:sans-serif">Abrindo a nota…</p>');
@@ -1929,6 +1953,8 @@ async function pmPedidos(soRender){
       ${(p.historico||[]).length ? '<details class="muted"><summary>Histórico</summary>'+(p.historico||[]).map(x=>'<div>'+escapeHtml(String(x.em||'').replace('T',' ').slice(0,16))+' · '+escapeHtml(x.acao||'')+(x.por?' ('+escapeHtml(x.por)+')':'')+'</div>').join('')+'</details>' : ''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
         <button class="btn btn-ghost btn-sm" data-pmver="${p.id}" type="button">Ver dados completos</button>
+        ${['pago','conferido','separado'].includes(p.status) && !(p.pagamento&&p.pagamento.chaveNFe) && (p.pagamento&&p.pagamento.notaPdf) ? `<button class="btn btn-ghost btn-sm" data-pmchave="${p.id}" type="button" style="border-color:#b42318;color:#b42318;">⚠ Informar chave da nota</button>` : ''}
+        ${(p.pagamento&&p.pagamento.etiquetaAutoApos&&!(p.envio||{}).codigoRastreio) ? `<span class="muted" style="font-size:12px;">⏱ etiqueta automática ~${new Date(p.pagamento.etiquetaAutoApos).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'})}</span>` : ''}
         ${['pago','conferido','separado','enviado','entregue'].includes(p.status) ? ((p.pagamento&&p.pagamento.notaPdf) ? `<button class="btn btn-ghost btn-sm" data-pmnotaver="${p.id}" type="button">📄 Ver nota fiscal</button><button class="btn btn-ghost btn-sm" data-pmnotaanx="${p.id}" type="button" title="Trocar o arquivo da nota">↻</button>` : `<button class="btn btn-ghost btn-sm" data-pmnotaanx="${p.id}" type="button" style="border-color:#b45309;color:#b45309;">📎 Anexar nota fiscal</button>`) : ''}
         <a class="btn btn-ghost btn-sm" href="/promocao?pedido=${encodeURIComponent(p.token||'')}" target="_blank" rel="noopener">Ver card do cliente</a>
         ${['pago','conferido'].includes(p.status) ? `<button class="btn ${p.status==='pago'?'btn-accent':'btn-ghost'} btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
@@ -1996,6 +2022,7 @@ async function pmPedidos(soRender){
   box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=> pmModalNota(b.dataset.pmconf, b.dataset.nota||'', 'Conferido. Pode embalar e despachar.'));
   box.querySelectorAll('[data-pmnotaanx]').forEach(b=> b.onclick = ()=> pmAnexarNota(b.dataset.pmnotaanx, ()=> pmPedidos()));
   box.querySelectorAll('[data-pmnotaver]').forEach(b=> b.onclick = ()=> pmVerNota(b.dataset.pmnotaver));
+  box.querySelectorAll('[data-pmchave]').forEach(b=> b.onclick = ()=> pmInformarChave(b.dataset.pmchave, ()=> pmPedidos()));
   box.querySelectorAll('[data-pmdup]').forEach(b=> b.onclick = ()=>{ const [id, tx] = b.dataset.pmdup.split('|'); if(!confirm('Confirma que a transação '+tx+' já foi estornada no painel da Vindi?')) return; acao(()=> pmApi('admDuplicidadeOk', { id, transacao:tx }), 'Marcado como estornado.'); });
   box.querySelectorAll('[data-pmcan]').forEach(b=> b.onclick = async ()=>{
     const motivo = prompt('Cancelar a venda? Se já foi paga, o dinheiro é devolvido ao cliente pelo gateway (Pix/cartão), a venda do PDV é cancelada e a peça volta ao estoque.\n\nMotivo do cancelamento:'); if(motivo===null) return;

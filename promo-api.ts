@@ -589,6 +589,7 @@ async function processarLembretes(forca = false) {
   out.expirados = await expirarVencidos();
   try { (out as any).posVenda = await processarPosVenda(); } catch (e) { console.error("pós-venda", e); }
   try { (out as any).adquirente = await conferirAdquirente(); } catch (e) { console.error("adquirente", e); }
+  try { (out as any).etiquetas = await etiquetasAutomaticas(); } catch (e) { console.error("etiquetas auto", e); }
   const pc = await promoConfig(); const lc = pc.lembretes || {};
   if (lc.ligado === false) return out;
   if (!lc.desde) { pc.lembretes = { ...lc, desde: new Date().toISOString() }; await salvarPromoConfig(pc); lc.desde = pc.lembretes.desde; }   // só pedidos feitos DEPOIS de ligar (nunca retroativo)
@@ -861,6 +862,64 @@ async function opStatus(b: any) {
 }
 
 // ---------- gestão ----------
+async function gerarEtiqueta(p: any, porNome: string): Promise<any> {   // R-264: manual (botão) e automática (5 min após anexar a nota)
+    const env = p.envio || {}; if (env.tipo !== "correios") return { error: "Este pedido é de retirada." };
+    if (!["conferido", "separado"].includes(p.status)) return { error: p.status === "pago" ? "Antes, o financeiro confere o pagamento e informa o nº da nota (botão Conferir)." : "Só gera etiqueta de pedido conferido." };
+    if (env.codigoRastreio) return { ok: true, codigoRastreio: env.codigoRastreio, idPrePostagem: env.idPrePostagem };
+    { const pgN = p.pagamento || {}; if (!pgN.chaveNFe) return { error: "Anexe a nota fiscal (com a chave de acesso) antes de gerar a etiqueta." }; }
+    { const bloq = await pagamentoConfirmadoAoVivo(p); if (bloq) return { error: bloq }; }   // R-256: etiqueta só com a adquirente confirmando AO VIVO
+    const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {}; const pc = await promoConfig(); const pk = pc.pacote || {};
+    const tel = so(l.telefone), telC = so((p.cliente || {}).telefone), e = env.endereco || {};
+    const corpo = { idCorreios: await segredo("correios_usuario"),
+      remetente: { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } },
+      destinatario: { nome: (p.cliente || {}).nome, cpfCnpj: (p.cliente || {}).cpf, dddCelular: telC.slice(-11, -9), celular: telC.slice(-9), email: (p.cliente || {}).email, endereco: { cep: e.cep, logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cidade: e.cidade, uf: e.uf } },
+      codigoServico: env.codigoServico, pesoInformado: String(pk.pesoG || 300), codigoFormatoObjetoInformado: "2", alturaInformada: String(pk.altura || 5), larguraInformada: String(pk.largura || 11), comprimentoInformado: String(pk.comprimento || 16),
+      cienteObjetoNaoProibido: "1", chaveNFe: String((p.pagamento || {}).chaveNFe || ""), numeroNotaFiscal: String(notaDe(p.pagamento || {}) || ""), numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
+      itensDeclaracaoConteudo: [{ conteudo: ((p.itens || [])[0] || {}).nome || "JOIA", quantidade: String(qtdDe((p.itens || [])[0])), valor: String(r2(num(p.subtotal) / qtdDe((p.itens || [])[0]))) }] };
+    const t = await correiosToken();
+    const r = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens", { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+    const j = await r.json().catch(() => ({})); if (!r.ok || !j.codigoObjeto) return { error: "Correios não gerou a etiqueta: " + JSON.stringify(j.msgs || j).slice(0, 300) };
+    const novoEnv = { ...env, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id };
+    await admin.from("site_pedidos").update({ envio: novoEnv, status: "separado", historico: [...(p.historico || []), { em: new Date().toISOString(), por: porNome, acao: "Etiqueta gerada — rastreio " + j.codigoObjeto }], updated_at: new Date().toISOString() }).eq("id", p.id);
+    return { ok: true, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id };
+  }// R-264: chave de acesso da NF-e — 44 dígitos com dígito verificador (módulo 11); CNPJ do emitente nas posições 7-20, nº da nota nas 26-34
+function chaveNFeInfo(c: string): { ok: boolean; cnpj?: string; numero?: string; modelo?: string; erro?: string } {
+  const d = so(c); if (d.length !== 44) return { ok: false, erro: "a chave tem " + d.length + " números (são 44)" };
+  let soma = 0, peso = 2; for (let i = 42; i >= 0; i--) { soma += Number(d[i]) * peso; peso = peso === 9 ? 2 : peso + 1; }
+  const r = soma % 11; const dv = r < 2 ? 0 : 11 - r; if (dv !== Number(d[43])) return { ok: false, erro: "dígito verificador da chave não confere (digitação errada?)" };
+  return { ok: true, cnpj: d.slice(6, 20), modelo: d.slice(20, 22), numero: String(Number(d.slice(25, 34))) };
+}
+// liga a chave da nota ao pedido: valida CNPJ da loja e nº da nota; pedido "pago" já fica CONFERIDO com o nº; etiqueta automática 5 min depois
+async function ligarChaveNFe(p: any, chave: string, porNome: string): Promise<any> {
+  const info = chaveNFeInfo(chave); if (!info.ok) return { error: "Chave da nota inválida: " + info.erro };
+  const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {};
+  if (so(l.cnpj) && so(l.cnpj) !== info.cnpj) return { error: "Esta nota é de outro CNPJ (" + info.cnpj + "), não da loja do pedido (" + so(l.cnpj) + ")." };
+  const pg = p.pagamento || {}; const notaAtual = notaDe(pg);
+  if (notaAtual && String(Number(notaAtual)) !== info.numero) return { error: "A chave é da nota nº " + info.numero + ", mas o pedido está com a nota nº " + notaAtual + ". Confira o arquivo." };
+  const { data: dup } = await admin.from("site_pedidos").select("numero").eq("origem", "promo").eq("pagamento->>chaveNFe", so(chave)).neq("id", p.id).limit(1);
+  if (dup && dup.length) return { error: "Esta nota já está no pedido #" + dup[0].numero + "." };
+  const ag = new Date().toISOString(); const nota = notaAtual || info.numero; const conferir = p.status === "pago";
+  if (conferir && pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); if (v) await admin.from("vendas_pdv").update({ payload: { ...v.payload, numeroNota: nota, historico: [...(v.payload.historico || []), { em: ag, por: porNome, acao: "Nota fiscal nº " + nota + " (arquivo anexado na promoção)" }] } }).eq("id", pg.vendaId); }
+  const auto = (p.envio || {}).tipo === "correios" && !(p.envio || {}).codigoRastreio;
+  const novoPg = { ...pg, chaveNFe: so(chave), numeroNota: nota, notaFiscal: nota, ...(conferir ? { conferidoPor: porNome, conferidoEm: ag } : {}), ...(auto ? { etiquetaAutoApos: new Date(Date.now() + 5 * 60e3).toISOString(), etiquetaAutoTentativas: 0 } : {}) };
+  await admin.from("site_pedidos").update({ ...(conferir ? { status: "conferido" } : {}), pagamento: novoPg, historico: [...(p.historico || []), { em: ag, por: porNome, acao: "Chave da NF-e ligada ao pedido — nota nº " + nota + (conferir ? " (conferido pelo anexo da nota)" : "") + (auto ? " — etiqueta dos Correios automática em 5 min" : "") }], updated_at: ag }).eq("id", p.id);
+  return { ok: true, nota, conferido: conferir, etiquetaAuto: auto };
+}
+// R-264: gera sozinha a etiqueta dos pedidos com nota anexada há 5 min (roda no cron de 5 min e nas visitas)
+async function etiquetasAutomaticas() {
+  const { data } = await admin.from("site_pedidos").select("*").eq("origem", "promo").eq("status", "conferido").not("pagamento->>etiquetaAutoApos", "is", null).lte("pagamento->>etiquetaAutoApos", new Date().toISOString()).limit(8);
+  let n = 0;
+  for (const p of data || []) {
+    const env = p.envio || {}; const pg = p.pagamento || {}; if (env.codigoRastreio || env.tipo !== "correios") { await admin.from("site_pedidos").update({ pagamento: { ...pg, etiquetaAutoApos: null } }).eq("id", p.id); continue; }
+    const tent = num(pg.etiquetaAutoTentativas) + 1;
+    const { data: got } = await admin.from("site_pedidos").update({ pagamento: { ...pg, etiquetaAutoApos: tent >= 3 ? null : new Date(Date.now() + 30 * 60e3).toISOString(), etiquetaAutoTentativas: tent } }).eq("id", p.id).eq("updated_at", p.updated_at).select("*").maybeSingle();
+    if (!got) continue;   // outra execução pegou
+    const r = await gerarEtiqueta(got, "SISTEMA (automático)").catch((e: any) => ({ error: String(e?.message || e) }));
+    if (r && r.ok) { n++; const { data: a } = await admin.from("site_pedidos").select("pagamento").eq("id", p.id).maybeSingle(); const pa = (a && a.pagamento) || {}; await admin.from("site_pedidos").update({ pagamento: { ...pa, etiquetaAutoApos: null } }).eq("id", p.id); }
+    else { const { data: a } = await admin.from("site_pedidos").select("historico").eq("id", p.id).maybeSingle(); await admin.from("site_pedidos").update({ historico: [...((a && a.historico) || []), { em: new Date().toISOString(), por: "SISTEMA", acao: "Etiqueta automática NÃO gerada (tentativa " + tent + "/3): " + String((r && r.error) || "erro").slice(0, 200) + (tent >= 3 ? " — gere pelo botão" : " — nova tentativa em 30 min") }] }).eq("id", p.id); }
+  }
+  return n;
+}
 async function opAdm(op: string, b: any, user: any) {
   const diretoria = user.nivel === "diretoria";
   if (op === "admInit") {
@@ -967,25 +1026,9 @@ async function opAdm(op: string, b: any, user: any) {
   }
   if (op === "admEtiqueta") {
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
-    const env = p.envio || {}; if (env.tipo !== "correios") return { error: "Este pedido é de retirada." };
-    if (!["conferido", "separado"].includes(p.status)) return { error: p.status === "pago" ? "Antes, o financeiro confere o pagamento e informa o nº da nota (botão Conferir)." : "Só gera etiqueta de pedido conferido." };
-    if (env.codigoRastreio) return { ok: true, codigoRastreio: env.codigoRastreio, idPrePostagem: env.idPrePostagem };
-    { const bloq = await pagamentoConfirmadoAoVivo(p); if (bloq) return { error: bloq }; }   // R-256: etiqueta só com a adquirente confirmando AO VIVO
-    const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {}; const pc = await promoConfig(); const pk = pc.pacote || {};
-    const tel = so(l.telefone), telC = so((p.cliente || {}).telefone), e = env.endereco || {};
-    const corpo = { idCorreios: await segredo("correios_usuario"),
-      remetente: { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } },
-      destinatario: { nome: (p.cliente || {}).nome, cpfCnpj: (p.cliente || {}).cpf, dddCelular: telC.slice(-11, -9), celular: telC.slice(-9), email: (p.cliente || {}).email, endereco: { cep: e.cep, logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cidade: e.cidade, uf: e.uf } },
-      codigoServico: env.codigoServico, pesoInformado: String(pk.pesoG || 300), codigoFormatoObjetoInformado: "2", alturaInformada: String(pk.altura || 5), larguraInformada: String(pk.largura || 11), comprimentoInformado: String(pk.comprimento || 16),
-      cienteObjetoNaoProibido: "1", numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
-      itensDeclaracaoConteudo: [{ conteudo: ((p.itens || [])[0] || {}).nome || "JOIA", quantidade: String(qtdDe((p.itens || [])[0])), valor: String(r2(num(p.subtotal) / qtdDe((p.itens || [])[0]))) }] };
-    const t = await correiosToken();
-    const r = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens", { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
-    const j = await r.json().catch(() => ({})); if (!r.ok || !j.codigoObjeto) return { error: "Correios não gerou a etiqueta: " + JSON.stringify(j.msgs || j).slice(0, 300) };
-    const novoEnv = { ...env, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id };
-    await admin.from("site_pedidos").update({ envio: novoEnv, status: "separado", historico: [...(p.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Etiqueta gerada — rastreio " + j.codigoObjeto }], updated_at: new Date().toISOString() }).eq("id", p.id);
-    return { ok: true, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id };
+    return await gerarEtiqueta(p, user.nome);
   }
+
   if (op === "admEndereco") {   // R-258: corrigir o endereço de entrega (CEP errado) antes da etiqueta — só gestão, tudo no histórico
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
     const env = p.envio || {}; if (env.tipo !== "correios") return { error: "Este pedido é de retirada." };
@@ -1064,9 +1107,21 @@ async function opAdm(op: string, b: any, user: any) {
     const path = p.numero + "/" + Date.now() + (mime === "application/pdf" ? ".pdf" : mime === "image/png" ? ".png" : ".jpg");
     const { error } = await admin.storage.from("promo-notas").upload(path, bin, { contentType: mime }); if (error) throw error;
     const ag = new Date().toISOString(); const pg = p.pagamento || {};
-    const notaPdf = { path, mime, nome: txt(b.nomeArquivo, 120), em: ag, por: user.nome };
+    const chave = so(b.chave || "");
+    if (chave) { const info = chaveNFeInfo(chave); if (!info.ok) return { error: "Chave da nota inválida: " + info.erro }; }
+    const notaPdf = { path, mime, nome: txt(b.nomeArquivo, 120), em: ag, por: user.nome, chave: chave || null };
     await admin.from("site_pedidos").update({ pagamento: { ...pg, notaPdf }, historico: [...(p.historico || []), { em: ag, por: user.nome, acao: (pg.notaPdf ? "Nota fiscal (arquivo) trocada" : "Nota fiscal (arquivo) anexada") + (notaDe(pg) ? " — nota " + notaDe(pg) : "") }], updated_at: ag }).eq("id", p.id);
-    return { ok: true, notaPdf };
+    if (!chave) return { ok: true, notaPdf, semChave: true };
+    const { data: p2 } = await admin.from("site_pedidos").select("*").eq("id", p.id).maybeSingle();
+    const lig = await ligarChaveNFe(p2 || p, chave, user.nome); if (lig.error) return { ok: true, notaPdf, aviso: lig.error };
+    return { ok: true, notaPdf, ...lig };
+  }
+  if (op === "admNotaChave") {   // chave digitada à mão (foto ou PDF sem texto)
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    if (!["pago", "conferido", "separado"].includes(p.status)) return { error: "Pedido " + p.status + "." };
+    const r = await ligarChaveNFe(p, String(b.chave || ""), user.nome); if (r.error) return r;
+    const { data: a } = await admin.from("site_pedidos").select("pagamento").eq("id", p.id).maybeSingle(); const pa = (a && a.pagamento) || {}; if (pa.notaPdf) await admin.from("site_pedidos").update({ pagamento: { ...pa, notaPdf: { ...pa.notaPdf, chave: so(String(b.chave)) } } }).eq("id", p.id);
+    return r;
   }
   if (op === "admNotaPdfUrl") {
     const { data: p } = await admin.from("site_pedidos").select("pagamento").eq("id", txt(b.id, 60)).maybeSingle(); const np = p && p.pagamento && p.pagamento.notaPdf; if (!np) return { error: "Este pedido não tem nota anexada." };
