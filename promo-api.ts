@@ -1019,6 +1019,45 @@ async function opAdm(op: string, b: any, user: any) {
     await admin.from("site_pedidos").update({ status: "conferido", pagamento: { ...pg, numeroNota: nota, notaFiscal: nota, conferidoPor: user.nome, conferidoEm: new Date().toISOString() }, historico: [...(p.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Conferido pelo financeiro — nota nº " + nota }], updated_at: new Date().toISOString() }).eq("id", p.id);
     return { ok: true };
   }
+  if (op === "admRelatorioPostagem") {   // R-262: relatório de postagem com checklist AO VIVO — só sai liberado o que está 100% ok
+    const { data } = await admin.from("site_pedidos").select("*").eq("origem", "promo").in("status", ["pago", "conferido", "separado"]).order("numero", { ascending: true }).limit(150);
+    const pc = await promoConfig(); const cfg = await gestaoConfig(); const ok: any[] = [], fora: any[] = []; let retiradas = 0;
+    const nomeLoja = (id: string) => { const l = (cfg.lojas || []).find((x: any) => x.id === id) || {}; return String(l.nomePublico || l.nome || id || ""); };
+    for (const p of data || []) {
+      const env = p.envio || {}; if (env.tipo !== "correios") { retiradas++; continue; }
+      const pg = p.pagamento || {}; const e = env.endereco || {}; const it = (p.itens || [])[0] || {}; const qtd = qtdDe(it); const cli = p.cliente || {};
+      const checks: any[] = []; const add = (nome: string, passou: boolean, det = "", aviso = false) => checks.push({ nome, ok: passou, det, aviso });
+      // 1) pagamento confirmado AO VIVO na adquirente
+      let g: any = { ok: false, aprovado: false, texto: "sem consulta" };
+      try { g = await consultarGateway(pc, p); } catch (_e) { /* fica sem consulta */ }
+      add("Pagamento aprovado na adquirente (conferido agora)", !!(g.ok && g.aprovado), g.texto || "");
+      add("Sem estorno / alerta da adquirente", !pg.estorno && !pg.alertaAdquirente, pg.estorno ? "pedido com estorno" : pg.alertaAdquirente ? String(pg.alertaAdquirente.texto || "alerta") : "");
+      // 2) venda ativa no PDV com a quantidade certa
+      let vendaOk = false, vendaDet = "sem venda no PDV";
+      if (pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); const vp = (v && v.payload) || {}; const nItens = (vp.itens || []).reduce((x: number, y: any) => x + (num(y.quantidade) || 1), 0);
+        vendaOk = !!v && vp.status !== "cancelada" && nItens === qtd; vendaDet = !v ? "venda não encontrada" : vp.status === "cancelada" ? "venda CANCELADA no PDV" : nItens !== qtd ? "venda com " + nItens + " peça(s), pedido com " + qtd : (vp.codigoVia || ""); }
+      add("Venda ativa no PDV com a mesma quantidade", vendaOk, vendaDet);
+      // 3) nota fiscal
+      const nota = notaDe(pg); add("Nota fiscal informada", !!nota, nota ? "nº " + nota : "falta o nº da nota (Conferir)");
+      // 4) etiqueta
+      add("Etiqueta dos Correios gerada", !!env.codigoRastreio, env.codigoRastreio || "falta gerar a etiqueta");
+      // 5) endereço completo
+      const endOk = so(e.cep || "").length === 8 && !!e.logradouro && !!e.numero && !!e.cidade && !!e.uf;
+      add("Endereço completo (CEP, rua, nº, cidade, UF)", endOk, endOk ? "" : "endereço incompleto — Corrigir endereço");
+      // 6) aviso (não trava): cobrança em dobro pendente de estorno
+      const dupPend = (pg.duplicidade || []).filter((d: any) => !d.resolvido);
+      if (dupPend.length) add("Cobrança em dobro estornada", false, "transação " + dupPend.map((d: any) => d.transacao).join(", ") + " — estornar na Vindi (não impede postar)", true);
+      const linha = { id: p.id, numero: p.numero, status: p.status, cliente: cli.nome || "", cpf: cli.cpf ? String(cli.cpf).replace(/^(\d{3})\d{6}(\d{2})$/, "$1.***.***-$2") : "", telefone: cli.telefone || "",
+        peca: it.nome || "", qtd, servico: env.servico || "", rastreio: env.codigoRastreio || "", nota, venda: pg.codigoVia || "", loja: nomeLoja(p.loja_id),
+        pagamento: (pg.metodo === "cartao" ? "Cartão " + (pg.parcelas || 1) + "x" : "Pix") + " · R$ " + (num(pg.totalCobrado) || num(p.total)).toFixed(2).replace(".", ","), transacao: String(pg.yapayId || pg.vindiBillId || ""), adq: g.texto || "",
+        endereco: [e.logradouro, e.numero, e.complemento, e.bairro].filter(Boolean).join(", ") + " — " + [e.cidade, e.uf].filter(Boolean).join("/") + " — CEP " + fmtCep(so(e.cep || "")),
+        checks };
+      (checks.every((c: any) => c.ok || c.aviso) ? ok : fora).push(linha);
+    }
+    const ag = new Date().toISOString();
+    for (const l of ok) { const { data: pp } = await admin.from("site_pedidos").select("historico").eq("id", l.id).maybeSingle(); await admin.from("site_pedidos").update({ historico: [...((pp && pp.historico) || []), { em: ag, por: user.nome, acao: "Relatório de postagem: LIBERADO (pagamento conferido na adquirente, nota " + l.nota + ", etiqueta " + l.rastreio + ")" }] }).eq("id", l.id); }
+    return { ok: true, emitidoEm: ag, por: user.nome, liberados: ok, bloqueados: fora, retiradas };
+  }
   if (op === "admDuplicidadeOk") {   // R-260: diretoria marca que já estornou no painel da Vindi a cobrança em dobro
     if (!diretoria) return { error: "Só a diretoria marca o estorno." };
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
