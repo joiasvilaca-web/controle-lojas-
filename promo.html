@@ -212,7 +212,7 @@
       + '<label class="opc" data-m="cartao"><input type="radio" name="met"> Cartão de crédito — total '+moeda(tCart)+' em até '+(P.parcelasMax||1)+'x</label>'
       + '<div id="boxCartao" class="oculto"><label for="cNome">Nome impresso no cartão</label><input id="cNome" autocomplete="cc-name">'
       + '<label for="cNum">Número do cartão</label><input id="cNum" inputmode="numeric" autocomplete="cc-number">'
-      + '<div class="dupla"><div><label for="cVal">Validade (MM/AAAA)</label><input id="cVal" placeholder="12/2030" autocomplete="cc-exp"></div><div><label for="cCvv">CVV</label><input id="cCvv" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>'
+      + '<div class="dupla"><div><label for="cVal">Validade (mês/ano)</label><input id="cVal" placeholder="12/30" inputmode="numeric" maxlength="7" autocomplete="cc-exp" aria-describedby="cValAj"><small class="muted" id="cValAj">Como está no cartão. Ex.: 12/30</small></div><div><label for="cCvv">CVV</label><input id="cCvv" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>'
       + '<label for="cParc">Parcelas</label><select id="cParc">'+parc+'</select></div>'
       + '<p class="msg" id="mPag" role="alert"></p><button class="bt esm oculto" id="btPagar" type="button">Pagar com cartão</button><div id="boxPix"><p class="muted" id="gerando">Gerando o seu Pix…</p></div></div>';
     // R-240: contador da reserva e peças restantes (números reais)
@@ -223,7 +223,7 @@
     [].forEach.call(document.querySelectorAll('.opc[data-m]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-m]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.metodo = o.getAttribute('data-m'); $('boxCartao').classList.toggle('oculto', st.metodo!=='cartao');
       if (st.metodo === 'cartao') { $('btPagar').classList.remove('oculto'); $('btPagar').disabled = false; $('boxPix').classList.add('oculto'); }
       else { $('btPagar').classList.add('oculto'); $('boxPix').classList.remove('oculto'); if (!$('btCopiar') && !$('btPagar').disabled) pagar(); } }; });   // R-240: voltar ao Pix reaproveita o mesmo código
-    carregarFp(); $('btPagar').onclick = pagar;
+    carregarFp(); mascaraValidade($('cVal')); $('btPagar').onclick = pagar;
     st.metodo = 'pix'; setTimeout(pagar, P && P.gateway === 'yapay' ? 1500 : 0);   // R-240: o Pix já nasce pronto, sem a cliente precisar clicar
   }
   function bandeira(n){ n = String(n).replace(/\D/g,''); if (/^4/.test(n)) return 'visa'; if (/^(5[1-5]|2[2-7])/.test(n)) return 'mastercard'; if (/^3[47]/.test(n)) return 'american_express'; if (/^(4011|4312|4389|4514|4576|5041|5066|5067|509|6277|6362|6363|650|6516|6550)/.test(n)) return 'elo'; if (/^(606282|3841)/.test(n)) return 'hipercard'; if (/^3(0[0-5]|[68])/.test(n)) return 'diners_club'; return ''; }
@@ -234,13 +234,24 @@
     if (!P.vindiChavePublica) return Promise.reject(new Error('Pagamento com cartão ainda não está ligado. Use o Pix.'));
     var num = $('cNum').value.replace(/\D/g,'');
     return fetch(base + '/public/payment_profiles', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:'Basic ' + btoa(P.vindiChavePublica + ':') },
-      body: JSON.stringify({ holder_name:$('cNome').value.trim(), card_expiration:$('cVal').value.trim(), card_number:num, card_cvv:$('cCvv').value.trim(), payment_method_code:'credit_card', payment_company_code: bandeira(num) }) })
+      body: JSON.stringify({ holder_name:$('cNome').value.trim(), card_expiration:validadeCartao($('cVal').value), card_number:num, card_cvv:$('cCvv').value.trim(), payment_method_code:'credit_card', payment_company_code: bandeira(num) }) })
       .then(function(r){ return r.json().then(function(j){ if (!r.ok || !j.payment_profile) throw new Error(((j.errors||[])[0]||{}).message || 'Confira os dados do cartão.'); return j.payment_profile.gateway_token; }); });
   }
-  function pagar(){
+  /* R-249: validade do cartão aceita MM/AA (como no cartão) ou MM/AAAA; envia sempre MM/AAAA à adquirente. */
+function validadeCartao(v){
+var d = String(v||'').replace(/\D/g,''); if (d.length !== 4 && d.length !== 6) return '';
+var mes = Number(d.slice(0,2)), ano = d.length === 4 ? 2000 + Number(d.slice(2)) : Number(d.slice(2));
+if (mes < 1 || mes > 12) return '';
+var agora = new Date(), anoH = agora.getFullYear(), mesH = agora.getMonth() + 1;
+if (ano < anoH || (ano === anoH && mes < mesH) || ano > anoH + 25) return '';
+return ('0'+mes).slice(-2) + '/' + ano;
+}
+function mascaraValidade(el){ el.addEventListener('input', function(){ var d = el.value.replace(/\D/g,'').slice(0,6); el.value = d.length > 2 ? d.slice(0,2) + '/' + d.slice(2) : d; }); }
+function pagar(){
     $('btPagar').disabled = true; $('mPag').textContent = '';
-    if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInterval(st.poll); }   // R-240: o Pix antigo é cancelado no servidor ao tentar o cartão
-    var go = (st.metodo === 'cartao' && P.gateway === 'yapay') ? chamar('pagar', { token:st.token, metodo:'cartao', parcelas:Number($('cParc').value), fingerprint:fp(), cartao:{ nome:$('cNome').value.trim(), numero:$('cNum').value.replace(/\D/g,''), validade:$('cVal').value.trim(), cvv:$('cCvv').value.trim(), bandeira:bandeira($('cNum').value) } }) : st.metodo === 'cartao' ? tokenizar().then(function(tk){ return chamar('pagar', { token:st.token, metodo:'cartao', gatewayToken:tk, parcelas:Number($('cParc').value) }); }) : chamar('pagar', { token:st.token, metodo:'pix', fingerprint:fp() });
+    if (st.metodo === 'cartao' && !validadeCartao($('cVal').value)) { $('btPagar').disabled = false; $('mPag').textContent = 'Validade do cartão inválida. Digite mês e ano como está no cartão, ex.: 12/30.'; $('cVal').focus(); return; }
+if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInterval(st.poll); }   // R-240: o Pix antigo é cancelado no servidor ao tentar o cartão
+    var go = (st.metodo === 'cartao' && P.gateway === 'yapay') ? chamar('pagar', { token:st.token, metodo:'cartao', parcelas:Number($('cParc').value), fingerprint:fp(), cartao:{ nome:$('cNome').value.trim(), numero:$('cNum').value.replace(/\D/g,''), validade:validadeCartao($('cVal').value), cvv:$('cCvv').value.trim(), bandeira:bandeira($('cNum').value) } }) : st.metodo === 'cartao' ? tokenizar().then(function(tk){ return chamar('pagar', { token:st.token, metodo:'cartao', gatewayToken:tk, parcelas:Number($('cParc').value) }); }) : chamar('pagar', { token:st.token, metodo:'pix', fingerprint:fp() });
     go.then(function(r){
       if (!r || r.error) { $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); if ($('gerando')) $('gerando').textContent = ''; $('mPag').textContent = (r && r.error) || 'Não foi possível pagar.'; return; }
       if (r.pago) { location.href = '/promocao?pedido=' + encodeURIComponent(st.token); return; }
