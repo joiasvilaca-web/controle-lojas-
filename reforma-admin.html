@@ -1626,14 +1626,58 @@ function pmFormulario(p){
   };
 }
 let pmVerExp=false;
+/* R-241: pedidos em colunas por etapa (recolhidas, abrem ao clicar), progresso ① Nota ② Etiqueta ③ Postado e card verde quando tudo feito */
+const PM_COLS = [
+  { k:'aguardando', t:'Aguardando pagamento', d:'cliente ainda não pagou', f:p=>['reservado','aguardando_pagamento'].includes(p.status), tarefa:false },
+  { k:'nota', t:'① Nota fiscal', d:'pago — informar nº da nota', f:p=>p.status==='pago', tarefa:true },
+  { k:'etiqueta', t:'② Etiqueta / separar', d:'gerar etiqueta (Correios) ou separar (retirada)', f:p=>p.status==='conferido', tarefa:true },
+  { k:'postar', t:'③ Postar / entregar', d:'etiqueta pronta — levar aos Correios ou entregar', f:p=>p.status==='separado', tarefa:true },
+  { k:'enviado', t:'Enviado', d:'a caminho do cliente', f:p=>p.status==='enviado', tarefa:false },
+  { k:'entregue', t:'Entregue', d:'concluídos', f:p=>p.status==='entregue', tarefa:false },
+  { k:'fim', t:'Cancelados / expirados', d:'', f:p=>['cancelado','expirado'].includes(p.status), tarefa:false }
+];
+let pmColAbertas = null;
+function pmProgresso(p){
+  const e = p.envio||{}, pg = p.pagamento||{}, ret = e.tipo==='retirada';
+  const pago = ['pago','conferido','separado','enviado','entregue'].includes(p.status);
+  const nota = ['conferido','separado','enviado','entregue'].includes(p.status);
+  const etq = ['separado','enviado','entregue'].includes(p.status);
+  const post = ['enviado','entregue'].includes(p.status);
+  if(!pago) return { verde:false, html:'' };
+  const pas = (ok, txt, quem)=> '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;margin:0 4px 4px 0;'+(ok?'background:#1a7f37;color:#fff;':'background:var(--surface-2,#eee);color:var(--text-muted,#666);')+'">'+(ok?'✔ ':'')+txt+'</span>';
+  const cancelado = ['cancelado','expirado'].includes(p.status);
+  return { verde: post && !cancelado, html: '<div style="margin:6px 0 2px;">'+pas(nota,'① Nota'+(nota&&pg.numeroNota?' '+escapeHtml(pg.numeroNota):''))+pas(etq, ret?'② Separado':'② Etiqueta')+pas(post, ret?'③ Entregue':'③ Postado')+'</div>' };
+}
+function pmColunas(lista, cartao){
+  if(!lista.length) return '<div class="card">Nenhum pedido ativo.</div>';
+  if(pmColAbertas===null){ pmColAbertas = new Set(PM_COLS.filter(c=>c.tarefa && lista.some(c.f)).map(c=>c.k)); }
+  const pre = PM_COLS.filter(c=>c.tarefa).map(c=>({ c, n:lista.filter(c.f).length })).filter(x=>x.n);
+  const aguard = lista.filter(PM_COLS[0].f).length;
+  const barra = (pre.length||aguard) ? '<div class="card" style="border-left:5px solid #b45309;"><b>Precisa de você</b> '+pre.map(x=>'<button class="btn btn-accent btn-sm" data-pmir="'+x.c.k+'" type="button" style="margin:2px">'+escapeHtml(x.c.t)+' ('+x.n+')</button>').join('')+(aguard?' <span class="muted">· '+aguard+' aguardando pagamento</span>':'')+'</div>' : '<div class="card" style="border-left:5px solid #1a7f37;">Tudo em dia ✔ Nenhum pedido precisa de você agora.</div>';
+  return barra + PM_COLS.map(c=>{ const it = lista.filter(c.f); if(!it.length) return ''; const aberta = pmColAbertas.has(c.k);
+    return '<details data-pmcol="'+c.k+'" style="margin:8px 0;"'+(aberta?' open':'')+'><summary style="cursor:pointer;font-weight:700;padding:8px 4px;">'+escapeHtml(c.t)+' <span class="muted">('+it.length+')</span>'+(c.d?' <span class="muted" style="font-weight:400;font-size:12px;">— '+escapeHtml(c.d)+'</span>':'')+'</summary>'+(c.k==='postar'&&it.some(p=>(p.envio||{}).tipo==='correios')?'<div style="margin:4px 0 8px;"><button class="btn btn-ghost btn-sm" data-pmpostall="1" type="button">Postei todos ('+it.filter(p=>(p.envio||{}).tipo==='correios').length+')</button></div>':'')+it.map(cartao).join('')+'</details>'; }).join('');
+}
+function pmLigarColunas(box, lista){
+  box.querySelectorAll('details[data-pmcol]').forEach(d=> d.addEventListener('toggle', ()=>{ if(!pmColAbertas) pmColAbertas = new Set(); d.open ? pmColAbertas.add(d.dataset.pmcol) : pmColAbertas.delete(d.dataset.pmcol); }));
+  box.querySelectorAll('[data-pmir]').forEach(b=> b.onclick = ()=>{ const d = box.querySelector('details[data-pmcol="'+b.dataset.pmir+'"]'); if(d){ d.open = true; d.scrollIntoView({ behavior:'smooth', block:'start' }); } });
+  const pa = box.querySelector('[data-pmpostall]'); if(pa) pa.onclick = async ()=>{
+    const ids = lista.filter(p=>p.status==='separado' && (p.envio||{}).tipo==='correios' && (p.envio||{}).codigoRastreio).map(p=>p.id);
+    if(!ids.length || !confirm('Marcar '+ids.length+' pedido(s) como postados nos Correios?')) return; pa.disabled = true;
+    let ok = 0; for(const id of ids){ try{ await pmApi('admStatus', { id, status:'enviado' }); ok++; }catch(e){ showToast(e.message, 6000); } }
+    showToast(ok+' marcado(s) como postado(s).'); pmPedidos();
+  };
+}
+/* atualização sozinha a cada 60 s (só com a tela de pedidos aberta e sem janela aberta) */
+if(!window.__pmAuto){ window.__pmAuto = setInterval(()=>{ try{ if(document.hidden) return; const b = document.getElementById('pmCorpo'); if(!b || !b.querySelector('[data-pmcol]') || document.getElementById('pmNotaNum') || document.querySelector('[style*="position:fixed"][style*="z-index:9999"]')) return; if(b.offsetParent===null) return; pmPedidos(); }catch(e){} }, 60000); }
 async function pmPedidos(){
-  const box = document.getElementById('pmCorpo'); box.innerHTML = '<div class="carregando">Carregando pedidos…</div>';
+  const box = document.getElementById('pmCorpo'); if(!box.querySelector('[data-pmcol]')) box.innerHTML = '<div class="carregando">Carregando pedidos…</div>';
   let r; try{ r = await pmApi('admPedidos'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div>'; return; }
   const nomes = { reservado:'Reservado', aguardando_pagamento:'Aguardando pagamento', pago:'PAGO — financeiro conferir', conferido:'Conferido — embalar e despachar', separado:'Embalado', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Expirado' };
   const quando = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
   const pmTodos = r.pedidos||[], pmNExp = pmTodos.filter(x=>x.status==='expirado').length; r.pedidos = pmVerExp ? pmTodos : pmTodos.filter(x=>x.status!=='expirado');
-  box.innerHTML = (pmNExp ? `<div class="muted" style="margin-bottom:8px;"><button class="btn btn-ghost btn-sm" id="pmTogExp" type="button">${pmVerExp?'Esconder':'Mostrar'} expirados (${pmNExp})</button></div>` : '') + ((r.pedidos||[]).length ? (r.pedidos||[]).map(p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{};
-    return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
+  const pmCartao = p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{}; const prog = pmProgresso(p);
+    return `<div class="card" style="${prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
+      ${prog.html}
       <div>${Number(it.quantidade)>1?escapeHtml(String(it.quantidade))+'x ':''}${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
       <div class="muted">${escapeHtml(c.nome||'')} · ${escapeHtml(c.telefone||'')} · ${escapeHtml(c.email||'')}</div>
       ${(()=>{ const r = pmPagResumo(p); return '<div><b style="color:'+r.cor+'">'+escapeHtml(r.sit)+'</b><div class="muted">'+escapeHtml(r.forma)+'</div></div>'; })()}
@@ -1642,11 +1686,13 @@ async function pmPedidos(){
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
         <button class="btn btn-ghost btn-sm" data-pmver="${p.id}" type="button">Ver dados completos</button>
         <a class="btn btn-ghost btn-sm" href="/promocao?pedido=${encodeURIComponent(p.token||'')}" target="_blank" rel="noopener">Ver card do cliente</a>
-        ${['pago','conferido'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
+        ${['pago','conferido'].includes(p.status) ? `<button class="btn ${p.status==='pago'?'btn-accent':'btn-ghost'} btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
         ${e.tipo==='correios' && ['conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button">Gerar etiqueta</button>` : ''}
         ${e.tipo==='correios' && e.codigoRastreio && !['cancelado','expirado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmimp="${p.id}" data-lay="${pmLayoutRolo()}" type="button" title="Etiqueta para impressora de rolo, uma por folha">Imprimir etiqueta (rolo)</button><button class="btn btn-ghost btn-sm" data-pmimp="${p.id}" data-lay="PADRAO" type="button" title="Folha A4">A4</button><button class="btn btn-ghost btn-sm" data-pmrolo="1" type="button" title="Trocar o tamanho do rolo">Rolo: ${pmLayoutRolo()==='LINEAR_100_80'?'10x8':'10x15'} ⚙</button>` : ''}
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
-        ${e.tipo==='retirada' && ['conferido','separado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">Entregue (código)</button>` : ''}
+        ${e.tipo==='correios' && e.codigoRastreio && p.status==='separado' ? `<button class="btn btn-accent btn-sm" data-pmpost="${p.id}" type="button">③ Postei nos Correios</button>` : ''}
+        ${e.tipo==='retirada' && p.status==='conferido' ? `<button class="btn btn-accent btn-sm" data-pmsep="${p.id}" type="button">② Peça separada</button>` : ''}
+        ${e.tipo==='retirada' && p.status==='separado' ? `<button class="btn btn-accent btn-sm" data-pment="${p.id}" type="button">③ Entregue (código)</button>` : ''}
         ${!['cancelado','expirado','entregue'].includes(p.status) ? `<button class="btn btn-danger btn-sm" data-pmcan="${p.id}" type="button">Cancelar venda</button>` : ''}
         ${p.devolucao ? `<div style="flex-basis:100%;border-top:1px dashed var(--border);padding-top:8px;"><b>Devolução: ${escapeHtml(({solicitada:'solicitada — aguardando postagem',postada:'postada — a caminho da loja',recebida:'peça recebida — conferir',conferida:'conferida OK — pode devolver o dinheiro',pendencia:'conferida COM PENDÊNCIA — resolver',reembolsada:'dinheiro devolvido',cancelada:'cancelamento aceito — peça virou insumo',devolvida:'peça devolvida ao cliente'})[p.devolucao.status]||p.devolucao.status)}</b> <span class="muted">· motivo: ${escapeHtml(p.devolucao.motivo||'')} · código ${escapeHtml(p.devolucao.codigoReverso||'')}${p.devolucao.obs?' · "'+escapeHtml(p.devolucao.obs)+'"':''}</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
@@ -1658,7 +1704,9 @@ async function pmPedidos(){
             ${p.devolucao.status==='cancelada' && p.devolucao.insumo ? `<span class="muted">Insumo: ${escapeHtml(p.devolucao.insumo.metal)} · ${p.devolucao.insumo.pesoG} g</span>` : ''}
             ${p.devolucao.status==='conferida' ? `<button class="btn btn-danger btn-sm" data-pmdev="reemb" data-id="${p.id}" type="button">Devolver dinheiro</button>` : ''}
           </div></div>` : ''}
-      </div></div>`; }).join('') : '<div class="card">Nenhum pedido ativo.</div>');
+      </div></div>`; };
+  box.innerHTML = (pmNExp ? `<div class="muted" style="margin-bottom:8px;"><button class="btn btn-ghost btn-sm" id="pmTogExp" type="button">${pmVerExp?'Esconder':'Mostrar'} expirados (${pmNExp})</button></div>` : '') + pmColunas(r.pedidos||[], pmCartao);
+  pmLigarColunas(box, r.pedidos||[]);
   const tg = document.getElementById('pmTogExp'); if(tg) tg.onclick = ()=>{ pmVerExp = !pmVerExp; pmPedidos(); };
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
   box.querySelectorAll('[data-pmver]').forEach(b=> b.onclick = ()=> pmDadosCompletos((r.pedidos||[]).find(x=>x.id===b.dataset.pmver), nomes));
@@ -1689,6 +1737,8 @@ async function pmPedidos(){
       else if(k==='reemb'){ if(!confirm('Devolver o dinheiro? Estorna na adquirente, cancela a venda e a peça volta ao estoque. Não gera crédito.')) return; try{ await devApi('admReembolsar', { id }); }catch(e){ if(e.precisaManual && confirm(e.message+'\n\nJá estornou pelo painel da adquirente? OK = seguir marcando que o estorno foi feito à mão.')) await devApi('admReembolsar', { id, estornadoManual:true }); else throw e; } showToast('Dinheiro devolvido e venda cancelada.'); }
       pmPedidos();
     }catch(e){ showToast(e.message, 8000); } });
+  box.querySelectorAll('[data-pmpost]').forEach(b=> b.onclick = ()=>{ b.disabled = true; acao(()=> pmApi('admStatus', { id:b.dataset.pmpost, status:'enviado' }), 'Marcado como postado.'); });
+  box.querySelectorAll('[data-pmsep]').forEach(b=> b.onclick = ()=>{ b.disabled = true; acao(()=> pmApi('admStatus', { id:b.dataset.pmsep, status:'separado' }), 'Peça separada.'); });
   box.querySelectorAll('[data-pmras]').forEach(b=> b.onclick = ()=> acao(()=> pmApi('admRastrear', { id:b.dataset.pmras }), 'Rastreio atualizado.'));
   box.querySelectorAll('[data-pment]').forEach(b=> b.onclick = ()=>{ const cod = prompt('Código de retirada que o cliente mostrou:'); if(cod) acao(()=> pmApi('admStatus', { id:b.dataset.pment, status:'entregue', codigo:cod }), 'Entregue.'); });
   box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=> pmModalNota(b.dataset.pmconf, b.dataset.nota||'', 'Conferido. Pode embalar e despachar.'));

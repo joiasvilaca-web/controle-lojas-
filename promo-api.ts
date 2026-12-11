@@ -603,6 +603,11 @@ async function opAdm(op: string, b: any, user: any) {
     const novo = txt(b.status, 20); if (!["separado", "enviado", "entregue"].includes(novo)) return { error: "Status inválido." };
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
     if (novo === "entregue" && (p.envio || {}).tipo === "retirada" && String(b.codigo || "") !== String((p.envio || {}).codigoRetirada || "")) return { error: "Código de retirada não confere." };
+    // R-241: cada etapa só vale uma vez e nunca anda para trás (clique repetido/duas pessoas não duplicam)
+    { const ordem = ["pago", "conferido", "separado", "enviado", "entregue"]; const a = ordem.indexOf(p.status), n = ordem.indexOf(novo);
+      if (a < 0) return { error: "Este pedido está " + p.status + " e não pode mudar de etapa." };
+      if (a >= n) return { ok: true, jaFeito: true };
+      if (novo === "enviado" && a < 2) return { error: "Antes de postar, confira a nota e gere a etiqueta." }; }
     if (novo === "cancelado") {
       if (["pago", "separado", "enviado", "entregue"].includes(p.status) && !diretoria) return { error: "Pedido pago: só a diretoria cancela (e precisa estornar na Vindi e cancelar a venda no PDV)." };
       await admin.from("estoque_reservas").update({ status: "liberada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
