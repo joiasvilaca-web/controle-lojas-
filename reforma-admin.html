@@ -1770,12 +1770,20 @@ function pmLigarColunas(box, lista){
 }
 /* atualização sozinha a cada 60 s (só com a tela de pedidos aberta e sem janela aberta) */
 if(!window.__pmAuto){ window.__pmAuto = setInterval(()=>{ try{ if(document.hidden) return; const b = document.getElementById('pmCorpo'); if(!b || !b.querySelector('[data-pmcol]') || document.getElementById('pmNotaNum') || document.querySelector('[style*="position:fixed"][style*="z-index:9999"]')) return; if(b.offsetParent===null) return; pmPedidos(); }catch(e){} }, 60000); }
-async function pmPedidos(){
+let pmBusca = '', pmUltimoR = null;
+const pmNorm = t=> String(t==null?'':t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function pmBate(p, termo){   // busca: nº, cliente, CPF, telefone, e-mail, rastreio, nota, venda, peça
+  const pg = p.pagamento||{}, e = p.envio||{};
+  const alvo = pmNorm(JSON.stringify([p.numero, p.cliente, e.codigoRastreio, pg.codigoVia, pg.numeroNota, (p.itens||[]).map(i=>i.nome)]));
+  const dig = termo.replace(/\D/g,''), alvoDig = alvo.replace(/\D/g,'');
+  return termo.split(/\s+/).filter(Boolean).every(w=> alvo.includes(w)) || (dig.length>=3 && dig===termo.replace(/[\s.\-()\/]/g,'') && alvoDig.includes(dig));
+}
+async function pmPedidos(soRender){
   const box = document.getElementById('pmCorpo'); if(!box.querySelector('[data-pmcol]')) box.innerHTML = '<div class="carregando">Carregando pedidos…</div>';
-  let r; try{ r = await pmApi('admPedidos'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div>'; return; }
+  let r; if(soRender===true && pmUltimoR) r = { ...pmUltimoR }; else { try{ r = await pmApi('admPedidos'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div>'; return; } pmUltimoR = { ...r }; }
   const nomes = { reservado:'Reservado', aguardando_pagamento:'Aguardando pagamento', pago:'PAGO — financeiro conferir', conferido:'Conferido — embalar e despachar', separado:'Embalado', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado', expirado:'Expirado' };
   const quando = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
-  const pmTodos = r.pedidos||[], pmNExp = pmTodos.filter(x=>x.status==='expirado').length; r.pedidos = pmVerExp ? pmTodos : pmTodos.filter(x=>x.status!=='expirado');
+  const pmTodos = r.pedidos||[], pmNExp = pmTodos.filter(x=>x.status==='expirado').length; const pmTermo = pmNorm(pmBusca.trim()); r.pedidos = pmTermo ? pmTodos.filter(p=>pmBate(p, pmTermo)) : (pmVerExp ? pmTodos : pmTodos.filter(x=>x.status!=='expirado'));
   const pmCartao = p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{}; const prog = pmProgresso(p);
     return `<div class="card" style="${p.pagamento&&p.pagamento.alertaAdquirente?'border-left:5px solid #b42318;background:rgba(180,35,24,.07);':prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
       ${prog.html}
@@ -1807,7 +1815,11 @@ async function pmPedidos(){
             ${p.devolucao.status==='conferida' ? `<button class="btn btn-danger btn-sm" data-pmdev="reemb" data-id="${p.id}" type="button">Devolver dinheiro</button>` : ''}
           </div></div>` : ''}
       </div></div>`; };
-  box.innerHTML = (pmNExp ? `<div class="muted" style="margin-bottom:8px;"><button class="btn btn-ghost btn-sm" id="pmTogExp" type="button">${pmVerExp?'Esconder':'Mostrar'} expirados (${pmNExp})</button></div>` : '') + pmColunas(r.pedidos||[], pmCartao);
+  const pmFoco = document.activeElement && document.activeElement.id==='pmBuscaIn' ? document.activeElement.selectionStart : null;
+  box.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;"><input id="pmBuscaIn" type="search" class="input" placeholder="🔎 Buscar pedido: nº, nome, CPF, telefone, e-mail, rastreio, nota…" value="${escapeHtml(pmBusca)}" style="flex:1;min-width:240px;padding:9px 12px;border:1px solid #ccc;border-radius:8px;font-size:14px;">${pmTermo?`<span class="muted">${(r.pedidos||[]).length} encontrado(s)</span>`:''}${(!pmTermo&&pmNExp) ? `<button class="btn btn-ghost btn-sm" id="pmTogExp" type="button">${pmVerExp?'Esconder':'Mostrar'} expirados (${pmNExp})</button>` : ''}</div>` + (pmTermo && !(r.pedidos||[]).length ? '<div class="card">Nenhum pedido encontrado para essa busca.</div>' : pmColunas(r.pedidos||[], pmCartao));
+  if(pmTermo) box.querySelectorAll('details[data-pmcol]').forEach(d=> d.open = true);
+  { const inp = document.getElementById('pmBuscaIn'); let tmr; inp.oninput = ()=>{ clearTimeout(tmr); tmr = setTimeout(()=>{ pmBusca = inp.value; pmPedidos(true); }, 250); };
+    if(pmFoco!==null){ inp.focus(); try{ inp.setSelectionRange(pmFoco, pmFoco); }catch(_){} } }
   pmLigarColunas(box, r.pedidos||[]);
   const tg = document.getElementById('pmTogExp'); if(tg) tg.onclick = ()=>{ pmVerExp = !pmVerExp; pmPedidos(); };
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
