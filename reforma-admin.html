@@ -1778,17 +1778,15 @@ function pmBate(p, termo){   // busca: nº, cliente, CPF, telefone, e-mail, rast
   const dig = termo.replace(/\D/g,''), alvoDig = alvo.replace(/\D/g,'');
   return termo.split(/\s+/).filter(Boolean).every(w=> alvo.includes(w)) || (dig.length>=3 && dig===termo.replace(/[\s.\-()\/]/g,'') && alvoDig.includes(dig));
 }
-/* R-262: relatório de postagem — checklist AO VIVO (pagamento na adquirente, venda, nota, etiqueta, endereço); só sai liberado o que está 100% ok */
-async function pmRelatorioPostagem(btn){
-  const w = window.open('', '_blank');   // abre já no clique (senão o navegador bloqueia)
-  if(!w){ showToast('Libere pop-ups para abrir o relatório.'); return; }
-  w.document.write('<p style="font-family:sans-serif;padding:20px">Conferindo cada pedido na adquirente, nota, etiqueta e endereço… (pode levar alguns segundos)</p>');
-  if(btn) btn.disabled = true;
-  let r; try{ r = await pmApi('admRelatorioPostagem'); }catch(e){ w.close(); showToast(e.message, 8000); if(btn) btn.disabled = false; return; }
-  if(btn) btn.disabled = false;
+/* R-262: relatório de postagem — na TELA (checklist clicável + "Conferido" + "Postado") e para IMPRIMIR.
+   Checklist AO VIVO no servidor: pagamento na adquirente, sem estorno/alerta, venda ativa com a mesma quantidade, nota, etiqueta, endereço.
+   Pedido sem etiqueta fica fora (só contado). Só aparece liberado o que está 100% ok. */
+let pmRelUlt = null;
+function pmRelImprimir(r){
+  const w = window.open('', '_blank'); if(!w){ showToast('Libere pop-ups para imprimir.'); return; }
   const E = t=> escapeHtml(String(t==null?'':t));
   const quando = new Date(r.emitidoEm).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' });
-  const L = r.liberados||[], B = r.bloqueados||[];
+  const L = (r.liberados||[]).filter(x=>!x.postado), B = r.bloqueados||[];
   const pecas = L.reduce((a,x)=>a+(Number(x.qtd)||1),0);
   const porServ = {}; L.forEach(x=>{ porServ[x.servico||'—'] = (porServ[x.servico||'—']||0)+1; });
   const chk = c=> `<span class="ck ${c.ok?'ok':(c.aviso?'av':'no')}">${c.ok?'✔':(c.aviso?'!':'✘')}</span>`;
@@ -1801,7 +1799,7 @@ async function pmRelatorioPostagem(btn){
     <td class="fis"><div>☐ peça e quantidade conferidas</div><div>☐ etiqueta colada = este rastreio</div><div>☐ nota dentro da caixa</div><div>☐ postado</div></td></tr>`;
   const linhaB = x=> `<tr><td><b>#${E(x.numero)}</b><div class="mut">${E(x.status)}</div></td><td><b>${E(x.cliente)}</b><div class="mut">${E(x.qtd)}x ${E(x.peca)}</div></td>
     <td>${x.checks.filter(c=>!c.ok).map(c=>`<div>${chk(c)} <b>${E(c.nome)}</b>${c.det?' — '+E(c.det):''}</div>`).join('')}</td></tr>`;
-  w.document.open(); w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório de postagem — ${E(quando)}</title><style>
+    w.document.open(); w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório de postagem — ${E(quando)}</title><style>
     body{font-family:Arial,Helvetica,sans-serif;color:#222;margin:18px;font-size:12px} h1{font-size:20px;margin:0 0 2px;color:#5b1a2b} h2{font-size:15px;margin:22px 0 6px}
     .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #5b1a2b;padding-bottom:8px}
     .res{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.res div{border:1px solid #ddd;border-radius:8px;padding:6px 12px}.res b{font-size:18px;display:block}
@@ -1822,6 +1820,54 @@ async function pmRelatorioPostagem(btn){
   ${B.length?`<table class="bloq"><thead><tr><th>Pedido</th><th>Cliente / peça</th><th>O que falta</th></tr></thead><tbody>${B.map(linhaB).join('')}</tbody></table>`:'<p>Nenhuma pendência.</p>'}
   <div class="ass"><div>Separado e conferido por</div><div>Postado nos Correios por / data</div></div>
   </body></html>`); w.document.close();
+}
+async function pmRelatorioPostagem(){
+  const box = document.getElementById('pmCorpo');
+  box.innerHTML = '<div class="carregando">Conferindo cada pedido na adquirente, nota, etiqueta e endereço…</div>';
+  let r; try{ r = await pmApi('admRelatorioPostagem'); }catch(e){ box.innerHTML = '<div class="card" role="alert">'+escapeHtml(e.message)+'</div><button class="btn btn-ghost" type="button" onclick="pmPedidos()">← Voltar para pedidos</button>'; return; }
+  pmRelUlt = r; pmRelDesenhar();
+}
+function pmRelDesenhar(){
+  const r = pmRelUlt; const box = document.getElementById('pmCorpo'); if(!r || !box) return;
+  const E = t=> escapeHtml(String(t==null?'':t));
+  const hm = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
+  const L = r.liberados||[], B = r.bloqueados||[];
+  const nConf = L.filter(x=>x.conferencia).length, nPost = L.filter(x=>x.postado).length;
+  const pecas = L.reduce((a,x)=>a+(Number(x.qtd)||1),0);
+  const card = x=>{
+    const conf = x.conferencia;
+    return `<div class="card" data-relid="${E(x.id)}" style="border-left:6px solid ${x.postado?'#64748b':conf?'#1a7f37':'#b45309'};${x.postado?'opacity:.6;':''}">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline;">
+        <div><b style="font-size:18px;">#${E(x.numero)}</b> <span class="muted">venda ${E(x.venda)} · nota <b>${E(x.nota)}</b></span></div>
+        <div style="font-family:Consolas,monospace;font-size:18px;font-weight:700;letter-spacing:1px;">${E(x.rastreio)} <span class="muted" style="font-family:inherit;font-size:12px;font-weight:400;">${E(x.servico)}</span></div>
+      </div>
+      <div style="margin:4px 0;"><b>${E(x.cliente)}</b> <span class="muted">· CPF ${E(x.cpf)} · ${E(x.telefone)}</span></div>
+      <div class="muted" style="font-size:12.5px;">${E(x.endereco)}</div>
+      <div style="margin:6px 0;font-size:16px;"><b style="font-size:22px;">${E(x.qtd)}x</b> ${E(x.peca)}</div>
+      <div class="muted" style="font-size:12px;">${E(x.pagamento)} · transação ${E(x.transacao)} · ${E(x.adq)} — ${x.checks.map(c=>c.ok?'✔':(c.aviso?'⚠':'✘')).join(' ')} ${x.checks.filter(c=>c.aviso).map(c=>'<b style="color:#b45309">⚠ '+E(c.det)+'</b>').join(' ')}</div>
+      ${x.postado ? `<div style="margin-top:8px;font-weight:700;color:#64748b;">📮 Postado agora</div>`
+        : conf ? `<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span style="color:#1a7f37;font-weight:700;">✔ Conferido por ${E(conf.por)} em ${E(hm(conf.em))}</span><button class="btn btn-accent btn-sm" type="button" data-relpost="${E(x.id)}">📮 Postei nos Correios</button></div>`
+        : `<div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;">
+            <label style="cursor:pointer;"><input type="checkbox" data-relck="${E(x.id)}"> Peça e quantidade (${E(x.qtd)}) conferidas</label>
+            <label style="cursor:pointer;"><input type="checkbox" data-relck="${E(x.id)}"> Etiqueta colada = ${E(x.rastreio)}</label>
+            <label style="cursor:pointer;"><input type="checkbox" data-relck="${E(x.id)}"> Nota ${E(x.nota)} na caixa</label>
+            <button class="btn btn-accent btn-sm" type="button" data-relok="${E(x.id)}" disabled>✔ Conferido</button></div>`}
+    </div>`; };
+  box.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+      <button class="btn btn-ghost btn-sm" type="button" id="relVoltar">← Voltar para pedidos</button>
+      <button class="btn btn-ghost btn-sm" type="button" id="relAtual">↻ Conferir de novo</button>
+      <button class="btn btn-accent btn-sm" type="button" id="relPrint">🖨 Imprimir relatório</button>
+      <span class="muted">Conferido na adquirente em ${E(hm(r.emitidoEm))}</span></div>
+    <div class="card"><b>📦 Relatório de postagem</b> — <b style="color:#1a7f37">${L.length}</b> liberado(s) · ${pecas} peça(s) · <b>${nConf}</b> conferido(s) · ${nPost} postado(s) nesta tela · <b style="color:#b42318">${B.length}</b> com pendência${r.semEtiqueta?` · <span class="muted">${r.semEtiqueta} ainda sem etiqueta (fora do relatório)</span>`:''}${r.retiradas?` · <span class="muted">${r.retiradas} retirada(s) na loja</span>`:''}
+      <div class="muted" style="font-size:12.5px;margin-top:4px;">Marque as 3 conferências físicas e clique em <b>Conferido</b> (o pagamento é reconferido na hora). Depois de postar, clique em <b>Postei nos Correios</b>.</div></div>
+    ${L.length ? L.map(card).join('') : '<div class="card">Nenhum pedido está 100% ok para postar agora.</div>'}
+    ${B.length ? `<details style="margin-top:10px;" open><summary style="cursor:pointer;font-weight:700;color:#b42318;">✘ NÃO postar — pendências (${B.length})</summary>${B.map(x=>`<div class="card" style="border-left:6px solid #b42318;"><b>#${E(x.numero)}</b> ${E(x.cliente)} <span class="muted">· ${E(x.qtd)}x ${E(x.peca)} · ${E(x.rastreio)}</span>${x.checks.filter(c=>!c.ok).map(c=>`<div style="color:#b42318;">✘ <b>${E(c.nome)}</b>${c.det?' — '+E(c.det):''}</div>`).join('')}</div>`).join('')}</details>` : ''}`;
+  document.getElementById('relVoltar').onclick = ()=>{ pmRelUlt = null; pmPedidos(); };
+  document.getElementById('relAtual').onclick = ()=> pmRelatorioPostagem();
+  document.getElementById('relPrint').onclick = ()=> pmRelImprimir(pmRelUlt);
+  box.querySelectorAll('[data-relck]').forEach(c=> c.onchange = ()=>{ const id = c.dataset.relck; const todos = [...box.querySelectorAll('[data-relck="'+id+'"]')]; const b = box.querySelector('[data-relok="'+id+'"]'); if(b) b.disabled = !todos.every(x=>x.checked); });
+  box.querySelectorAll('[data-relok]').forEach(b=> b.onclick = async ()=>{ b.disabled = true; try{ const x = await pmApi('admConferirPostagem', { id:b.dataset.relok }); const it = (pmRelUlt.liberados||[]).find(y=>y.id===b.dataset.relok); if(it) it.conferencia = x.conferencia; showToast('Conferido.'); pmRelDesenhar(); }catch(e){ showToast(e.message, 8000); b.disabled = false; } });
+  box.querySelectorAll('[data-relpost]').forEach(b=> b.onclick = async ()=>{ if(!confirm('Confirma que o pedido foi postado nos Correios?')) return; b.disabled = true; try{ await pmApi('admStatus', { id:b.dataset.relpost, status:'enviado' }); const it = (pmRelUlt.liberados||[]).find(y=>y.id===b.dataset.relpost); if(it) it.postado = true; showToast('Marcado como postado.'); pmRelDesenhar(); }catch(e){ showToast(e.message, 8000); b.disabled = false; } });
 }
 async function pmPedidos(soRender){
   const box = document.getElementById('pmCorpo'); if(!box.querySelector('[data-pmcol]')) box.innerHTML = '<div class="carregando">Carregando pedidos…</div>';
@@ -1868,7 +1914,7 @@ async function pmPedidos(soRender){
     if(pmFoco!==null){ inp.focus(); try{ inp.setSelectionRange(pmFoco, pmFoco); }catch(_){} } }
   pmLigarColunas(box, r.pedidos||[]);
   const tg = document.getElementById('pmTogExp'); if(tg) tg.onclick = ()=>{ pmVerExp = !pmVerExp; pmPedidos(); };
-  { const rb = document.getElementById('pmRelPost'); if(rb) rb.onclick = ()=> pmRelatorioPostagem(rb); }
+  { const rb = document.getElementById('pmRelPost'); if(rb) rb.onclick = ()=> pmRelatorioPostagem(); }
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
   box.querySelectorAll('[data-pmver]').forEach(b=> b.onclick = ()=> pmDadosCompletos((r.pedidos||[]).find(x=>x.id===b.dataset.pmver), nomes));
   box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = async ()=>{ try{ await pmApi('admEtiqueta', { id:b.dataset.pmet }); showToast('Etiqueta gerada.'); await pmPedidos(); pmImprimirEtiqueta(b.dataset.pmet, 'PADRAO'); }catch(e){ showToast(e.message, 6000); } });

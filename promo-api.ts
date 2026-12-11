@@ -1021,10 +1021,11 @@ async function opAdm(op: string, b: any, user: any) {
   }
   if (op === "admRelatorioPostagem") {   // R-262: relatório de postagem com checklist AO VIVO — só sai liberado o que está 100% ok
     const { data } = await admin.from("site_pedidos").select("*").eq("origem", "promo").in("status", ["pago", "conferido", "separado"]).order("numero", { ascending: true }).limit(150);
-    const pc = await promoConfig(); const cfg = await gestaoConfig(); const ok: any[] = [], fora: any[] = []; let retiradas = 0;
+    const pc = await promoConfig(); const cfg = await gestaoConfig(); const ok: any[] = [], fora: any[] = []; let retiradas = 0, semEtiqueta = 0;
     const nomeLoja = (id: string) => { const l = (cfg.lojas || []).find((x: any) => x.id === id) || {}; return String(l.nomePublico || l.nome || id || ""); };
     for (const p of data || []) {
       const env = p.envio || {}; if (env.tipo !== "correios") { retiradas++; continue; }
+      if (!env.codigoRastreio) { semEtiqueta++; continue; }   // sem etiqueta ainda não entra no relatório (só conta)
       const pg = p.pagamento || {}; const e = env.endereco || {}; const it = (p.itens || [])[0] || {}; const qtd = qtdDe(it); const cli = p.cliente || {};
       const checks: any[] = []; const add = (nome: string, passou: boolean, det = "", aviso = false) => checks.push({ nome, ok: passou, det, aviso });
       // 1) pagamento confirmado AO VIVO na adquirente
@@ -1051,12 +1052,21 @@ async function opAdm(op: string, b: any, user: any) {
         peca: it.nome || "", qtd, servico: env.servico || "", rastreio: env.codigoRastreio || "", nota, venda: pg.codigoVia || "", loja: nomeLoja(p.loja_id),
         pagamento: (pg.metodo === "cartao" ? "Cartão " + (pg.parcelas || 1) + "x" : "Pix") + " · R$ " + (num(pg.totalCobrado) || num(p.total)).toFixed(2).replace(".", ","), transacao: String(pg.yapayId || pg.vindiBillId || ""), adq: g.texto || "",
         endereco: [e.logradouro, e.numero, e.complemento, e.bairro].filter(Boolean).join(", ") + " — " + [e.cidade, e.uf].filter(Boolean).join("/") + " — CEP " + fmtCep(so(e.cep || "")),
-        checks };
+        checks, conferencia: (pg.conferenciaPostagem || null) };
       (checks.every((c: any) => c.ok || c.aviso) ? ok : fora).push(linha);
     }
-    const ag = new Date().toISOString();
-    for (const l of ok) { const { data: pp } = await admin.from("site_pedidos").select("historico").eq("id", l.id).maybeSingle(); await admin.from("site_pedidos").update({ historico: [...((pp && pp.historico) || []), { em: ag, por: user.nome, acao: "Relatório de postagem: LIBERADO (pagamento conferido na adquirente, nota " + l.nota + ", etiqueta " + l.rastreio + ")" }] }).eq("id", l.id); }
-    return { ok: true, emitidoEm: ag, por: user.nome, liberados: ok, bloqueados: fora, retiradas };
+    return { ok: true, emitidoEm: new Date().toISOString(), por: user.nome, liberados: ok, bloqueados: fora, retiradas, semEtiqueta };
+  }
+  if (op === "admConferirPostagem") {   // R-262: conferência física na tela (peça/qtd, etiqueta = rastreio, nota na caixa) — reconfere o pagamento AO VIVO antes de gravar
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    if (!["conferido", "separado"].includes(p.status)) return { error: "Este pedido está " + p.status + " — não está na fila de postagem." };
+    const env = p.envio || {}; const pg = p.pagamento || {};
+    if (!env.codigoRastreio) return { error: "Pedido sem etiqueta." }; if (!notaDe(pg)) return { error: "Pedido sem nota fiscal." };
+    const bloq = await pagamentoConfirmadoAoVivo(p); if (bloq) return { error: bloq };
+    const { data: p2 } = await admin.from("site_pedidos").select("pagamento,historico").eq("id", p.id).maybeSingle();
+    const ag = new Date().toISOString(); const conf = { em: ag, por: user.nome, rastreio: env.codigoRastreio, nota: notaDe(pg) };
+    await admin.from("site_pedidos").update({ pagamento: { ...((p2 && p2.pagamento) || pg), conferenciaPostagem: conf }, historico: [...((p2 && p2.historico) || []), { em: ag, por: user.nome, acao: "Conferência para postagem OK: peça e quantidade conferidas, etiqueta " + env.codigoRastreio + " colada, nota " + notaDe(pg) + " na caixa (pagamento reconferido na adquirente)" }], updated_at: ag }).eq("id", p.id);
+    return { ok: true, conferencia: conf };
   }
   if (op === "admDuplicidadeOk") {   // R-260: diretoria marca que já estornou no painel da Vindi a cobrança em dobro
     if (!diretoria) return { error: "Só a diretoria marca o estorno." };
