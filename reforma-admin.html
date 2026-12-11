@@ -1777,7 +1777,7 @@ async function pmPedidos(){
   const quando = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
   const pmTodos = r.pedidos||[], pmNExp = pmTodos.filter(x=>x.status==='expirado').length; r.pedidos = pmVerExp ? pmTodos : pmTodos.filter(x=>x.status!=='expirado');
   const pmCartao = p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{}; const prog = pmProgresso(p);
-    return `<div class="card" style="${prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
+    return `<div class="card" style="${p.pagamento&&p.pagamento.alertaAdquirente?'border-left:5px solid #b42318;background:rgba(180,35,24,.07);':prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
       ${prog.html}
       <div>${Number(it.quantidade)>1?escapeHtml(String(it.quantidade))+'x ':''}${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
       <div class="muted">${escapeHtml(c.nome||'')} · ${escapeHtml(c.telefone||'')} · ${escapeHtml(c.email||'')}</div>
@@ -1881,12 +1881,14 @@ function pmPagResumo(p){
   const forma = pg.metodo==='cartao' ? 'Cartão de crédito em '+par+'x de '+pmMoeda(tot/par)+' (total '+pmMoeda(tot)+')' : pg.metodo==='pix' ? 'Pix à vista ('+pmMoeda(tot)+')' : 'Ainda não escolheu a forma de pagamento';
   const pagou = ['pago','conferido','separado','enviado','entregue'].includes(p.status);
   let sit, cor;
-  if(pagou){ sit = 'PAGO'+(pg.pagoEm?' em '+hm(pg.pagoEm):'')+' — confirmado pela intermediadora'; cor='#1a7f37'; }
+  if(pg.alertaAdquirente){ sit = '⚠ ALERTA — a adquirente mudou o pagamento para "'+(pg.alertaAdquirente.texto||'?')+'" em '+hm(pg.alertaAdquirente.em)+'. NÃO POSTAR: diretoria precisa resolver (estorno/cancelamento).'; cor='#b42318'; }   // R-256
+  else if(pagou){ sit = 'PAGO'+(pg.pagoEm?' em '+hm(pg.pagoEm):'')+' — confirmado pela intermediadora'+(pg.adqConferidoEm?' (reconferido '+hm(pg.adqConferidoEm)+')':''); cor='#1a7f37'; }
   else if(p.status==='cancelado'){ sit = 'NÃO PAGO — pedido cancelado'; cor='#b42318'; }
   else if(p.status==='expirado'){ sit = 'NÃO PAGO — reserva expirou'+(pg.expiraEm?' em '+hm(pg.expiraEm):''); cor='#b42318'; }
   else if(!pg.metodo){ sit = 'NÃO PAGO — cliente só reservou, ainda não escolheu Pix nem cartão'+(pg.expiraEm?' (a reserva vence às '+hm(pg.expiraEm)+')':''); cor='#b54708'; }
   else if(pg.metodo==='pix'){ sit = 'NÃO PAGO ainda — Pix gerado, aguardando o pagamento'+(pg.expiraEm?' (vence '+hm(pg.expiraEm)+')':''); cor='#b54708'; }
-  else { sit = 'NÃO PAGO ainda — cartão enviado, aguardando a aprovação da intermediadora'+(pg.expiraEm?' (até '+hm(pg.expiraEm)+')':''); cor='#b54708'; }
+  else if(pg.cartaoRecusado){ sit = 'NÃO PAGO — cartão recusado pela adquirente em '+hm(pg.cartaoRecusado)+'; a cliente pode tentar outro cartão ou Pix'; cor='#b54708'; }
+  else { sit = 'NÃO PAGO ainda — cartão EM ANÁLISE na adquirente (não dê como pago)'+(pg.expiraEm?' (até '+hm(pg.expiraEm)+')':''); cor='#b54708'; }
   return { forma, sit, cor, gateway: pg.gateway ? (pg.gateway==='yapay'?'Yapay':'Vindi') : '', idGw: pg.yapayId||'', stGw: pg.yapayStatus };
 }
 function pmDadosCompletos(p, nomes){

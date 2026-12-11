@@ -106,7 +106,8 @@
   var urlOk = function(u){ return /^https:\/\//i.test(String(u||'')) ? String(u) : ''; };
   function chamar(op, params){
     return fetch(API, { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:op, params:params||{} }) })
-      .then(function(r){ return r.json().catch(function(){ return { error:'Sem conexão.' }; }); });
+      .then(function(r){ return r.json().catch(function(){ return { error:'Sem conexão.' }; }); })
+      .catch(function(){ return { error:'Sem conexão. Confira a internet e tente de novo.' }; });   // R-256: falha de rede nunca deixa botão travado
   }
   var P = null, st = { receber:'correios', servico:null, metodo:'pix', token:null, poll:null, qtd:1, indicacao:'' };
   var qs = new URLSearchParams(location.search);
@@ -397,9 +398,9 @@ function passoDados(){
     try { $('ate').textContent = new Date(r.expiraEm).toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit', timeZone:'America/Sao_Paulo' }); } catch(e){}
     [].forEach.call(document.querySelectorAll('.opc[data-m]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-m]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.metodo = o.getAttribute('data-m'); $('boxCartao').classList.toggle('oculto', st.metodo!=='cartao');
       if (st.metodo === 'cartao') { $('btPagar').classList.remove('oculto'); $('btPagar').disabled = false; $('boxPix').classList.add('oculto'); }
-      else { $('btPagar').classList.add('oculto'); $('boxPix').classList.remove('oculto'); if (!$('btCopiar') && !$('btPagar').disabled) pagar(); } }; });   // R-240: voltar ao Pix reaproveita o mesmo código
+      else { $('btPagar').classList.add('oculto'); $('boxPix').classList.remove('oculto'); if (st.analise) { if (st.poll) clearInterval(st.poll); st.analise = false; $('boxPix').innerHTML = '<p class="muted" id="gerando">Gerando o seu Pix…</p>'; $('btPagar').disabled = false; $('mPag').textContent = ''; pagar(); } else if (!$('btCopiar') && !$('btPagar').disabled) pagar(); } }; });   // R-256: trocar para o Pix com o cartão em análise cancela o cartão no servidor   // R-240: voltar ao Pix reaproveita o mesmo código
     carregarFp(); mascaraValidade($('cVal')); $('btPagar').onclick = pagar;
-    st.metodo = 'pix'; setTimeout(pagar, P && P.gateway === 'yapay' ? 1500 : 0);   // R-240: o Pix já nasce pronto, sem a cliente precisar clicar
+    st.metodo = 'pix'; setTimeout(function(){ if (st.metodo === 'pix' && !$('btCopiar')) pagar(); }, P && P.gateway === 'yapay' ? 1500 : 0);   // R-256: se a cliente já escolheu o cartão, não gera Pix nem valida cartão vazio   // R-240: o Pix já nasce pronto, sem a cliente precisar clicar
   }
   function bandeira(n){ n = String(n).replace(/\D/g,''); if (/^4/.test(n)) return 'visa'; if (/^(5[1-5]|2[2-7])/.test(n)) return 'mastercard'; if (/^3[47]/.test(n)) return 'american_express'; if (/^(4011|4312|4389|4514|4576|5041|5066|5067|509|6277|6362|6363|650|6516|6550)/.test(n)) return 'elo'; if (/^(606282|3841)/.test(n)) return 'hipercard'; if (/^3(0[0-5]|[68])/.test(n)) return 'diners_club'; return ''; }
   function fp(){ try { var e = document.querySelector('[name="finger_print"],#finger_print,[name="transaction[finger_print]"]'); return e ? e.value : ''; } catch(x){ return ''; } }
@@ -424,6 +425,7 @@ return ('0'+mes).slice(-2) + '/' + ano;
 function mascaraValidade(el){ el.addEventListener('input', function(){ var d = el.value.replace(/\D/g,'').slice(0,6); el.value = d.length > 2 ? d.slice(0,2) + '/' + d.slice(2) : d; }); }
 function pagar(){
     $('btPagar').disabled = true; $('mPag').textContent = '';
+    if (st.metodo === 'cartao') { var falta = !$('cNome').value.trim() ? 'o nome impresso no cartão' : $('cNum').value.replace(/\D/g,'').length < 13 ? 'o número do cartão' : !$('cCvv').value.trim() ? 'o CVV' : ''; if (falta) { $('btPagar').disabled = false; $('mPag').textContent = 'Falta ' + falta + '.'; return; } }
     if (st.metodo === 'cartao' && !validadeCartao($('cVal').value)) { $('btPagar').disabled = false; $('mPag').textContent = 'Validade do cartão inválida. Digite mês e ano como está no cartão, ex.: 12/30.'; $('cVal').focus(); return; }
 if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInterval(st.poll); }   // R-240: o Pix antigo é cancelado no servidor ao tentar o cartão
     var go = (st.metodo === 'cartao' && P.gateway === 'yapay') ? chamar('pagar', { token:st.token, metodo:'cartao', parcelas:Number($('cParc').value), fingerprint:fp(), cartao:{ nome:$('cNome').value.trim(), numero:$('cNum').value.replace(/\D/g,''), validade:validadeCartao($('cVal').value), cvv:$('cCvv').value.trim(), bandeira:bandeira($('cNum').value) } }) : st.metodo === 'cartao' ? tokenizar().then(function(tk){ return chamar('pagar', { token:st.token, metodo:'cartao', gatewayToken:tk, parcelas:Number($('cParc').value) }); }) : chamar('pagar', { token:st.token, metodo:'pix', fingerprint:fp() });
@@ -431,13 +433,13 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
       if (!r || r.error) { $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); if ($('gerando')) $('gerando').textContent = ''; $('mPag').textContent = (r && r.error) || 'Não foi possível pagar.'; return; }
       if (r.pago) { location.href = '/promocao?pedido=' + encodeURIComponent(st.token); return; }
       if (st.metodo === 'cartao') {   // R-255: cartão em análise no banco — não é Pix: avisa, espera e, se o banco recusar, deixa tentar outro cartão
-        $('btPagar').classList.add('oculto');
-        $('boxPix').innerHTML = '<div class="pix"><p class="ok" id="aguarda">Estamos confirmando o pagamento com o banco… não feche esta tela.</p></div>';
+        $('btPagar').classList.add('oculto'); st.analise = true;
+        $('boxPix').innerHTML = '<div class="pix"><p class="ok" id="aguarda">Estamos confirmando o pagamento com o banco… não feche esta tela.</p><p class="muted">Se preferir, escolha o Pix acima: a tentativa no cartão é cancelada.</p></div>';
         if (st.poll) clearInterval(st.poll);
         st.poll = setInterval(function(){ chamar('status', { token:st.token }).then(function(s){
-          if (s && s.status === 'pago') { clearInterval(st.poll); location.href = '/promocao?pedido=' + encodeURIComponent(st.token); }
-          else if (s && s.status === 'reservado' && s.recusado) { clearInterval(st.poll); $('boxPix').innerHTML = ''; $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); $('mPag').textContent = 'O banco não aprovou este cartão. Confira os dados e tente de novo, use outro cartão ou escolha o Pix.'; }
-          else if (s && (s.status === 'expirado' || s.status === 'cancelado')) { clearInterval(st.poll); $('boxPix').innerHTML = ''; $('mPag').textContent = 'O tempo da reserva acabou. Volte e continue o pedido.'; }
+          if (s && s.status === 'pago') { clearInterval(st.poll); st.analise = false; location.href = '/promocao?pedido=' + encodeURIComponent(st.token); }
+          else if (s && s.status === 'reservado' && s.recusado) { clearInterval(st.poll); st.analise = false; $('boxPix').innerHTML = ''; $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); $('mPag').textContent = 'O banco não aprovou este cartão. Confira os dados e tente de novo, use outro cartão ou escolha o Pix.'; }
+          else if (s && (s.status === 'expirado' || s.status === 'cancelado')) { clearInterval(st.poll); st.analise = false; $('boxPix').innerHTML = ''; $('mPag').innerHTML = 'O tempo da reserva acabou. <a href="/promocao?pedido=' + encodeURIComponent(st.token) + '">Continuar meu pedido</a>'; }
         }); }, 4000);
         return;
       }
@@ -536,7 +538,8 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
         + (correios ? '<div class="resumo"><span>Envio</span><span>'+esc(e.servico||'Correios')+(e.prazoDias ? ' · até '+e.prazoDias+' dias úteis' : '')+'</span></div>' : '')
         + (s.estornado ? '<p class="muted">O valor foi devolvido no seu meio de pagamento (o prazo para aparecer depende do banco/cartão).</p>' : '')
         + (cancel ? '<p class="muted">Este pedido está '+(s.status==='cancelado'?'cancelado':'com o tempo de pagamento esgotado')+'.</p>' : '')
-        + (pagavel ? '<div id="pgBox" class="card" style="margin:12px 0"><p><b>Falta só o pagamento.</b> Pague pelo Pix e seu pedido segue na hora.</p><p class="muted">⏱ Reserva até <b id="pgAte"></b></p><div id="pgPix"><p class="muted">Gerando o seu Pix…</p></div></div>' : '')
+        + (pagavel && s.emAnalise ? '<div id="pgBox" class="card" style="margin:12px 0"><p><b>Cartão em análise na operadora.</b> Estamos aguardando a confirmação do banco; esta tela atualiza sozinha.</p><p class="muted">⏱ Reserva até <b id="pgAte"></b></p><button class="bt ouro" id="btTrocarPix" type="button">Pagar com Pix em vez disso</button><div id="pgPix"></div></div>' : '')
+        + (pagavel && !s.emAnalise ? '<div id="pgBox" class="card" style="margin:12px 0"><p><b>Falta só o pagamento.</b> Pague pelo Pix e seu pedido segue na hora.</p><p class="muted">⏱ Reserva até <b id="pgAte"></b></p><div id="pgPix"><p class="muted">Gerando o seu Pix…</p></div></div>' : '')
         + (refazivel ? '<div class="card" style="margin:12px 0"><p><b>Ainda dá tempo de garantir.</b> Se a promoção ainda tem peça, é só continuar este mesmo pedido (mesma peça, endereço e frete), sem digitar nada.</p><button class="bt vinho" id="btRefazer" type="button">Continuar meu pedido</button><p class="msg" id="mRefazer" role="alert"></p></div>' : '')
         + '<h3 style="font-family:var(--serif);color:var(--vinho);margin:16px 0 8px">Acompanhe seu pedido</h3><ul class="linha">'+lis+'</ul>'
         + (!correios && e.codigoRetirada ? '<p>Código de retirada: <b style="font-size:22px">'+esc(e.codigoRetirada)+'</b></p>' : '')
@@ -546,7 +549,8 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
       if (pagavel) {
         try { $('pgAte').textContent = new Date(s.expiraEm).toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit', timeZone:'America/Sao_Paulo' }); } catch(x){}
         var pintarPix = function(px){ px = px || {}; $('pgPix').innerHTML = '<div class="pix">' + (urlOk(px.qrImagem) ? '<img alt="QR Code do Pix" src="'+esc(px.qrImagem)+'">' : '') + (px.copiaCola ? '<p class="muted">Pix copia e cola:</p><div class="copia">'+esc(px.copiaCola)+'</div><button class="bt ouro" id="btCopiar" type="button">Copiar código Pix</button>' : '') + '<p class="ok">Aguardando o pagamento… esta tela atualiza sozinha.</p></div>'; if ($('btCopiar')) $('btCopiar').onclick = function(){ navigator.clipboard.writeText(px.copiaCola).then(function(){ $('btCopiar').textContent = 'Copiado!'; }); }; };
-        if (s.pix && (s.pix.copiaCola || s.pix.qrImagem)) pintarPix(s.pix);
+        if (s.emAnalise) { if ($('btTrocarPix')) $('btTrocarPix').onclick = function(){ $('btTrocarPix').disabled = true; $('pgPix').innerHTML = '<p class="muted">Gerando o seu Pix…</p>'; window.__pgGer = 1; chamar('pagar', { token:token, metodo:'pix' }).then(function(r){ window.__pgGer = 0; if (r && r.pago) mostrarPedido(token); else if (r && r.pix) mostrarPedido(token); else { $('btTrocarPix').disabled = false; $('pgPix').innerHTML = '<p class="muted">'+esc((r && r.error) || 'Não consegui agora.')+'</p>'; } }); }; }   // R-256: a tela do pedido não gera Pix por cima de um cartão em análise
+        else if (s.pix && (s.pix.copiaCola || s.pix.qrImagem)) pintarPix(s.pix);
         else if (!window.__pgGer) { window.__pgGer = 1; chamar('pagar', { token:token, metodo:'pix' }).then(function(r){ window.__pgGer = 0; if (r && r.pix) pintarPix(r.pix); else if (r && r.pago) mostrarPedido(token); else $('pgPix').innerHTML = '<p class="muted">'+esc((r && r.error) || 'Não consegui gerar o Pix agora.')+' Atualize a página.</p>'; }); }
         window.__pgT = setTimeout(function(){ if (!document.hidden) mostrarPedido(token); }, 5000);
       }
