@@ -8,8 +8,12 @@ module.exports = { casos: [
   t.ok(/var VC = \(function\(\)/.test(h) && /VC\.passo\('vitrine'\)/.test(h) && /VC\.passo\('dados'\)/.test(h) && /VC\.passo\('pagamento'\)/.test(h) && /VC\.passo\('pedido', s\)/.test(h), 'Vilacinha sabe o passo (início, dados, pagamento, pedido)');
   t.ok(/instagram\.com\/vilacajoias/.test(h) && /LINKS = '\/cliente'/.test(h), 'Instagram e link do cliente');
   ['onde','como','reserva','pag','frete','seguro','acomp','troca','joia','loja','insta','falar'].forEach(k => t.ok(new RegExp("k:'" + k + "'").test(h), 'assunto ' + k));
-  t.ok(!/functions\/v1\/(copiloto|ia-chat|gemini)/.test(h), 'sem IA paga na página pública');
-  t.ok(/\.vc-flut\{position:fixed;[^}]*width:44px/.test(h) && /pointermove/.test(h) && /sessionStorage\.setItem\('vcPos'/.test(h), 'R-251: bolinha pequena e arrastável (lugar lembrado)');
+  t.ok(!/functions\/v1\/(copiloto|ia-chat|gemini)/.test(h) && /functions\/v1\/vilacinha-cliente/.test(h), 'R-252: IA só pela função pública vilacinha-cliente (com limite)');
+  t.ok(/R-252: mesmo rosto da Vilacinha/.test(h) && /class="vc-bt" id="vcBt"[^>]*>' \+ rosto\(48\)/.test(h), 'R-252: bolinha com o rosto da Vilacinha do app');
+  ['exp','ouro','garantia'].forEach(k => t.ok(new RegExp("k:'" + k + "'").test(h), 'R-252: assunto ' + k));
+  const f = ler('vilacinha-cliente.ts');
+  t.ok(/LIMITE_APARELHO = \d+, TETO_DIA = \d+/.test(f) && /NÃO informe prazo de garantia/.test(f) && /EXPERIMENTAR \(PROVADOR VIRTUAL\)/.test(f) && /JOIAS, OURO E TEOR/.test(f) && /Nunca invente preço/.test(f), 'R-252: base de conhecimento, limites e regras da IA');
+  t.ok(/\.vc-flut\{position:fixed;[^}]*width:48px/.test(h) && /pointermove/.test(h) && /sessionStorage\.setItem\('vcPos'/.test(h), 'R-251: bolinha pequena e arrastável (lugar lembrado)');
   t.ok(/id="vcX"/.test(h) && /sessionStorage\.setItem\('vcFechado', '1'\)/.test(h), 'R-251: dá para fechar a Vilacinha');
   t.ok(/id="btComprar"/.test(h) && /id="btReservar"/.test(h) && /id="btPagar"/.test(h) && /id="btRefazer"/.test(h), 'botões do fluxo intactos');
 } },
