@@ -137,6 +137,7 @@
       if(st.ocupado) return; erro('');
       var cli = { nome:v('cNomeC'), cpf:v('cCpf'), email:v('cMail'), telefone:v('cTel') }; st.dados = cli; st.end = lerEnd();
       try { localStorage.setItem('vilaca_contato_v1', cli.email || cli.telefone || ''); } catch(e){}
+      var telD = String(cli.telefone||'').replace(/\D/g,'').replace(/^55(\d{11})$/,'$1'); if(telD.length !== 11 || telD.charAt(2) !== '9'){ erro('Confira o celular: DDD + 9 + número (11 números), ex.: (32) 99999-9999.'); return; }   /* R-291 */
       var falta = (st.grupos||[]).some(function(g){ return !st.entregas[g.chave]; }); if(falta){ erro('Escolha a entrega de cada envio.'); return; }
       if(st.metodo === 'cartao' && (!v('kNum') || !v('kNome') || !v('kVal') || !v('kCvv'))){ erro('Confira os dados do cartão.'); return; }
       st.ocupado = true; var bt = document.getElementById('btFim'); bt.disabled = true; bt.textContent = 'Reservando suas peças…';

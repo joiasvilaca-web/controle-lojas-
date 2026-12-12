@@ -2343,6 +2343,7 @@ async function pmPedidos(soRender){
         ${e.tipo==='correios' && ['pago','conferido','separado'].includes(p.status) && !e.codigoRastreio ? ((p.pagamento&&p.pagamento.chaveNFe) ? (p.pagamento.etiquetaAutoApos ? '' : `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button" title="A etiqueta automática não saiu: tentar de novo">Tentar etiqueta de novo</button>`) : `<span class="muted" style="font-size:12px;color:#b45309;">Etiqueta: sai sozinha depois de anexar a nota fiscal</span>`) : ''}
         ${e.tipo==='correios' && e.codigoRastreio && !['cancelado','expirado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmimp="${p.id}" data-lay="${pmLayoutRolo()}" type="button" title="Etiqueta para impressora de rolo, uma por folha">Imprimir etiqueta (rolo)</button><button class="btn btn-ghost btn-sm" data-pmimp="${p.id}" data-lay="PADRAO" type="button" title="Folha A4">A4</button><button class="btn btn-ghost btn-sm" data-pmrolo="1" type="button" title="Trocar o tamanho do rolo">Rolo: ${pmLayoutRolo()==='LINEAR_100_80'?'10x8':'10x15'} ⚙</button>` : ''}
         ${e.tipo==='correios' && ['pago','conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmend="${p.id}" type="button">Corrigir endereço</button>` : ''}
+        ${e.tipo==='correios' && ['pago','conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmtel="${p.id}" type="button">Corrigir telefone</button>` : ''}
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
         ${e.tipo==='correios' && e.codigoRastreio && p.status==='separado' ? `<button class="btn btn-accent btn-sm" data-pmpost="${p.id}" type="button">③ Postei nos Correios</button>` : ''}
         ${e.tipo==='retirada' && p.status==='conferido' ? `<button class="btn btn-accent btn-sm" data-pmsep="${p.id}" type="button">② Peça separada</button>` : ''}
@@ -2396,6 +2397,7 @@ async function pmPedidos(soRender){
       else if(k==='reemb'){ if(!confirm('Devolver o dinheiro? Estorna na adquirente, cancela a venda e a peça volta ao estoque. Não gera crédito.')) return; try{ await devApi('admReembolsar', { id }); }catch(e){ if(e.precisaManual && confirm(e.message+'\n\nJá estornou pelo painel da adquirente? OK = seguir marcando que o estorno foi feito à mão.')) await devApi('admReembolsar', { id, estornadoManual:true }); else throw e; } showToast('Dinheiro devolvido e venda cancelada.'); }
       pmPedidos();
     }catch(e){ showToast(e.message, 8000); } });
+  box.querySelectorAll('[data-pmtel]').forEach(b=> b.onclick = ()=>{ const p = (r.pedidos||[]).find(x=>String(x.id)===b.dataset.pmtel); if(p) pmModalTelefone(p); });
   box.querySelectorAll('[data-pmend]').forEach(b=> b.onclick = ()=>{ const p = (r.pedidos||[]).find(x=>String(x.id)===b.dataset.pmend); if(p) pmModalEndereco(p); });
   box.querySelectorAll('[data-pmpost]').forEach(b=> b.onclick = ()=>{ b.disabled = true; acao(()=> pmApi('admStatus', { id:b.dataset.pmpost, status:'enviado' }), 'Marcado como postado.'); });
   box.querySelectorAll('[data-pmsep]').forEach(b=> b.onclick = ()=>{ b.disabled = true; acao(()=> pmApi('admStatus', { id:b.dataset.pmsep, status:'separado' }), 'Peça separada.'); });
@@ -2415,6 +2417,21 @@ async function pmPedidos(soRender){
 
 /* R-218: "Ver dados completos" do pedido da Promoção */
 
+/* R-291: corrigir o celular do pedido (faltou o 9) antes de gerar a etiqueta — os Correios recusam DDD inválido */
+function pmModalTelefone(p){
+  const atual = String((p.cliente&&p.cliente.telefone)||p.telefone||'').replace(/\D/g,'');
+  openModal(`<h3>Corrigir telefone · pedido #${escapeHtml(String(p.numero))}</h3>
+    <p class="muted">${escapeHtml(typeof p.cliente==='string'?p.cliente:((p.cliente||{}).nome||''))} · celular com DDD e o 9 (11 números). Fica registrado no histórico e a etiqueta tenta de novo sozinha se a nota já estiver anexada.</p>
+    <div class="field"><label for="pmTelNovo">Celular</label><input id="pmTelNovo" inputmode="numeric" maxlength="16" autocomplete="off" value="${escapeHtml(atual)}"></div>
+    <p class="msg" id="pmTelMsg" role="alert" style="color:#b00020;min-height:18px;"></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;"><button class="btn btn-ghost" id="pmTelCancelar" type="button">Cancelar</button><button class="btn btn-accent" id="pmTelOk" type="button">Salvar telefone</button></div>`);
+  const g = id=> document.getElementById(id), msg = g('pmTelMsg'); g('pmTelNovo').focus(); g('pmTelCancelar').onclick = closeModal;
+  g('pmTelOk').onclick = async ()=>{ const bt = g('pmTelOk'); const t = g('pmTelNovo').value.replace(/\D/g,'').replace(/^55(\d{11})$/,'$1');
+    if(t.length!==11 || t.charAt(2)!=='9'){ msg.textContent = 'Celular inválido: DDD + 9 + 8 números (11 no total).'; return; }
+    bt.disabled = true; msg.textContent = '';
+    try{ await pmApi('admTelefone', { id:p.id, telefone:t }); closeModal(); showToast('Telefone corrigido.', 4000); pmPedidos(); }
+    catch(err){ bt.disabled = false; msg.textContent = err.message; } };
+}
 /* R-258: corrigir o endereço de entrega (CEP errado) antes de gerar a etiqueta */
 function pmModalEndereco(p){
   const e = (p.envio&&p.envio.endereco)||{}; const v = x=> escapeHtml(x||'');

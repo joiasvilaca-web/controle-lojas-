@@ -738,7 +738,7 @@ async function opReservar(b: any) {
   const c = b.cliente || {}; const telD = so(c.telefone); const telN = ((telD.length === 12 || telD.length === 13) && telD.startsWith("55")) ? telD.slice(2) : telD;   // R-256: "+55" digitado não vai para a adquirente
   const cliente = { nome: txt(c.nome, 120), telefone: telN.slice(0, 11), cpf: so(c.cpf), email: txt(c.email, 120).toLowerCase(), endereco: c.endereco ? endSan(c.endereco) : null as any };   // R-217: endereço do cadastro (normal), separado do de entrega
   if (cliente.nome.split(/\s+/).length < 2) return { error: "Informe o nome completo." };
-  if (cliente.telefone.length < 10) return { error: "WhatsApp inválido." };
+  if (cliente.telefone.length !== 11 || cliente.telefone[2] !== "9") return { error: "Celular inválido: informe o DDD e o número com o 9 (11 números), ex.: (32) 99999-9999." };   // R-291: sem o 9 os Correios recusam a etiqueta
   if (!cpfOk(cliente.cpf)) return { error: "CPF inválido." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cliente.email)) return { error: "E-mail inválido." };
   const qtd = Math.floor(num(b.qtd)) || 1; if (qtd < 1 || qtd > MAX_PECAS_PEDIDO) return { error: "Quantidade inválida (de 1 a " + MAX_PECAS_PEDIDO + " peças)." };
@@ -880,7 +880,15 @@ async function gerarEtiqueta(p: any, porNome: string): Promise<any> {   // R-264
     if (!(p.pagamento || {}).chaveNFe) return { error: "Sem a nota fiscal anexada a etiqueta não é gerada. Anexe a nota do pedido: a etiqueta sai sozinha 5 min depois, já com a NF-e." };   // R-265: etiqueta SÓ com a nota anexada (substitui a liberação de 11/12 18:32 da R-264)
     { const bloq = await pagamentoConfirmadoAoVivo(p); if (bloq) return { error: bloq }; }   // R-256: etiqueta só com a adquirente confirmando AO VIVO
     const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {}; const pc = await promoConfig(); const pk = pc.pacote || {};
-    const tel = so(l.telefone), telC = so((p.cliente || {}).telefone), e = env.endereco || {};
+    const tel = so(l.telefone), e = env.endereco || {};
+    let telC = so((p.cliente || {}).telefone).replace(/^55(\d{11})$/, "$1");
+    if (telC.length !== 11) {   // R-291: telefone do pedido sem o 9 → tenta o cadastro do cliente; senão pede para corrigir (os Correios recusam DDD inválido)
+      const cpfP = so((p.cliente || {}).cpf);
+      const { data: cc } = await admin.from("clientes_cadastro").select("payload").or(`payload->>cpf.eq."${cpfP}",payload->>cpf.eq."${fmtCpf(cpfP)}"`).limit(5);
+      const t = (cc || []).map((x: any) => so((x.payload || {}).telefone).replace(/^55(\d{11})$/, "$1")).find((x: string) => x.length === 11 && x[2] === "9");
+      if (!t) return { error: "O telefone do pedido tem " + telC.length + " números (faltou o 9?). Use \"Corrigir telefone\" no card do pedido." };
+      telC = t; await admin.from("site_pedidos").update({ cliente: { ...(p.cliente || {}), telefone: t }, historico: [...(p.historico || []), { em: new Date().toISOString(), por: porNome, acao: "Telefone do pedido completado pelo cadastro do cliente (" + t + ")" }], updated_at: new Date().toISOString() }).eq("id", p.id);
+    }
     const corpo = { idCorreios: await segredo("correios_usuario"),
       remetente: { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } },
       destinatario: { nome: (p.cliente || {}).nome, cpfCnpj: (p.cliente || {}).cpf, dddCelular: telC.slice(-11, -9), celular: telC.slice(-9), email: (p.cliente || {}).email, endereco: { cep: e.cep, logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cidade: e.cidade, uf: e.uf } },
@@ -1060,6 +1068,17 @@ async function opAdm(op: string, b: any, user: any) {
     const pg = p.pagamento || {};
     if (pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); if (v) await admin.from("vendas_pdv").update({ payload: { ...v.payload, enderecoEntrega: { ...n, servico: env.servico || "" }, historico: [...(v.payload.historico || []), { em: ag, por: user.nome, acao: "Endereço de entrega corrigido no pedido da Promoção: " + txtEnd(n) }] } }).eq("id", pg.vendaId); }
     return { ok: true, aviso, freteNovo };
+  }
+  if (op === "admTelefone") {   // R-291: corrigir o celular do pedido (faltou o 9) antes da etiqueta — só gestão, tudo no histórico
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    if (["cancelado", "expirado"].includes(p.status)) return { error: "Pedido " + p.status + "." };
+    if ((p.envio || {}).codigoRastreio) return { error: "A etiqueta já foi gerada (" + (p.envio || {}).codigoRastreio + ")." };
+    const t = so(b.telefone).replace(/^55(\d{11})$/, "$1");
+    if (t.length !== 11 || t[2] !== "9") return { error: "Celular inválido: DDD + 9 + 8 números (11 no total), ex.: (32) 99999-9999." };
+    const ant = so((p.cliente || {}).telefone); const ag = new Date().toISOString(); const pg0 = p.pagamento || {}; const rearmar = !!pg0.chaveNFe;
+    await admin.from("site_pedidos").update({ cliente: { ...(p.cliente || {}), telefone: t }, ...(rearmar ? { pagamento: { ...pg0, etiquetaAutoApos: new Date(Date.now() + 60e3).toISOString(), etiquetaAutoTentativas: 0 } } : {}), historico: [...(p.historico || []), { em: ag, por: user.nome, acao: "Telefone do pedido corrigido: " + ant + " → " + t }], updated_at: ag }).eq("id", p.id);
+    if (pg0.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg0.vendaId).maybeSingle(); if (v) await admin.from("vendas_pdv").update({ payload: { ...v.payload, telefone: t, historico: [...(v.payload.historico || []), { em: ag, por: user.nome, acao: "Telefone corrigido no pedido da Promoção: " + t }] } }).eq("id", pg0.vendaId); }
+    return { ok: true };
   }
   if (op === "admRastrear") {
     const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p || !(p.envio || {}).codigoRastreio) return { error: "Sem código de rastreio." };

@@ -280,7 +280,7 @@ async function opReservar(b: any, daFila = false) {
   if (cli.nome.split(/\s+/).length < 2) return { error: "Informe nome e sobrenome." };
   if (!cpfOk(cli.cpf)) return { error: "CPF inválido." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cli.email)) return { error: "E-mail inválido." };
-  if (![10, 11].includes(cli.telefone.length)) return { error: "Telefone inválido (com DDD)." };
+  if (cli.telefone.length !== 11 || cli.telefone[2] !== "9") return { error: "Celular inválido: informe o DDD e o número com o 9 (11 números), ex.: (32) 99999-9999." };   // R-291
   const e = b.endereco || {}; const end = { cep: so(e.cep), logradouro: txt(e.logradouro, 120), numero: txt(e.numero, 20), complemento: txt(e.complemento, 60), bairro: txt(e.bairro, 80), cidade: txt(e.cidade, 80), uf: txt(e.uf, 2).toUpperCase() };
   const grupos = agrupar(linhas, misto); const entregas = b.entregas || {}; const pedidos: any[] = [];
   for (const g of grupos) {
