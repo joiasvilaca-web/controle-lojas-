@@ -1110,8 +1110,8 @@ async function olConferencia(){
     <video id="cfVideo" playsinline muted style="display:none;width:100%;max-height:240px;border-radius:8px;background:#000;margin-bottom:8px;"></video>
     <div id="cfRes"></div><div id="cfLista" style="margin-top:10px;"></div><div id="cfDia" class="muted" style="margin-top:12px;font-size:13px;"></div></div>`);
   document.getElementById('cfFechar').onclick = olFecharConferencia;
-  const res = document.getElementById('cfRes'), E = escapeHtml; let ocupado = false, ultimo = { cod:'', t:0 };
-  const aviso = (txt, cor)=>{ res.innerHTML = `<div class="card" style="padding:10px 12px;border-left:6px solid ${cor};color:${cor};font-weight:600;">${txt}</div>`; };
+  const res = document.getElementById('cfRes'), E = escapeHtml; const cache = new Map(), voo = new Set(), avisou = new Map(); const RX = /[A-Za-z]{2}\d{9}[A-Za-z]{2}/;   /* R-289: cache local dos pacotes do dia = leitura instantânea, sem esperar a rede */
+  const aviso_ = (txt, cor)=>{ res.innerHTML = `<div class="card" style="padding:10px 12px;border-left:6px solid ${cor};color:${cor};font-weight:600;">${txt}</div>`; };
   function desenhar(destaqueId){
     const box = document.getElementById('cfLista'); if(!box) return;
     if(!lista.length){ box.innerHTML = '<div class="muted">Nenhum pacote lido ainda.</div>'; return; }
@@ -1122,19 +1122,21 @@ async function olConferencia(){
     document.getElementById('cfGerar').onclick = gerar;
     if(destaqueId){ const el = box.querySelector('[data-cf-id="'+destaqueId+'"]'); if(el) el.scrollIntoView({ block:'nearest' }); }
   }
-  async function dia(){ try{ const d = await olApi('postagem_dia'); const f = d.faltando||[], c = d.conferidosHoje||[];
+  async function dia(){ try{ const d = await olApi('postagem_dia'); const f = d.faltando||[], c = d.conferidosHoje||[]; f.forEach(x=> x.rastreio && cache.set(String(x.rastreio).toUpperCase(), { p:x, aviso:'' })); c.forEach(x=> x.rastreio && cache.set(String(x.rastreio).toUpperCase(), { p:x, aviso:'Este pacote já foi conferido.' }));
     document.getElementById('cfDia').innerHTML = `<b>Hoje:</b> ${c.length} conferido(s) · <b>${f.length}</b> ainda para conferir${f.length?`<div style="margin-top:4px;">${f.map(x=>`#${Number(x.numero)||0} ${E((x.cliente||'').split(' ')[0]||'')} <span class="muted">(${x.origem==='online'?'On Line':'Promoção'})</span>`).join(' · ')}</div>`:''}`; }catch(e){ const el = document.getElementById('cfDia'); if(el) el.textContent = ''; } }
+  function entrou(p, aviso){
+    if(lista.some(x=>x.id===p.id)){ const t = avisou.get(p.id)||0; if(Date.now()-t > 2500){ avisou.set(p.id, Date.now()); aviso_(`Pacote de <b>${E(p.cliente)}</b> (#${Number(p.numero)||0}): <b>já consta abaixo</b>.`, '#b45309'); desenhar(p.id); if(navigator.vibrate) navigator.vibrate([40,60,40]); } return; }
+    if(aviso){ aviso_(`${E(p.cliente)} (#${Number(p.numero)||0}): ${E(aviso)}`, '#b42318'); if(navigator.vibrate) navigator.vibrate(200); return; }
+    lista.push(p); salvar(); aviso_(`✔ ${E(p.cliente)} (#${Number(p.numero)||0}) adicionado — ${(p.itens||[]).map(x=>(Number(x.quantidade)||1)+'× '+E(x.nome)).join(', ')}`, '#1a7f37'); desenhar(p.id); if(navigator.vibrate) navigator.vibrate(60);
+  }
   async function adicionar(cod, daCamera){
-    cod = String(cod||'').trim(); if(ocupado || !cod) return;
-    if(daCamera && ultimo.cod === cod && Date.now() - ultimo.t < 3000) return;   // câmera relê o mesmo pacote várias vezes
-    ultimo = { cod, t: Date.now() }; ocupado = true;
-    try{ const r = await olApi('postagem_buscar', { codigo: cod }); const p = r.pedido;
-      if(lista.some(x=>x.id===p.id)){ aviso(`Pacote de <b>${E(p.cliente)}</b> (#${Number(p.numero)||0}): <b>já consta abaixo</b>.`, '#b45309'); desenhar(p.id); }
-      else if(r.aviso){ aviso(`${E(p.cliente)} (#${Number(p.numero)||0}): ${E(r.aviso)}`, '#b42318'); }
-      else { lista.push(p); salvar(); aviso(`✔ ${E(p.cliente)} (#${Number(p.numero)||0}) adicionado — ${(p.itens||[]).map(x=>(Number(x.quantidade)||1)+'× '+E(x.nome)).join(', ')}`, '#1a7f37'); desenhar(p.id); }
-    }catch(e){ aviso(E(e.message), '#b42318'); }
-    document.getElementById('cfCod').value = ''; ocupado = false;
-    if(!daCamera) document.getElementById('cfCod').focus();
+    const m = String(cod||'').match(RX); if(!m){ if(!daCamera && String(cod||'').trim()) aviso_('Não achei um código de rastreio nesta leitura. Leia de novo ou digite (ex.: AA123456789BR).', '#b42318'); return; }
+    const rast = m[0].toUpperCase();
+    const l = lista.find(x=> String(x.rastreio).toUpperCase()===rast); if(l){ entrou(l); return; }          // já na lista: aviso na hora
+    const c = cache.get(rast); if(c){ entrou(c.p, c.aviso); return; }                                       // pacote do dia: sem rede
+    if(voo.has(rast)) return; voo.add(rast);                                                                 // desconhecido: consulta o servidor sem travar a leitura
+    try{ const r = await olApi('postagem_buscar', { codigo: rast }); cache.set(rast, { p:r.pedido, aviso:r.aviso||'' }); entrou(r.pedido, r.aviso); }catch(e){ if(!daCamera || !avisou.get('x'+rast)){ avisou.set('x'+rast, 1); aviso_(E(e.message), '#b42318'); } }
+    voo.delete(rast);
   }
   async function gerar(){
     if(!lista.length) return; const b = document.getElementById('cfGerar');
@@ -1149,20 +1151,22 @@ async function olConferencia(){
         ${(r.recusados||[]).length?`<div class="sub" style="margin-top:8px;">Não entraram: ${(r.recusados||[]).map(x=>'#'+Number(x.numero)+' ('+E(x.motivo)+')').join(', ')}</div>`:''}
         <div style="margin-top:46px;display:flex;gap:40px;"><div style="flex:1;border-top:1px solid #000;padding-top:4px;">Entregue por (Vilaça)</div><div style="flex:1;border-top:1px solid #000;padding-top:4px;">Recebido por (Correios) — data e carimbo</div></div>`);
       lista = []; salvar(); desenhar();
-      aviso(`✔ Conferência <b>${E(r.lote)}</b> gerada: ${(r.feitos||[]).length} pacote(s) liberado(s).${(r.recusados||[]).length?' '+(r.recusados||[]).length+' não entrou(ram).':''}`, '#1a7f37');
+      aviso_(`✔ Conferência <b>${E(r.lote)}</b> gerada: ${(r.feitos||[]).length} pacote(s) liberado(s).${(r.recusados||[]).length?' '+(r.recusados||[]).length+' não entrou(ram).':''}`, '#1a7f37');
       dia();
-    }catch(e){ aviso(E(e.message), '#b42318'); if(b) b.disabled = false; }
+    }catch(e){ aviso_(E(e.message), '#b42318'); if(b) b.disabled = false; }
   }
-  document.getElementById('cfBuscar').onclick = ()=> adicionar(document.getElementById('cfCod').value);
-  document.getElementById('cfCod').addEventListener('keydown', ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); adicionar(ev.target.value); } });
+  document.getElementById('cfBuscar').onclick = ()=>{ const i = document.getElementById('cfCod'); adicionar(i.value); i.value = ''; i.focus(); };
+  document.getElementById('cfCod').addEventListener('keydown', ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); const v = ev.target.value; ev.target.value = ''; adicionar(v); } });
   document.getElementById('cfCam').onclick = async ()=>{
     if(__olCamStop){ __olCamStop(); __olCamStop = null; document.getElementById('cfVideo').style.display = 'none'; return; }
     if(!('BarcodeDetector' in window)){ showToast('Este navegador não lê código pela câmera. Use o leitor ou digite o código.', 6000); return; }
     try{
       const det = new BarcodeDetector({ formats:['qr_code','data_matrix','code_128'] });
-      const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' } }); const v = document.getElementById('cfVideo'); v.srcObject = stream; v.style.display = 'block'; await v.play();
-      let vivo = true; __olCamStop = ()=>{ vivo = false; stream.getTracks().forEach(t=>t.stop()); };
-      const ciclo = async ()=>{ if(!vivo) return; try{ if(!ocupado){ const cods = await det.detect(v); if(cods.length){ const t = cods[0].rawValue || ''; if(/[A-Za-z]{2}\d{9}[A-Za-z]{2}/.test(t)) await adicionar(t, true); } } }catch(e){} setTimeout(ciclo, 500); };
+      const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment', width:{ ideal:960 }, height:{ ideal:540 }, frameRate:{ ideal:24 } } }); const v = document.getElementById('cfVideo'); v.srcObject = stream; v.style.display = 'block'; await v.play();
+      let vivo = true, lendo = false; __olCamStop = ()=>{ vivo = false; stream.getTracks().forEach(t=>t.stop()); };
+      const ciclo = async ()=>{ if(!vivo) return;
+        if(!lendo && v.readyState >= 2){ lendo = true; try{ const cods = await det.detect(v); for(const k of cods){ const t = k.rawValue || ''; if(RX.test(t)) adicionar(t, true); } }catch(e){} lendo = false; }
+        setTimeout(ciclo, 120); };   // a leitura não espera a rede: o pacote entra na hora (ver adicionar)
       ciclo();
     }catch(e){ showToast('Não consegui abrir a câmera: ' + e.message, 6000); }
   };
