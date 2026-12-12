@@ -215,6 +215,14 @@ const SUPABASE_URL = window.SUPABASE_URL;        // vem de supabase-config.js
 const SUPABASE_ANON_KEY = window.SUPABASE_ANON_KEY;  // vem de supabase-config.js
 const API_URL = SUPABASE_URL + "/functions/v1/site-admin";
 let currentUser = null, __senha = null, INIT = null, currentTab = 'resumo';
+let ONLINE = { painel:false };  // Vilaça On Line (R-266): a seção só aparece quando site_config 'online'.painel = true
+const ONLINE_URL = SUPABASE_URL + "/functions/v1/online-api";
+async function apiOnline(op, dados={}){
+  const r = await fetch(ONLINE_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, senha: __senha, ...dados }) });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok || j.error) throw new Error(j.error || 'Não foi possível falar com o servidor.');
+  return j;
+}
 const $ = (s, el=document) => el.querySelector(s);
 const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -373,6 +381,7 @@ function abrirProduto(id){
       <div><label class="f" for="eP_aros">Números de aro oferecidos (separe por vírgula)</label><input class="inp" id="eP_aros" value="${escapeHtml((s.numerosAro&&s.numerosAro.length?s.numerosAro:p.numerosAro||[]).join(', '))}" placeholder="Ex.: 12, 13, 14, 15, 16"></div>
       <div><label class="f" for="eP_prazo">Prazo de produção (sob encomenda)</label><input class="inp" id="eP_prazo" value="${escapeHtml(s.prazoEncomenda||'')}" placeholder="Ex.: 10 dias úteis"></div>
     </div></div>
+    <div class="bloco" id="eP_onl" style="display:none;"></div>
     <div class="bloco"><div class="section-label">Peça de segunda mão</div>
     <p class="dica" style="margin-top:-4px;">Só aparece no site Reforma Joias, quando a loja que vende for a Reforma.</p>
     <div class="grid g3">
@@ -399,6 +408,7 @@ function abrirProduto(id){
       <button class="btn btn-accent" id="eP_salvar">${ic('check',14)} Salvar produto</button>
     </div>`);
   $('#eP_salvar').addEventListener('click', ()=> salvarProduto(p));
+  if(ONLINE.painel) montarOnline(p);
   $('#eP_lojasAuto').addEventListener('change', e=>{ const b=$('#eP_lojas'); b.style.opacity=e.target.checked?'.5':''; b.style.pointerEvents=e.target.checked?'none':''; });
   $('#eP_market').addEventListener('click', ()=> abrirVincularMarketplace([p.id]));
   $$('#eP_fotos [data-ft]').forEach(b=> b.addEventListener('click', ()=> acaoFoto(p, b.dataset.ft, b.dataset.acao)));
@@ -439,6 +449,67 @@ async function acaoFoto(p, fotoId, acao){
 }
 function htmlParaTexto(h){ return String(h).replace(/<br\s*\/?>/gi,'\n').replace(/<\/p>\s*<p>/gi,'\n\n').replace(/<\/?p>/gi,'').replace(/<strong>(.*?)<\/strong>/gi,'**$1**').replace(/<b>(.*?)<\/b>/gi,'**$1**').replace(/<[^>]+>/g,'').trim(); }
 function textoParaHtml(t){ return t.trim().split(/\n{2,}/).map(par=>'<p>'+escapeHtml(par).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')+'</p>').join('\n'); }
+// ---- Vilaça On Line (R-266): Venda (padrão) / Promoção / Live no cadastro da peça. O cadastro do produto não muda; a campanha fica por cima. ----
+const fmtBr = iso => iso ? new Date(iso).toLocaleString('pt-BR',{ timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
+async function montarOnline(p){
+  const box = $('#eP_onl'); if(!box) return;
+  box.style.display = '';
+  const lj = lojasVenda().filter(l=>Number((p.estoquePorLoja||{})[l.id]||0)>0);
+  box.innerHTML = `<div class="section-label">Vilaça On Line · onde a peça aparece</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 22px;">
+      <label class="chkl"><input type="radio" name="eO_t" value="venda" checked> Venda (padrão)</label>
+      <label class="chkl"><input type="radio" name="eO_t" value="promocao"> Promoção</label>
+      <label class="chkl"><input type="radio" name="eO_t" value="live"> Live</label>
+    </div>
+    <p class="dica" id="eO_dica">Venda usa o preço normal do cadastro. Promoção e Live têm preço digitado à mão, quantidade, loja de origem e tempo ativo; a quantidade sai do estoque da loja e a sobra volta sozinha no fim.</p>
+    <div id="eO_campos" style="display:none;">
+      <div class="grid g3">
+        <div><label class="f" for="eO_preco">Preço da campanha (R$)</label><input class="inp" id="eO_preco" inputmode="decimal" placeholder="${escapeHtml(numBR(p.precoVenda))}"></div>
+        <div><label class="f" for="eO_qtd">Quantidade</label><input class="inp" id="eO_qtd" inputmode="numeric" value="1"></div>
+        <div><label class="f" for="eO_loja">Loja de origem</label><select class="inp" id="eO_loja">${lj.length ? lj.map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)} (${Number(p.estoquePorLoja[l.id])} em estoque)</option>`).join('') : '<option value="">Nenhuma loja com estoque</option>'}</select></div>
+      </div>
+      <div class="grid g3">
+        <div><label class="f" for="eO_tempo" id="eO_tempoL">Tempo ativo</label><input class="inp" id="eO_tempo" inputmode="numeric" value="60"></div>
+        <div><label class="f" for="eO_un">Unidade</label><select class="inp" id="eO_un"><option value="1">minutos</option><option value="60" selected>horas</option><option value="1440">dias</option></select></div>
+      </div>
+      <div class="acoes-row"><div class="esq"></div><div>
+        <button class="btn btn-ghost" id="eO_criar" type="button">Só criar (ativar depois)</button>
+        <button class="btn btn-accent" id="eO_ativar" type="button">Criar e ativar agora</button></div></div>
+    </div>
+    <div id="eO_lista"></div>`;
+  $$('input[name=eO_t]').forEach(r=> r.addEventListener('change', ()=>{
+    const t = document.querySelector('input[name=eO_t]:checked').value;
+    $('#eO_campos').style.display = t==='venda' ? 'none' : '';
+    $('#eO_tempoL').textContent = t==='live' ? 'Tempo ativo (vazio = até eu encerrar)' : 'Tempo ativo';
+  }));
+  const criar = async (ativar)=>{
+    const t = document.querySelector('input[name=eO_t]:checked').value; if(t==='venda') return;
+    const tempo = $('#eO_tempo').value.trim();
+    try{
+      const r = await apiOnline('criar', { tipo:t, produto_id:p.id, preco_venda:num($('#eO_preco').value), quantidade:parseInt($('#eO_qtd').value)||0, loja_id:$('#eO_loja').value,
+        duracao_min: tempo==='' ? null : Math.round(Number(tempo.replace(',','.'))*Number($('#eO_un').value)), ativar });
+      toast(ativar ? 'Campanha ativa. A quantidade saiu do estoque da loja.' : 'Campanha criada (ainda não ativa).'); listaOnline(p);
+    }catch(e){ toast(e.message); }
+  };
+  $('#eO_criar').addEventListener('click', ()=>criar(false));
+  $('#eO_ativar').addEventListener('click', ()=>criar(true));
+  listaOnline(p);
+}
+async function listaOnline(p){
+  const el = $('#eO_lista'); if(!el) return;
+  try{
+    const r = await apiOnline('listar');
+    const meus = (r.campanhas||[]).filter(c=> (c.ativa || !c.encerrada_em) && (c.itens||[]).some(i=>i.produto_id===p.id));
+    el.innerHTML = meus.length ? `<div class="section-label" style="margin-top:12px;">Campanhas desta peça</div>` + meus.map(c=>{ const i = c.itens.find(x=>x.produto_id===p.id);
+      return `<div class="kv" style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin:4px 0;"><span><b>${c.tipo==='live'?'Live':'Promoção'}</b> · R$ ${escapeHtml(numBR(i.preco_venda))} · ${i.quantidade} peça(s) · ${c.ativa ? 'ativa'+(c.fim?' até '+fmtBr(c.fim):' até encerrar') : 'criada, não ativa'}</span>
+        <span>${c.ativa ? '' : `<button class="btn btn-ghost" data-eo="ativar" data-id="${escapeHtml(c.id)}" type="button">Ativar</button> `}<button class="btn btn-ghost" data-eo="encerrar" data-id="${escapeHtml(c.id)}" type="button">${c.ativa?'Encerrar agora':'Descartar'}</button></span></div>`; }).join('') : '';
+    $$('#eO_lista [data-eo]').forEach(b=> b.addEventListener('click', async ()=>{
+      try{ await apiOnline(b.dataset.eo, { id:b.dataset.id }); toast(b.dataset.eo==='ativar' ? 'Campanha ativa.' : 'Campanha encerrada; a sobra voltou ao estoque da loja.'); listaOnline(p); }
+      catch(e){ toast(e.message); }
+    }));
+  }catch(e){ el.innerHTML = `<p class="dica">${escapeHtml(e.message)}</p>`; }
+}
+
 async function salvarProduto(p){
   if(!$('#eP_lojasAuto').checked && !$$('.eP_lj').some(c=>c.checked)){ toast('Marque pelo menos uma loja que vende, ou Automático.'); return; }
   const site = {
@@ -716,6 +787,7 @@ window.addEventListener('message', async ev=>{
     currentUser = d.user; __senha = currentUser ? currentUser.senha : null;
     try{ INIT = await api('init'); }
     catch(e){ $('#resumoBox').innerHTML = htmlErro(e.message); return; }
+    try{ ONLINE = await apiOnline('config'); }catch(e){ ONLINE = { painel:false }; }   // desligado/sem permissão/sem função: a seção nem aparece
     preencherSelects();
     const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, { id:'config', label:'Configurações' } ];
     parent.postMessage({ type:'tabs', modulo:'site', tabs, active:'resumo' }, '*');
