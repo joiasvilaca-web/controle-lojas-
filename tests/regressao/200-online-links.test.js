@@ -39,7 +39,7 @@ module.exports = { casos: [
   t.ok(!/campanha|itens|preco|produtos_estoque/.test(faixa), 'a faixa nunca toca peças nem preços');
   t.ok(/agendada_para/.test(api) && /não pode ser no passado/.test(api) && /if \(!bruto\) agendada = null/.test(api), 'live_salvar: grava, limpa se vazio, recusa passado');
   t.ok(/indicacaoDe\(p\)/.test(api) && /origem_link/.test(api), 'lista do painel mostra a indicação');
-  t.ok(/\^cartao:\(\[a-z0-9-\]\{1,40\}\)\$/.test(ck) && /v === "cliente"/.test(ck) && /cont\[p\.base\] > 1 && p\.abrev/.test(ck), 'indicação só "cliente" ou cartao:<apelido de vendedora ativa>');
+  t.ok(/\^cartao:\(\[a-z0-9-\]\{1,40\}\)\$/.test(ck) && /v === "cliente"/.test(ck) && /\(cont\[p\.base\] > 1 \|\| RES\.includes\(p\.base\)\) && p\.abrev/.test(ck), 'indicação só "cliente" ou cartao:<apelido de vendedora ativa>');
   t.ok(/indicacaoValida\(b\.indicacao, cfg\)[\s\S]{0,200}update\(\{ origem_link: ind \}\)/.test(ck) && /catch \(e\) \{ console\.error\("indicação"/.test(ck), 'grava origem_link sem nunca bloquear a compra');
   t.ok(/"loja-on-line", "minha-conta", "live", "live-agenda"\]/.test(cp), 'estatística aceita as 4 chaves novas');
   [pub, api.split('R-274')[0] ? api : api].forEach(() => {});
