@@ -2,6 +2,27 @@
 <html lang="pt-BR" data-ds>
 <head>
 <script src="supabase-config.js"></script>
+<script>
+/* R-275 (12/12): vilaca.app puro abre a Loja On Line (só com a chave "raiz" ligada). A equipe NUNCA é desviada: sessão salva, marca de equipe, app instalado ou ?gestao abrem o sistema; na dúvida (erro, demora) também. /gestao e /index.html nunca consultam nada. */
+(function(){
+  try{
+    var cam = window.__CAMINHO_TESTE || location.pathname;
+    if(cam !== '/' || /[?&]gestao(&|=|$)/.test(location.search)) return;
+    if(localStorage.getItem('vilaca_equipe') === '1' || localStorage.getItem('vilaca_sessao_v2')) return;
+    if(window.navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)) return;
+    var KEY = 'vilaca_raiz_v1', c = null; try{ c = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){}
+    if(c && Date.now() - c.t < 600000){ if(c.v) location.replace('/loja'); return; }
+    var st = document.createElement('style'); st.id = 'raizEspera'; st.textContent = 'html{visibility:hidden !important;background:#5A1633}'; document.head.appendChild(st);
+    var solta = function(){ var e = document.getElementById('raizEspera'); if(e) e.remove(); };
+    var ac = window.AbortController ? new AbortController() : null, tm = setTimeout(function(){ if(ac) ac.abort(); solta(); }, 2500);
+    fetch(window.SUPABASE_URL + '/functions/v1/online-public', { method:'POST', signal: ac ? ac.signal : undefined, headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:'raiz' }) })
+      .then(function(r){ return r.json(); }).then(function(j){
+        clearTimeout(tm); var v = !!(j && j.raiz === true); try{ localStorage.setItem(KEY, JSON.stringify({ v:v, t:Date.now() })); }catch(e){}
+        if(v) location.replace('/loja'); else solta();
+      }).catch(function(){ clearTimeout(tm); solta(); });
+  }catch(e){ var x = document.getElementById('raizEspera'); if(x) x.remove(); }
+})();
+</script>
 <script src="tema.js"></script>
 <script src="leitor-codigo.js"></script>
 <script src="maiusculas.js"></script>
@@ -1074,6 +1095,7 @@ function salvarSessao(){
       modulo: moduloAtual,
       expiraEm: Date.now() + SESSAO_VALIDADE_MS,
     }));
+    localStorage.setItem('vilaca_equipe', '1');   // R-275: este aparelho é da equipe (fica mesmo depois de sair)
   }catch(e){ /* se o navegador bloquear storage, só não persiste */ }
 }
 function lerSessao(){
@@ -2536,12 +2558,28 @@ function definirBadgeReforma(n){
   b.textContent = __badgeReforma>99 ? '99+' : String(__badgeReforma);
 }
 /** Aviso para a loja: busca na reforma-api quantos pedidos do Serviço On Line esperam alguém (no máximo 1 vez por minuto). */
+/* R-273 (12/12, Felipe): com a chave do Vilaça On Line ligada (site_config online.painel) o card vira "ON LINE" e a bolinha soma a Loja On Line. Desligada: tudo como antes. */
+let __onlinePainel = null, __onlinePainelEm = 0;
+function aplicarCardOnline(){
+  if(!__onlinePainel) return;
+  const card = document.querySelector('#vendasHomeBotoes [data-grupo="pdvg"][data-sub="reforma"]'); if(!card) return;
+  const t = card.querySelector('.gc-title'), d = card.querySelector('.gc-desc');
+  if(t) t.textContent = 'ON LINE'; if(d) d.textContent = 'Serviço, fabricação, promoção e loja on line num painel só.';
+}
+async function onlineApiShell(op){
+  const r = await fetch(SUPABASE_URL + '/functions/v1/online-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, senha: __gatewaySenha }) });
+  const j = await r.json().catch(()=>null); if(!r.ok || !j || j.error) throw new Error('sem acesso'); return j;
+}
 async function verificarAvisoReforma(){
+  aplicarCardOnline();
   if(!currentUser || !__gatewaySenha || Date.now() - __badgeReformaEm < 60000) return;
   __badgeReformaEm = Date.now();
   try{
     const r = await fetch(SUPABASE_URL + '/functions/v1/reforma-vinculo', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op:'resumoAvisos', params:{}, senha: __gatewaySenha }) });
-    const j = await r.json(); if(j && j.ok) definirBadgeReforma(j.total);
+    const j = await r.json(); let total = (j && j.ok) ? Number(j.total)||0 : null;
+    if(__onlinePainel === null || Date.now() - __onlinePainelEm > 600000){ __onlinePainelEm = Date.now(); try{ __onlinePainel = !!(await onlineApiShell('config')).painel; }catch(e){ __onlinePainel = false; } }
+    if(__onlinePainel){ aplicarCardOnline(); try{ const f = await onlineApiShell('painel_fila'); if(total !== null) total += Number(f.pendentes)||0; }catch(e){} }
+    if(total !== null) definirBadgeReforma(total);
   }catch(e){}
 }
 let __badgeGastos = 0;      // contas vencidas/vencendo hoje (preenchido por verificarAlertaGastos)

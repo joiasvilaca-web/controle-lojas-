@@ -1,0 +1,148 @@
+// online-public — Vilaça On Line, bloco 3: API PÚBLICA da loja unificada (/loja). R-268.
+// Só devolve campos públicos (nunca custo, fornecedor, fiscal). Tudo atrás da chave site_config 'online'.ligada:
+// com ligada=false responde { ligada:false } e nada mais. Só lê; não grava nada.
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+const num = (v: any) => { const n = Number(v); return isFinite(n) ? n : 0; };
+const LOJA_REFORMA = "loja_rj";
+const CAMPOS = ["site", "nome", "categoriaId", "subcategoriaId", "estoquePorLoja", "fotos", "precoVenda", "numerosAro", "codigoInterno", "vendavel", "promocao"];
+const SELECT = "id,updated_at," + CAMPOS.map((c) => `${c}:payload->${c}`).join(",");
+const slugify = (s: string) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+function nomeBonito(s: string) {
+  if (!s || s !== s.toUpperCase()) return s || "";
+  const minus = new Set(["de", "da", "do", "das", "dos", "e", "em", "com", "para", "a", "o"]);
+  return s.toLowerCase().split(" ").map((w, i) => (i > 0 && minus.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
+}
+
+// Produtos publicados (cache de 1 min). Campanhas e reservas NÃO ficam em cache: mudam a todo instante.
+let cache: { t: number; produtos: any[]; cats: any[] } | null = null;
+async function produtos() {
+  if (cache && Date.now() - cache.t < 60_000) return cache;
+  const todos: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("produtos_estoque").select(SELECT).eq("payload->site->>publicado", "true").range(from, from + 999);
+    if (error) throw error;
+    for (const r of data || []) { const payload: any = {}; for (const c of CAMPOS) if (r[c] !== null && r[c] !== undefined) payload[c] = r[c]; todos.push({ id: r.id, updated_at: r.updated_at, payload }); }
+    if (!data || data.length < 1000) break;
+  }
+  const { data: cfg } = await sb.from("gestao_config").select("categorias:payload->produtosOtica->categorias").eq("id", "config").single();
+  cache = { t: Date.now(), produtos: todos, cats: (cfg as any)?.categorias || [] };
+  return cache;
+}
+// Vilaça: qualquer peça publicada e vendável que não seja só da Reforma Joias (R-267: Reforma fica fora).
+function visivel(p: any) {
+  const s = p.site || {};
+  if (!(s.publicado === true && p.vendavel !== false)) return false;
+  const est = p.estoquePorLoja || {};
+  const marcadas: string[] = s.lojasAuto ? Object.keys(est).filter((l) => num(est[l]) > 0) : Array.isArray(s.lojaIds) && s.lojaIds.length ? s.lojaIds : s.lojaId ? [s.lojaId] : [];
+  return !marcadas.length ? !s.lojasAuto : marcadas.some((l) => l !== LOJA_REFORMA);
+}
+const parcela = (preco: number, min: number) => { const total = preco * 1.2; let n = 12; if (min > 0) n = Math.min(12, Math.floor(total / min)); return n >= 2 ? { n, valor: Math.round((total / n) * 100) / 100 } : null; };
+
+async function carregar() {
+  const [{ cats, produtos: lista }, { data: res }, { data: camps }, { data: site }] = await Promise.all([
+    produtos().then((c) => ({ cats: c.cats, produtos: c.produtos })),
+    sb.from("estoque_reservas").select("produto_id,loja_id,quantidade").eq("status", "ativa"),
+    sb.from("campanhas").select("*").eq("ativa", true),
+    sb.from("site_config").select("payload").eq("id", "site").maybeSingle(),
+  ]);
+  const agora = Date.now();
+  const vivas = (camps || []).filter((c: any) => !c.fim || new Date(c.fim).getTime() + num(c.tolerancia_min) * 60e3 > agora);
+  const { data: its } = vivas.length ? await sb.from("campanha_itens").select("*").in("campanha_id", vivas.map((c: any) => c.id)) : { data: [] };
+  return { cats, lista, res: res || [], vivas, its: its || [], parcMin: num((site as any)?.payload?.parcelaMinima) };
+}
+
+function montar(row: any, ctx: any, completo = false) {
+  const p = row.payload, s = p.site || {};
+  const cat = ctx.cats.find((c: any) => c.id === p.categoriaId);
+  const est = p.estoquePorLoja || {};
+  const reservado = (ctx.res as any[]).filter((r) => r.produto_id === row.id && r.loja_id !== LOJA_REFORMA).reduce((a, r) => a + num(r.quantidade), 0);
+  const estoque = Object.keys(est).filter((l) => l !== LOJA_REFORMA).reduce((a, l) => a + Math.floor(num(est[l])), 0);
+  const livre = estoque - reservado;
+  const fotos = (s.fotos && s.fotos.length ? s.fotos : p.fotos || []).filter((f: any) => typeof f === "string" || (f.tipo !== "video" && !f.ocultarSite)).map((f: any) => (typeof f === "string" ? f : f.siteUrl || f.driveUrl || f.url)).filter(Boolean);
+  let base = num(s.preco ?? p.precoVenda), precoDeB: any = s.precoDe;   // precoDeB: cópia local (não mexe no cache)
+  const pr = p.promocao, t = Date.now();   // mesma conta do site atual (R-213): promoção do produto dentro da janela
+  if (pr && !pr.encerrada && !(Date.parse(pr.inicio) > t) && !(Date.parse(pr.fim) <= t) && base > 0) {
+    const pp = pr.modo === "valor" && num(pr.valorVenda) > 0 ? Math.round(num(pr.valorVenda)) : Math.round(base * (1 - Math.min(100, Math.max(0, num(pr.desconto))) / 100));
+    if (pp > 0 && pp < base) { precoDeB = base; base = pp; }
+  }
+  const camp = (ctx.its as any[]).find((i) => i.produto_id === row.id && i.liberado !== false && num(i.quantidade) - num(i.vendidos) > 0 && ctx.vivas.some((c: any) => c.id === i.campanha_id));
+  const c = camp ? ctx.vivas.find((x: any) => x.id === camp.campanha_id) : null;
+  let selo = "", seloTexto = "", sub = "", preco = base, precoDe: number | null = precoDeB && num(precoDeB) > base ? num(precoDeB) : null, restam: number | null = null, fim: string | null = null, disponivel = true;
+  if (camp && c) {
+    selo = c.tipo === "live" ? "live" : "promocao"; seloTexto = c.tipo === "live" ? "Ao vivo" : "Promoção";
+    preco = num(camp.preco_venda); precoDe = num(camp.preco_cheio) > preco ? num(camp.preco_cheio) : (base > preco ? base : null);
+    restam = num(camp.quantidade) - num(camp.vendidos); fim = c.fim || null; sub = `restam ${restam}`;
+  } else if (s.entrega === "producao") {
+    selo = "producao"; seloTexto = "Feita para você"; sub = `a partir de ${Math.max(10, Math.floor(num(s.prazoMinDias) || 10))} dias`;
+  } else if (livre > 0) { selo = "pronta"; seloTexto = "Pronta entrega"; }
+  else { disponivel = false; sub = "Esgotado"; }
+  const pc = disponivel ? parcela(preco, ctx.parcMin) : null;
+  const out: any = { id: row.id, slug: s.slug || slugify(p.nome) + "-" + String(row.id).slice(-4), nome: s.nome || nomeBonito(p.nome), preco, precoDe, selo, seloTexto, sub, restam, fim, disponivel,
+    parcela: pc, foto: fotos[0] || null, categoria: cat ? nomeBonito(cat.nome) : "", categoriaSlug: cat ? slugify(cat.nome) : "", ordem: num(s.ordem), destaque: !!s.destaque };
+  if (completo) {
+    const txt = String(s.descricao || "").replace(/<\/p>|<br\s*\/?>/gi, "\n\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    Object.assign(out, { fotos, descricao: txt, numerosAro: (p.numerosAro || []).length ? p.numerosAro : (s.numerosAro || []), personalizavel: !!s.personalizavel, prazoMinDias: s.entrega === "producao" ? Math.max(10, Math.floor(num(s.prazoMinDias) || 10)) : null });
+  }
+  return out;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  let body: any;
+  try { body = await req.json(); } catch { return json({ error: "json inválido" }, 400); }
+  try {
+    const { data: ch } = await sb.from("site_config").select("payload").eq("id", "online").maybeSingle();
+    // R-275: vilaca.app puro abre a loja? Só com a loja ligada E a chave "raiz" ligada; responde só isso (nada mais)
+    if (body.op === "raiz") return json({ raiz: (ch as any)?.payload?.ligada === true && (ch as any)?.payload?.raiz === true });
+    if (!ch || (ch as any).payload?.ligada !== true) return json({ ligada: false });
+    // R-274: faixa da página de links (/cliente) — só a live (título e data; nunca peças nem preços antes da hora). Leve, sem carregar a loja.
+    if (body.op === "faixa") {
+      const { data: ao } = await sb.from("lives").select("titulo").eq("status", "ao_vivo").limit(1);
+      if (ao && ao.length) return json({ ligada: true, live: { estado: "ao_vivo", titulo: String(ao[0].titulo || "").slice(0, 120) } });
+      const { data: pr } = await sb.from("lives").select("titulo,agendada_para").eq("status", "rascunho").gt("agendada_para", new Date().toISOString()).order("agendada_para", { ascending: true }).limit(1);
+      if (pr && pr.length && pr[0].agendada_para) return json({ ligada: true, live: { estado: "programada", titulo: String(pr[0].titulo || "").slice(0, 120), quando: pr[0].agendada_para } });
+      return json({ ligada: true, live: { estado: "nenhuma" } });
+    }
+    const ctx = await carregar();
+    const base = ctx.lista.filter((r: any) => visivel(r.payload));
+
+    if (body.op === "vitrine") {
+      let l = base.map((r: any) => montar(r, ctx));
+      const categorias = [...new Map(l.filter((p: any) => p.categoriaSlug).map((p: any) => [p.categoriaSlug, p.categoria])).entries()].map(([slug, nome]) => ({ slug, nome }));
+      if (body.categoria) l = l.filter((p: any) => p.categoriaSlug === String(body.categoria));
+      if (body.soPronta === true) l = l.filter((p: any) => p.selo === "pronta");
+      const peso: Record<string, number> = { live: 0, promocao: 1, pronta: 2, producao: 3, "": 4 };
+      l.sort((a: any, b: any) => (Number(b.disponivel) - Number(a.disponivel)) || (peso[a.selo] - peso[b.selo]) || (Number(!!b.foto) - Number(!!a.foto)) || (b.ordem - a.ordem) || (Number(b.destaque) - Number(a.destaque)) || (b.preco - a.preco));
+      // faixa de destaque: live no ar > promoção valendo > nada
+      let destaque: any = null;
+      const live = ctx.vivas.find((c: any) => c.tipo === "live");
+      const promo = ctx.vivas.find((c: any) => c.tipo === "promocao");
+      if (live) destaque = { tipo: "live", nome: live.nome, pecas: ctx.its.filter((i: any) => i.campanha_id === live.id && i.liberado !== false).length, href: "/live" };
+      else if (promo) {
+        const it = ctx.its.find((i: any) => i.campanha_id === promo.id);
+        const card = it && it.produto_id ? base.map((r: any) => ({ r, o: montar(r, ctx) })).find((x: any) => x.r.id === it.produto_id) : null;
+        if (it) destaque = { tipo: "promocao", nome: it.nome, preco: num(it.preco_venda), precoDe: num(it.preco_cheio) > num(it.preco_venda) ? num(it.preco_cheio) : null, restam: num(it.quantidade) - num(it.vendidos), fim: promo.fim || null, slug: card ? card.o.slug : null, foto: card ? card.o.foto : null };
+      }
+      const off = Math.max(0, num(body.offset)), lim = Math.min(60, Math.max(1, num(body.limit) || 24));
+      return json({ ligada: true, destaque, categorias, total: l.length, produtos: l.slice(off, off + lim) });
+    }
+    if (body.op === "peca") {
+      const row = base.find((r: any) => montar(r, ctx).slug === String(body.slug) || r.id === body.id);
+      if (!row) return json({ error: "Peça não encontrada" }, 404);
+      const peca = montar(row, ctx, true);
+      const rel = base.filter((r: any) => r.id !== row.id && r.payload.categoriaId === row.payload.categoriaId).map((r: any) => montar(r, ctx)).filter((p: any) => p.disponivel && p.foto).slice(0, 4);
+      return json({ ligada: true, peca, relacionados: rel });
+    }
+    return json({ error: "op desconhecida" }, 400);
+  } catch (e) {
+    return json({ error: "Loja indisponível no momento." }, 500);
+  }
+});

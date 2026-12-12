@@ -196,6 +196,15 @@
   <div id="mkBox"><div class="empty"><span class="ico-slot" data-ico="carrinho" data-tam="28"></span><b>Contas por loja</b>Aperte “Carregar marketplaces” para ver e editar as contas de cada loja.</div></div>
 </div>
 
+<!-- ============ LIVES (Vilaça On Line, R-271) ============ -->
+<div class="tab-content" id="tab-lives">
+  <div class="page-head">
+    <div><h1 class="page-title">Lives</h1><p class="page-sub">Crie a live, cadastre as peças (do estoque ou na hora), libere cada peça quando falar dela e acompanhe quem está pagando e a fila. A cliente assiste e compra em vilaca.app/live.</p></div>
+    <div class="page-actions"><button class="btn btn-accent" id="btnNovaLive">Nova live</button></div>
+  </div>
+  <div id="livesBox"><div class="empty"><b>Lives</b>Carregando…</div></div>
+</div>
+
 <!-- ============ CONFIGURAÇÕES ============ -->
 <div class="tab-content" id="tab-config">
   <div class="page-head">
@@ -215,6 +224,14 @@ const SUPABASE_URL = window.SUPABASE_URL;        // vem de supabase-config.js
 const SUPABASE_ANON_KEY = window.SUPABASE_ANON_KEY;  // vem de supabase-config.js
 const API_URL = SUPABASE_URL + "/functions/v1/site-admin";
 let currentUser = null, __senha = null, INIT = null, currentTab = 'resumo';
+let ONLINE = { painel:false };  // Vilaça On Line (R-266): a seção só aparece quando site_config 'online'.painel = true
+const ONLINE_URL = SUPABASE_URL + "/functions/v1/online-api";
+async function apiOnline(op, dados={}){
+  const r = await fetch(ONLINE_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, senha: __senha, ...dados }) });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok || j.error) throw new Error(j.error || 'Não foi possível falar com o servidor.');
+  return j;
+}
 const $ = (s, el=document) => el.querySelector(s);
 const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -373,6 +390,7 @@ function abrirProduto(id){
       <div><label class="f" for="eP_aros">Números de aro oferecidos (separe por vírgula)</label><input class="inp" id="eP_aros" value="${escapeHtml((s.numerosAro&&s.numerosAro.length?s.numerosAro:p.numerosAro||[]).join(', '))}" placeholder="Ex.: 12, 13, 14, 15, 16"></div>
       <div><label class="f" for="eP_prazo">Prazo de produção (sob encomenda)</label><input class="inp" id="eP_prazo" value="${escapeHtml(s.prazoEncomenda||'')}" placeholder="Ex.: 10 dias úteis"></div>
     </div></div>
+    <div class="bloco" id="eP_onl" style="display:none;"></div>
     <div class="bloco"><div class="section-label">Peça de segunda mão</div>
     <p class="dica" style="margin-top:-4px;">Só aparece no site Reforma Joias, quando a loja que vende for a Reforma.</p>
     <div class="grid g3">
@@ -399,6 +417,7 @@ function abrirProduto(id){
       <button class="btn btn-accent" id="eP_salvar">${ic('check',14)} Salvar produto</button>
     </div>`);
   $('#eP_salvar').addEventListener('click', ()=> salvarProduto(p));
+  if(ONLINE.painel) montarOnline(p);
   $('#eP_lojasAuto').addEventListener('change', e=>{ const b=$('#eP_lojas'); b.style.opacity=e.target.checked?'.5':''; b.style.pointerEvents=e.target.checked?'none':''; });
   $('#eP_market').addEventListener('click', ()=> abrirVincularMarketplace([p.id]));
   $$('#eP_fotos [data-ft]').forEach(b=> b.addEventListener('click', ()=> acaoFoto(p, b.dataset.ft, b.dataset.acao)));
@@ -439,6 +458,199 @@ async function acaoFoto(p, fotoId, acao){
 }
 function htmlParaTexto(h){ return String(h).replace(/<br\s*\/?>/gi,'\n').replace(/<\/p>\s*<p>/gi,'\n\n').replace(/<\/?p>/gi,'').replace(/<strong>(.*?)<\/strong>/gi,'**$1**').replace(/<b>(.*?)<\/b>/gi,'**$1**').replace(/<[^>]+>/g,'').trim(); }
 function textoParaHtml(t){ return t.trim().split(/\n{2,}/).map(par=>'<p>'+escapeHtml(par).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')+'</p>').join('\n'); }
+// ---- Vilaça On Line (R-266): Venda (padrão) / Promoção / Live no cadastro da peça. O cadastro do produto não muda; a campanha fica por cima. ----
+const s_ent = p => (p.site && p.site.entrega) || 'estoque';
+const fmtBr = iso => iso ? new Date(iso).toLocaleString('pt-BR',{ timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
+async function montarOnline(p){
+  const box = $('#eP_onl'); if(!box) return;
+  box.style.display = '';
+  const lj = lojasVenda().filter(l=>Number((p.estoquePorLoja||{})[l.id]||0)>0);
+  box.innerHTML = `<div class="section-label">Vilaça On Line · onde a peça aparece</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 22px;">
+      <label class="chkl"><input type="radio" name="eO_t" value="venda" checked> Venda (padrão)</label>
+      <label class="chkl"><input type="radio" name="eO_t" value="promocao"> Promoção</label>
+      <label class="chkl"><input type="radio" name="eO_t" value="live"> Live</label>
+    </div>
+    <p class="dica" id="eO_dica">Venda usa o preço normal do cadastro. Promoção e Live têm preço digitado à mão, quantidade, loja de origem e tempo ativo; a quantidade sai do estoque da loja e a sobra volta sozinha no fim.</p>
+    <div id="eO_campos" style="display:none;">
+      <div class="grid g3">
+        <div><label class="f" for="eO_preco">Preço da campanha (R$)</label><input class="inp" id="eO_preco" inputmode="decimal" placeholder="${escapeHtml(numBR(p.precoVenda))}"></div>
+        <div><label class="f" for="eO_qtd">Quantidade</label><input class="inp" id="eO_qtd" inputmode="numeric" value="1"></div>
+        <div><label class="f" for="eO_loja">Loja de origem</label><select class="inp" id="eO_loja">${lj.length ? lj.map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)} (${Number(p.estoquePorLoja[l.id])} em estoque)</option>`).join('') : '<option value="">Nenhuma loja com estoque</option>'}</select></div>
+      </div>
+      <div class="grid g3">
+        <div><label class="f" for="eO_tempo" id="eO_tempoL">Tempo ativo</label><input class="inp" id="eO_tempo" inputmode="numeric" value="60"></div>
+        <div><label class="f" for="eO_un">Unidade</label><select class="inp" id="eO_un"><option value="1">minutos</option><option value="60" selected>horas</option><option value="1440">dias</option></select></div>
+      </div>
+      <div class="acoes-row"><div class="esq"></div><div>
+        <button class="btn btn-ghost" id="eO_criar" type="button">Só criar (ativar depois)</button>
+        <button class="btn btn-accent" id="eO_ativar" type="button">Criar e ativar agora</button></div></div>
+    </div>
+    <div id="eO_lista"></div>
+    <div class="section-label" style="margin-top:14px;">Como a peça é entregue</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 22px;">
+      <label class="chkl"><input type="radio" name="eO_e" value="estoque" ${s_ent(p)==='producao'?'':'checked'}> Em estoque (pronta entrega)</label>
+      <label class="chkl"><input type="radio" name="eO_e" value="producao" ${s_ent(p)==='producao'?'checked':''}> Produção (feita para você)</label>
+    </div>
+    <div id="eO_prod" style="${s_ent(p)==='producao'?'':'display:none;'}">
+      <div class="grid g3"><div><label class="f" for="eO_prazo">Prazo mínimo (dias, a partir do pagamento)</label><input class="inp" id="eO_prazo" inputmode="numeric" value="${(p.site&&p.site.prazoMinDias)||10}"></div></div>
+      <p class="dica">Só peça Vilaça (Reforma Joias fica fora). A cliente paga tudo antes; o pedido entra na agenda da fábrica (1 por dia) e a data de entrega é calculada na hora. Mínimo de 10 dias.</p>
+    </div>
+    <div class="acoes-row"><div class="esq"></div><div><button class="btn btn-ghost" id="eO_salvarEnt" type="button">Salvar entrega</button></div></div>`;
+  $$('input[name=eO_e]').forEach(r=> r.addEventListener('change', ()=>{ $('#eO_prod').style.display = document.querySelector('input[name=eO_e]:checked').value==='producao' ? '' : 'none'; }));
+  $('#eO_salvarEnt').addEventListener('click', async ()=>{
+    const ent = document.querySelector('input[name=eO_e]:checked').value;
+    try{
+      const r = await api('salvarProduto', { id:p.id, site:{ entrega:ent, prazoMinDias: ent==='producao' ? (parseInt($('#eO_prazo').value)||10) : null } });
+      p.site = r.site; $('#eP_enc').checked = !!r.site.sobEncomenda; $('#eP_prazo').value = r.site.prazoEncomenda || '';   // mantém o formulário principal coerente
+      if(ent==='producao') $('#eO_prazo').value = r.site.prazoMinDias;
+      toast(ent==='producao' ? 'Entrega: produção, mínimo de '+r.site.prazoMinDias+' dias.' : 'Entrega: em estoque (pronta entrega).'); renderProdutos();
+    }catch(e){ toast(e.message); }
+  });
+  $$('input[name=eO_t]').forEach(r=> r.addEventListener('change', ()=>{
+    const t = document.querySelector('input[name=eO_t]:checked').value;
+    $('#eO_campos').style.display = t==='venda' ? 'none' : '';
+    $('#eO_tempoL').textContent = t==='live' ? 'Tempo ativo (vazio = até eu encerrar)' : 'Tempo ativo';
+  }));
+  const criar = async (ativar)=>{
+    const t = document.querySelector('input[name=eO_t]:checked').value; if(t==='venda') return;
+    const tempo = $('#eO_tempo').value.trim();
+    try{
+      const r = await apiOnline('criar', { tipo:t, produto_id:p.id, preco_venda:num($('#eO_preco').value), quantidade:parseInt($('#eO_qtd').value)||0, loja_id:$('#eO_loja').value,
+        duracao_min: tempo==='' ? null : Math.round(Number(tempo.replace(',','.'))*Number($('#eO_un').value)), ativar });
+      toast(ativar ? 'Campanha ativa. A quantidade saiu do estoque da loja.' : 'Campanha criada (ainda não ativa).'); listaOnline(p);
+    }catch(e){ toast(e.message); }
+  };
+  $('#eO_criar').addEventListener('click', ()=>criar(false));
+  $('#eO_ativar').addEventListener('click', ()=>criar(true));
+  listaOnline(p);
+}
+async function listaOnline(p){
+  const el = $('#eO_lista'); if(!el) return;
+  try{
+    const r = await apiOnline('listar');
+    const meus = (r.campanhas||[]).filter(c=> (c.ativa || !c.encerrada_em) && (c.itens||[]).some(i=>i.produto_id===p.id));
+    el.innerHTML = meus.length ? `<div class="section-label" style="margin-top:12px;">Campanhas desta peça</div>` + meus.map(c=>{ const i = c.itens.find(x=>x.produto_id===p.id);
+      return `<div class="kv" style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin:4px 0;"><span><b>${c.tipo==='live'?'Live':'Promoção'}</b> · R$ ${escapeHtml(numBR(i.preco_venda))} · ${i.quantidade} peça(s) · ${c.ativa ? 'ativa'+(c.fim?' até '+fmtBr(c.fim):' até encerrar') : 'criada, não ativa'}</span>
+        <span>${c.ativa ? '' : `<button class="btn btn-ghost" data-eo="ativar" data-id="${escapeHtml(c.id)}" type="button">Ativar</button> `}<button class="btn btn-ghost" data-eo="encerrar" data-id="${escapeHtml(c.id)}" type="button">${c.ativa?'Encerrar agora':'Descartar'}</button></span></div>`; }).join('') : '';
+    $$('#eO_lista [data-eo]').forEach(b=> b.addEventListener('click', async ()=>{
+      try{ await apiOnline(b.dataset.eo, { id:b.dataset.id }); toast(b.dataset.eo==='ativar' ? 'Campanha ativa.' : 'Campanha encerrada; a sobra voltou ao estoque da loja.'); listaOnline(p); }
+      catch(e){ toast(e.message); }
+    }));
+  }catch(e){ el.innerHTML = `<p class="dica">${escapeHtml(e.message)}</p>`; }
+}
+
+
+/* ============================================================ LIVES (R-271) ============================================================ */
+const ST_LIVE = { rascunho:['Rascunho','b-info'], ao_vivo:['Ao vivo','b-danger'], encerrada:['Encerrada','b-info'] };
+let livesDados = [], liveAberta = null, livesTimer = null;
+function pararLives(){ clearTimeout(livesTimer); livesTimer = null; }
+async function renderLives(){
+  pararLives();
+  try{ const r = await apiOnline('lives_listar'); livesDados = r.lives || []; }
+  catch(e){ $('#livesBox').innerHTML = htmlErro(e.message); return; }
+  if(!liveAberta || !livesDados.some(l=>l.id===liveAberta)) liveAberta = (livesDados.find(l=>l.status==='ao_vivo') || livesDados[0] || {}).id || null;
+  desenharLives();
+  if(currentTab==='lives' && livesDados.some(l=>l.status==='ao_vivo')) livesTimer = setTimeout(renderLives, 8000);   // fila e "pagando" atualizam sozinhos
+}
+function desenharLives(){
+  const box = $('#livesBox');
+  if(!livesDados.length){ box.innerHTML = `<div class="empty"><b>Nenhuma live ainda</b>Aperte “Nova live” para começar.</div>`; return; }
+  const abertaL = livesDados.find(l=>l.id===liveAberta);
+  box.innerHTML = `<div class="chips" style="margin:6px 0 12px;">${livesDados.map(l=>`<button class="chip ${l.id===liveAberta?'on':''}" data-lv="${escapeHtml(l.id)}">${escapeHtml(l.titulo)} · ${ST_LIVE[l.status][0]}</button>`).join('')}</div>` + (abertaL ? htmlLive(abertaL) : '');
+  $$('#livesBox [data-lv]').forEach(b=> b.addEventListener('click', ()=>{ liveAberta = b.dataset.lv; desenharLives(); }));
+  $$('#livesBox [data-la]').forEach(b=> b.addEventListener('click', ()=> acaoLive(b.dataset.la, b.dataset.id, b.dataset.item)));
+}
+function htmlLive(l){
+  const st = ST_LIVE[l.status];
+  const acoes = l.status==='rascunho' ? `<button class="btn btn-accent" data-la="ao_vivo" data-id="${escapeHtml(l.id)}">Entrar ao vivo</button>`
+    : l.status==='ao_vivo' ? `<button class="btn btn-ghost" data-la="encerrada" data-id="${escapeHtml(l.id)}">Encerrar a live</button>` : '';
+  const itens = (l.itens||[]).map(i=>`<div class="kv" style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin:6px 0;flex-wrap:wrap;">
+      <span><b>Peça ${escapeHtml(i.codigo_curto||'')}</b> · ${escapeHtml(i.nome)} · ${brl(i.preco_venda)} · ${nomeLoja(i.loja_id)}<br><span class="dica">${i.restam} livre(s) de ${i.quantidade}${i.pagando?` · ${i.pagando} pagando`:''}${i.fila?` · ${i.fila} na fila`:''} · ${i.liberado?'<b>liberada</b>':'escondida'}</span></span>
+      <span>${l.status!=='encerrada' ? `<button class="btn ${i.liberado?'btn-ghost':'btn-accent'}" data-la="${i.liberado?'esconder':'liberar'}" data-item="${escapeHtml(i.id)}">${i.liberado?'Esconder':'Liberar agora'}</button> <button class="btn btn-ghost" data-la="remover" data-item="${escapeHtml(i.id)}">Tirar</button>` : ''}</span></div>`).join('');
+  return `<div class="card" style="padding:14px;margin-bottom:12px;">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;"><span><b>${escapeHtml(l.titulo)}</b> <span class="badge ${st[1]}">${st[0]}</span><br><span class="dica">${escapeHtml(l.plataforma)}${l.url?' · '+escapeHtml(l.url):''}${l.status==='rascunho'&&l.agendada_para?' · programada para '+escapeHtml(liveDataBR(l.agendada_para)):''}</span></span><span>${acoes} <button class="btn btn-ghost" data-la="editar" data-id="${escapeHtml(l.id)}">Editar</button></span></div></div>
+    <div class="section-label">Peças da live</div>${itens || '<p class="dica">Nenhuma peça ainda. As peças criadas antes ficam escondidas até você liberar.</p>'}
+    ${l.status!=='encerrada' ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent" data-la="peca-rapida" data-id="${escapeHtml(l.id)}">Peça rápida (foto + preço)</button><button class="btn btn-ghost" data-la="peca-estoque" data-id="${escapeHtml(l.id)}">Peça do estoque</button></div>` : ''}`;
+}
+async function acaoLive(a, id, item){
+  try{
+    if(a==='ao_vivo'||a==='encerrada'){ if(a==='encerrada' && !confirm('Encerrar a live? As peças que sobraram voltam ao estoque da loja.')) return; await apiOnline('live_status', { id, status:a }); toast(a==='ao_vivo'?'Live no ar. A quantidade saiu do estoque das lojas.':'Live encerrada.'); return renderLives(); }
+    if(a==='liberar'||a==='esconder'){ await apiOnline('live_liberar', { item_id:item, liberado:a==='liberar' }); toast(a==='liberar'?'Peça liberada para as clientes.':'Peça escondida.'); return renderLives(); }
+    if(a==='remover'){ if(!confirm('Tirar esta peça da live?')) return; await apiOnline('live_item_remover', { item_id:item }); toast('Peça tirada.'); return renderLives(); }
+    if(a==='editar') return formLive(livesDados.find(l=>l.id===id));
+    if(a==='peca-rapida') return formPecaRapida(id);
+    if(a==='peca-estoque') return formPecaEstoque(id);
+  }catch(e){ toast(e.message); }
+}
+// R-274: a data da live é digitada em horário de Brasília (UTC-3, sem horário de verão) e vai ao servidor em UTC
+function liveDataIso(v){ const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(v||'')); if(!m) return ''; return new Date(Date.UTC(+m[1], +m[2]-1, +m[3], +m[4]+3, +m[5])).toISOString(); }
+function liveDataLocal(iso){ if(!iso) return ''; const d = new Date(Date.parse(iso) - 3*3600e3); return isNaN(d) ? '' : d.toISOString().slice(0,16); }
+function liveDataBR(iso){ const d = new Date(Date.parse(iso) - 3*3600e3); if(isNaN(d)) return ''; const p = n=>String(n).padStart(2,'0'); return p(d.getUTCDate())+'/'+p(d.getUTCMonth()+1)+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes()); }
+function formLive(l){
+  abrirModal(l ? 'Editar live' : 'Nova live', `
+    <label class="f" for="eL_t">Título</label><input class="inp" id="eL_t" value="${escapeHtml(l?.titulo||'')}" placeholder="Ex.: Live de aliança e anel de formatura">
+    <div class="grid g2"><div><label class="f" for="eL_p">Onde vai passar</label><select class="inp" id="eL_p"><option value="youtube">YouTube (o vídeo aparece na página)</option><option value="instagram">Instagram (botão para assistir lá)</option><option value="tiktok">TikTok (botão para assistir lá)</option></select></div>
+    <div><label class="f" for="eL_u">Link da live</label><input class="inp" id="eL_u" value="${escapeHtml(l?.url||'')}" placeholder="https://"></div></div>
+    <label class="f" for="eL_d">Programar para (horário de Brasília)</label><input class="inp" id="eL_d" type="datetime-local" value="${escapeHtml(liveDataLocal(l?.agendada_para))}">
+    <div class="muted" style="font-size:12px;margin-top:4px">Aparece na página de links com a data e o botão "Adicionar à agenda". Deixe vazio se ainda não tem data.</div>
+    <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eL_ok">Salvar</button></div>`);
+  if(l) $('#eL_p').value = l.plataforma;
+  $('#eL_ok').addEventListener('click', async ()=>{ try{ const r = await apiOnline('live_salvar', { id:l?.id, titulo:$('#eL_t').value, plataforma:$('#eL_p').value, url:$('#eL_u').value, ...(liveDataIso($('#eL_d').value) !== (l?.agendada_para ? new Date(l.agendada_para).toISOString() : '') ? { agendada_para: liveDataIso($('#eL_d').value) } : {}) }); liveAberta = r.id; fecharModal(); toast('Live salva.'); renderLives(); }catch(e){ toast(e.message); } });
+}
+$('#btnNovaLive').addEventListener('click', ()=> formLive(null));
+function lojasPeca(){ return (INIT?.lojas||[]).filter(l=>l.cnpj); }
+function formPecaRapida(liveId){
+  abrirModal('Peça rápida', `
+    <label class="f" for="eR_n">Nome da peça</label><input class="inp" id="eR_n" placeholder="Ex.: Anel solitário ouro 18k">
+    <div class="grid g3"><div><label class="f" for="eR_pr">Preço (R$)</label><input class="inp" id="eR_pr" inputmode="decimal"></div><div><label class="f" for="eR_q">Quantidade</label><input class="inp" id="eR_q" inputmode="numeric" value="1"></div>
+    <div><label class="f" for="eR_l">Sai de qual loja</label><select class="inp" id="eR_l">${lojasPeca().map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)}</option>`).join('')}</select></div></div>
+    <label class="f" for="eR_f">Foto (tire agora ou escolha)</label><input class="inp" id="eR_f" type="file" accept="image/*" capture="environment">
+    <label class="chkl"><input type="checkbox" id="eR_lib" checked> Liberar para as clientes já</label>
+    <p class="dica">Vira uma peça no estoque da loja, marcada “live”, e some da vitrine quando a live acabar. Falta completar NCM e categoria no cadastro do produto depois, para a nota fiscal.</p>
+    <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eR_ok">Criar peça</button></div>`);
+  $('#eR_ok').addEventListener('click', async ()=>{
+    const bt = $('#eR_ok'); bt.disabled = true;
+    try{
+      const foto_data = await fotoReduzida($('#eR_f').files[0]);
+      await apiOnline('live_item', { live_id:liveId, nome:$('#eR_n').value, preco_venda:num($('#eR_pr').value), quantidade:parseInt($('#eR_q').value)||0, loja_id:$('#eR_l').value, foto_data, liberado:$('#eR_lib').checked });
+      fecharModal(); toast('Peça criada.'); renderLives();
+    }catch(e){ bt.disabled = false; toast(e.message); }
+  });
+}
+function fotoReduzida(arq){
+  return new Promise(res=>{
+    if(!arq) return res(null);
+    const rd = new FileReader();
+    rd.onload = ()=>{ const im = new Image(); im.onload = ()=>{ const k = Math.min(1, 1000/Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width*k); c.height = Math.round(im.height*k); c.getContext('2d').drawImage(im,0,0,c.width,c.height); res(c.toDataURL('image/jpeg',0.82)); }; im.onerror = ()=>res(null); im.src = rd.result; };
+    rd.onerror = ()=>res(null); rd.readAsDataURL(arq);
+  });
+}
+function formPecaEstoque(liveId){
+  abrirModal('Peça do estoque', `
+    <label class="f" for="eE_b">Buscar peça (nome ou código)</label><div style="display:flex;gap:8px;"><input class="inp" id="eE_b"><button class="btn btn-ghost" id="eE_bb" type="button">Buscar</button></div>
+    <div id="eE_res" style="margin:8px 0;"></div><div id="eE_form" style="display:none;"></div>`);
+  const buscar = async ()=>{
+    $('#eE_res').innerHTML = htmlCarregando('Buscando…');
+    try{
+      const r = await api('listarProdutos', { busca:$('#eE_b').value.trim(), offset:0, limit:8 });
+      $('#eE_res').innerHTML = (r.produtos||[]).map(p=>`<button class="btn btn-ghost" type="button" style="display:block;width:100%;text-align:left;margin:4px 0;" data-pid="${escapeHtml(p.id)}">${escapeHtml(p.site?.nome||p.nomeInterno)} · ${escapeHtml(p.codigo||'')} · ${escapeHtml(linhaEstoque(p))}</button>`).join('') || '<p class="dica">Nada encontrado.</p>';
+      $$('#eE_res [data-pid]').forEach(b=> b.addEventListener('click', ()=> escolher((r.produtos||[]).find(p=>p.id===b.dataset.pid))));
+    }catch(e){ $('#eE_res').innerHTML = htmlErro(e.message); }
+  };
+  $('#eE_bb').addEventListener('click', buscar); $('#eE_b').addEventListener('keydown', e=>{ if(e.key==='Enter') buscar(); });
+  function escolher(p){
+    const lj = lojasPeca().filter(l=>Number((p.estoquePorLoja||{})[l.id]||0)>0);
+    $('#eE_res').innerHTML = `<b>${escapeHtml(p.site?.nome||p.nomeInterno)}</b>`;
+    $('#eE_form').style.display = '';
+    $('#eE_form').innerHTML = `<div class="grid g3"><div><label class="f" for="eE_pr">Preço na live (R$)</label><input class="inp" id="eE_pr" inputmode="decimal" placeholder="${escapeHtml(numBR(p.precoVenda))}"></div><div><label class="f" for="eE_q">Quantidade</label><input class="inp" id="eE_q" inputmode="numeric" value="1"></div>
+      <div><label class="f" for="eE_l">Sai de qual loja</label><select class="inp" id="eE_l">${lj.length ? lj.map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)} (${Number(p.estoquePorLoja[l.id])})</option>`).join('') : '<option value="">Sem estoque</option>'}</select></div></div>
+      <label class="chkl"><input type="checkbox" id="eE_lib"> Liberar para as clientes já (desmarcado = escondida até você liberar)</label>
+      <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eE_ok">Adicionar à live</button></div>`;
+    $('#eE_ok').addEventListener('click', async ()=>{ try{ await apiOnline('live_item', { live_id:liveId, produto_id:p.id, preco_venda:num($('#eE_pr').value), quantidade:parseInt($('#eE_q').value)||0, loja_id:$('#eE_l').value, liberado:$('#eE_lib').checked }); fecharModal(); toast('Peça adicionada.'); renderLives(); }catch(e){ toast(e.message); } });
+  }
+}
+
 async function salvarProduto(p){
   if(!$('#eP_lojasAuto').checked && !$$('.eP_lj').some(c=>c.checked)){ toast('Marque pelo menos uma loja que vende, ou Automático.'); return; }
   const site = {
@@ -697,6 +909,8 @@ function setTab(id){
   currentTab = id; $$('.tab-content').forEach(t=>t.classList.toggle('active', t.id==='tab-'+id));
   parent.postMessage({ type:'activeTab', modulo:'site', tabId:id }, '*');
   if(id==='config'){ cfgSite = null; renderConfig(); }
+  if(id==='lives') renderLives();
+  else pararLives();
 }
 function atualizarFaixaLoja(){ const f=$('#lojaFaixa'); if(window.__lojaAtual && window.__lojaAtual.nome){ f.style.display='block'; f.style.setProperty('--loja-cor', window.__lojaAtual.cor || 'var(--t-primary)'); f.textContent=window.__lojaAtual.nome; } else f.style.display='none'; }
 function preencherSelects(){
@@ -716,8 +930,9 @@ window.addEventListener('message', async ev=>{
     currentUser = d.user; __senha = currentUser ? currentUser.senha : null;
     try{ INIT = await api('init'); }
     catch(e){ $('#resumoBox').innerHTML = htmlErro(e.message); return; }
+    try{ ONLINE = await apiOnline('config'); }catch(e){ ONLINE = { painel:false }; }   // desligado/sem permissão/sem função: a seção nem aparece
     preencherSelects();
-    const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, { id:'config', label:'Configurações' } ];
+    const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, ...(ONLINE.painel ? [{ id:'lives', label:'Lives' }] : []), { id:'config', label:'Configurações' } ];
     parent.postMessage({ type:'tabs', modulo:'site', tabs, active:'resumo' }, '*');
   }
   if(d.type==='gotoTab' && d.tabId) setTab(d.tabId);
