@@ -19,6 +19,7 @@ module.exports = { casos: [
   t.ok(/sha256\(\(await pepper\(\)\)/.test(a) && !/codigo_hash: codigo\b/.test(a), 'código guardado só como hash com segredo');
   t.ok(/porContato \|\| 0\) >= 3 \|\| \(porIp \|\| 0\) >= 10/.test(a) && /MAX_TENTATIVAS = 5/.test(a) && /VALE_CODIGO_MIN = 10/.test(a), 'limites: 3 por contato/15 min, 10 por IP/h, 5 tentativas, 10 min');
   t.ok(/\.eq\("usado", false\)\.select\("id"\)/.test(a), 'uso único (gasta o código antes de abrir a sessão)');
+  t.ok(/update\(\{ tentativas: t0 \+ 1 \}\)\.eq\("id", row\.id\)\.eq\("tentativas", t0\)/.test(a) && !/update\(\{ tentativas: t, usado/.test(a), 'tentativa contada ANTES de conferir, de forma atômica, e um palpite errado nunca reabre o código já usado');
   t.ok(/token_hash: await sha256\(token\)/.test(a) && /MAX_SESSOES = 5/.test(a) && !/sessao: conta/.test(a), 'sessão só como hash, até 5 aparelhos');
   t.ok(/String\(status \|\| ""\)\.toUpperCase\(\) === "APPROVED"|toUpperCase\(\) === "APPROVED"/.test(a), 'WhatsApp só com o modelo aprovado');
   t.ok(!/console\.(log|error)\([^)]*codigo\b[^)]*\)/.test(a.replace(/"envio do código"/g, '')), 'nunca registra o código no log');

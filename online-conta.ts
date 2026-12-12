@@ -101,11 +101,15 @@ async function opEntrar(b: any, ip: string) {
   const chave = c.tipo + ":" + c.v;
   const { data: rows } = await admin.from("clientes_codigos").select("*").eq("contato", chave).eq("usado", false).gte("expira_em", new Date().toISOString()).order("created_at", { ascending: false }).limit(1);
   const row = rows && rows[0]; if (!row) return { error: "Código inválido ou vencido." };
-  if (num(row.tentativas) >= MAX_TENTATIVAS) { await admin.from("clientes_codigos").update({ usado: true }).eq("id", row.id); return { error: "Muitas tentativas. Peça um código novo." }; }
+  const t0 = num(row.tentativas);
+  if (t0 >= MAX_TENTATIVAS) { await admin.from("clientes_codigos").update({ usado: true }).eq("id", row.id); return { error: "Muitas tentativas. Peça um código novo." }; }
+  // a tentativa é CONTADA ANTES de conferir, de forma atômica (cada tentativa gasta um número diferente): palpites em paralelo não passam de 5
+  const { data: cas } = await admin.from("clientes_codigos").update({ tentativas: t0 + 1 }).eq("id", row.id).eq("tentativas", t0).eq("usado", false).select("id");
+  if (!cas || !cas.length) return { error: "Código inválido ou vencido." };
   const hash = await sha256((await pepper()) + "|" + chave + "|" + cod);
   if (!iguais(hash, row.codigo_hash)) {
-    const t = num(row.tentativas) + 1; await admin.from("clientes_codigos").update({ tentativas: t, usado: t >= MAX_TENTATIVAS }).eq("id", row.id);
-    return { error: t >= MAX_TENTATIVAS ? "Muitas tentativas. Peça um código novo." : "Código inválido ou vencido." };
+    if (t0 + 1 >= MAX_TENTATIVAS) { await admin.from("clientes_codigos").update({ usado: true }).eq("id", row.id); return { error: "Muitas tentativas. Peça um código novo." }; }
+    return { error: "Código inválido ou vencido." };
   }
   const { data: gasto } = await admin.from("clientes_codigos").update({ usado: true }).eq("id", row.id).eq("usado", false).select("id");
   if (!gasto || !gasto.length) return { error: "Código inválido ou vencido." };   // outra aba gastou primeiro
