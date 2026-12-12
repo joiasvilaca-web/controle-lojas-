@@ -196,6 +196,15 @@
   <div id="mkBox"><div class="empty"><span class="ico-slot" data-ico="carrinho" data-tam="28"></span><b>Contas por loja</b>Aperte “Carregar marketplaces” para ver e editar as contas de cada loja.</div></div>
 </div>
 
+<!-- ============ LIVES (Vilaça On Line, R-271) ============ -->
+<div class="tab-content" id="tab-lives">
+  <div class="page-head">
+    <div><h1 class="page-title">Lives</h1><p class="page-sub">Crie a live, cadastre as peças (do estoque ou na hora), libere cada peça quando falar dela e acompanhe quem está pagando e a fila. A cliente assiste e compra em vilaca.app/live.</p></div>
+    <div class="page-actions"><button class="btn btn-accent" id="btnNovaLive">Nova live</button></div>
+  </div>
+  <div id="livesBox"><div class="empty"><b>Lives</b>Carregando…</div></div>
+</div>
+
 <!-- ============ CONFIGURAÇÕES ============ -->
 <div class="tab-content" id="tab-config">
   <div class="page-head">
@@ -531,6 +540,111 @@ async function listaOnline(p){
   }catch(e){ el.innerHTML = `<p class="dica">${escapeHtml(e.message)}</p>`; }
 }
 
+
+/* ============================================================ LIVES (R-271) ============================================================ */
+const ST_LIVE = { rascunho:['Rascunho','b-info'], ao_vivo:['Ao vivo','b-danger'], encerrada:['Encerrada','b-info'] };
+let livesDados = [], liveAberta = null, livesTimer = null;
+function pararLives(){ clearTimeout(livesTimer); livesTimer = null; }
+async function renderLives(){
+  pararLives();
+  try{ const r = await apiOnline('lives_listar'); livesDados = r.lives || []; }
+  catch(e){ $('#livesBox').innerHTML = htmlErro(e.message); return; }
+  if(!liveAberta || !livesDados.some(l=>l.id===liveAberta)) liveAberta = (livesDados.find(l=>l.status==='ao_vivo') || livesDados[0] || {}).id || null;
+  desenharLives();
+  if(currentTab==='lives' && livesDados.some(l=>l.status==='ao_vivo')) livesTimer = setTimeout(renderLives, 8000);   // fila e "pagando" atualizam sozinhos
+}
+function desenharLives(){
+  const box = $('#livesBox');
+  if(!livesDados.length){ box.innerHTML = `<div class="empty"><b>Nenhuma live ainda</b>Aperte “Nova live” para começar.</div>`; return; }
+  const abertaL = livesDados.find(l=>l.id===liveAberta);
+  box.innerHTML = `<div class="chips" style="margin:6px 0 12px;">${livesDados.map(l=>`<button class="chip ${l.id===liveAberta?'on':''}" data-lv="${escapeHtml(l.id)}">${escapeHtml(l.titulo)} · ${ST_LIVE[l.status][0]}</button>`).join('')}</div>` + (abertaL ? htmlLive(abertaL) : '');
+  $$('#livesBox [data-lv]').forEach(b=> b.addEventListener('click', ()=>{ liveAberta = b.dataset.lv; desenharLives(); }));
+  $$('#livesBox [data-la]').forEach(b=> b.addEventListener('click', ()=> acaoLive(b.dataset.la, b.dataset.id, b.dataset.item)));
+}
+function htmlLive(l){
+  const st = ST_LIVE[l.status];
+  const acoes = l.status==='rascunho' ? `<button class="btn btn-accent" data-la="ao_vivo" data-id="${escapeHtml(l.id)}">Entrar ao vivo</button>`
+    : l.status==='ao_vivo' ? `<button class="btn btn-ghost" data-la="encerrada" data-id="${escapeHtml(l.id)}">Encerrar a live</button>` : '';
+  const itens = (l.itens||[]).map(i=>`<div class="kv" style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin:6px 0;flex-wrap:wrap;">
+      <span><b>Peça ${escapeHtml(i.codigo_curto||'')}</b> · ${escapeHtml(i.nome)} · ${brl(i.preco_venda)} · ${nomeLoja(i.loja_id)}<br><span class="dica">${i.restam} livre(s) de ${i.quantidade}${i.pagando?` · ${i.pagando} pagando`:''}${i.fila?` · ${i.fila} na fila`:''} · ${i.liberado?'<b>liberada</b>':'escondida'}</span></span>
+      <span>${l.status!=='encerrada' ? `<button class="btn ${i.liberado?'btn-ghost':'btn-accent'}" data-la="${i.liberado?'esconder':'liberar'}" data-item="${escapeHtml(i.id)}">${i.liberado?'Esconder':'Liberar agora'}</button> <button class="btn btn-ghost" data-la="remover" data-item="${escapeHtml(i.id)}">Tirar</button>` : ''}</span></div>`).join('');
+  return `<div class="card" style="padding:14px;margin-bottom:12px;">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;"><span><b>${escapeHtml(l.titulo)}</b> <span class="badge ${st[1]}">${st[0]}</span><br><span class="dica">${escapeHtml(l.plataforma)}${l.url?' · '+escapeHtml(l.url):''}</span></span><span>${acoes} <button class="btn btn-ghost" data-la="editar" data-id="${escapeHtml(l.id)}">Editar</button></span></div></div>
+    <div class="section-label">Peças da live</div>${itens || '<p class="dica">Nenhuma peça ainda. As peças criadas antes ficam escondidas até você liberar.</p>'}
+    ${l.status!=='encerrada' ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent" data-la="peca-rapida" data-id="${escapeHtml(l.id)}">Peça rápida (foto + preço)</button><button class="btn btn-ghost" data-la="peca-estoque" data-id="${escapeHtml(l.id)}">Peça do estoque</button></div>` : ''}`;
+}
+async function acaoLive(a, id, item){
+  try{
+    if(a==='ao_vivo'||a==='encerrada'){ if(a==='encerrada' && !confirm('Encerrar a live? As peças que sobraram voltam ao estoque da loja.')) return; await apiOnline('live_status', { id, status:a }); toast(a==='ao_vivo'?'Live no ar. A quantidade saiu do estoque das lojas.':'Live encerrada.'); return renderLives(); }
+    if(a==='liberar'||a==='esconder'){ await apiOnline('live_liberar', { item_id:item, liberado:a==='liberar' }); toast(a==='liberar'?'Peça liberada para as clientes.':'Peça escondida.'); return renderLives(); }
+    if(a==='remover'){ if(!confirm('Tirar esta peça da live?')) return; await apiOnline('live_item_remover', { item_id:item }); toast('Peça tirada.'); return renderLives(); }
+    if(a==='editar') return formLive(livesDados.find(l=>l.id===id));
+    if(a==='peca-rapida') return formPecaRapida(id);
+    if(a==='peca-estoque') return formPecaEstoque(id);
+  }catch(e){ toast(e.message); }
+}
+function formLive(l){
+  abrirModal(l ? 'Editar live' : 'Nova live', `
+    <label class="f" for="eL_t">Título</label><input class="inp" id="eL_t" value="${escapeHtml(l?.titulo||'')}" placeholder="Ex.: Live de aliança e anel de formatura">
+    <div class="grid g2"><div><label class="f" for="eL_p">Onde vai passar</label><select class="inp" id="eL_p"><option value="youtube">YouTube (o vídeo aparece na página)</option><option value="instagram">Instagram (botão para assistir lá)</option><option value="tiktok">TikTok (botão para assistir lá)</option></select></div>
+    <div><label class="f" for="eL_u">Link da live</label><input class="inp" id="eL_u" value="${escapeHtml(l?.url||'')}" placeholder="https://"></div></div>
+    <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eL_ok">Salvar</button></div>`);
+  if(l) $('#eL_p').value = l.plataforma;
+  $('#eL_ok').addEventListener('click', async ()=>{ try{ const r = await apiOnline('live_salvar', { id:l?.id, titulo:$('#eL_t').value, plataforma:$('#eL_p').value, url:$('#eL_u').value }); liveAberta = r.id; fecharModal(); toast('Live salva.'); renderLives(); }catch(e){ toast(e.message); } });
+}
+$('#btnNovaLive').addEventListener('click', ()=> formLive(null));
+function lojasPeca(){ return (INIT?.lojas||[]).filter(l=>l.cnpj); }
+function formPecaRapida(liveId){
+  abrirModal('Peça rápida', `
+    <label class="f" for="eR_n">Nome da peça</label><input class="inp" id="eR_n" placeholder="Ex.: Anel solitário ouro 18k">
+    <div class="grid g3"><div><label class="f" for="eR_pr">Preço (R$)</label><input class="inp" id="eR_pr" inputmode="decimal"></div><div><label class="f" for="eR_q">Quantidade</label><input class="inp" id="eR_q" inputmode="numeric" value="1"></div>
+    <div><label class="f" for="eR_l">Sai de qual loja</label><select class="inp" id="eR_l">${lojasPeca().map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)}</option>`).join('')}</select></div></div>
+    <label class="f" for="eR_f">Foto (tire agora ou escolha)</label><input class="inp" id="eR_f" type="file" accept="image/*" capture="environment">
+    <label class="chkl"><input type="checkbox" id="eR_lib" checked> Liberar para as clientes já</label>
+    <p class="dica">Vira uma peça no estoque da loja, marcada “live”, e some da vitrine quando a live acabar. Falta completar NCM e categoria no cadastro do produto depois, para a nota fiscal.</p>
+    <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eR_ok">Criar peça</button></div>`);
+  $('#eR_ok').addEventListener('click', async ()=>{
+    const bt = $('#eR_ok'); bt.disabled = true;
+    try{
+      const foto_data = await fotoReduzida($('#eR_f').files[0]);
+      await apiOnline('live_item', { live_id:liveId, nome:$('#eR_n').value, preco_venda:num($('#eR_pr').value), quantidade:parseInt($('#eR_q').value)||0, loja_id:$('#eR_l').value, foto_data, liberado:$('#eR_lib').checked });
+      fecharModal(); toast('Peça criada.'); renderLives();
+    }catch(e){ bt.disabled = false; toast(e.message); }
+  });
+}
+function fotoReduzida(arq){
+  return new Promise(res=>{
+    if(!arq) return res(null);
+    const rd = new FileReader();
+    rd.onload = ()=>{ const im = new Image(); im.onload = ()=>{ const k = Math.min(1, 1000/Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width*k); c.height = Math.round(im.height*k); c.getContext('2d').drawImage(im,0,0,c.width,c.height); res(c.toDataURL('image/jpeg',0.82)); }; im.onerror = ()=>res(null); im.src = rd.result; };
+    rd.onerror = ()=>res(null); rd.readAsDataURL(arq);
+  });
+}
+function formPecaEstoque(liveId){
+  abrirModal('Peça do estoque', `
+    <label class="f" for="eE_b">Buscar peça (nome ou código)</label><div style="display:flex;gap:8px;"><input class="inp" id="eE_b"><button class="btn btn-ghost" id="eE_bb" type="button">Buscar</button></div>
+    <div id="eE_res" style="margin:8px 0;"></div><div id="eE_form" style="display:none;"></div>`);
+  const buscar = async ()=>{
+    $('#eE_res').innerHTML = htmlCarregando('Buscando…');
+    try{
+      const r = await api('listarProdutos', { busca:$('#eE_b').value.trim(), offset:0, limit:8 });
+      $('#eE_res').innerHTML = (r.produtos||[]).map(p=>`<button class="btn btn-ghost" type="button" style="display:block;width:100%;text-align:left;margin:4px 0;" data-pid="${escapeHtml(p.id)}">${escapeHtml(p.site?.nome||p.nomeInterno)} · ${escapeHtml(p.codigo||'')} · ${escapeHtml(linhaEstoque(p))}</button>`).join('') || '<p class="dica">Nada encontrado.</p>';
+      $$('#eE_res [data-pid]').forEach(b=> b.addEventListener('click', ()=> escolher((r.produtos||[]).find(p=>p.id===b.dataset.pid))));
+    }catch(e){ $('#eE_res').innerHTML = htmlErro(e.message); }
+  };
+  $('#eE_bb').addEventListener('click', buscar); $('#eE_b').addEventListener('keydown', e=>{ if(e.key==='Enter') buscar(); });
+  function escolher(p){
+    const lj = lojasPeca().filter(l=>Number((p.estoquePorLoja||{})[l.id]||0)>0);
+    $('#eE_res').innerHTML = `<b>${escapeHtml(p.site?.nome||p.nomeInterno)}</b>`;
+    $('#eE_form').style.display = '';
+    $('#eE_form').innerHTML = `<div class="grid g3"><div><label class="f" for="eE_pr">Preço na live (R$)</label><input class="inp" id="eE_pr" inputmode="decimal" placeholder="${escapeHtml(numBR(p.precoVenda))}"></div><div><label class="f" for="eE_q">Quantidade</label><input class="inp" id="eE_q" inputmode="numeric" value="1"></div>
+      <div><label class="f" for="eE_l">Sai de qual loja</label><select class="inp" id="eE_l">${lj.length ? lj.map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)} (${Number(p.estoquePorLoja[l.id])})</option>`).join('') : '<option value="">Sem estoque</option>'}</select></div></div>
+      <label class="chkl"><input type="checkbox" id="eE_lib"> Liberar para as clientes já (desmarcado = escondida até você liberar)</label>
+      <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eE_ok">Adicionar à live</button></div>`;
+    $('#eE_ok').addEventListener('click', async ()=>{ try{ await apiOnline('live_item', { live_id:liveId, produto_id:p.id, preco_venda:num($('#eE_pr').value), quantidade:parseInt($('#eE_q').value)||0, loja_id:$('#eE_l').value, liberado:$('#eE_lib').checked }); fecharModal(); toast('Peça adicionada.'); renderLives(); }catch(e){ toast(e.message); } });
+  }
+}
+
 async function salvarProduto(p){
   if(!$('#eP_lojasAuto').checked && !$$('.eP_lj').some(c=>c.checked)){ toast('Marque pelo menos uma loja que vende, ou Automático.'); return; }
   const site = {
@@ -789,6 +903,8 @@ function setTab(id){
   currentTab = id; $$('.tab-content').forEach(t=>t.classList.toggle('active', t.id==='tab-'+id));
   parent.postMessage({ type:'activeTab', modulo:'site', tabId:id }, '*');
   if(id==='config'){ cfgSite = null; renderConfig(); }
+  if(id==='lives') renderLives();
+  else pararLives();
 }
 function atualizarFaixaLoja(){ const f=$('#lojaFaixa'); if(window.__lojaAtual && window.__lojaAtual.nome){ f.style.display='block'; f.style.setProperty('--loja-cor', window.__lojaAtual.cor || 'var(--t-primary)'); f.textContent=window.__lojaAtual.nome; } else f.style.display='none'; }
 function preencherSelects(){
@@ -810,7 +926,7 @@ window.addEventListener('message', async ev=>{
     catch(e){ $('#resumoBox').innerHTML = htmlErro(e.message); return; }
     try{ ONLINE = await apiOnline('config'); }catch(e){ ONLINE = { painel:false }; }   // desligado/sem permissão/sem função: a seção nem aparece
     preencherSelects();
-    const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, { id:'config', label:'Configurações' } ];
+    const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, ...(ONLINE.painel ? [{ id:'lives', label:'Lives' }] : []), { id:'config', label:'Configurações' } ];
     parent.postMessage({ type:'tabs', modulo:'site', tabs, active:'resumo' }, '*');
   }
   if(d.type==='gotoTab' && d.tabId) setTab(d.tabId);

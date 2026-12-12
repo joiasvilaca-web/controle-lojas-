@@ -143,7 +143,7 @@ async function cancelarCobrancaPendente(pc: any, p: any): Promise<{ ok: boolean;
 
 // ---------- peças da sacola: preço, loja e estoque (sempre do servidor) ----------
 const CAMPOS = ["site", "nome", "estoquePorLoja", "fotos", "precoVenda", "vendavel", "promocao"];
-async function montarLinhas(itens: any[], pc: any, habil: string[]) {
+async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = false) {
   const erros: string[] = []; const linhas: any[] = []; const problemas: { id: string; erro: string }[] = [];
   const falha = (id: string, msg: string) => { erros.push(msg); problemas.push({ id, erro: msg }); };
   if (!Array.isArray(itens) || !itens.length) return { linhas, erros: ["A sacola está vazia."] };
@@ -155,11 +155,18 @@ async function montarLinhas(itens: any[], pc: any, habil: string[]) {
   const vivas = (camps || []).filter((c: any) => !c.fim || new Date(c.fim).getTime() + num(c.tolerancia_min) * 60e3 > Date.now());
   const { data: cits } = vivas.length ? await admin.from("campanha_itens").select("*").in("campanha_id", vivas.map((c: any) => c.id)).in("produto_id", ids) : { data: [] };
   const usados: Record<string, number> = {};   // peças já alocadas nesta sacola por produto+loja
+  // R-271 live: quem já está na fila, e quantas pessoas estão pagando cada peça agora
+  const { data: filaRows } = vivas.length ? await admin.from("fila_compra").select("item_id").in("status", ["aguardando", "processando"]) : { data: [] };
+  const emFila = new Set((filaRows || []).map((x: any) => x.item_id));
+  const { data: pagando } = vivas.length ? await admin.from("site_pedidos").select("campanha_id,itens").eq("origem", "online").in("status", ["reservado", "aguardando_pagamento"]).in("campanha_id", vivas.map((c: any) => c.id)) : { data: [] };
+  const pendDe = (itemId: string) => (pagando || []).filter((pp: any) => (pp.itens || []).some((x: any) => x.campanhaItemId === itemId)).length;
+  const campDe = (x: any) => vivas.find((c: any) => c.id === x.campanha_id);
   for (const i of itens) {
     const id = txt(i.id, 80); const q = Math.floor(num(i.qtd));
     if (q < 1 || q > MAX_QTD) { falha(id, "Quantidade inválida (de 1 a " + MAX_QTD + ")."); continue; }
     const r: any = (prods || []).find((x: any) => x.id === id); const s = (r && r.site) || {};
-    if (!r || !(s.publicado === true && r.vendavel !== false)) { falha(id, "Uma das peças não está mais à venda."); continue; }
+    const ciLive = (cits || []).find((x: any) => x.produto_id === id && x.liberado !== false && (campDe(x) || {}).tipo === "live");
+    if (!r || r.vendavel === false || !(s.publicado === true || ciLive)) { falha(id, "Uma das peças não está mais à venda."); continue; }
     const nome = String(s.nome || r.nome || "Peça"); const est = r.estoquePorLoja || {};
     let base = num(s.preco ?? r.precoVenda); let cheio = num(s.precoDe) > base ? num(s.precoDe) : 0;
     const pr = r.promocao, t = Date.now();
@@ -168,9 +175,15 @@ async function montarLinhas(itens: any[], pc: any, habil: string[]) {
       if (pp > 0 && pp < base) { cheio = base; base = pp; }
     }
     const foto = ((s.fotos && s.fotos.length ? s.fotos : r.fotos) || []).map((f: any) => (typeof f === "string" ? f : (f && f.tipo !== "video" && !f.ocultarSite ? (f.siteUrl || f.driveUrl || f.url) : ""))).filter(Boolean)[0] || null;
-    const ci = (cits || []).find((x: any) => x.produto_id === id && x.liberado !== false && num(x.quantidade) - num(x.vendidos) > 0);
+    const ci = (cits || []).find((x: any) => x.produto_id === id && x.liberado !== false && num(x.quantidade) - num(x.vendidos) > 0 && !(!daFila && emFila.has(x.id) && (campDe(x) || {}).fila));
+    // live: peça esgotada só porque tem gente pagando (ou já há fila) → a cliente entra na fila, parada no Finalizar
+    const ciFila = ci || daFila ? null : (cits || []).find((x: any) => { const c = campDe(x); return x.produto_id === id && x.liberado !== false && c && c.tipo === "live" && c.fila && (emFila.has(x.id) || pendDe(x.id) > 0); });
     let linha: any = null;
-    if (ci) {
+    if (ciFila) {
+      if (q !== 1) { falha(id, "Na fila da live é 1 peça por vez."); continue; }
+      if (!habil.includes(ciFila.loja_id)) { falha(id, "\"" + nome + "\" ainda não pode ser comprada pela loja on line."); continue; }
+      linha = { produtoId: id, nome, foto, preco: num(ciFila.preco_venda), precoCheio: num(ciFila.preco_cheio) || cheio || 0, quantidade: 1, lojaId: ciFila.loja_id, entrega: "estoque", campanhaItemId: ciFila.id, fila: true };
+    } else if (ci) {
       const restam = num(ci.quantidade) - num(ci.vendidos);
       if (q > restam) { falha(id, "Restam só " + restam + " peça(s) na campanha de \"" + nome + "\"."); continue; }
       if (!habil.includes(ci.loja_id)) { falha(id, "\"" + nome + "\" ainda não pode ser comprada pela loja on line."); continue; }
@@ -216,9 +229,10 @@ function cpfOk(c: string) {
 async function opSacola(b: any) {
   const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
   const { linhas, erros, problemas } = await montarLinhas(b.itens, pc, habil);
-  const grupos = agrupar(linhas, String(b.misto || "separar")).map((g) => ({ chave: g.chave, lojaId: g.lojaId, lojaNome: lojaNome(cfg, g.lojaId), subtotal: g.subtotal, subtotalCartao: r2(g.linhas.reduce((a: number, l: any) => a + cartaoDe(l.preco) * l.quantidade, 0)), producao: g.producao, retiradaOk: g.retiradaOk, linhas: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, foto: l.foto, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, prazoMinDias: l.prazoMinDias || null })) }));
+  const grupos = agrupar(linhas, String(b.misto || "separar")).map((g) => ({ chave: g.chave, lojaId: g.lojaId, lojaNome: lojaNome(cfg, g.lojaId), subtotal: g.subtotal, subtotalCartao: r2(g.linhas.reduce((a: number, l: any) => a + cartaoDe(l.preco) * l.quantidade, 0)), producao: g.producao, retiradaOk: g.retiradaOk, linhas: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, foto: l.foto, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, prazoMinDias: l.prazoMinDias || null, fila: !!l.fila })) }));
   const subtotal = r2(grupos.reduce((a, g) => a + g.subtotal, 0));
-  return { ok: erros.length === 0, erros, problemas, grupos, subtotal, parcelasMax: Math.max(1, Math.min(12, Math.floor(num(pc.parcelasMax)) || 12)), misto: grupos.some((g) => g.producao) && grupos.some((g) => !g.producao && g.lojaId === (grupos.find((x) => x.producao) || {} as any).lojaId) };
+  const filaMsg = erroFila(linhas); if (filaMsg) { erros.push(filaMsg); problemas.push({ id: (linhas.find((l: any) => l.fila) || {}).produtoId || "", erro: filaMsg }); }
+  return { ok: erros.length === 0, fila: linhas.some((l: any) => l.fila), erros, problemas, grupos, subtotal, parcelasMax: Math.max(1, Math.min(12, Math.floor(num(pc.parcelasMax)) || 12)), misto: grupos.some((g) => g.producao) && grupos.some((g) => !g.producao && g.lojaId === (grupos.find((x) => x.producao) || {} as any).lojaId) };
 }
 async function opFrete(b: any) {
   const cep = so(b.cep); if (cep.length !== 8) return { error: "CEP inválido." };
@@ -232,10 +246,15 @@ async function opFrete(b: any) {
   }
   return { ok: true, grupos: out };
 }
-async function opReservar(b: any) {
+// peça da fila da live é comprada sozinha e só no Pix
+function erroFila(linhas: any[]): string { return linhas.some((l: any) => l.fila) && linhas.length > 1 ? "A peça da fila da live precisa ser comprada sozinha. Tire as outras peças da sacola." : ""; }
+async function opReservar(b: any, daFila = false) {
   const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
   const metodo = b.metodo === "cartao" ? "cartao" : "pix"; const misto = String(b.misto || "separar");
-  const { linhas, erros } = await montarLinhas(b.itens, pc, habil); if (erros.length) return { error: erros[0], erros };
+  const { linhas, erros } = await montarLinhas(b.itens, pc, habil, daFila); if (erros.length) return { error: erros[0], erros };
+  const filaMsg = erroFila(linhas); if (filaMsg) return { error: filaMsg };
+  const naFila = !daFila && linhas.some((l: any) => l.fila);
+  if (naFila && metodo !== "pix") return { error: "Na fila da live o pagamento é só por Pix." };
   const c = b.cliente || {}; const cli = { nome: txt(c.nome, 80), cpf: so(c.cpf), email: txt(c.email, 120).toLowerCase(), telefone: so(c.telefone).replace(/^55(\d{11})$/, "$1") };
   if (cli.nome.split(/\s+/).length < 2) return { error: "Informe nome e sobrenome." };
   if (!cpfOk(cli.cpf)) return { error: "CPF inválido." };
@@ -260,6 +279,7 @@ async function opReservar(b: any) {
     pedidos.push({ loja_id: g.lojaId, itens: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, campanhaItemId: l.campanhaItemId || null, prazoMinDias: l.prazoMinDias || null })),
       subtotal: g.subtotal, frete, total: r2(g.subtotal + frete), envio });
   }
+  if (naFila) return await entrarNaFila(linhas[0].campanhaItemId, { itens: b.itens, misto, cliente: cli, endereco: end, entregas, metodo: "pix" });
   // tempo para pagar: o menor entre as campanhas da sacola (live 5 min, promoção 15) e o padrão
   const reservaMin = Math.max(5, Math.floor(num(pc.reservaMin)) || 15);
   let minutos = reservaMin;
@@ -276,6 +296,81 @@ async function opReservar(b: any) {
   } catch (e) { console.error("conta da cliente", String((e as any)?.message || e).slice(0, 80)); }
   const out = (data.pedidos || []).map((x: any, i: number) => { const pd = pedidos[i]; return { token: x.token, numero: x.numero, lojaId: x.loja_id, lojaNome: lojaNome(cfg, x.loja_id), total: pd.total, totalCartao: totalCartaoPed({ itens: pd.itens, frete: pd.frete }), frete: pd.frete, retirada: pd.envio.tipo === "retirada", producao: !!pd.envio.producao }; });
   return { ok: true, grupo, expiraEm: data.expiraEm, pedidos: out, total: r2(out.reduce((a: number, x: any) => a + x.total, 0)), totalCartao: r2(out.reduce((a: number, x: any) => a + x.totalCartao, 0)) };
+}
+// ---------- R-271 live: fila de compra (parada no Finalizar; a vez chega sozinha; aviso SÓ na tela, nenhuma mensagem) ----------
+const FIM_FILA = ["pago", "perdeu", "saiu"];
+async function fecharFila(id: number, status: string, erro: string | null) { await admin.from("fila_compra").update({ status, erro, body: {}, updated_at: new Date().toISOString() }).eq("id", id); }
+async function entrarNaFila(itemId: string, corpo: any) {
+  const { data: ja } = await admin.from("fila_compra").select("id,body").eq("item_id", itemId).in("status", ["aguardando", "processando", "na_vez"]);
+  if ((ja || []).some((x: any) => so(((x.body || {}).cliente || {}).cpf) === corpo.cliente.cpf)) return { error: "Você já está na fila desta peça." };
+  const token = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+  const { error } = await admin.from("fila_compra").insert({ item_id: itemId, token, body: corpo });
+  if (error) throw error;
+  await avancarFila();
+  return { ok: true, fila: true, filaToken: token, ...(await statusFila(token)) };
+}
+async function limparFila() {
+  const { data: nv } = await admin.from("fila_compra").select("id,grupo").eq("status", "na_vez");
+  for (const f of nv || []) {
+    const { data: peds } = await admin.from("site_pedidos").select("status").eq("grupo", f.grupo).eq("origem", "online"); const st = (peds || []).map((x: any) => x.status);
+    if (st.some((x: string) => PAGOS.includes(x))) await fecharFila(f.id, "pago", null);
+    else if (st.length && st.every((x: string) => ["expirado", "cancelado"].includes(x))) await fecharFila(f.id, "perdeu", "O seu tempo para pagar acabou e a peça passou para a próxima pessoa.");
+  }
+  // live encerrada (campanha desligada): quem esperava sai da fila
+  const { data: ag } = await admin.from("fila_compra").select("id,item_id").eq("status", "aguardando");
+  const itens = [...new Set((ag || []).map((x: any) => x.item_id))]; if (!itens.length) return;
+  const { data: cits } = await admin.from("campanha_itens").select("id,campanha_id").in("id", itens);
+  const { data: camps } = await admin.from("campanhas").select("id,ativa").in("id", (cits || []).map((x: any) => x.campanha_id));
+  const vivas = new Set((camps || []).filter((c: any) => c.ativa).map((c: any) => c.id));
+  for (const f of ag || []) { const ci = (cits || []).find((x: any) => x.id === f.item_id); if (!ci || !vivas.has(ci.campanha_id)) await fecharFila(f.id, "saiu", "A live terminou."); }
+}
+async function avancarFila() {
+  await limparFila();
+  const { data: its } = await admin.from("fila_compra").select("item_id").eq("status", "aguardando"); const ids = [...new Set((its || []).map((x: any) => x.item_id))];
+  for (const itemId of ids) {
+    for (let k = 0; k < 20; k++) {
+      const { data: fid } = await admin.rpc("live_pegar_proximo", { p_item: itemId }); if (!fid) break;
+      const { data: row } = await admin.from("fila_compra").select("*").eq("id", fid).maybeSingle(); if (!row) break;
+      let r: any; try { r = await opReservar(row.body || {}, true); } catch (_e) { r = { error: "Não foi possível reservar a sua vez agora." }; }
+      if (r.error) await fecharFila(row.id, "perdeu", r.error);
+      else await admin.from("fila_compra").update({ status: "na_vez", grupo: r.grupo, tokens: (r.pedidos || []).map((x: any) => x.token), vez_ate: r.expiraEm, updated_at: new Date().toISOString() }).eq("id", row.id);
+    }
+  }
+}
+async function statusFila(token: string) {
+  const { data: f } = await admin.from("fila_compra").select("id,item_id,status,tokens,vez_ate,erro").eq("token", txt(token, 64)).maybeSingle();
+  if (!f) return { status: "nao_achei", erro: "Fila não encontrada." };
+  let posicao = 0;
+  if (f.status === "aguardando" || f.status === "processando") { const { count } = await admin.from("fila_compra").select("id", { count: "exact", head: true }).eq("item_id", f.item_id).in("status", ["aguardando", "processando"]).lte("id", f.id); posicao = count || 1; }
+  return { status: f.status, posicao, tokens: f.status === "na_vez" ? f.tokens : null, vezAte: f.vez_ate, erro: f.erro || null };
+}
+async function opFila(b: any) { await expirarVencidos().catch(() => 0); await avancarFila(); return { ok: true, ...(await statusFila(String(b.token || ""))) }; }
+async function opFilaSair(b: any) {
+  const { data: f } = await admin.from("fila_compra").select("id,status,grupo").eq("token", txt(b.token, 64)).maybeSingle(); if (!f) return { error: "Fila não encontrada." };
+  if (f.status === "aguardando") await fecharFila(f.id, "saiu", null);
+  else if (f.status === "na_vez") {
+    const { data: peds } = await admin.from("site_pedidos").select("id").eq("grupo", f.grupo).eq("origem", "online").eq("status", "reservado");
+    for (const x of peds || []) await admin.rpc("online_liberar", { p_pedido: x.id, p_status: "cancelado" });
+    await fecharFila(f.id, "saiu", null);
+  }
+  await avancarFila(); return { ok: true };
+}
+// a live no ar: vídeo + peças liberadas (sem dado de cliente)
+async function opLive(_b: any) {
+  await expirarVencidos().catch(() => 0); await avancarFila();
+  const { data: lv } = await admin.from("lives").select("*").eq("status", "ao_vivo").order("inicio", { ascending: false }).limit(1).maybeSingle();
+  if (!lv) return { ok: true, live: null };
+  const { data: its } = lv.campanha_id ? await admin.from("campanha_itens").select("*").eq("campanha_id", lv.campanha_id).eq("liberado", true).order("ordem") : { data: [] };
+  const ids = (its || []).map((i: any) => i.id); const pids = (its || []).map((i: any) => i.produto_id).filter(Boolean);
+  const { data: prods } = pids.length ? await admin.from("produtos_estoque").select("id,fotos:payload->fotos,sfotos:payload->site->fotos").in("id", pids) : { data: [] };
+  const { data: pagando } = ids.length ? await admin.from("site_pedidos").select("itens").eq("origem", "online").in("status", ["reservado", "aguardando_pagamento"]).eq("campanha_id", lv.campanha_id) : { data: [] };
+  const { data: fila } = ids.length ? await admin.from("fila_compra").select("item_id").in("status", ["aguardando", "processando"]).in("item_id", ids) : { data: [] };
+  const fotoDe = (i: any) => { const m = (Array.isArray(i.midias) ? i.midias : []).filter((x: any) => typeof x === "string" && x.startsWith("https://"))[0]; if (m) return m; const pr: any = (prods || []).find((x: any) => x.id === i.produto_id) || {};
+    return ([...(pr.sfotos || []), ...(pr.fotos || [])]).map((f: any) => (typeof f === "string" ? f : (f && f.tipo !== "video" && !f.ocultarSite ? (f.siteUrl || f.driveUrl || f.url) : ""))).filter((u: any) => typeof u === "string" && u.startsWith("https://"))[0] || null; };
+  const itens = (its || []).map((i: any) => ({ id: i.id, produtoId: i.produto_id, codigo: i.codigo_curto, nome: i.nome, preco: num(i.preco_venda), precoCheio: num(i.preco_cheio) || null, restam: Math.max(0, num(i.quantidade) - num(i.vendidos)), foto: fotoDe(i),
+    pagando: (pagando || []).filter((pp: any) => (pp.itens || []).some((x: any) => x.campanhaItemId === i.id)).length, fila: (fila || []).filter((f: any) => f.item_id === i.id).length }));
+  const yt = /^[A-Za-z0-9_-]{6,20}$/.test(String(lv.youtube_id || "")) ? lv.youtube_id : null; const url = String(lv.url || "").startsWith("https://") ? lv.url : null;
+  return { ok: true, live: { id: lv.id, titulo: lv.titulo, plataforma: lv.plataforma, youtubeId: yt, url }, itens };
 }
 async function pedidoPorToken(token: string) { const { data } = await admin.from("site_pedidos").select("*").eq("token", String(token || "")).eq("origem", "online").maybeSingle(); return data; }
 
@@ -349,7 +444,7 @@ async function cobrarPedido(b: any, p: any, pc: any, metodo: string) {
   return { ok: true, pago: false, pix, emAnalise: metodo === "cartao" };
 }
 async function opStatus(b: any) {
-  await expirarVencidos().catch(() => 0);
+  await expirarVencidos().catch(() => 0); await avancarFila().catch(() => 0);   // R-271: a vez da fila da live avança também enquanto alguém acompanha um pedido
   const tokens: string[] = (Array.isArray(b.tokens) ? b.tokens : []).map((t: any) => txt(t, 64)).filter(Boolean).slice(0, 10); const cfg = await gestaoConfig(); const out: any[] = [];
   for (const tk of tokens) {
     const p = await pedidoPorToken(tk); if (!p) { out.push({ token: tk, error: "Pedido não encontrado." }); continue; }
@@ -479,6 +574,9 @@ Deno.serve(async (req) => {
     if (op === "sacola") return json(await opSacola(b));
     if (op === "frete") return json(await opFrete(b));
     if (op === "reservar") return json(await opReservar(b));
+    if (op === "live") return json(await opLive(b));
+    if (op === "fila") return json(await opFila(b));
+    if (op === "filaSair") return json(await opFilaSair(b));
     if (op === "pagar") return json(await opPagar(b));
     return json({ error: "op desconhecida" }, 400);
   } catch (e) {

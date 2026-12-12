@@ -3,8 +3,9 @@
 (function(){
   var API = window.SUPABASE_URL + '/functions/v1/online-checkout';
   var CHAVE = 'vilaca_sacola_v1';
-  function ler(){ try { var v = JSON.parse(localStorage.getItem(CHAVE) || '[]'); return Array.isArray(v) ? v.filter(function(x){ return x && x.id && x.qtd > 0; }).slice(0, 10) : []; } catch(e){ return []; } }
-  function gravar(v){ try { localStorage.setItem(CHAVE, JSON.stringify(v)); } catch(e){} }
+  var FORCADO = null;   // /live: a compra é de UMA peça só (não mexe na sacola da loja)
+  function ler(){ if(FORCADO) return FORCADO.slice(); try { var v = JSON.parse(localStorage.getItem(CHAVE) || '[]'); return Array.isArray(v) ? v.filter(function(x){ return x && x.id && x.qtd > 0; }).slice(0, 10) : []; } catch(e){ return []; } }
+  function gravar(v){ if(FORCADO) return; try { localStorage.setItem(CHAVE, JSON.stringify(v)); } catch(e){} }
   function chamar(op, dados){
     return fetch(API, { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify(Object.assign({ op: op }, dados||{})) }).then(function(r){ return r.json(); });
   }
@@ -22,7 +23,7 @@
 
   // abre a tela da sacola dentro de `app`. H = { h, brl, mensagem }
   S.abrir = function(app, H){
-    var h = H.h, brl = H.brl; var st = { dados:null, frete:null, entregas:{}, metodo:'pix', misto:'separar', resultado:null, ocupado:false };
+    var h = H.h, brl = H.brl; if(H.live) FORCADO = [{ id:H.live, qtd:1 }]; var VOLTA = H.live ? '/live' : '/loja'; var st = { rotulo:'Finalizar compra', dados:null, frete:null, entregas:{}, metodo:'pix', misto:'separar', resultado:null, ocupado:false };
     function campo(rot, id, attrs){ var i = h('input', Object.assign({ id:id, class:'cp', autocomplete:'off' }, attrs||{})); return h('label', { class:'lb' }, [ rot, i ]); }
     function v(id){ var e = document.getElementById(id); return e ? e.value.trim() : ''; }
     function erro(t){ var e = document.getElementById('sacErro'); if(e){ e.textContent = t || ''; if(t) e.scrollIntoView({ block:'center' }); } }
@@ -41,7 +42,9 @@
 
     function montar(r){
       var raiz = h('div', { class:'sac' });
-      raiz.appendChild(h('a', { class:'voltar', href:'/loja', text:'← Continuar comprando' }));
+      raiz.appendChild(h('a', { class:'voltar', href:VOLTA, text: H.live ? '← Voltar à live' : '← Continuar comprando' }));
+      st.rotulo = r.fila ? 'Entrar na fila' : 'Finalizar compra';
+      if(r.fila) raiz.appendChild(h('div', { class:'aviso' }, [ 'Esta peça está sendo paga por outra pessoa. Preencha tudo e entre na fila: quando chegar a sua vez, o Pix aparece aqui e você tem 5 minutos para pagar. Na fila é só Pix.' ]));
       raiz.appendChild(h('div', { class:'tit', text:'Sua sacola' }));
       (r.problemas||[]).forEach(function(pr){ raiz.appendChild(h('div', { class:'aviso erro' }, [ pr.erro + ' ', h('button', { type:'button', class:'x', text:'Tirar da sacola', onclick:function(){ S.remover(pr.id); desenhar(); } }) ])); });
       r.grupos.forEach(function(g){
@@ -71,7 +74,7 @@
       var tot = r.subtotal;
       var pg = h('div', { class:'form' }, [
         h('label', { class:'lb ck' }, [ h('input', { type:'radio', name:'met', value:'pix', checked: st.metodo==='pix' ? 'checked' : null, onclick:function(){ st.metodo='pix'; trocaMetodo(); } }), ' Pix — melhor preço' ]),
-        h('label', { class:'lb ck' }, [ h('input', { type:'radio', name:'met', value:'cartao', checked: st.metodo==='cartao' ? 'checked' : null, onclick:function(){ st.metodo='cartao'; trocaMetodo(); } }), ' Cartão em até ' + r.parcelasMax + 'x' ]),
+        h('label', { class:'lb ck', style: H.live ? 'display:none' : null }, [ h('input', { type:'radio', name:'met', value:'cartao', checked: st.metodo==='cartao' ? 'checked' : null, onclick:function(){ st.metodo='cartao'; trocaMetodo(); } }), ' Cartão em até ' + r.parcelasMax + 'x' ]),
         h('div', { id:'boxCartao', class:'form', style:'display:' + (st.metodo==='cartao' ? 'block' : 'none') }, [ campo('Número do cartão','kNum',{ inputmode:'numeric', autocomplete:'cc-number' }), campo('Nome como no cartão','kNome',{ autocomplete:'cc-name' }),
           campo('Validade (MM/AAAA)','kVal',{ placeholder:'MM/AAAA', autocomplete:'cc-exp' }), campo('CVV','kCvv',{ inputmode:'numeric', autocomplete:'cc-csc' }),
           h('label', { class:'lb' }, [ 'Parcelas', h('select', { id:'kParc', class:'cp' }, Array.apply(null, { length: r.parcelasMax }).map(function(_, i){ return h('option', { value:String(i+1), text:(i+1)+'x' }); })) ]) ]) ]);
@@ -84,7 +87,7 @@
       raiz.appendChild(f2);
       raiz.appendChild(h('div', { class:'tot', id:'totais' }));
       raiz.appendChild(h('div', { class:'aviso erro', id:'sacErro', style:'display:none' }));
-      raiz.appendChild(h('button', { type:'button', class:'bt', id:'btFim', text:'Finalizar compra', onclick:finalizar }));
+      raiz.appendChild(h('button', { type:'button', class:'bt', id:'btFim', text:st.rotulo, onclick:finalizar }));
       app.replaceChildren(raiz); carregarFp();
       var cep = document.getElementById('eCep');
       cep.addEventListener('blur', function(){ var c = cep.value.replace(/\D/g,''); if(c.length===8) fetch('https://viacep.com.br/ws/'+c+'/json/').then(function(x){ return x.json(); }).then(function(j){ if(j && !j.erro){ document.getElementById('eRua').value = j.logradouro||''; document.getElementById('eBai').value = j.bairro||''; document.getElementById('eCid').value = j.localidade||''; document.getElementById('eUf').value = j.uf||''; } }).catch(function(){}); });
@@ -126,13 +129,14 @@
       st.ocupado = true; var bt = document.getElementById('btFim'); bt.disabled = true; bt.textContent = 'Reservando suas peças…';
       var ent = {}; Object.keys(st.entregas).forEach(function(k){ ent[k] = { tipo:st.entregas[k].tipo, codigo:st.entregas[k].codigo }; });
       chamar('reservar', { itens:itensReq(), misto:st.misto, cliente:cli, endereco:st.end, entregas:ent, metodo:st.metodo }).then(function(r){
-        if(r.error){ st.ocupado = false; bt.disabled = false; bt.textContent = 'Finalizar compra'; erro(r.error); return; }
+        if(r.error){ st.ocupado = false; bt.disabled = false; bt.textContent = st.rotulo; erro(r.error); return; }
+        if(r.fila){ st.ocupado = false; try { S.limpar(); } catch(e){} esperarVez(r.filaToken); return; }
         st.reserva = r; bt.textContent = 'Processando o pagamento…';
         var cartao = st.metodo === 'cartao' ? { numero:v('kNum'), nome:v('kNome'), validade:v('kVal'), cvv:v('kCvv'), bandeira:bandeira(v('kNum')) } : null;
         return chamar('pagar', { tokens:r.pedidos.map(function(p){ return p.token; }), metodo:st.metodo, parcelas:Number(v('kParc')||1), cartao:cartao, fingerprint:fp() }).then(function(pg){
           st.ocupado = false; try { S.limpar(); } catch(e){} resultado(r, pg);
         });
-      }).catch(function(){ st.ocupado = false; var b2 = document.getElementById('btFim'); if(b2){ b2.disabled = false; b2.textContent = 'Finalizar compra'; } erro('Não foi possível agora. Se o pagamento foi iniciado, confira "Meus pedidos" antes de tentar de novo.'); });
+      }).catch(function(){ st.ocupado = false; var b2 = document.getElementById('btFim'); if(b2){ b2.disabled = false; b2.textContent = st.rotulo; } erro('Não foi possível agora. Se o pagamento foi iniciado, confira "Meus pedidos" antes de tentar de novo.'); });
     }
 
     function resultado(r, pg){
@@ -169,10 +173,45 @@
       }
       ciclo();
     }
+    // ---- R-271 fila da live: parada no Finalizar até chegar a vez; o aviso é SÓ na tela (som e vibração), nada é enviado à cliente ----
+    function lerFila(){ try { return JSON.parse(localStorage.getItem('vilaca_fila_v1') || 'null'); } catch(e){ return null; } }
+    function gravarFila(t){ try { if(t) localStorage.setItem('vilaca_fila_v1', JSON.stringify({ token:t, em:Date.now() })); else localStorage.removeItem('vilaca_fila_v1'); } catch(e){} }
+    function apito(){ try { var C = window.AudioContext || window.webkitAudioContext; var c = new C(); [0, 0.25, 0.5].forEach(function(d){ var o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; g.gain.value = 0.2; o.connect(g); g.connect(c.destination); o.start(c.currentTime + d); o.stop(c.currentTime + d + 0.15); }); } catch(e){} try { if(navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch(e){} }
+    function esperarVez(token){
+      gravarFila(token); var raiz = h('div', { class:'sac' }); app.replaceChildren(raiz); var vivo = true, pagou = false;
+      function fim(titulo, texto){ vivo = false; gravarFila(null); raiz.replaceChildren(h('div', { class:'tit', text:titulo }), h('div', { class:'aviso erro', text:texto }), h('a', { class:'voltar', href:'/live', text:'← Voltar à live' })); }
+      function pintar(s){
+        raiz.replaceChildren(h('div', { class:'tit', text:'Você está na fila' }),
+          h('div', { class:'grp' }, [ h('div', { class:'grp-t', text:'Sua posição: ' + (s.posicao || 1) + 'ª' }), h('div', { class:'parc', text:'Seus dados já estão preenchidos. Quando chegar a sua vez, o Pix aparece aqui sozinho e você tem 5 minutos para pagar. Deixe esta tela aberta.' }) ]),
+          h('button', { type:'button', class:'bt sec', text:'Sair da fila', onclick:function(){ vivo = false; chamar('filaSair', { token:token }).then(function(){ gravarFila(null); location.href = '/live'; }); } }));
+      }
+      function ciclo(){
+        if(!vivo) return;
+        chamar('fila', { token:token }).then(function(s){
+          if(s.status === 'nao_achei'){ fim('Fila encerrada', 'Não encontramos esta fila.'); return; }
+          if(s.status === 'aguardando' || s.status === 'processando'){ pintar(s); setTimeout(ciclo, 4000); return; }
+          if(s.status === 'na_vez'){
+            if(pagou) return; pagou = true; apito(); try { localStorage.setItem('vilaca_pedidos_v1', JSON.stringify(s.tokens)); } catch(e){}
+            raiz.replaceChildren(h('div', { class:'tit', text:'Chegou a sua vez!' }), h('div', { class:'ok', text:'Gerando o seu Pix…' }));
+            chamar('status', { tokens:s.tokens }).then(function(sp){
+              if((sp.pedidos||[]).some(function(p){ return p.pix || p.pago; })){ gravarFila(null); vivo = false; acompanhar(s.tokens, null); return; }
+              return chamar('pagar', { tokens:s.tokens, metodo:'pix', parcelas:1, cartao:null, fingerprint:fp() }).then(function(pg){ gravarFila(null); vivo = false; acompanhar(s.tokens, pg); });
+            }).catch(function(){ pagou = false; setTimeout(ciclo, 3000); });
+            return;
+          }
+          if(s.status === 'pago'){ vivo = false; gravarFila(null); S.abrirPedidos(); return; }
+          if(s.status === 'perdeu'){ fim('Sua vez passou', s.erro || 'Não foi possível reservar a peça para você.'); return; }
+          fim('Fila encerrada', s.erro || 'Você saiu da fila.');
+        }).catch(function(){ if(vivo) setTimeout(ciclo, 6000); });
+      }
+      ciclo();
+    }
     // volta para os pedidos feitos neste aparelho
     S.abrirPedidos = function(){ var t = []; try { t = JSON.parse(localStorage.getItem('vilaca_pedidos_v1') || '[]'); } catch(e){} if(!t.length){ H.mensagem('Nenhum pedido neste aparelho', ''); return; } acompanhar(t, null); };
     if(H.pedidos){ S.abrirPedidos(); return; }
+    if(H.retomarFila){ var fl = lerFila(); if(fl && fl.token){ esperarVez(fl.token); return; } }
     desenhar();
   };
+  S.temFila = function(){ try { var f = JSON.parse(localStorage.getItem('vilaca_fila_v1') || 'null'); return !!(f && f.token && Date.now() - f.em < 3 * 3600e3); } catch(e){ return false; } };
   window.Sacola = S;
 })();
