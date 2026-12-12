@@ -95,7 +95,7 @@ module.exports = { casos: [
 } },
 { nome: 'R-271: painel — aba Lives, peça rápida com foto e liberar peça', bug: 'aba Lives aparecendo desligada ou peça criada sem poder liberar', rodar: async ({ t, ler }) => {
   const s = ler('site.html');
-  t.ok(/ONLINE\.painel \? \[\{ id:'lives', label:'Lives' \}\] : \[\]/.test(s), 'aba Lives só aparece com a chave painel ligada');
+  t.ok(/ONLINE\.painel \? \[\{ id:'lives', label:'Lives' \}(, \{ id:'pedon', label:'Pedidos on line' \})?\] : \[\]/.test(s), 'aba Lives só aparece com a chave painel ligada');
   t.ok(/apiOnline\('live_liberar'/.test(s) && /apiOnline\('live_item'/.test(s) && /apiOnline\('live_status'/.test(s) && /capture="environment"/.test(s), 'painel libera, cria peça rápida (câmera) e liga/encerra a live');
   t.ok(/pararLives\(\)/.test(s) && /livesTimer = setTimeout\(renderLives, 8000\)/.test(s), 'fila e "pagando" atualizam sozinhos só enquanto a aba está aberta');
   t.ok(!/innerHTML = [^;]*\$\{l\.titulo\}/.test(s), 'título da live sempre escapado');
