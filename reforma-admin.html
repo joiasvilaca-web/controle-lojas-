@@ -1038,12 +1038,14 @@ async function renderPedOl(){
   try{ r = await olApi('ped_listar', { somentePendentes: __olSoPend }); }catch(e){ box.innerHTML = erroHtml(e.message); return; }
   const ps = r.pedidos || []; const g = !!r.gestao;
   if(!ps.length){ box.innerHTML = `<div class="card muted">${__olSoPend ? 'Nenhum pedido esperando ação.' : 'Nenhum pedido pago ainda.'}</div>`; return; }
-  const cor = { alerta:'#b42318', nota:'#b54708', fabrica:'#6b4b8a', agenda:'#b54708', recebido:'#1a7f37', postado:'#0b63d6' };
+  const cor = { nota_cancelar:'#b42318', cancelado:'#667085', alerta:'#b42318', nota:'#b54708', fabrica:'#6b4b8a', agenda:'#b54708', recebido:'#1a7f37', postado:'#0b63d6' };
   box.innerHTML = ps.map(p=>{ const e = p.envio||{}, sit = p.situacao||{}, correios = e.tipo==='correios', bt = [];
     if(g && correios && !e.codigoRastreio){ bt.push(`<button class="btn btn-ghost btn-sm" data-po="nota" data-id="${escapeHtml(p.id)}">${p.nota.arquivo?'Trocar nota':'Anexar nota'}</button>`); if(p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="etiqueta" data-id="${escapeHtml(p.id)}">Gerar etiqueta</button>`); }
     if(p.nota.arquivo) bt.push(`<button class="btn btn-ghost btn-sm" data-po="ver-nota" data-id="${escapeHtml(p.id)}">Ver nota</button>`);
     if(g && correios && e.codigoRastreio && p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="imprimir-etq" data-id="${escapeHtml(p.id)}">🖨 Imprimir etiqueta + DANFE</button>`);
     if(g && correios && e.codigoRastreio && p.status==='separado') bt.push(`<button class="btn btn-accent btn-sm" data-po="postado" data-id="${escapeHtml(p.id)}">Marcar postado</button>`);
+    if(g && ['pago','conferido','separado'].includes(p.status) && !p.estornoPendente) bt.push(`<button class="btn btn-danger btn-sm" data-po="cancelar" data-id="${escapeHtml(p.id)}">Cancelar e estornar</button>`);
+    if(g && p.nota && p.nota.cancelar) bt.push(`<button class="btn btn-accent btn-sm" data-po="nota-cancelada" data-id="${escapeHtml(p.id)}">NF-e já cancelada</button>`);
     if(correios && e.codigoRastreio) bt.push(`<button class="btn btn-ghost btn-sm" data-po="rastrear" data-id="${escapeHtml(p.id)}">Rastrear</button>`);
     if(e.tipo==='retirada' && p.status!=='entregue') bt.push(`<button class="btn btn-accent btn-sm" data-po="retirada" data-id="${escapeHtml(p.id)}">Confirmar retirada</button>`);
     return `<div class="card" data-ol-ped="${escapeHtml(p.id)}" style="padding:12px;margin-bottom:8px;${__olDestaque===p.id?'outline:2px solid var(--wait);':''}"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span><b>Pedido #${Number(p.numero)||0}</b> · ${escapeHtml(p.cliente||'')} · ${pmMoeda(p.total)} · ${escapeHtml(lojaNome(p.loja))}<br>
@@ -1096,6 +1098,21 @@ async function olConferencia(){
 /* R-280: etiqueta dos Correios + DANFE simplificado (chave em código de barras) numa folha só, do mesmo tamanho da etiqueta */
 function code128C(d){var P='212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ');
   d=String(d).replace(/\D/g,''); if(!d.length||d.length%2) throw new Error('digitos pares'); var v=[105], i; for(i=0;i<d.length;i+=2) v.push(Number(d.substr(i,2))); var sum=105; for(i=1;i<v.length;i++) sum+=v[i]*i; v.push(sum%103); v.push(106); return v.map(function(x){return P[x];}).join(''); }
+/* R-283: cancelar pedido pago da Loja On Line — estorna na Yapay, cancela a venda no PDV e devolve a peça (só diretoria) */
+async function olCancelarPedido(id, manual){
+  const card = document.querySelector('[data-ol-ped="'+id+'"]'); const nome = card ? (card.querySelector('b') ? card.querySelector('b').textContent : '') : '';
+  if(!manual){ if(!confirm('CANCELAR '+nome+' e devolver o dinheiro na Yapay?\n\nO pedido é cancelado, a venda sai do PDV e a peça volta ao estoque. Não dá para desfazer.')) return; }
+  const motivo = manual ? '' : (prompt('Motivo do cancelamento:', 'Pedido de teste') || '');
+  if(!manual && !motivo) return;
+  try{
+    const r = await olApi('ped_cancelar', { id, motivo: motivo || 'Cancelamento pelo painel', estornadoManual: !!manual });
+    showToast(r.pendente ? (r.texto || 'Estorno pedido à Yapay.') : 'Cancelado e estornado.', 8000);
+  }catch(e){
+    showToast(e.message, 9000);
+    if(!manual && /precisaManual|Se estornar pelo painel/.test(String(e.message))){ if(confirm('A Yapay não aceitou o estorno automático.\n\nSe você já estornou (ou vai estornar) pelo painel da Yapay, posso cancelar o pedido agora marcando isso. Marcar?')) return olCancelarPedido(id, true); }
+  }
+  renderPedOl();
+}
 async function olImprimirEtiqueta(id){
   const w = window.open('', '_blank'); if(!w){ showToast('Libere pop-ups para imprimir.'); return; }
   w.document.write('<p style="font-family:sans-serif;padding:20px">Buscando a etiqueta dos Correios…</p>');
@@ -1126,6 +1143,8 @@ async function acaoPedOl(a, id){
     if(a==='etiqueta'){ const r = await olApi('ped_etiqueta', { id }); showToast('Etiqueta gerada — rastreio '+r.codigoRastreio, 5000); return renderPedOl(); }
     if(a==='postado'){ await olApi('ped_postado', { id }); showToast('Marcado como postado.'); return renderPedOl(); }
     if(a==='rastrear'){ const r = await olApi('ped_rastrear', { id }); showToast(r.entregue ? 'Entregue.' : ((r.eventos||[]).length ? 'Em trânsito.' : 'Sem eventos ainda.')); return renderPedOl(); }
+    if(a==='cancelar') return olCancelarPedido(id);
+    if(a==='nota-cancelada'){ if(!confirm('Confirma que a NF-e já foi cancelada no emissor?')) return; await olApi('ped_nota_cancelada', { id }); showToast('Anotado.'); return renderPedOl(); }
     if(a==='imprimir-etq') return olImprimirEtiqueta(id);
     if(a==='ver-nota'){ const r = await olApi('ped_nota_url', { id }); window.open(r.url, '_blank', 'noopener'); return; }
     if(a==='retirada'){ const c = prompt('Código de retirada que a cliente mostrou (6 números):'); if(!c) return; await olApi('ped_retirada', { id, codigo:c }); showToast('Retirada confirmada.'); return renderPedOl(); }

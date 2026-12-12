@@ -579,6 +579,55 @@ async function tentarFabrica() {
   let n = 0; for (const x of data || []) { const r = await agendarFabrica(x.id).catch(() => ({ ok: false })); if (r.ok) n++; } return n;
 }
 
+// ---------- R-283: cancelar pedido PAGO da Loja On Line = estorna na Yapay + cancela a venda no PDV + devolve ao estoque ----------
+async function yapayEstornar(pc: any, lojaId: string, txId: any, valor: number): Promise<{ ok: boolean; erro?: string }> {
+  try {
+    const tk = await yapayToken(lojaId);
+    const r = await fetch(yapayBase(pc) + "/api/v3/transactions/cancel", { method: "PATCH", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_token: tk, token_account: tk, transaction_id: Number(txId), refund_amount: r2(valor).toFixed(2) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || (j.error_response && Object.keys(j.error_response).length)) return { ok: false, erro: yapayErro(j) };
+    return { ok: true };
+  } catch (e) { return { ok: false, erro: String((e as any)?.message || e).slice(0, 120) }; }
+}
+async function concluirCancelamento(p: any, por: string, motivo: string, estorno: any) {
+  const pg = p.pagamento || {}; const agora = new Date().toISOString();
+  if (pg.vendaId) {
+    const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle();
+    if (v && v.payload.status !== "cancelada") {
+      for (const [pid, q] of Object.entries(v.payload.estoqueConsumido || {})) await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "CANCELAMENTO_VENDA", p_quantidade: Number(q), p_usuario: por, p_referencia_id: pg.vendaId, p_observacao: "Cancelamento da sacola on line #" + p.numero });
+      await admin.from("vendas_pdv").update({ payload: { ...v.payload, status: "cancelada", motivoCancelamento: motivo, canceladoPor: por, canceladoEm: Date.now(), caixaSaidaCancelamento: 0, cancelamentoDestino: { tipo: "estorno_gateway", valor: num(pg.totalCobrado) || num(p.total) }, historico: [...(v.payload.historico || []), { em: agora, por, acao: "Venda cancelada: " + motivo }] } }).eq("id", pg.vendaId);
+    }
+  }
+  await admin.from("estoque_reservas").update({ status: "liberada", updated_at: agora }).eq("origem_tipo", "online").eq("origem_id", String(p.id)).eq("status", "ativa");
+  const { estornoPendente: _x, ...pgSem } = pg;
+  const nota = pg.chaveNFe || pg.notaPdf ? { alertaNota: { numero: String(pg.numeroNota || pg.notaFiscal || ""), chave: String(pg.chaveNFe || ""), em: agora } } : {};
+  await admin.from("site_pedidos").update({ status: "cancelado", pagamento: { ...pgSem, estorno, ...nota }, historico: [...(p.historico || []), { em: agora, por, acao: "Cancelado: " + motivo + " — dinheiro devolvido (" + estorno.via + ")" + (nota.alertaNota ? " — falta cancelar a NF-e nº " + nota.alertaNota.numero + " no emissor" : "") }], updated_at: agora }).eq("id", p.id);
+}
+async function cancelarPagoOnline(b: any) {
+  const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle(); if (!p) return { ok: false, erro: "Pedido não encontrado." };
+  if (!["pago", "conferido", "separado"].includes(p.status)) return { ok: false, erro: "Pedido " + p.status + ": só cancelo pedido pago que ainda não foi postado." };
+  const por = txt(b.por, 80) || "DIRETORIA"; const motivo = txt(b.motivo, 200) || "Cancelamento pelo painel"; const pg = p.pagamento || {}; const agora = new Date().toISOString();
+  if (pg.estornoPendente && b.estornadoManual !== true) return { ok: true, pendente: true, texto: "Estorno já pedido à Yapay — aguardando a confirmação." };
+  if (b.estornadoManual === true) { await concluirCancelamento(p, por, motivo, { via: "manual", em: agora, por, motivo }); return { ok: true, estornado: true }; }
+  if (pg.gateway !== "yapay" || !pg.yapayId) return { ok: false, erro: "Este pedido não tem cobrança da Yapay. Estorne onde foi pago e cancele marcando que já estornou." };
+  const pc = await promoConfig(); const valor = num(pg.totalCobrado) || num(p.total);
+  const g = await consultarGateway(pc, p); if (!g.ok) return { ok: false, erro: "Não consegui falar com a Yapay agora: " + g.texto + ". Nada foi cancelado." };
+  if (!g.aprovado) return { ok: false, erro: "A Yapay mostra a cobrança como \"" + g.texto + "\" e não como aprovada. Nada foi cancelado." };
+  const e = await yapayEstornar(pc, p.loja_id, pg.yapayId, valor);
+  if (!e.ok) return { ok: false, erro: "A Yapay não aceitou o estorno: " + e.erro + ". Nada foi cancelado. Se estornar pelo painel da Yapay, cancele de novo marcando que já estornou.", precisaManual: true };
+  const g2 = await consultarGateway(pc, p);
+  if (g2.ok && g2.sid === 7) { await concluirCancelamento(p, por, motivo, { via: "gateway", em: agora, por, motivo, valor }); return { ok: true, estornado: true }; }
+  await admin.from("site_pedidos").update({ pagamento: { ...pg, estornoPendente: { em: agora, por, motivo, valor } }, historico: [...(p.historico || []), { em: agora, por, acao: "Estorno de R$ " + valor.toFixed(2).replace(".", ",") + " pedido à Yapay — aguardando confirmação (" + g2.texto + ")" }], updated_at: agora }).eq("id", p.id);
+  return { ok: true, pendente: true, texto: "Estorno pedido à Yapay (" + g2.texto + "). O app confere a cada 30 minutos e conclui o cancelamento sozinho." };
+}
+async function conferirEstornos() {
+  const { data } = await admin.from("site_pedidos").select("*").eq("origem", "online").in("status", ["pago", "conferido", "separado"]).not("pagamento->estornoPendente", "is", null).limit(20);
+  const pc = await promoConfig(); let n = 0;
+  for (const p of data || []) { const g = await consultarGateway(pc, p).catch(() => ({ ok: false } as any)); const ep = (p.pagamento || {}).estornoPendente || {};
+    if (g.ok && g.sid === 7) { await concluirCancelamento(p, ep.por || "SISTEMA", ep.motivo || "Cancelamento pelo painel", { via: "gateway", em: new Date().toISOString(), por: ep.por, motivo: ep.motivo, valor: ep.valor }); n++; } }
+  return n;
+}
+
 // ---------- prazo vencido: confere a adquirente antes de soltar as peças ----------
 async function expirarVencidos() {
   const { data } = await admin.from("site_pedidos").select("*").eq("origem", "online").in("status", ["reservado", "aguardando_pagamento"]).limit(200);
@@ -653,9 +702,10 @@ Deno.serve(async (req) => {
       return json(await avisoYapay(tt));
     }
     const b = await req.json().catch(() => ({})); const op = String(b.op || "");
-    if (op === "cron" || op === "confAoVivo") {   // R-272: só o online-api / pg_cron chamam, com o token interno (guardado no banco, nunca no repositório)
+    if (op === "cron" || op === "confAoVivo" || op === "cancelarPago") {   // R-272: só o online-api / pg_cron chamam, com o token interno (guardado no banco, nunca no repositório)
       const tk = await segredo("online_cron_token"); if (!tk || req.headers.get("x-cron-token") !== tk) return json({ error: "não autorizado" }, 401);
-      if (op === "cron") { const e = await expirarVencidos().catch(() => 0); const f = await tentarFabrica().catch(() => 0); await avancarFila().catch(() => 0); return json({ ok: true, expirados: e, fabrica: f }); }
+      if (op === "cron") { const e = await expirarVencidos().catch(() => 0); const f = await tentarFabrica().catch(() => 0); await avancarFila().catch(() => 0); const es = await conferirEstornos().catch(() => 0); return json({ ok: true, expirados: e, fabrica: f, estornos: es }); }
+      if (op === "cancelarPago") return json(await cancelarPagoOnline(b));
       const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle(); if (!p) return json({ ok: false, bloqueio: "Pedido não encontrado." });
       return json({ ok: true, bloqueio: await conferirAoVivo(p) });
     }

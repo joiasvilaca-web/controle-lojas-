@@ -280,6 +280,8 @@ const dmy = (iso: string) => String(iso || "").split("-").reverse().join("/");
 function situacaoPed(p: any, via: any): { cod: string; texto: string } {
   const pg = p.pagamento || {}; const env = p.envio || {};
   if (pg.alertaAdquirente) return { cod: "alerta", texto: "ALERTA da adquirente — diretoria precisa resolver" };
+  if (pg.estornoPendente) return { cod: "alerta", texto: "Estorno pedido à Yapay — aguardando a confirmação" };   // R-283
+  if (p.status === "cancelado") return pg.alertaNota ? { cod: "nota_cancelar", texto: "CANCELADO e estornado — cancele a NF-e nº " + (pg.alertaNota.numero || "") + " no emissor" } : { cod: "cancelado", texto: "Cancelado e estornado" };
   if (p.status === "entregue") return { cod: "recebido", texto: env.tipo === "retirada" ? "Retirado na loja" : "Recebido pela cliente" };
   if (p.status === "enviado") return { cod: "postado", texto: "Postado nos Correios" + (env.codigoRastreio ? " — " + env.codigoRastreio : "") };
   if (pg.aguardaFabrica) return { cod: "agenda", texto: "Aguardando vaga na agenda da fábrica" };
@@ -371,8 +373,8 @@ async function gerarEtiquetaPed(p: any, por: string): Promise<any> {
   return { ok: true, codigoRastreio: j.codigoObjeto };
 }
 type Acesso = { lojas: string[] | null; gestao: boolean; site: boolean };   // lojas null = todas (diretoria)
-const PEND_COD = ["alerta", "agenda", "nota", "etiqueta_falta", "etiqueta", "retirada"];   // o que espera ação de alguém da loja
-const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado", "ped_etiqueta_pdf", "ped_etiqueta_impressa"];
+const PEND_COD = ["alerta", "agenda", "nota", "etiqueta_falta", "etiqueta", "retirada", "nota_cancelar"];   // o que espera ação de alguém da loja
+const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado", "ped_etiqueta_pdf", "ped_etiqueta_impressa", "ped_cancelar", "ped_nota_cancelada"];
 async function pedidosVisiveis(ac: Acesso) {
   let q = sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,loja_id,origem_link,created_at,updated_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
   if (ac.lojas) { if (!ac.lojas.length) return []; q = q.in("loja_id", ac.lojas); }
@@ -402,9 +404,9 @@ async function etiquetaPdf(p: any): Promise<Response> {
 }
 async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Response> {
   if (op === "painel_fila") {   // R-273: fila única — só o que espera ação, já filtrado pelas lojas de quem pede
-    const cont: Record<string, number> = { alerta: 0, agenda: 0, nota: 0, etiqueta: 0, postar: 0, retirada: 0, fabrica: 0 }; const itens: any[] = [];
+    const cont: Record<string, number> = { alerta: 0, agenda: 0, nota: 0, etiqueta: 0, postar: 0, retirada: 0, fabrica: 0, nota_cancelar: 0 }; const itens: any[] = [];
     for (const p of await pedidosVisiveis(ac)) {
-      if (p.status === "entregue" || p.status === "enviado") continue;
+      if (p.status === "entregue" || p.status === "enviado" || (p.status === "cancelado" && !(p.pagamento || {}).alertaNota)) continue;
       const via = await viaDoPedido(p); const sit = situacaoPed(p, via);
       const chave = sit.cod === "etiqueta_falta" ? "etiqueta" : sit.cod === "etiqueta" ? "postar" : sit.cod; if (chave in cont) cont[chave]++;
       if (!PEND_COD.includes(sit.cod)) continue;
@@ -421,10 +423,10 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
   if (op === "ped_listar") {
     const soPend = b.somentePendentes !== false; const out: any[] = [];
     for (const p of await pedidosVisiveis(ac)) { const via = await viaDoPedido(p); const pg = p.pagamento || {}; const env = p.envio || {}; const sit = situacaoPed(p, via);
-      if (soPend && ["recebido", "postado"].includes(sit.cod)) continue;
+      if (soPend && ["recebido", "postado", "cancelado"].includes(sit.cod)) continue;
       out.push({ id: p.id, numero: p.numero, indicacao: indicacaoDe(p), status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
         itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null },
-        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe }, via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
+        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe, cancelar: !!pg.alertaNota }, estornoPendente: !!pg.estornoPendente, pagoEmCartao: pg.metodo === "cartao", via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
     return json({ ok: true, pedidos: out, gestao: ac.gestao });
   }
   // R-281: conferência da entrega nos Correios (fila única Loja On Line + Promoção). O OK só registra; NÃO muda o status e NÃO avisa a cliente.
@@ -479,6 +481,17 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
   if (op === "ped_nota_url") { const np = (p.pagamento || {}).notaPdf; if (!np) return json({ error: "Este pedido não tem nota anexada." }, 404); const u = await sb.storage.from("promo-notas").createSignedUrl(np.path, 600); if (u.error) throw u.error; return json({ ok: true, url: u.data.signedUrl, mime: np.mime }); }
   if (op === "ped_etiqueta") { const r = await gerarEtiquetaPed(p, quem); return r.error ? json(r, 409) : json(r); }
   if (op === "ped_rastrear") { if (!(p.envio || {}).codigoRastreio) return json({ error: "Sem código de rastreio." }, 400); return json({ ok: true, ...(await atualizarRastreioPed(p)) }); }
+  if (op === "ped_cancelar") {   // R-283: só a diretoria; estorna na Yapay, cancela a venda no PDV e devolve a peça
+    if (ac.lojas !== null) return json({ error: "Só a diretoria cancela pedido pago." }, 403);
+    const r = await chamarCheckout("cancelarPago", { id: p.id, por: quem, motivo: String(b.motivo || "").slice(0, 200), estornadoManual: b.estornadoManual === true });
+    return json(r.ok ? r : { error: r.erro || r.error || "Falha ao cancelar.", precisaManual: !!r.precisaManual }, r.ok ? 200 : 409);
+  }
+  if (op === "ped_nota_cancelada") {   // a diretoria/gerência marca que cancelou a NF-e no emissor
+    const pg = p.pagamento || {}; if (!pg.alertaNota) return json({ ok: true });
+    const { alertaNota, ...resto } = pg; const ag = new Date().toISOString();
+    await sb.from("site_pedidos").update({ pagamento: { ...resto, notaCancelada: { ...alertaNota, canceladaEm: ag, por: quem } }, historico: [...(p.historico || []), { em: ag, por: quem, acao: "NF-e nº " + (alertaNota.numero || "") + " cancelada no emissor (marcado)" }], updated_at: ag }).eq("id", p.id);
+    return json({ ok: true });
+  }
   if (op === "ped_postado") {   // marca postado à mão (quem postou no balcão): exige a etiqueta
     if (!(p.envio || {}).codigoRastreio || p.status !== "separado") return json({ error: "Só marca postado depois da etiqueta gerada." }, 409);
     const ag = new Date().toISOString(); await sb.from("site_pedidos").update({ status: "enviado", historico: [...(p.historico || []), { em: ag, por: quem, acao: "Marcado como postado nos Correios" }], updated_at: ag }).eq("id", p.id); return json({ ok: true });
