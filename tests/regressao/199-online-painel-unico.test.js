@@ -38,7 +38,7 @@ module.exports = { casos: [
   t.ok(a.indexOf('if (!ch.painel) return json') < a.indexOf('if (opPainel) return await opPed('), 'tudo atrás da chave painel');
   t.ok(/lojas: user\.nivel === "diretoria" \? null : lojasDaSessao\(user, senha\)/.test(a) && /q = q\.in\("loja_id", ac\.lojas\)/.test(a) && /if \(!ac\.lojas\.length\) return \[\]/.test(a), 'diretoria vê tudo; os outros só as suas lojas (e a extra da sessão)');
   t.ok(/if \(ac\.lojas && !ac\.lojas\.includes\(String\(p\.loja_id\)\)\) return json\(\{ error: "Este pedido é de outra loja\." \}, 403\)/.test(a), 'ação em pedido de outra loja é recusada');
-  t.ok(/const SO_GESTAO = \["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado"\]/.test(a) && /SO_GESTAO\.includes\(op\) && !ac\.gestao/.test(a) && a.indexOf('SO_GESTAO.includes(op) && !ac.gestao') < a.indexOf('if (op === "ped_nota")'), 'nota, etiqueta e postado só gerência/diretoria');
+  t.ok(/const SO_GESTAO = \["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado", "ped_etiqueta_pdf", "ped_etiqueta_impressa"\]/.test(a) && /SO_GESTAO\.includes\(op\) && !ac\.gestao/.test(a) && a.indexOf('SO_GESTAO.includes(op) && !ac.gestao') < a.indexOf('if (op === "ped_nota")'), 'nota, etiqueta e postado só gerência/diretoria');
   const fila = a.slice(a.indexOf('if (op === "painel_fila")'), a.indexOf('if (op === "ped_listar")'));
   t.ok(/split\(\/\\s\+\/\)\[0\]/.test(fila) && !/telefone|cpf|email|endereco/i.test(fila), 'fila leva só o 1º nome da cliente');
   t.ok(/if \(ac\.site\)/.test(fila), 'live só para quem tem o SITE');
