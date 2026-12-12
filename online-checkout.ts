@@ -479,6 +479,10 @@ async function opStatus(b: any) {
   return { ok: true, pedidos: out };
 }
 
+/* R-287: código novo = loja + tipo (ON On Line, PM Promoção, PE Pedido) + nº do pedido do site + V (venda) ou S (serviço). Ex.: ECON220V. Códigos antigos não mudam. */
+function codigoOnline(loja: string, tipo: string, numero: any, fim: "V" | "S") { return `${String(loja || "EC").toUpperCase()}${tipo}${Number(numero)}${fim}`; }
+/* observação da via: nº da transação na adquirente + sequência do pedido */
+function obsAdquirente(p: any, adq: string) { const pg = p.pagamento || {}; return `${adq.toUpperCase()} — transação ${pg.yapayId || pg.vindiId || "—"}${pg.yapayToken ? " · token " + pg.yapayToken : ""} · pedido do site #${p.numero}`; }
 // ---------- pagamento confirmado → venda no PDV (só das peças que já existem) ----------
 async function confirmarPago(pedidoId: string, origem: string) {
   const { data: p } = await admin.from("site_pedidos").update({ status: "pago", updated_at: new Date().toISOString() }).eq("id", pedidoId).eq("origem", "online").in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("*").maybeSingle();
@@ -489,8 +493,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const adquirente = "Yapay"; const valorPago = num(pg.totalCobrado) || num(p.total); let vendaId = "", codigoVia = "";
   if (prontas.length) {
     const ab = String(loja.abreviacao || "EC").toUpperCase();
-    const { data: n } = await admin.rpc("incrementar_via_sequence", { p_chave: `codigo_${ab}_venda` });
-    codigoVia = `${ab}${n}V`; vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
+    codigoVia = codigoOnline(ab, "ON", p.numero, "V"); vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
     const formaId = pg.metodo === "pix" ? "pt_pix" : ((cfg.formasPagamento || []).find((f: any) => /^CART/i.test(f.nome || "")) || {}).id || "pt_ms62v6266b21r";
     const itens: any[] = []; const consumido: Record<string, number> = {}; let primeiro = true;
     for (const it of prontas) for (let k = 0; k < qtdDe(it); k++) {
@@ -502,7 +505,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
       codigoVia, criadoEm: Date.now(), criadoPor: "VILAÇA ON LINE", vendedora: "VILAÇA ON LINE", itens, estoqueConsumido: consumido, estoqueLojaId: p.loja_id, valorTotal: totalVenda, descTotalR: "",
       ...(cartao ? { valorAVista: r2(totalVenda / FATOR_CARTAO), acrescimoCartao: r2(totalVenda - totalVenda / FATOR_CARTAO) } : {}),
       pagamentos: [{ data: hojeBR(), valor: totalVenda, ...(cartao ? { valorBase: totalVenda, noTotal: true } : {}), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: "yapay", yapayToken: pg.yapayToken || null }],
-      emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", onlinePedidoId: p.id,
+      emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", onlinePedidoId: p.id, observacoes: [{ id: "obs_adq", nome: "ADQUIRENTE", descricao: obsAdquirente(p, adquirente).toUpperCase(), criadoEm: Date.now(), notificarPara: [], fotos: [], travada: true }], infoInterna: obsAdquirente(p, adquirente).toUpperCase(),
       ...(env.tipo === "correios" && env.endereco ? { enderecoEntrega: { ...env.endereco, servico: env.servico || "" } } : {}),
       pgConfirmado: { em: new Date().toISOString(), adquirente, metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: valorPago, transacao: String(pg.yapayId || "") },
       historico: [{ em: new Date().toISOString(), por: "VILAÇA ON LINE", acao: `Venda criada pela sacola on line (pedido #${p.numero}, ${origem}) — via ${codigoVia}` },
@@ -554,7 +557,7 @@ async function agendarFabrica(pedidoId: string): Promise<{ ok: boolean; erro?: s
   const minDias = Math.max(num(tipoAtual.prazoMinimoDias) || 10, ...fabrica.map((i: any) => num(i.prazoMinDias) || 10));
   const extras: string[] = Array.isArray(cfg.feriados) ? cfg.feriados : []; const base = new Date(hojeBR() + "T12:00:00Z"); base.setUTCDate(base.getUTCDate() + minDias);
   const dias: string[] = []; for (let k = 0; k < 180; k++) { const iso = base.toISOString().slice(0, 10); if (!diaFechadoFab(iso, extras)) dias.push(iso); base.setUTCDate(base.getUTCDate() + 1); }
-  const ab = String(loja.abreviacao || "EC").toUpperCase(); const { data: n } = await admin.rpc("incrementar_via_sequence", { p_chave: `codigo_${ab}_pedido` }); const codigoVia = `${ab}${n}P`;
+  const ab = String(loja.abreviacao || "EC").toUpperCase(); const codigoVia = codigoOnline(ab, "ON", p.numero, "S");
   const viaId = "ord_online_" + String(p.numero) + "_" + Date.now().toString(36);
   const cartao = pg.metodo === "cartao"; const valorPago = num(pg.totalCobrado) || num(p.total);
   const itens = fabrica.map((it: any, ix: number) => ({ id: "it_" + viaId.slice(4) + "_" + ix, produto: it.nome, produtoEstoqueId: it.produtoId, quantidade: qtdDe(it), precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + (ix === 0 && !(p.itens || []).some((i: any) => i.entrega !== "producao") ? num(p.frete) / qtdDe(it) : 0)), avulso: false, tipoItem: "produto", _modo: "ok", observacaoItem: "VILAÇA ON LINE #" + p.numero }));
@@ -563,7 +566,7 @@ async function agendarFabrica(pedidoId: string): Promise<{ ok: boolean; erro?: s
   const payload: any = { cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "", via: codigoVia, codigoVia, numeroNota: "", vendedora: "VILAÇA ON LINE", lojaId: p.loja_id,
     descricao: "VILAÇA ON LINE #" + p.numero + " — peça de produção (feita para a cliente)", serviceTypeId: "st_ecommerce", serviceTypeName: String(tipoAtual.nome || "E-COMMERCE"), vagas: 1, status: "aguardando",
     valorTotal: total, pagamentos: [{ data: hojeBR(), valor: total, ...(cartao ? { valorBase: total, noTotal: true } : {}), formaId: forma, parcelas: pg.parcelas || 1, pessoa: "PF", origem: "yapay", yapayToken: pg.yapayToken || null }],
-    momentoPagamento: "agora", emissaoNota: "sim", lojaNotaId: p.loja_id, localAtual: "loja", historicoLocal: [{ local: "loja", em: Date.now(), por: "VILAÇA ON LINE" }], observacoes: [], fotos: [], pesoObrigatorio: false,
+    momentoPagamento: "agora", emissaoNota: "sim", lojaNotaId: p.loja_id, localAtual: "loja", historicoLocal: [{ local: "loja", em: Date.now(), por: "VILAÇA ON LINE" }], observacoes: [{ id: "obs_adq", nome: "ADQUIRENTE", descricao: obsAdquirente(p, "Yapay").toUpperCase(), criadoEm: Date.now(), notificarPara: [], fotos: [], travada: true }], infoInterna: obsAdquirente(p, "Yapay").toUpperCase(), fotos: [], pesoObrigatorio: false,
     itens, criadoEm: Date.now(), criadoPor: "VILAÇA ON LINE", origem: "online", onlinePedidoId: p.id, onlineNumero: p.numero,
     ...(env.tipo === "correios" && env.endereco ? { enderecoEntrega: { ...env.endereco, servico: env.servico || "" } } : {}),
     pgConfirmado: { em: new Date().toISOString(), adquirente: "Yapay", metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: valorPago, transacao: String(pg.yapayId || "") },
@@ -594,7 +597,7 @@ async function concluirCancelamento(p: any, por: string, motivo: string, estorno
   if (pg.vendaId) {
     const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle();
     if (v && v.payload.status !== "cancelada") {
-      for (const [pid, q] of Object.entries(v.payload.estoqueConsumido || {})) await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "CANCELAMENTO_VENDA", p_quantidade: Number(q), p_usuario: por, p_referencia_id: pg.vendaId, p_observacao: "Cancelamento da sacola on line #" + p.numero });
+      if (p.status !== "enviado") /* R-287: peça já postada está com os Correios: não volta ao estoque sozinha */ for (const [pid, q] of Object.entries(v.payload.estoqueConsumido || {})) await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "CANCELAMENTO_VENDA", p_quantidade: Number(q), p_usuario: por, p_referencia_id: pg.vendaId, p_observacao: "Cancelamento da sacola on line #" + p.numero });
       await admin.from("vendas_pdv").update({ payload: { ...v.payload, status: "cancelada", motivoCancelamento: motivo, canceladoPor: por, canceladoEm: Date.now(), caixaSaidaCancelamento: 0, cancelamentoDestino: { tipo: "estorno_gateway", valor: num(pg.totalCobrado) || num(p.total) }, historico: [...(v.payload.historico || []), { em: agora, por, acao: "Venda cancelada: " + motivo }] } }).eq("id", pg.vendaId);
     }
   }
@@ -605,7 +608,8 @@ async function concluirCancelamento(p: any, por: string, motivo: string, estorno
 }
 async function cancelarPagoOnline(b: any) {
   const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle(); if (!p) return { ok: false, erro: "Pedido não encontrado." };
-  if (!["pago", "conferido", "separado"].includes(p.status)) return { ok: false, erro: "Pedido " + p.status + ": só cancelo pedido pago que ainda não foi postado." };
+  if (!["pago", "conferido", "separado", "enviado"].includes(p.status)) return { ok: false, erro: "Pedido " + p.status + ": só cancelo pedido pago e não entregue." };
+  if (p.status === "enviado" && b.postadoCiente !== true) return { ok: false, erro: "O pedido já foi postado nos Correios. Confirme que a peça NÃO volta ao estoque sozinha (você confere quando ela voltar)." };
   const por = txt(b.por, 80) || "DIRETORIA"; const motivo = txt(b.motivo, 200) || "Cancelamento pelo painel"; const pg = p.pagamento || {}; const agora = new Date().toISOString();
   if (pg.estornoPendente && b.estornadoManual !== true) return { ok: true, pendente: true, texto: "Estorno já pedido à Yapay — aguardando a confirmação." };
   if (b.estornadoManual === true) { await concluirCancelamento(p, por, motivo, { via: "manual", em: agora, por, motivo }); return { ok: true, estornado: true }; }
@@ -621,7 +625,7 @@ async function cancelarPagoOnline(b: any) {
   return { ok: true, pendente: true, texto: "Estorno pedido à Yapay (" + g2.texto + "). O app confere a cada 30 minutos e conclui o cancelamento sozinho." };
 }
 async function conferirEstornos() {
-  const { data } = await admin.from("site_pedidos").select("*").eq("origem", "online").in("status", ["pago", "conferido", "separado"]).not("pagamento->estornoPendente", "is", null).limit(20);
+  const { data } = await admin.from("site_pedidos").select("*").eq("origem", "online").in("status", ["pago", "conferido", "separado", "enviado"]).not("pagamento->estornoPendente", "is", null).limit(20);
   const pc = await promoConfig(); let n = 0;
   for (const p of data || []) { const g = await consultarGateway(pc, p).catch(() => ({ ok: false } as any)); const ep = (p.pagamento || {}).estornoPendente || {};
     if (g.ok && g.sid === 7) { await concluirCancelamento(p, ep.por || "SISTEMA", ep.motivo || "Cancelamento pelo painel", { via: "gateway", em: new Date().toISOString(), por: ep.por, motivo: ep.motivo, valor: ep.valor }); n++; } }
@@ -642,6 +646,42 @@ async function expirarVencidos() {
   }
   return n;
 }
+
+/* R-287: carrinho abandonado. Chave site_config online.abandono.ligado (DESLIGADA por padrão — Felipe liga depois de ver o texto).
+ * Quem montou a sacola e não pagou (reserva expirada), 30 min a 24 h depois, recebe UM e-mail. Nunca a quem já pagou (nem em outro pedido), nunca retroativo (só pedidos depois de ligar). */
+function b64u8(str: string) { const bytes = new TextEncoder().encode(str); let bin = ""; for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]); return btoa(bin); }
+async function enviarEmailAbandono(to: string, assunto: string, html: string, texto: string) {
+  const clientId = Deno.env.get("GOOGLE_OAUTH_CLIENT_ID"), clientSecret = Deno.env.get("GOOGLE_OAUTH_CLIENT_SECRET"), refreshToken = Deno.env.get("GMAIL_REFRESH_TOKEN");
+  if (!clientId || !clientSecret || !refreshToken) throw new Error("Gmail não configurado.");
+  const tr = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: "refresh_token" }) });
+  const tj = await tr.json(); if (!tj.access_token) throw new Error("Gmail: sem acesso.");
+  const from = Deno.env.get("GMAIL_FROM_EMAIL") || "vilacajoias3@gmail.com"; const bd = "alt_" + crypto.randomUUID().replace(/-/g, ""); const q = (x: string) => x.replace(/(.{76})/g, "$1\r\n");
+  const raw = b64u8([`From: Vilaça Joias <${from}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64u8(assunto)}?=`, "MIME-Version: 1.0", `Content-Type: multipart/alternative; boundary="${bd}"`, "",
+    `--${bd}`, 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", q(b64u8(texto)), `--${bd}`, 'Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", q(b64u8(html)), `--${bd}--`].join("\r\n")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: "Bearer " + tj.access_token, "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
+  if (!r.ok) throw new Error("Gmail " + r.status);
+}
+async function lembretesAbandono(): Promise<number> {
+  const { data: cfgRow } = await admin.from("site_config").select("payload").eq("id", "online").maybeSingle(); const conf = (cfgRow && cfgRow.payload) || {}; const ab = conf.abandono || {};
+  if (ab.ligado !== true) return 0;
+  if (!ab.desde) { await admin.from("site_config").update({ payload: { ...conf, abandono: { ...ab, desde: new Date().toISOString() } } }).eq("id", "online"); return 0; }
+  const { data: lista } = await admin.from("site_pedidos").select("*").eq("origem", "online").in("status", ["reservado", "aguardando_pagamento", "expirado"]).gte("created_at", ab.desde).limit(100);
+  let n = 0;
+  for (const p of lista || []) {
+    const pg = p.pagamento || {}; if (pg.abandono) continue; const cli = p.cliente || {}; if (!cli.email) continue;
+    const idade = (Date.now() - new Date(p.created_at).getTime()) / 60000; if (idade < 30 || idade > 1440) continue;
+    if (p.status !== "expirado" && !(pg.expiraEm && new Date(pg.expiraEm).getTime() < Date.now())) continue;   // ainda dentro do prazo de pagar: não incomoda
+    const cpf = String(cli.cpf || "").replace(/\D/g, ""); const { data: outros } = await admin.from("site_pedidos").select("id,status,cliente").eq("origem", "online").in("status", PAGOS).gte("created_at", p.created_at).limit(50);
+    if ((outros || []).some((o: any) => (cpf && String((o.cliente || {}).cpf || "").replace(/\D/g, "") === cpf) || (String((o.cliente || {}).email || "").toLowerCase() === String(cli.email).toLowerCase()))) { await admin.from("site_pedidos").update({ pagamento: { ...pg, abandono: { pulado: "já comprou", em: new Date().toISOString() } } }).eq("id", p.id); continue; }
+    const primeiro = String(cli.nome || "").trim().split(/\s+/)[0] || ""; const peca = ((p.itens || [])[0] || {}).nome || "suas peças"; const link = "https://vilaca.app/loja";
+    const texto = `Olá${primeiro ? ", " + primeiro : ""}! Você deixou ${peca} na sacola da Vilaça Joias e o pagamento não foi concluído. As peças são únicas e podem ser vendidas a qualquer momento. Se ainda quiser, volte à loja: ${link}\n\nSe você já comprou, pode desconsiderar este e-mail.\n\nVilaça Joias`;
+    const html = `<div style="font-family:Arial,sans-serif;max-width:480px"><p>Olá${primeiro ? ", <b>" + esc2(primeiro) + "</b>" : ""}!</p><p>Você deixou <b>${esc2(peca)}</b> na sacola da Vilaça Joias e o pagamento não foi concluído. As peças são únicas e podem ser vendidas a qualquer momento.</p><p><a href="${link}">Voltar à loja</a></p><p style="color:#667085;font-size:12px">Se você já comprou, pode desconsiderar este e-mail.</p></div>`;
+    try { await enviarEmailAbandono(cli.email, "Você deixou uma peça na sacola · Vilaça Joias", html, texto); await admin.from("site_pedidos").update({ pagamento: { ...pg, abandono: { enviadoEm: new Date().toISOString(), canal: "email" } }, historico: [...(p.historico || []), { em: new Date().toISOString(), por: "SISTEMA", acao: "Lembrete de carrinho abandonado enviado por e-mail" }] }).eq("id", p.id); n++; }
+    catch (e) { console.error("abandono", e); }
+  }
+  return n;
+}
+const esc2 = (v: any) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);
 
 // ---------- aviso da adquirente (webhook) ----------
 async function avisoYapay(tt: string) {
@@ -704,7 +744,7 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({})); const op = String(b.op || "");
     if (op === "cron" || op === "confAoVivo" || op === "cancelarPago") {   // R-272: só o online-api / pg_cron chamam, com o token interno (guardado no banco, nunca no repositório)
       const tk = await segredo("online_cron_token"); if (!tk || req.headers.get("x-cron-token") !== tk) return json({ error: "não autorizado" }, 401);
-      if (op === "cron") { const e = await expirarVencidos().catch(() => 0); const f = await tentarFabrica().catch(() => 0); await avancarFila().catch(() => 0); const es = await conferirEstornos().catch(() => 0); return json({ ok: true, expirados: e, fabrica: f, estornos: es }); }
+      if (op === "cron") { const e = await expirarVencidos().catch(() => 0); const f = await tentarFabrica().catch(() => 0); await avancarFila().catch(() => 0); const es = await conferirEstornos().catch(() => 0); const ab2 = await lembretesAbandono().catch(() => 0); return json({ ok: true, expirados: e, fabrica: f, estornos: es }); }
       if (op === "cancelarPago") return json(await cancelarPagoOnline(b));
       const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle(); if (!p) return json({ ok: false, bloqueio: "Pedido não encontrado." });
       return json({ ok: true, bloqueio: await conferirAoVivo(p) });

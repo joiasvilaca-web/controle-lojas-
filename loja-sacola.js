@@ -31,8 +31,12 @@
     // R-278: máscara (00) 00000-0000 (celular) ou (00) 0000-0000 (fixo); o servidor segue recebendo só os dígitos
     function mascaraTel(t){ var d = String(t||'').replace(/\D/g,''); if(d.indexOf('55') === 0 && d.length > 11) d = d.slice(2); d = d.slice(0,11); if(!d) return ''; if(d.length <= 2) return '(' + d; if(d.length <= 6) return '(' + d.slice(0,2) + ') ' + d.slice(2); if(d.length <= 10) return '(' + d.slice(0,2) + ') ' + d.slice(2,6) + '-' + d.slice(6); return '(' + d.slice(0,2) + ') ' + d.slice(2,7) + '-' + d.slice(7); }
     S.mascaraTel = mascaraTel;
-    document.addEventListener('input', function(ev){ var t = ev.target; if(t && t.id === 'cTel'){ var m = mascaraTel(t.value); if(m !== t.value) t.value = m; } });
-    function campo(rot, id, attrs){ var i = h('input', Object.assign({ id:id, class:'cp', autocomplete:'off' }, attrs||{})); return h('label', { class:'lb' }, [ rot, i ]); }
+    document.addEventListener('input', function(ev){ var t = ev.target; if(!t) return;
+      if(t.id === 'cTel'){ var m = mascaraTel(t.value); if(m !== t.value) t.value = m; }
+      else if(t.id === 'cCpf'){ var c = t.value.replace(/\D/g,'').slice(0,11); var mc = c.replace(/^(\d{3})(\d)/,'$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/,'$1.$2.$3').replace(/\.(\d{3})(\d)/,'.$1-$2'); if(mc !== t.value) t.value = mc; }   // R-287
+      else if(t.id === 'eCep'){ var e = t.value.replace(/\D/g,'').slice(0,8); var me = e.length > 5 ? e.slice(0,5) + '-' + e.slice(5) : e; if(me !== t.value) t.value = me; } });
+    var AUTO = { cNomeC:'name', cMail:'email', cTel:'tel', eCep:'postal-code', eRua:'address-line1', eNum:'address-line2', eBai:'address-level3', eCid:'address-level2', eUf:'address-level1' };   // R-287: o navegador preenche sozinho
+    function campo(rot, id, attrs){ var i = h('input', Object.assign({ id:id, class:'cp', autocomplete: AUTO[id] || 'off' }, attrs||{})); return h('label', { class:'lb' }, [ rot, i ]); }
     function v(id){ var e = document.getElementById(id); return e ? e.value.trim() : ''; }
     function erro(t){ var e = document.getElementById('sacErro'); if(e){ e.textContent = t || ''; if(t) e.scrollIntoView({ block:'center' }); } }
     function itensReq(){ return ler().map(function(x){ return { id:x.id, qtd:x.qtd }; }); }
@@ -98,7 +102,7 @@
       raiz.appendChild(h('button', { type:'button', class:'bt', id:'btFim', text:st.rotulo, onclick:finalizar }));
       app.replaceChildren(raiz); carregarFp();
       var cep = document.getElementById('eCep');
-      cep.addEventListener('blur', function(){ var c = cep.value.replace(/\D/g,''); if(c.length===8) fetch('https://viacep.com.br/ws/'+c+'/json/').then(function(x){ return x.json(); }).then(function(j){ if(j && !j.erro){ document.getElementById('eRua').value = j.logradouro||''; document.getElementById('eBai').value = j.bairro||''; document.getElementById('eCid').value = j.localidade||''; document.getElementById('eUf').value = j.uf||''; } }).catch(function(){}); });
+      cep.addEventListener('blur', function(){ var c = cep.value.replace(/\D/g,''); if(c.length===8) fetch('https://viacep.com.br/ws/'+c+'/json/').then(function(x){ return x.json(); }).then(function(j){ if(j && !j.erro){ document.getElementById('eRua').value = j.logradouro||''; document.getElementById('eBai').value = j.bairro||''; document.getElementById('eCid').value = j.localidade||''; document.getElementById('eUf').value = j.uf||''; var nm = document.getElementById('eNum'); if(nm && !nm.value) nm.focus(); calcFrete(); } }).catch(function(){}); });
       pintarFretes(); totais();
     }
     function trocaMetodo(){ document.getElementById('boxCartao').style.display = st.metodo==='cartao' ? 'block' : 'none'; pintarFretes(); totais(); }

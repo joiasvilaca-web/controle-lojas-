@@ -6,7 +6,7 @@ module.exports = { casos: [
   const f = c.slice(c.indexOf('async function cancelarPagoOnline'), c.indexOf('async function conferirEstornos'));
   t.ok(f.indexOf('yapayEstornar(') < f.indexOf('concluirCancelamento(p, por, motivo, { via: "gateway"'), 'estorna ANTES de cancelar');
   t.ok(/if \(!e\.ok\) return \{ ok: false/.test(f) && /Nada foi cancelado/.test(f), 'recusa da Yapay = nada cancelado');
-  t.ok(/\["pago", "conferido", "separado"\]\.includes\(p\.status\)/.test(f), 'só pedido pago ainda não postado');
+  t.ok(/\["pago", "conferido", "separado", "enviado"\]\.includes\(p\.status\)/.test(f) && /postadoCiente !== true/.test(f), 'pedido pago; já postado só com ciência (R-287)');
   t.ok(/g\.aprovado/.test(f), 'confere a Yapay aprovada antes de estornar');
   t.ok(/estornoPendente/.test(f) && /conferirEstornos\(\)\.catch/.test(c), 'estorno pendente é concluído pelo cron');
   const k = c.slice(c.indexOf('async function concluirCancelamento'), c.indexOf('async function cancelarPagoOnline'));

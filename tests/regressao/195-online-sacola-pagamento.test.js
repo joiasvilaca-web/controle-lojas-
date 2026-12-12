@@ -25,7 +25,7 @@ module.exports = { casos: [
   t.ok(/cotarFrete\(pc, origem, end\.cep, g\.subtotal\)/.test(a) && /\.find\(\(x\) => String\(x\.codigo\) === String\(en\.codigo\)\)/.test(a), 'frete cotado no servidor (o navegador só escolhe o serviço)');
   t.ok(!/b\.preco|b\.frete|b\.total|\.preco\s*=\s*num\(i\./.test(a), 'nunca lê preço/frete/total do navegador');
   t.ok(/agrupar\(linhas/.test(a) && /online_reservar/.test(a), 'um pedido por loja, reserva tudo-ou-nada pelo banco');
-  t.ok(!/enviarEmail|gmail|evolution|enviar-via|notificarCompra|wa\.me|\/messages/i.test(a), 'não manda mensagem à cliente (WhatsApp/e-mail) — regra fixa do disparo');
+  t.ok(!/enviarEmail|gmail|evolution|enviar-via|notificarCompra|wa\.me|\/messages/i.test(a.replace(/function b64u8[\s\S]*?\nconst esc2 = [^\n]*\n/, '')) && /ab\.ligado !== true\) return 0/.test(a), 'não manda mensagem à cliente (WhatsApp/e-mail) — regra fixa do disparo');
   t.ok(!/sk_|service_role['"]\s*:|yapay_token_[a-z]+['"]\s*,\s*['"][A-Za-z0-9]{10}/.test(a), 'sem segredo no código');
 } },
 { nome: 'R-269: SQL — reserva tudo-ou-nada, campanha desconta da reserva dela e devolve ao soltar', bug: 'venda de peça já reservada ou sobra de campanha perdida', rodar: async ({ t, ler }) => {

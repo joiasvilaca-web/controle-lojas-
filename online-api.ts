@@ -431,13 +431,14 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
     return json({ ok: true, contadores: cont, pendentes: itens.length, itens, live, gestao: ac.gestao });
   }
   if (op === "ped_listar") {
-    const soPend = b.somentePendentes !== false; const out: any[] = [];
+    const soPend = b.somentePendentes !== false; const out: any[] = []; const contadores: Record<string, number> = {};
     for (const p of await pedidosVisiveis(ac)) { const via = await viaDoPedido(p); const pg = p.pagamento || {}; const env = p.envio || {}; const sit = situacaoPed(p, via);
+      contadores[sit.cod] = (contadores[sit.cod] || 0) + 1;   // R-287: painel geral (conta tudo, antes do filtro)
       if (soPend && ["recebido", "postado", "cancelado"].includes(sit.cod)) continue;
-      out.push({ id: p.id, numero: p.numero, indicacao: indicacaoDe(p), status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
+      out.push({ id: p.id, numero: p.numero, codigo: pg.codigoVia || null, telefone: ((p.cliente || {}).telefone || ""), cpf: ((p.cliente || {}).cpf || ""), rastreio: env.codigoRastreio || null, adq: pg.yapayId || null, pagoEm: pg.pagoEm || null, metodo: pg.metodo || null, cod: sit.cod, indicacao: indicacaoDe(p), status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
         itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null },
         nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe, cancelar: !!pg.alertaNota }, estornoPendente: !!pg.estornoPendente, danfeNaEtiqueta: !!env.danfeNaEtiqueta, xml: !!(pg.notaDados && pg.notaDados.protocolo), pagoEmCartao: pg.metodo === "cartao", via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
-    return json({ ok: true, pedidos: out, gestao: ac.gestao });
+    return json({ ok: true, pedidos: out, contadores, gestao: ac.gestao });
   }
   // R-281: conferência da entrega nos Correios (fila única Loja On Line + Promoção). O OK só registra; NÃO muda o status e NÃO avisa a cliente.
   if (op === "postagem_buscar" || op === "postagem_ok" || op === "postagem_dia") {
@@ -503,7 +504,7 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
   }
   if (op === "ped_cancelar") {   // R-283: só a diretoria; estorna na Yapay, cancela a venda no PDV e devolve a peça
     if (ac.lojas !== null) return json({ error: "Só a diretoria cancela pedido pago." }, 403);
-    const r = await chamarCheckout("cancelarPago", { id: p.id, por: quem, motivo: String(b.motivo || "").slice(0, 200), estornadoManual: b.estornadoManual === true });
+    const r = await chamarCheckout("cancelarPago", { id: p.id, por: quem, motivo: String(b.motivo || "").slice(0, 200), estornadoManual: b.estornadoManual === true, postadoCiente: b.postadoCiente === true });
     return json(r.ok ? r : { error: r.erro || r.error || "Falha ao cancelar.", precisaManual: !!r.precisaManual }, r.ok ? 200 : 409);
   }
   if (op === "ped_nota_cancelada") {   // a diretoria/gerência marca que cancelou a NF-e no emissor

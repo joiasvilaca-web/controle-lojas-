@@ -383,8 +383,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
   if (!p) return { ja: true };   // já confirmado antes (webhook repetido)
   const cfg = await gestaoConfig(); const loja = (cfg.lojas || []).find((l: any) => l.id === p.loja_id) || {};
   const ab = String(loja.abreviacao || "EC").toUpperCase();
-  const { data: n } = await admin.rpc("incrementar_via_sequence", { p_chave: `codigo_${ab}_venda` });
-  const codigoVia = `${ab}${n}V`, vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
+  const codigoVia = `${String(ab).toUpperCase()}PM${Number(p.numero)}V`, vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
   const it = (p.itens || [])[0] || {}; const pg = p.pagamento || {}; const env = p.envio || {};
   const formaId = pg.metodo === "pix" ? "pt_pix" : ((cfg.formasPagamento || []).find((f: any) => /^CART/i.test(f.nome || "")) || {}).id || "pt_ms62v6266b21r";
   const qtd = qtdDe(it);
@@ -397,7 +396,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const payload = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
     codigoVia, criadoEm: Date.now(), criadoPor: "PROMOÇÃO ONLINE", vendedora: "PROMOÇÃO ONLINE", itens, estoqueConsumido: { [it.produtoId]: qtd }, estoqueLojaId: p.loja_id, clienteId: clienteId || undefined, valorTotal: pg.metodo === "cartao" ? (num(pg.totalCobrado) || num(p.total)) : num(p.total), ...(pg.metodo === "cartao" ? { valorAVista: num(p.total), acrescimoCartao: r2((num(pg.totalCobrado) || num(p.total)) - num(p.total)) } : {}), descTotalR: "",
     pagamentos: [{ data: hojeBR(), valor: num(pg.totalCobrado) || num(p.total), ...(pg.metodo === "cartao" ? { valorBase: num(pg.totalCobrado) || num(p.total), noTotal: true } : {}), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: pg.gateway || "vindi", vindiBillId: pg.vindiBillId || null, yapayToken: pg.yapayToken || null }],
-    emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", promoPedidoId: p.id,
+    emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", promoPedidoId: p.id, infoInterna: (String(adquirente || "").toUpperCase() + " — TRANSAÇÃO " + String(pg.yapayId || pg.vindiBillId || "—") + " · PEDIDO DO SITE #" + p.numero),
     ...(env.tipo === "correios" && env.endereco ? { enderecoEntrega: { ...env.endereco, servico: env.servico || "" } } : {}),
     pgConfirmado: { em: new Date().toISOString(), adquirente, metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: valorPago, transacao: String(pg.yapayId || pg.vindiBillId || "") },
     historico: [{ em: new Date().toISOString(), por: "PROMOÇÃO ONLINE", acao: `Venda criada pela promoção online (pedido #${p.numero}, ${origem}) — via ${codigoVia}` },
