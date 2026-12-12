@@ -305,7 +305,7 @@
 <!-- ===== R-273: LOJA ON LINE — pedidos pagos da loja on line (veio do SITE › Pedidos on line, R-272) ===== -->
 <div class="tab-content" id="tab-lojaol">
   <div class="page-head"><div><h1 class="page-title">Loja On Line</h1><p class="page-sub">Pedidos pagos da loja on line: fábrica, nota fiscal, etiqueta dos Correios, postado e retirada. Nada aqui manda mensagem para a cliente.</p></div></div>
-  <div class="card" style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn btn-accent btn-sm" id="olPedPend">Esperando ação</button><button type="button" class="btn btn-ghost btn-sm" id="olPedTodos">Ver todos</button></div>
+  <div class="card" style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn btn-accent btn-sm" id="olPedPend">Esperando ação</button><button type="button" class="btn btn-ghost btn-sm" id="olPedTodos">Ver todos</button><button type="button" class="btn btn-ghost btn-sm" id="olPostagem" style="margin-left:auto;">📮 Conferência dos Correios</button></div>
   <div id="olPedBox"><div class="carregando">Abra esta aba para carregar.</div></div>
 </div>
 
@@ -969,6 +969,7 @@ function olLigarPainel(){
   document.getElementById('olFilaAtual').onclick = ()=>{ __olFila = null; document.getElementById('olFila').classList.add('hide'); carregarResumo(); };
   document.getElementById('olPedPend').onclick = ()=>{ __olSoPend = true; renderPedOl(); };
   document.getElementById('olPedTodos').onclick = ()=>{ __olSoPend = false; renderPedOl(); };
+  document.getElementById('olPostagem').onclick = olConferencia;
 }
 function olHa(iso){ const t = new Date(iso).getTime(); if(!t) return ''; const m = Math.max(0, Math.round((Date.now()-t)/60000)); return m < 60 ? 'há '+m+' min' : m < 1440 ? 'há '+Math.round(m/60)+' h' : 'há '+Math.round(m/1440)+' d'; }
 async function carregarAvisoOnline(box, totalServico){
@@ -1050,6 +1051,46 @@ async function renderPedOl(){
       <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start;">${bt.join('')}</span></div><div data-ol-form="${escapeHtml(p.id)}"></div></div>`; }).join('');
   box.querySelectorAll('[data-po]').forEach(b=> b.addEventListener('click', ()=> acaoPedOl(b.dataset.po, b.dataset.id)));
   if(__olDestaque){ const el = box.querySelector('[data-ol-ped="'+CSS.escape(__olDestaque)+'"]'); if(el) el.scrollIntoView({ block:'center' }); __olDestaque = null; }
+}
+/* R-281: conferência da entrega nos Correios — lê o código da etiqueta, mostra nome/item/quantidade, e o OK só registra (não muda status nem avisa a cliente; "postado" vem do rastreio dos Correios) */
+let __olCamStop = null;
+function olFecharConferencia(){ if(__olCamStop){ try{ __olCamStop(); }catch(e){} __olCamStop = null; } closeModal(); }
+async function olConferencia(){
+  openModal(`<div class="modal-head"><div><h3>📮 Conferência dos Correios</h3><div class="modal-sub">Leia o código da etiqueta (QR ou barras), confira e dê OK. Pedidos da Loja On Line e da Promoção.</div></div><button class="btn-icone" id="cfFechar" title="Fechar" aria-label="Fechar">✕</button></div>
+    <div class="modal-body"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><button type="button" class="btn btn-accent btn-sm" id="cfCam">📷 Ler com a câmera</button><input class="inp" id="cfCod" placeholder="ou digite / leia com o leitor e tecle Enter" style="flex:1;min-width:180px;" autocomplete="off"><button type="button" class="btn btn-ghost btn-sm" id="cfBuscar">Buscar</button></div>
+    <video id="cfVideo" playsinline muted style="display:none;width:100%;max-height:240px;border-radius:8px;background:#000;margin-bottom:8px;"></video>
+    <div id="cfRes"></div><div id="cfDia" class="muted" style="margin-top:12px;font-size:13px;"></div></div>`);
+  document.getElementById('cfFechar').onclick = olFecharConferencia;
+  const res = document.getElementById('cfRes'), E = escapeHtml; let ocupado = false;
+  async function dia(){ try{ const d = await olApi('postagem_dia'); const f = d.faltando||[], c = d.conferidosHoje||[];
+    document.getElementById('cfDia').innerHTML = `<b>Hoje:</b> ${c.length} conferido(s) · <b>${f.length}</b> ainda para conferir${f.length?`<div style="margin-top:4px;">${f.map(x=>`#${Number(x.numero)||0} ${E(x.cliente.split(' ')[0]||'')} <span class="muted">(${x.origem==='online'?'On Line':'Promoção'})</span>`).join(' · ')}</div>`:''}`; }catch(e){ document.getElementById('cfDia').textContent = ''; } }
+  async function buscar(cod){
+    if(ocupado || !String(cod||'').trim()) return; ocupado = true; res.innerHTML = '<div class="muted">Buscando…</div>';
+    try{ const r = await olApi('postagem_buscar', { codigo: cod }); const p = r.pedido;
+      res.innerHTML = `<div class="card" style="padding:12px;border-left:6px solid ${r.aviso?'#b42318':'#1a7f37'};"><div><b style="font-size:18px;">${E(p.cliente)}</b> <span class="muted">· pedido #${Number(p.numero)||0} (${p.origem==='online'?'On Line':'Promoção'})</span></div>
+        <div style="margin:8px 0;font-size:16px;">${(p.itens||[]).map(i=>`<div><b>${Number(i.quantidade)||1} ×</b> ${E(i.nome)}</div>`).join('')}</div>
+        <div class="muted">Etiqueta ${E(p.rastreio)}${p.nota?' · nota '+E(p.nota):' · <b style="color:#b45309">sem nota</b>'}</div>
+        ${r.aviso?`<div style="color:#b42318;font-weight:600;margin-top:6px;">${E(r.aviso)}</div>`:''}
+        <div style="margin-top:10px;display:flex;gap:8px;"><button type="button" class="btn btn-accent" id="cfOk" ${r.aviso?'disabled':''}>OK, entregue aos Correios</button><button type="button" class="btn btn-ghost" id="cfPula">Próximo</button></div></div>`;
+      document.getElementById('cfPula').onclick = ()=>{ res.innerHTML = ''; document.getElementById('cfCod').value = ''; document.getElementById('cfCod').focus(); };
+      document.getElementById('cfOk').onclick = async ()=>{ const b = document.getElementById('cfOk'); b.disabled = true; try{ await olApi('postagem_ok', { id:p.id }); res.innerHTML = `<div class="card" style="padding:12px;border-left:6px solid #1a7f37;">✔ Pedido #${Number(p.numero)||0} (${E(p.cliente)}) conferido. Pode ler o próximo.</div>`; document.getElementById('cfCod').value = ''; dia(); }catch(e){ b.disabled = false; showToast(e.message, 6000); } };
+    }catch(e){ res.innerHTML = `<div class="card" style="padding:12px;border-left:6px solid #b42318;color:#b42318;">${E(e.message)}</div>`; }
+    ocupado = false;
+  }
+  document.getElementById('cfBuscar').onclick = ()=> buscar(document.getElementById('cfCod').value);
+  document.getElementById('cfCod').addEventListener('keydown', ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); buscar(ev.target.value); } });
+  document.getElementById('cfCam').onclick = async ()=>{
+    if(__olCamStop){ __olCamStop(); __olCamStop = null; document.getElementById('cfVideo').style.display = 'none'; return; }
+    if(!('BarcodeDetector' in window)){ showToast('Este navegador não lê código pela câmera. Use o leitor ou digite o código.', 6000); return; }
+    try{
+      const det = new BarcodeDetector({ formats:['qr_code','data_matrix','code_128'] });
+      const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' } }); const v = document.getElementById('cfVideo'); v.srcObject = stream; v.style.display = 'block'; await v.play();
+      let vivo = true; __olCamStop = ()=>{ vivo = false; stream.getTracks().forEach(t=>t.stop()); };
+      const ciclo = async ()=>{ if(!vivo) return; try{ if(!ocupado){ const cods = await det.detect(v); if(cods.length){ const t = cods[0].rawValue || ''; if(/[A-Za-z]{2}\d{9}[A-Za-z]{2}/.test(t)){ document.getElementById('cfCod').value = t; await buscar(t); } } } }catch(e){} setTimeout(ciclo, 500); };
+      ciclo();
+    }catch(e){ showToast('Não consegui abrir a câmera: ' + e.message, 6000); }
+  };
+  dia(); document.getElementById('cfCod').focus();
 }
 function olArquivoB64(f){ return new Promise((ok, ko)=>{ const r = new FileReader(); r.onload = ()=> ok(String(r.result).split(',')[1]||''); r.onerror = ko; r.readAsDataURL(f); }); }
 async function acaoPedOl(a, id){
@@ -2054,17 +2095,17 @@ function pmRelDesenhar(){
       <span class="muted">Conferido na adquirente em ${E(hm(r.emitidoEm))}</span></div>
     <div class="card"><b>📦 Relatório de postagem</b> — <b style="color:#1a7f37">${L.length}</b> liberado(s) · ${pecas} peça(s) · <b>${nConf}</b> conferido(s) · ${nPost} postado(s) nesta tela · <b style="color:#b42318">${B.length}</b> com pendência${r.semEtiqueta?` · <span class="muted">${r.semEtiqueta} ainda sem etiqueta (fora do relatório)</span>`:''}${r.retiradas?` · <span class="muted">${r.retiradas} retirada(s) na loja</span>`:''}
       <div class="muted" style="font-size:12.5px;margin-top:4px;">Marque as 3 conferências físicas e clique em <b>Conferido</b> (o pagamento é reconferido na hora). Depois de postar, clique em <b>Postei nos Correios</b>.</div></div>
-    ${(()=>{ const N = (pmNotasUlt && pmNotasUlt.fila) || []; const nao = N.filter(n=>!n.impressaEm);
-      return `<details class="card" style="border-left:6px solid #5b1a2b;" ${nao.length?'open':''}><summary style="cursor:pointer;"><b>🧾 Notas fiscais para imprimir</b> — ${N.length} anexada(s), <b>${nao.length}</b> ainda não impressa(s)${pmNotasUlt&&pmNotasUlt.semArquivo?` · <span style="color:#b45309">${pmNotasUlt.semArquivo} pedido(s) com nº de nota mas sem o arquivo</span>`:''} <span class="muted">(saem daqui sozinhas quando o pedido é postado)</span></summary>
+    ${(()=>{ const N = (pmNotasUlt && pmNotasUlt.fila) || []; const nao = N.filter(n=>!n.impressaEm && n.rastreio);
+      return `<details class="card" style="border-left:6px solid #5b1a2b;" ${nao.length?'open':''}><summary style="cursor:pointer;"><b>🧾 Notas fiscais para imprimir</b> — ${N.length} anexada(s), <b>${nao.length}</b> com etiqueta e ainda não impressa(s)${pmNotasUlt&&pmNotasUlt.semArquivo?` · <span style="color:#b45309">${pmNotasUlt.semArquivo} pedido(s) com nº de nota mas sem o arquivo</span>`:''} <span class="muted">(saem daqui sozinhas quando o pedido é postado)</span></summary>
         <div style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent btn-sm" type="button" id="relNotasNao" ${nao.length?'':'disabled'}>🖨 Imprimir as não impressas (${nao.length})</button><button class="btn btn-ghost btn-sm" type="button" id="relNotasTodas" ${N.length?'':'disabled'}>Imprimir todas (${N.length})</button></div>
-        ${N.map(n=>`<div style="padding:3px 0;border-top:1px solid #eee;">${n.impressaEm?'✔':'○'} <b>#${E(n.numero)}</b> ${E(n.cliente)} · nota ${E(n.nota)} ${n.rastreio?'· '+E(n.rastreio):'<span class="muted">· sem etiqueta</span>'} <a href="#" data-relnota="${E(n.id)}">ver</a></div>`).join('')}</details>`; })()}
+        ${N.map(n=>`<div style="padding:3px 0;border-top:1px solid #eee;">${n.impressaEm?'✔':'○'} <b>#${E(n.numero)}</b> ${E(n.cliente)} <span class="muted">${n.origem==='online'?'(On Line)':'(Promoção)'}</span> · nota ${E(n.nota)} ${n.rastreio?'· '+E(n.rastreio):'<span class="muted">· sem etiqueta</span>'} <a href="#" data-relnota="${E(n.id)}">ver</a></div>`).join('')}</details>`; })()}
     ${L.length ? L.map(card).join('') : '<div class="card">Nenhum pedido está 100% ok para postar agora.</div>'}
     ${B.length ? `<details style="margin-top:10px;" open><summary style="cursor:pointer;font-weight:700;color:#b42318;">✘ NÃO postar — pendências (${B.length})</summary>${B.map(x=>`<div class="card" style="border-left:6px solid #b42318;"><b>#${E(x.numero)}</b> ${E(x.cliente)} <span class="muted">· ${E(x.qtd)}x ${E(x.peca)} · ${E(x.rastreio)}</span>${x.checks.filter(c=>!c.ok).map(c=>`<div style="color:#b42318;">✘ <b>${E(c.nome)}</b>${c.det?' — '+E(c.det):''}</div>`).join('')}</div>`).join('')}</details>` : ''}`;
   document.getElementById('relVoltar').onclick = ()=>{ pmRelUlt = null; pmPedidos(); };
   document.getElementById('relAtual').onclick = ()=> pmRelatorioPostagem();
   document.getElementById('relPrint').onclick = ()=> pmRelImprimir(pmRelUlt);
   { const N = (pmNotasUlt && pmNotasUlt.fila) || []; const a = document.getElementById('relNotasNao'), t = document.getElementById('relNotasTodas');
-    if(a) a.onclick = ()=> pmImprimirNotas(N.filter(n=>!n.impressaEm)); if(t) t.onclick = ()=> pmImprimirNotas(N); }
+    if(a) a.onclick = ()=> pmImprimirNotas(N.filter(n=>!n.impressaEm && n.rastreio)); if(t) t.onclick = ()=> pmImprimirNotas(N.filter(n=>n.rastreio)); }
   box.querySelectorAll('[data-relnota]').forEach(a=> a.onclick = (ev)=>{ ev.preventDefault(); pmVerNota(a.dataset.relnota); });
   box.querySelectorAll('[data-relanx]').forEach(b=> b.onclick = ()=> pmAnexarNota(b.dataset.relanx, ()=>{ const it = (pmRelUlt.liberados||[]).find(y=>y.id===b.dataset.relanx); if(it) it.temNotaArquivo = true; pmApi('admNotasFila').then(x=>{ pmNotasUlt = x; pmRelDesenhar(); }).catch(()=> pmRelDesenhar()); }));
   box.querySelectorAll('[data-relck]').forEach(c=> c.onchange = ()=>{ const id = c.dataset.relck; const todos = [...box.querySelectorAll('[data-relck="'+id+'"]')]; const b = box.querySelector('[data-relok="'+id+'"]'); if(b) b.disabled = !todos.every(x=>x.checked); });

@@ -28,6 +28,10 @@
   // abre a tela da sacola dentro de `app`. H = { h, brl, mensagem }
   S.abrir = function(app, H){
     var h = H.h, brl = H.brl; if(H.live) FORCADO = [{ id:H.live, qtd:1 }]; var VOLTA = H.live ? '/live' : '/loja'; var st = { rotulo:'Finalizar compra', dados:null, frete:null, entregas:{}, metodo:'pix', misto:'separar', resultado:null, ocupado:false };
+    // R-278: máscara (00) 00000-0000 (celular) ou (00) 0000-0000 (fixo); o servidor segue recebendo só os dígitos
+    function mascaraTel(t){ var d = String(t||'').replace(/\D/g,''); if(d.indexOf('55') === 0 && d.length > 11) d = d.slice(2); d = d.slice(0,11); if(!d) return ''; if(d.length <= 2) return '(' + d; if(d.length <= 6) return '(' + d.slice(0,2) + ') ' + d.slice(2); if(d.length <= 10) return '(' + d.slice(0,2) + ') ' + d.slice(2,6) + '-' + d.slice(6); return '(' + d.slice(0,2) + ') ' + d.slice(2,7) + '-' + d.slice(7); }
+    S.mascaraTel = mascaraTel;
+    document.addEventListener('input', function(ev){ var t = ev.target; if(t && t.id === 'cTel'){ var m = mascaraTel(t.value); if(m !== t.value) t.value = m; } });
     function campo(rot, id, attrs){ var i = h('input', Object.assign({ id:id, class:'cp', autocomplete:'off' }, attrs||{})); return h('label', { class:'lb' }, [ rot, i ]); }
     function v(id){ var e = document.getElementById(id); return e ? e.value.trim() : ''; }
     function erro(t){ var e = document.getElementById('sacErro'); if(e){ e.textContent = t || ''; if(t) e.scrollIntoView({ block:'center' }); } }
@@ -71,7 +75,7 @@
       // dados
       raiz.appendChild(h('div', { class:'tit', text:'Seus dados' }));
       var d = st.dados || {};
-      var f1 = h('div', { class:'form' }, [ campo('Nome e sobrenome','cNomeC',{ value:d.nome||'' }), campo('CPF','cCpf',{ inputmode:'numeric', value:d.cpf||'' }), campo('E-mail','cMail',{ type:'email', value:d.email||'' }), campo('Celular com DDD','cTel',{ inputmode:'tel', value:d.telefone||'' }) ]);
+      var f1 = h('div', { class:'form' }, [ campo('Nome e sobrenome','cNomeC',{ value:d.nome||'' }), campo('CPF','cCpf',{ inputmode:'numeric', value:d.cpf||'' }), campo('E-mail','cMail',{ type:'email', value:d.email||'' }), campo('Celular com DDD','cTel',{ inputmode:'tel', placeholder:'(00) 00000-0000', maxlength:'15', value:mascaraTel(d.telefone||'') }) ]);
       raiz.appendChild(f1);
       // pagamento (antes da entrega: define se a retirada aparece)
       raiz.appendChild(h('div', { class:'tit', text:'Pagamento' }));
@@ -128,6 +132,7 @@
     function finalizar(){
       if(st.ocupado) return; erro('');
       var cli = { nome:v('cNomeC'), cpf:v('cCpf'), email:v('cMail'), telefone:v('cTel') }; st.dados = cli; st.end = lerEnd();
+      try { localStorage.setItem('vilaca_contato_v1', cli.email || cli.telefone || ''); } catch(e){}
       var falta = (st.grupos||[]).some(function(g){ return !st.entregas[g.chave]; }); if(falta){ erro('Escolha a entrega de cada envio.'); return; }
       if(st.metodo === 'cartao' && (!v('kNum') || !v('kNome') || !v('kVal') || !v('kCvv'))){ erro('Confira os dados do cartão.'); return; }
       st.ocupado = true; var bt = document.getElementById('btFim'); bt.disabled = true; bt.textContent = 'Reservando suas peças…';
@@ -154,7 +159,7 @@
         raiz.replaceChildren(h('div', { class:'tit', text:'Seu pedido' }));
         lista.forEach(function(p){
           var rp = porToken[p.token] || {}; var bloco = h('div', { class:'grp' }, [ h('div', { class:'grp-t', text:'Pedido #' + p.numero + ' · ' + p.lojaNome + ' · ' + brl(p.total) }) ]);
-          if(p.pago){ bloco.appendChild(h('div', { class:'ok', text:'Pagamento confirmado!' })); if(p.envio && p.envio.producao) bloco.appendChild(h('div', { class:'aviso', text:'Sua peça será feita para você. Avisaremos quando ficar pronta.' })); if(p.envio && p.envio.codigoRetirada) bloco.appendChild(h('div', { class:'aviso' }, [ 'Código de retirada: ', h('b', { text:p.envio.codigoRetirada }) ])); }
+          if(p.pago){ bloco.appendChild(h('div', { class:'ok', text:'Pagamento confirmado!' })); if(p.envio && p.envio.producao) bloco.appendChild(h('div', { class:'aviso', text:'Sua peça será feita para você. Avisaremos quando ficar pronta.' })); if(p.envio && p.envio.codigoRetirada) bloco.appendChild(h('div', { class:'aviso' }, [ 'Código de retirada: ', h('b', { text:p.envio.codigoRetirada }) ])); bloco.appendChild(h('a', { class:'bt', href:'/conta?pedido=' + encodeURIComponent(p.numero), text:'Acompanhar minha compra' })); }
           else if(p.status === 'expirado' || p.status === 'cancelado'){ bloco.appendChild(h('div', { class:'aviso erro', text:'O tempo para pagar acabou e as peças voltaram à loja.' })); }
           else if(p.pix && (p.pix.copiaCola || p.pix.qrImagem)){
             bloco.appendChild(h('div', { class:'aviso', text:'Pague o Pix abaixo. A confirmação aparece aqui sozinha.' }));
@@ -167,11 +172,13 @@
         });
         raiz.appendChild(h('a', { class:'voltar', href:'/loja', text:'← Voltar à loja' }));
       }
-      var vivo = true;
+      var vivo = true, viuPendente = !!pg, indo = false;   // R-277: só vai sozinho para Minha conta quando acabou de pagar
       function ciclo(){
         chamar('status', { tokens:tokens }).then(function(s){
           var lista = (s.pedidos||[]).filter(function(p){ return !p.error; }); pintar(lista);
           var pendente = lista.some(function(p){ return !p.pago && p.status !== 'expirado' && p.status !== 'cancelado'; });
+          if(pendente) viuPendente = true;
+          if(!pendente && viuPendente && !indo && lista.some(function(p){ return p.pago; })){ indo = true; var pago = lista.filter(function(p){ return p.pago; })[0]; setTimeout(function(){ location.href = '/conta?pedido=' + encodeURIComponent(pago.numero); }, 2500); }
           if(vivo && pendente) setTimeout(ciclo, 6000);
         }).catch(function(){ if(vivo) setTimeout(ciclo, 10000); });
       }

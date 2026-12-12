@@ -264,8 +264,20 @@ async function atualizarRastreio(p: any) {
   const ev = (((j.objetos || [])[0] || {}).eventos || []).map((e: any) => ({ em: e.dtHrCriado, descricao: e.descricao, local: e.unidade && e.unidade.endereco ? (e.unidade.endereco.cidade + "/" + e.unidade.endereco.uf) : "" }));
   const entregue = ev.some((e: any) => /entregue ao destinat/i.test(e.descricao || ""));
   const novoStatus = entregue ? "entregue" : (ev.length ? "enviado" : p.status);
-  await admin.from("site_pedidos").update({ envio: { ...p.envio, eventos: ev }, status: novoStatus, updated_at: new Date().toISOString() }).eq("id", p.id);
+  // R-281: "postado" vem do rastreio dos Correios; no 1º evento sai UM e-mail à cliente (só e-mail, sem WhatsApp)
+  const avisar = !p.envio.emailPostadoEm && ev.length > 0 && ["pago", "conferido", "separado"].includes(p.status);
+  let emailPostadoEm: string | null = null;
+  if (avisar) emailPostadoEm = await avisoPostado(p, "https://vilaca.app/promo?pedido=" + encodeURIComponent(p.token));
+  await admin.from("site_pedidos").update({ envio: { ...p.envio, eventos: ev, ...(emailPostadoEm ? { emailPostadoEm } : {}) }, status: novoStatus, updated_at: new Date().toISOString() }).eq("id", p.id);
   return { eventos: ev, entregue };
+}
+async function avisoPostado(p: any, link: string): Promise<string | null> {
+  const cli = p.cliente || {}; if (!cli.email) return null;
+  const primeiro = String(cli.nome || "").trim().split(/\s+/)[0] || "";
+  const rastreio = String((p.envio || {}).codigoRastreio || "");
+  const texto = `Olá${primeiro ? ", " + primeiro : ""}! Seu pedido nº ${p.numero} foi postado nos Correios.\nCódigo de rastreio: ${rastreio}\nAcompanhe: ${link}\n\nVilaça Joias`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:480px"><p>Olá${primeiro ? ", <b>" + esc(primeiro) + "</b>" : ""}! Seu pedido nº <b>${esc(p.numero)}</b> foi postado nos Correios.</p><p>Código de rastreio: <b>${esc(rastreio)}</b></p><p><a href="${esc(link)}">Acompanhar meu pedido</a></p><p style="color:#666">Vilaça Joias</p></div>`;
+  try { await enviarEmail(String(cli.email), `Seu pedido ${p.numero} foi postado · Vilaça Joias`, html, texto); return new Date().toISOString(); } catch (e) { console.error("email postado", e); return null; }
 }
 
 // ---------- estorno no gateway ----------
@@ -1129,12 +1141,13 @@ async function opAdm(op: string, b: any, user: any) {
     const { data: u, error } = await admin.storage.from("promo-notas").createSignedUrl(np.path, 600); if (error) throw error; return { ok: true, url: u.signedUrl, mime: np.mime };
   }
   if (op === "admNotasFila") {   // notas anexadas de pedidos AINDA NÃO POSTADOS (ao postar, saem da fila sozinhas)
-    const { data } = await admin.from("site_pedidos").select("id,numero,status,cliente,pagamento,envio").eq("origem", "promo").in("status", ["pago", "conferido", "separado"]).order("numero", { ascending: true }).limit(300);
+    const { data } = await admin.from("site_pedidos").select("id,numero,origem,status,cliente,pagamento,envio").in("origem", ["promo", "online"]).in("status", ["pago", "conferido", "separado"]).order("numero", { ascending: true }).limit(300);   // R-279: fila única (Promoção + Loja On Line)
     const fila: any[] = []; let semArquivo = 0;
     for (const p of data || []) { const pg = p.pagamento || {}; const np = pg.notaPdf;
+      if ((p.envio || {}).danfeNaEtiqueta) continue;   // R-280: etiqueta já saiu com o DANFE embutido
       if (!np) { if (notaDe(pg)) semArquivo++; continue; }
       const { data: u } = await admin.storage.from("promo-notas").createSignedUrl(np.path, 1800);
-      fila.push({ id: p.id, numero: p.numero, status: p.status, cliente: (p.cliente || {}).nome || "", nota: notaDe(pg), rastreio: (p.envio || {}).codigoRastreio || "", mime: np.mime, url: u ? u.signedUrl : "", impressaEm: np.impressaEm || null }); }
+      fila.push({ id: p.id, numero: p.numero, origem: (p as any).origem || "", status: p.status, cliente: (p.cliente || {}).nome || "", nota: notaDe(pg), rastreio: (p.envio || {}).codigoRastreio || "", mime: np.mime, url: u ? u.signedUrl : "", impressaEm: np.impressaEm || null }); }
     return { ok: true, fila, semArquivo };
   }
   if (op === "admNotasImpressas") {

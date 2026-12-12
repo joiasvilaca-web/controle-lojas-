@@ -289,13 +289,37 @@ async function marcarViaEntregue(p: any, por: string, como: string) {
   const ag = new Date().toISOString(); const { id, ...resto } = via;
   await sb.from("ordens_servico").update({ payload: { ...resto, status: "entregue", statusEm: Date.now(), recebidoEm: Date.now(), historico: [...(resto.historico || []), { em: ag, por, acao: "Entregue (" + como + ") — Vilaça On Line" }] }, updated_at: ag }).eq("id", id);
 }
+const b64Utf8 = (str: string) => { const bytes = new TextEncoder().encode(str); let bin = ""; for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]); return btoa(bin); };
+const escH = (v: any) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);
+async function gmailToken(): Promise<string> {
+  const clientId = Deno.env.get("GOOGLE_OAUTH_CLIENT_ID"), clientSecret = Deno.env.get("GOOGLE_OAUTH_CLIENT_SECRET"), refreshToken = Deno.env.get("GMAIL_REFRESH_TOKEN");
+  if (!clientId || !clientSecret || !refreshToken) throw new Error("Gmail não configurado.");
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken, grant_type: "refresh_token" }) });
+  const j = await r.json(); if (!j.access_token) throw new Error("Gmail: sem acesso."); return j.access_token;
+}
+// R-281: e-mail "postado" (único disparo; só e-mail). Devolve a data do envio ou null.
+async function avisoPostado(p: any): Promise<string | null> {
+  const cli = p.cliente || {}; if (!cli.email) return null;
+  const primeiro = String(cli.nome || "").trim().split(/\s+/)[0] || ""; const rastreio = String((p.envio || {}).codigoRastreio || ""); const link = "https://vilaca.app/conta?pedido=" + encodeURIComponent(p.numero);
+  const texto = `Olá${primeiro ? ", " + primeiro : ""}! Seu pedido nº ${p.numero} foi postado nos Correios.\nCódigo de rastreio: ${rastreio}\nAcompanhe: ${link}\n\nVilaça Joias`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:480px"><p>Olá${primeiro ? ", <b>" + escH(primeiro) + "</b>" : ""}! Seu pedido nº <b>${escH(p.numero)}</b> foi postado nos Correios.</p><p>Código de rastreio: <b>${escH(rastreio)}</b></p><p><a href="${escH(link)}">Acompanhar meu pedido</a></p><p style="color:#666">Vilaça Joias</p></div>`;
+  try {
+    const from = Deno.env.get("GMAIL_FROM_EMAIL") || "vilacajoias3@gmail.com"; const bd = "alt_" + crypto.randomUUID().replace(/-/g, ""); const q = (x: string) => x.replace(/(.{76})/g, "$1\r\n");
+    const raw = b64Utf8([`From: Vilaça Joias <${from}>`, `To: ${cli.email}`, `Subject: =?UTF-8?B?${b64Utf8(`Seu pedido ${p.numero} foi postado · Vilaça Joias`)}?=`, "MIME-Version: 1.0", `Content-Type: multipart/alternative; boundary="${bd}"`, "",
+      `--${bd}`, 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", q(b64Utf8(texto)), `--${bd}`, 'Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", q(b64Utf8(html)), `--${bd}--`, ""].join("\r\n")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: "Bearer " + await gmailToken(), "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
+    if (!r.ok) throw new Error("Gmail " + r.status); return new Date().toISOString();
+  } catch (e) { console.error("email postado", e); return null; }
+}
 async function atualizarRastreioPed(p: any) {
   const j = await correiosGet("/srorastro/v1/objetos/" + p.envio.codigoRastreio + "?resultado=T");
   const ev = (((j.objetos || [])[0] || {}).eventos || []).map((e: any) => ({ em: e.dtHrCriado, descricao: e.descricao, local: e.unidade && e.unidade.endereco ? (e.unidade.endereco.cidade + "/" + e.unidade.endereco.uf) : "" }));
   const entregue = ev.some((e: any) => /entregue ao destinat/i.test(e.descricao || ""));
   const novo = entregue ? "entregue" : (ev.length ? "enviado" : p.status);
   const mudou = novo !== p.status; const ag = new Date().toISOString();
-  await sb.from("site_pedidos").update({ envio: { ...p.envio, eventos: ev }, status: novo, ...(mudou ? { historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: novo === "entregue" ? "Entregue pelos Correios" : "Postado nos Correios (objeto em trânsito)" }] } : {}), updated_at: ag }).eq("id", p.id);
+  // R-281: "postado" vem do rastreio dos Correios; no 1º evento sai UM e-mail à cliente (só e-mail, sem WhatsApp)
+  const emailPostadoEm = !p.envio.emailPostadoEm && ev.length > 0 && ["pago", "conferido", "separado"].includes(p.status) ? await avisoPostado(p) : null;
+  await sb.from("site_pedidos").update({ envio: { ...p.envio, eventos: ev, ...(emailPostadoEm ? { emailPostadoEm } : {}) }, status: novo, ...(mudou ? { historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: novo === "entregue" ? "Entregue pelos Correios" : "Postado nos Correios (objeto em trânsito)" }] } : {}), updated_at: ag }).eq("id", p.id);
   if (novo === "entregue" && mudou) await marcarViaEntregue(p, "SISTEMA", "Correios");
   return { eventos: ev, entregue };
 }
@@ -375,6 +399,34 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
         nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe }, via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
     return json({ ok: true, pedidos: out, gestao: ac.gestao });
   }
+  // R-281: conferência da entrega nos Correios (fila única Loja On Line + Promoção). O OK só registra; NÃO muda o status e NÃO avisa a cliente.
+  if (op === "postagem_buscar" || op === "postagem_ok" || op === "postagem_dia") {
+    if (!ac.gestao) return json({ error: "Só a gerência ou a diretoria fazem isso." }, 403);
+    const hoje = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    const resumo = (p: any) => ({ id: p.id, numero: p.numero, origem: p.origem, status: p.status, cliente: String(((p.cliente || {}).nome) || ""), itens: (p.itens || []).map((i: any) => ({ nome: String(i.nome || ""), quantidade: qtdDe(i) })), nota: notaDe(p.pagamento || {}) || null, rastreio: (p.envio || {}).codigoRastreio || "", conferidoEm: ((p.envio || {}).entregueCorreios || {}).em || null });
+    if (op === "postagem_dia") {
+      const { data } = await sb.from("site_pedidos").select("id,numero,origem,status,cliente,itens,pagamento,envio").in("origem", ["online", "promo"]).in("status", ["pago", "conferido", "separado", "enviado"]).order("numero", { ascending: true }).limit(400);
+      const todos = (data || []).filter((p: any) => (p.envio || {}).tipo === "correios" && (p.envio || {}).codigoRastreio).map(resumo);
+      const agora = new Date().toISOString();
+      return json({ ok: true, conferidosHoje: todos.filter((p: any) => p.conferidoEm && hoje(p.conferidoEm) === hoje(agora)), faltando: todos.filter((p: any) => !p.conferidoEm && p.status !== "enviado") });
+    }
+    if (op === "postagem_buscar") {
+      const rast = (String(b.codigo || "").toUpperCase().match(/[A-Z]{2}\d{9}[A-Z]{2}/) || [])[0];
+      if (!rast) return json({ error: "Não achei um código de rastreio nesta leitura. Leia de novo ou digite o código (ex.: AA123456789BR)." }, 400);
+      const { data } = await sb.from("site_pedidos").select("id,numero,origem,status,cliente,itens,pagamento,envio").in("origem", ["online", "promo"]).eq("envio->>codigoRastreio", rast).maybeSingle();
+      if (!data) return json({ error: "O código " + rast + " não é de nenhum pedido nosso." }, 404);
+      const r = resumo(data); const aviso = ["cancelado", "expirado"].includes(data.status) ? "Pedido " + data.status + ": NÃO postar." : !["pago", "conferido", "separado", "enviado"].includes(data.status) ? "Pedido " + data.status + ": não está pago." : r.conferidoEm ? "Este pacote já foi conferido." : "";
+      return json({ ok: true, pedido: r, aviso });
+    }
+    const { data: pp } = await sb.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).in("origem", ["online", "promo"]).maybeSingle();
+    if (!pp) return json({ error: "Pedido não encontrado." }, 404);
+    const env = pp.envio || {}; if (!env.codigoRastreio) return json({ error: "Pedido sem etiqueta." }, 409);
+    if (!["pago", "conferido", "separado", "enviado"].includes(pp.status)) return json({ error: "Pedido " + pp.status + ": não confere para postagem." }, 409);
+    if (env.entregueCorreios) return json({ ok: true, jaConferido: true });
+    const ag = new Date().toISOString();
+    await sb.from("site_pedidos").update({ envio: { ...env, entregueCorreios: { em: ag, por: quem } }, historico: [...(pp.historico || []), { em: ag, por: quem, acao: "Conferido na entrega aos Correios (rastreio " + env.codigoRastreio + ")" }], updated_at: ag }).eq("id", pp.id);
+    return json({ ok: true });
+  }
   if (SO_GESTAO.includes(op) && !ac.gestao) return json({ error: "Só a gerência ou a diretoria fazem isso." }, 403);
   const { data: p } = await sb.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle();
   if (!p) return json({ error: "Pedido não encontrado." }, 404);
@@ -427,7 +479,7 @@ Deno.serve(async (req) => {
     const user = (Array.isArray(config.users) ? config.users : []).find((u: any) => sessaoValida(u, senha));
     if (!user) return json({ error: "sessão expirada" }, 401);
     // R-273: o painel único (card On Line do PDV) usa só config, painel_fila e ped_*; campanhas e lives continuam exigindo o módulo Site
-    const opPainel = op === "config" || op === "painel_fila" || (typeof op === "string" && op.startsWith("ped_"));
+    const opPainel = op === "config" || op === "painel_fila" || (typeof op === "string" && (op.startsWith("ped_") || op.startsWith("postagem_")));
     if (!(podeSite(user) || (opPainel && podeReforma(user)))) return json({ error: "sem permissão para o módulo Site" }, 403);
     const quem = user.apelido || user.nome || "usuário";
     const ch = await chave();

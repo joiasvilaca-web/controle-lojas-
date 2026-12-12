@@ -31,7 +31,7 @@ module.exports = { casos: [
   t.ok(/chaveNFe: String\(pg\.chaveNFe\)/.test(et), 'a NF-e vai na pré-postagem');
   t.ok(/if \(op === "ped_retirada"\)/.test(ped) && /so\(b\.codigo\) !== so\(env\.codigoRetirada\)/.test(ped), 'retirada só com o código da cliente');
   t.ok(/marcarViaEntregue\(p, "SISTEMA", "Correios"\)/.test(ped) && /marcarViaEntregue\(p, quem, "retirada na loja"\)/.test(ped), 'recebido/retirado põe a via em ENTREGUE');
-  t.ok(!/whatsapp|gmail|send-email|disparo|evolution/i.test(ped.replace(/chamarCheckout/g, '')), 'nenhuma mensagem para a cliente no envio');
+  t.ok(!/whatsapp|gmail|send-email|disparo|evolution/i.test(ped.replace(/chamarCheckout/g, '').replace(/const b64Utf8[\s\S]*?(?=async function atualizarRastreioPed)/, '').replace(/\/\/ R-281[^\n]*\n/g, '').replace(/await avisoPostado\(p\)/g, '')), 'nenhuma mensagem para a cliente no envio (R-281: só o e-mail único de postado, que vem do rastreio dos Correios)');
   t.ok(/if \(op === "cronRastrear"\)/.test(a) && /x-cron-token/.test(a) && a.indexOf('op === "cronRastrear"') < a.indexOf('sessaoValida(u, senha)'), 'rastreio automático só com o token interno');
   t.ok(/if \(opPainel\) return await opPed\(/.test(a) && a.indexOf('if (!ch.painel) return json') < a.indexOf('if (opPainel) return await opPed('), 'painel de pedidos atrás da chave painel');
   t.ok(/"online\/" \+ p\.numero/.test(a) && /from\("promo-notas"\)/.test(a), 'nota no balde privado, pasta online/');

@@ -34,7 +34,7 @@ async function entrar(browser, o) {
 module.exports = { casos: [
 { nome: 'R-273: servidor — painel atrás da chave, por loja, nota/etiqueta só gestão, Promoção intocada', bug: 'vendedora vendo pedido de outra loja ou gerando etiqueta; painel funcionando desligado', rodar: async ({ t, ler }) => {
   const a = ler('online-api.ts');
-  t.ok(/const opPainel = op === "config" \|\| op === "painel_fila" \|\| \(typeof op === "string" && op\.startsWith\("ped_"\)\)/.test(a) && /podeSite\(user\) \|\| \(opPainel && podeReforma\(user\)\)/.test(a), 'card On Line (módulo reforma) só alcança config, painel_fila e ped_*; campanhas e lives seguem só com SITE');
+  t.ok(/const opPainel = op === "config" \|\| op === "painel_fila" \|\| \(typeof op === "string" && \(op\.startsWith\("ped_"\) \|\| op\.startsWith\("postagem_"\)\)\)/.test(a) && /podeSite\(user\) \|\| \(opPainel && podeReforma\(user\)\)/.test(a), 'card On Line (módulo reforma) só alcança config, painel_fila, ped_* e postagem_* (R-281); campanhas e lives seguem só com SITE');
   t.ok(a.indexOf('if (!ch.painel) return json') < a.indexOf('if (opPainel) return await opPed('), 'tudo atrás da chave painel');
   t.ok(/lojas: user\.nivel === "diretoria" \? null : lojasDaSessao\(user, senha\)/.test(a) && /q = q\.in\("loja_id", ac\.lojas\)/.test(a) && /if \(!ac\.lojas\.length\) return \[\]/.test(a), 'diretoria vê tudo; os outros só as suas lojas (e a extra da sessão)');
   t.ok(/if \(ac\.lojas && !ac\.lojas\.includes\(String\(p\.loja_id\)\)\) return json\(\{ error: "Este pedido é de outra loja\." \}, 403\)/.test(a), 'ação em pedido de outra loja é recusada');

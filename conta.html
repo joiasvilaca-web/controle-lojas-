@@ -66,7 +66,7 @@ body{background:var(--papel);color:var(--tinta);font-family:var(--sans);font-siz
     var c = h('div', { class:'cx' }, [
       h('div', { class:'cx-t', text:'Entrar na sua conta' }),
       h('div', { class:'suave', text:'Use o e-mail ou o celular que você informou na sua compra. Enviamos um código — sem senha.' }),
-      h('label', { class:'lb' }, [ 'E-mail ou celular com DDD', h('input', { id:'ctt', class:'cp', autocomplete:'username', inputmode:'email', value:contato||'' }) ]),
+      h('label', { class:'lb' }, [ 'E-mail ou celular com DDD', h('input', { id:'ctt', class:'cp', autocomplete:'username', inputmode:'email', placeholder:'(00) 00000-0000 ou e-mail', value:contato||'' }) ]),
       whats ? h('label', { class:'lb' }, [ 'Receber o código por', h('select', { id:'can', class:'cp' }, [ h('option', { value:'email', text:'E-mail' }), h('option', { value:'whatsapp', text:'WhatsApp' }) ]) ]) : null,
       h('div', { id:'m1', class:'aviso', style:'display:none' }),
       h('button', { class:'bt', id:'b1', type:'button', text:'Enviar código', onclick:function(){
@@ -106,8 +106,9 @@ body{background:var(--papel);color:var(--tinta);font-family:var(--sans);font-siz
         if(p.rastreio) cx.appendChild(h('div', { class:'aviso', text:'Código de rastreio: ' + p.rastreio }));
         if(p.codigoRetirada) cx.appendChild(h('div', { class:'aviso' }, [ 'Código de retirada: ', h('b', { text:p.codigoRetirada }) ]));
         if(p.aberto) cx.appendChild(h('button', { class:'bt', type:'button', text:'Pagar agora', onclick:function(){ try { localStorage.setItem('vilaca_pedidos_v1', JSON.stringify([p.token])); } catch(e){} location.href = '/loja?pedidos=1'; } }));
-        raiz.appendChild(cx);
+        cx.setAttribute('data-n', String(p.numero)); raiz.appendChild(cx);
       });
+      try { var alvo = new URLSearchParams(location.search).get('pedido'); var el = alvo && raiz.querySelector('[data-n="' + String(alvo).replace(/[^0-9]/g,'') + '"]'); if(el){ el.style.boxShadow = '0 0 0 2px #b8893b'; setTimeout(function(){ try { el.scrollIntoView({ block:'center' }); } catch(e){} }, 150); } } catch(e){}
       if(r.servicos.length){
         raiz.appendChild(h('div', { class:'tit', style:'font-size:19px;padding-top:18px', text:'Meus serviços (reforma e joias)' }));
         r.servicos.forEach(function(s){ var l = String(s.link||''); raiz.appendChild(h('div', { class:'cx' }, [ h('div', { class:'cx-t', text:'Serviço #' + s.numero }), h('div', { class:'suave', text:s.status }), l.indexOf('/reforma.html?t=') === 0 ? h('a', { class:'x', href:l, text:'Acompanhar' }) : null ])); });
@@ -116,11 +117,15 @@ body{background:var(--papel);color:var(--tinta);font-family:var(--sans);font-siz
       app.replaceChildren(raiz);
     }).catch(function(){ mensagem('Conta indisponível no momento', 'Tente de novo em instantes.'); });
   }
+  // R-278: se começar por número, mostra (00) 00000-0000; e-mail fica como está
+  function mascaraTel(t){ var d = String(t||'').replace(/\D/g,''); if(d.indexOf('55') === 0 && d.length > 11) d = d.slice(2); d = d.slice(0,11); if(!d) return ''; if(d.length <= 2) return '(' + d; if(d.length <= 6) return '(' + d.slice(0,2) + ') ' + d.slice(2); if(d.length <= 10) return '(' + d.slice(0,2) + ') ' + d.slice(2,6) + '-' + d.slice(6); return '(' + d.slice(0,2) + ') ' + d.slice(2,7) + '-' + d.slice(7); }
+  document.addEventListener('input', function(ev){ var t = ev.target; if(t && t.id === 'ctt' && /^[\d(]/.test(t.value)){ var m = mascaraTel(t.value); if(m !== t.value) t.value = m; } });
   function iniciar(){
     if(sessao()){ painel(); return; }
     chamar('config').then(function(r){
       if(r.ligada === false){ mensagem('Conta em breve', 'Estamos preparando uma novidade para você.'); return; }
-      entrada(!!r.whatsapp);
+      var c0 = ''; try { c0 = localStorage.getItem('vilaca_contato_v1') || ''; } catch(e){}
+      entrada(!!r.whatsapp, /^[\d(]/.test(c0) ? mascaraTel(c0) : c0);
     }).catch(function(){ mensagem('Conta indisponível no momento', 'Tente de novo em instantes.'); });
   }
   iniciar();
