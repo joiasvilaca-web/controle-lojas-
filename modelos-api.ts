@@ -1,3 +1,4 @@
+// modelos-api v4 (12/12/2026): modelo de categoria AUTHENTICATION (código de acesso da Loja On Line) vai no formato da Meta — texto padrão dela, validade de 10 min e botão Copiar código; o texto não é editável.
 // modelos-api v3 (22/11/2026): salvar_rascunho aceita `categoria` (UTILITY | MARKETING) — os textos sugeridos pedem Utilidade (mais barato) quando a mensagem é só atualização do atendimento.
 // modelos-api v2 (22/11/2026): botão de URL com variável (ex.: https://g.page/r/{{1}}) vai com o exemplo que a Meta exige; o rascunho guarda se tem botão variável (rascunho_botao_dinamico) e, quando a Meta aprova, sincronizar liga meta_modelos.botao_dinamico — só então o envio passa a mandar o final do link da loja. supabase-js fixado em 2.119.0.
 // modelos-api v1 (11/11/2026): tela 'Modelos WhatsApp' do app (so Diretoria). Ops: listar | salvar_rascunho {chave, corpo} | cancelar_rascunho {chave} | tarifa {categoria, valor} | custos {de, ate} | sincronizar (tambem pelo cron com x-cron-token).
@@ -125,26 +126,30 @@ Deno.serve(async (req: Request) => {
       const { data: m } = await admin.from("meta_modelos").select("*").eq("chave", String(body.chave || "")).maybeSingle();
       if (!m) return json({ error: "modelo não encontrado" }, 404);
       if (m.rascunho_nome && m.rascunho_status === "PENDING") return json({ ok: false, erro: "Já existe uma versão em análise na Meta. Espere o resultado antes de enviar outra." });
-      const corpo = String(body.corpo || "").replace(/\r/g, "").trim();
+      const auth = String(m.categoria) === "AUTHENTICATION";   // v4: formato fixo da Meta, sem texto livre
+      const corpo = auth ? "{{1}} é seu código de verificação. Por sua segurança, não o compartilhe." : String(body.corpo || "").replace(/\r/g, "").trim();
       const n = Array.isArray(m.variaveis) ? m.variaveis.length : 0;
-      const erro = validaCorpo(corpo, n);
-      if (erro) return json({ ok: false, erro });
-      if (corpo === String(m.corpo || "").trim()) return json({ ok: false, erro: "O texto é igual ao que já está ativo." });
+      if (!auth) {
+        const erro = validaCorpo(corpo, n);
+        if (erro) return json({ ok: false, erro });
+        if (corpo === String(m.corpo || "").trim()) return json({ ok: false, erro: "O texto é igual ao que já está ativo." });
+      }
       const lista = (await metaLista()) || [];
       const base = String(m.nome_template).replace(/_v\d+$/, "");
       let maior = 1;
       for (const t of lista) { const mm = String(t.name).match(new RegExp("^" + base.replace(/[^a-z0-9_]/g, "") + "_v(\\d+)$")); if (mm) maior = Math.max(maior, Number(mm[1])); }
       const nome = `${base}_v${maior + 1}`;
-      const components: any[] = [{ type: "BODY", text: corpo, example: { body_text: [Array.isArray(m.exemplos) && m.exemplos.length ? m.exemplos : m.variaveis.map((_: any, i: number) => "Exemplo " + (i + 1))] } }];
+      const components: any[] = auth ? [{ type: "BODY", add_security_recommendation: true }, { type: "FOOTER", code_expiration_minutes: 10 }, { type: "BUTTONS", buttons: [{ type: "OTP", otp_type: "COPY_CODE", text: "Copiar código" }] }] : [{ type: "BODY", text: corpo, example: { body_text: [Array.isArray(m.exemplos) && m.exemplos.length ? m.exemplos : m.variaveis.map((_: any, i: number) => "Exemplo " + (i + 1))] } }];
       let botaoDinamico = false;
-      for (const c of Array.isArray(m.extras) ? m.extras : []) components.push(c.type === "BUTTONS" ? { type: "BUTTONS", buttons: (c.buttons || []).map((b: any) => {
+      if (auth) botaoDinamico = true;   // o envio manda o código também no botão
+      for (const c of auth ? [] : Array.isArray(m.extras) ? m.extras : []) components.push(c.type === "BUTTONS" ? { type: "BUTTONS", buttons: (c.buttons || []).map((b: any) => {
         const var1 = /\{\{\s*1\s*\}\}/.test(String(b.url || ""));
         if (var1) botaoDinamico = true;
         return var1 ? { type: b.type, text: b.text, url: b.url, example: [String(b.example || b.url).replace(/\{\{\s*1\s*\}\}/, "exemplo")] } : { type: b.type, text: b.text, url: b.url };
       }) } : { type: c.type, text: c.text });
       const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), waba = Deno.env.get("WHATSAPP_WABA_ID");
       if (!tk || !waba) return json({ ok: false, erro: "Faltam as chaves da Meta no servidor." });
-      const categoria = ["UTILITY", "MARKETING"].includes(String(body.categoria || "")) ? String(body.categoria) : m.categoria;   // v3
+      const categoria = auth ? "AUTHENTICATION" : ["UTILITY", "MARKETING"].includes(String(body.categoria || "")) ? String(body.categoria) : m.categoria;   // v3
       const r = await fetch(`${G}/${waba}/message_templates`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: nome, language: "pt_BR", category: categoria, components }), signal: AbortSignal.timeout(25000) });
       const j: any = await r.json().catch(() => ({}));
       if (!r.ok || !j.id) { const e = j && j.error; return json({ ok: false, erro: "A Meta recusou: " + String((e && (e.error_user_msg || e.error_user_title || e.message)) || r.status).slice(0, 300) }); }
