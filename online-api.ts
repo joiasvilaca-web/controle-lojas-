@@ -361,6 +361,7 @@ async function gerarEtiquetaPed(p: any, por: string): Promise<any> {
     remetente: { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } },
     destinatario: { nome: (p.cliente || {}).nome, cpfCnpj: (p.cliente || {}).cpf, dddCelular: telC.slice(-11, -9), celular: telC.slice(-9), email: (p.cliente || {}).email, endereco: { cep: e.cep, logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cidade: e.cidade, uf: e.uf } },
     codigoServico: env.codigoServico, pesoInformado: String(pk.pesoG || 300), codigoFormatoObjetoInformado: "2", alturaInformada: String(pk.altura || 5), larguraInformada: String(pk.largura || 11), comprimentoInformado: String(pk.comprimento || 16),
+    servicosAdicionais: [{ codigoServicoAdicional: "019", valorDeclarado: String(r2(num(p.subtotal) * 0.30)) }],   // R-282: seguro (valor declarado) = 30% do valor das peças
     cienteObjetoNaoProibido: "1", chaveNFe: String(pg.chaveNFe), numeroNotaFiscal: String(notaDe(pg) || ""), numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
     itensDeclaracaoConteudo: (p.itens || []).slice(0, 5).map((i: any) => ({ conteudo: i.nome || "JOIA", quantidade: String(qtdDe(i)), valor: String(r2(num(i.preco))) })) };
   const t = await correiosToken();
