@@ -268,6 +268,12 @@ async function opReservar(b: any) {
   const grupo = crypto.randomUUID();
   const { data, error } = await admin.rpc("online_reservar", { p_grupo: grupo, p_cliente: { ...cli, endereco: end.cep ? end : null }, p_minutos: minutos, p_pedidos: pedidos });
   if (error) { const m = String(error.message || ""); const ix = m.indexOf("ERRO:"); return { error: ix >= 0 ? m.slice(ix + 5).split("\n")[0] : "Não foi possível reservar agora. Tente de novo." }; }
+  // R-270: a compra cria/atualiza a conta da cliente (CPF) e liga os pedidos a ela — nunca atrapalha o pedido se a tabela ainda não existir
+  try {
+    const contaId = "ct_" + cli.cpf; const agoraIso = new Date().toISOString();
+    await admin.from("clientes_contas").upsert({ id: contaId, cpf: cli.cpf, nome: cli.nome, telefone: cli.telefone, email: cli.email }, { onConflict: "id" });
+    await admin.from("site_pedidos").update({ conta_id: contaId, updated_at: agoraIso }).in("id", (data.pedidos || []).map((x: any) => x.id));
+  } catch (e) { console.error("conta da cliente", String((e as any)?.message || e).slice(0, 80)); }
   const out = (data.pedidos || []).map((x: any, i: number) => { const pd = pedidos[i]; return { token: x.token, numero: x.numero, lojaId: x.loja_id, lojaNome: lojaNome(cfg, x.loja_id), total: pd.total, totalCartao: totalCartaoPed({ itens: pd.itens, frete: pd.frete }), frete: pd.frete, retirada: pd.envio.tipo === "retirada", producao: !!pd.envio.producao }; });
   return { ok: true, grupo, expiraEm: data.expiraEm, pedidos: out, total: r2(out.reduce((a: number, x: any) => a + x.total, 0)), totalCartao: r2(out.reduce((a: number, x: any) => a + x.totalCartao, 0)) };
 }
