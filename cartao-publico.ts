@@ -22,6 +22,8 @@ const json = (b: unknown, status = 200) =>
 
 const LOJAS_PUBLICAS_PADRAO = ["loja_mc", "loja_jb", "loja_jn"];
 const NIVEIS_CARTAO = ["vendedora", "gerente"];
+// R-275: endereços do sistema que um cartão não pode ocupar
+const APELIDOS_RESERVADOS = ["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"];
 const STATUS_FORA = ["desligado", "inativo"];
 
 const semAcento = (s: string) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -134,7 +136,7 @@ function pessoasComCartao(c: any) {
   }
   const cont: Record<string, number> = {};
   for (const p of lista) cont[p.base] = (cont[p.base] || 0) + 1;
-  for (const p of lista) p.slug = cont[p.base] > 1 && p.abrev ? `${p.base}-${p.abrev}` : p.base;
+  for (const p of lista) p.slug = (cont[p.base] > 1 || APELIDOS_RESERVADOS.includes(p.base)) && p.abrev ? `${p.base}-${p.abrev}` : p.base;   // R-275: apelido igual a endereço do sistema ganha a sigla da loja
   return lista;
 }
 

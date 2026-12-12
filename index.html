@@ -2,6 +2,27 @@
 <html lang="pt-BR" data-ds>
 <head>
 <script src="supabase-config.js"></script>
+<script>
+/* R-275 (12/12): vilaca.app puro abre a Loja On Line (só com a chave "raiz" ligada). A equipe NUNCA é desviada: sessão salva, marca de equipe, app instalado ou ?gestao abrem o sistema; na dúvida (erro, demora) também. /gestao e /index.html nunca consultam nada. */
+(function(){
+  try{
+    var cam = window.__CAMINHO_TESTE || location.pathname;
+    if(cam !== '/' || /[?&]gestao(&|=|$)/.test(location.search)) return;
+    if(localStorage.getItem('vilaca_equipe') === '1' || localStorage.getItem('vilaca_sessao_v2')) return;
+    if(window.navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)) return;
+    var KEY = 'vilaca_raiz_v1', c = null; try{ c = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){}
+    if(c && Date.now() - c.t < 600000){ if(c.v) location.replace('/loja'); return; }
+    var st = document.createElement('style'); st.id = 'raizEspera'; st.textContent = 'html{visibility:hidden !important;background:#5A1633}'; document.head.appendChild(st);
+    var solta = function(){ var e = document.getElementById('raizEspera'); if(e) e.remove(); };
+    var ac = window.AbortController ? new AbortController() : null, tm = setTimeout(function(){ if(ac) ac.abort(); solta(); }, 2500);
+    fetch(window.SUPABASE_URL + '/functions/v1/online-public', { method:'POST', signal: ac ? ac.signal : undefined, headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:'raiz' }) })
+      .then(function(r){ return r.json(); }).then(function(j){
+        clearTimeout(tm); var v = !!(j && j.raiz === true); try{ localStorage.setItem(KEY, JSON.stringify({ v:v, t:Date.now() })); }catch(e){}
+        if(v) location.replace('/loja'); else solta();
+      }).catch(function(){ clearTimeout(tm); solta(); });
+  }catch(e){ var x = document.getElementById('raizEspera'); if(x) x.remove(); }
+})();
+</script>
 <script src="tema.js"></script>
 <script src="leitor-codigo.js"></script>
 <script src="maiusculas.js"></script>
@@ -1074,6 +1095,7 @@ function salvarSessao(){
       modulo: moduloAtual,
       expiraEm: Date.now() + SESSAO_VALIDADE_MS,
     }));
+    localStorage.setItem('vilaca_equipe', '1');   // R-275: este aparelho é da equipe (fica mesmo depois de sair)
   }catch(e){ /* se o navegador bloquear storage, só não persiste */ }
 }
 function lerSessao(){

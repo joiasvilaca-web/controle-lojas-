@@ -100,6 +100,8 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "json inválido" }, 400); }
   try {
     const { data: ch } = await sb.from("site_config").select("payload").eq("id", "online").maybeSingle();
+    // R-275: vilaca.app puro abre a loja? Só com a loja ligada E a chave "raiz" ligada; responde só isso (nada mais)
+    if (body.op === "raiz") return json({ raiz: (ch as any)?.payload?.ligada === true && (ch as any)?.payload?.raiz === true });
     if (!ch || (ch as any).payload?.ligada !== true) return json({ ligada: false });
     // R-274: faixa da página de links (/cliente) — só a live (título e data; nunca peças nem preços antes da hora). Leve, sem carregar a loja.
     if (body.op === "faixa") {

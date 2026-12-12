@@ -1,7 +1,7 @@
 // Service Worker — Vilaça Joias Gestão e Controle
 // Versão mínima: registra o app como PWA instalável.
 // NÃO faz cache de dados (o app busca dados frescos do Supabase a cada uso).
-const CACHE_NAME = 'vilaca-gestao-v7';
+const CACHE_NAME = 'vilaca-gestao-v8';
 
 self.addEventListener('install', (event) => {
   // Ativa imediatamente, sem esperar o fechamento de outras abas
@@ -35,6 +35,8 @@ self.addEventListener('fetch', (event) => {
     return; // deixa o browser tratar normalmente
   }
   if (event.request.method !== 'GET') return;
+  // R-275: páginas públicas (loja, live, conta) o navegador trata sozinho: nunca entram no cache do app
+  if (url.origin === self.location.origin && /^\/(loja|live|conta)(\/|$)/.test(url.pathname)) return;
 
   // Bibliotecas externas (CDN, fontes) e imagens do app: servidas do cache na hora
   // e atualizadas em segundo plano (stale-while-revalidate). As bibliotecas não mudam

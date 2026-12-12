@@ -265,7 +265,8 @@ async function indicacaoValida(bruta: any, cfg: any): Promise<string> {
       lista.push({ base: slugDe(nome), abrev: slugDe(abrev) });
     }
     const cont: Record<string, number> = {}; for (const p of lista) cont[p.base] = (cont[p.base] || 0) + 1;
-    return lista.some((p) => (cont[p.base] > 1 && p.abrev ? `${p.base}-${p.abrev}` : p.base) === m[1]) ? "cartao:" + m[1] : "";
+    const RES = ["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"];
+    return lista.some((p) => ((cont[p.base] > 1 || RES.includes(p.base)) && p.abrev ? `${p.base}-${p.abrev}` : p.base) === m[1]) ? "cartao:" + m[1] : "";
   } catch (_e) { return ""; }
 }
 async function opReservar(b: any, daFila = false) {
