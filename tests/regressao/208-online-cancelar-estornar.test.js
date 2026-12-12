@@ -14,6 +14,6 @@ module.exports = { casos: [
   t.ok(!/enviar|whatsapp|gmail/i.test(k + f), 'não avisa a cliente');
 } },
 { nome: 'R-283: só a diretoria; botão e alerta da NF-e na tela', bug: 'vendedora cancelando pedido pago', rodar: async ({ t, ler }) => {
-  const a = ler('online-api.ts'); t.ok(/ped_cancelar", "ped_nota_cancelada"\]/.test(a) && /if \(ac\.lojas !== null\) return json\(\{ error: "Só a diretoria cancela pedido pago\." \}, 403\)/.test(a), 'só diretoria (e só gestão)');
+  const a = ler('online-api.ts'); t.ok(/ped_cancelar", "ped_nota_cancelada", "ped_nota_xml"\]/.test(a) && /if \(ac\.lojas !== null\) return json\(\{ error: "Só a diretoria cancela pedido pago\." \}, 403\)/.test(a), 'só diretoria (e só gestão)');
   const h = ler('reforma-admin.html'); t.ok(/data-po="cancelar"/.test(h) && /data-po="nota-cancelada"/.test(h) && /async function olCancelarPedido/.test(h) && /estornadoManual/.test(h), 'tela: cancelar e estornar + NF-e já cancelada');
 } } ] };

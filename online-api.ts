@@ -374,7 +374,7 @@ async function gerarEtiquetaPed(p: any, por: string): Promise<any> {
 }
 type Acesso = { lojas: string[] | null; gestao: boolean; site: boolean };   // lojas null = todas (diretoria)
 const PEND_COD = ["alerta", "agenda", "nota", "etiqueta_falta", "etiqueta", "retirada", "nota_cancelar"];   // o que espera ação de alguém da loja
-const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado", "ped_etiqueta_pdf", "ped_etiqueta_impressa", "ped_cancelar", "ped_nota_cancelada"];
+const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado", "ped_etiqueta_pdf", "ped_etiqueta_impressa", "ped_cancelar", "ped_nota_cancelada", "ped_nota_xml"];
 async function pedidosVisiveis(ac: Acesso) {
   let q = sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,loja_id,origem_link,created_at,updated_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
   if (ac.lojas) { if (!ac.lojas.length) return []; q = q.in("loja_id", ac.lojas); }
@@ -389,6 +389,15 @@ async function etiquetaAuto(id: string, quem: string): Promise<any> {
   } catch (e) { return { avisoEtiqueta: String((e as any)?.message || e).slice(0, 200) }; }
 }
 // R-280: PDF da etiqueta dos Correios (pré-postagem) + dados do DANFE simplificado; a tela junta os dois e imprime
+// R-284: dados do XML da NF-e para o DANFE Simplificado – Etiqueta (NT 2020.004): protocolo, IE, UF, data, operação
+function dadosXmlNFe(xml: string): { ok: boolean; erro?: string; chave?: string; d?: any } {
+  const g = (re: RegExp, t = xml) => { const m = t.match(re); return m ? m[1].trim() : ""; };
+  const chave = g(/<chNFe>(\d{44})<\/chNFe>/) || g(/Id="NFe(\d{44})"/); if (!chave) return { ok: false, erro: "Não achei a chave da NF-e neste XML." };
+  const nProt = g(/<nProt>(\d+)<\/nProt>/); if (!nProt) return { ok: false, erro: "Este XML não tem o protocolo de autorização (nota não autorizada ou XML sem o protocolo). Use o XML da nota autorizada." };
+  const emit = g(/(<emit>[\s\S]*?<\/emit>)/);
+  return { ok: true, chave, d: { protocolo: nProt, dhRecbto: g(/<dhRecbto>([^<]+)<\/dhRecbto>/), dhEmi: g(/<dhEmi>([^<]+)<\/dhEmi>/), tpNF: g(/<tpNF>(\d)<\/tpNF>/), razao: g(/<xNome>([^<]+)<\/xNome>/, emit), cnpj: g(/<CNPJ>(\d+)<\/CNPJ>/, emit), ie: g(/<IE>([^<]+)<\/IE>/, emit), uf: g(/<UF>([A-Z]{2})<\/UF>/, emit) } };
+}
+const dmyIso = (iso: string) => { const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/); return m ? m[3] + "/" + m[2] + "/" + m[1] + (m[4] ? " " + m[4] + ":" + m[5] : "") : ""; };
 async function etiquetaPdf(p: any): Promise<Response> {
   const env = p.envio || {}, pg = p.pagamento || {};
   if (!env.codigoRastreio) return json({ error: "Gere a etiqueta antes." }, 409);
@@ -400,7 +409,8 @@ async function etiquetaPdf(p: any): Promise<Response> {
   if (!pdf) return json({ error: "A etiqueta dos Correios ainda não ficou pronta. Tente de novo em instantes." }, 504);
   const ch = so(pg.chaveNFe); const cfgR = await sb.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const l = ((cfgR.data?.payload?.lojas || []) as any[]).find((x: any) => x.id === p.loja_id) || {};
   const e = env.endereco || {};
-  return json({ ok: true, pdf, danfe: { chave: ch, numero: String(Number(ch.slice(25, 34))), serie: String(Number(ch.slice(22, 25))), emissao: ch.slice(4, 6) + "/20" + ch.slice(2, 4), emitente: String(l.razaoSocial || l.nome || ""), cnpj: so(l.cnpj) || ch.slice(6, 20), destinatario: String(((p.cliente || {}).nome) || ""), destino: [e.cidade, e.uf].filter(Boolean).join("/"), valor: num(p.total), rastreio: env.codigoRastreio } });
+  const nd = pg.notaDados || {};
+  return json({ ok: true, pdf, danfe: { chave: ch, numero: String(Number(ch.slice(25, 34))), serie: String(Number(ch.slice(22, 25))), emissao: nd.dhEmi ? dmyIso(nd.dhEmi).slice(0, 10) : "", emitente: String(nd.razao || l.razaoSocial || l.nome || ""), cnpj: so(nd.cnpj) || so(l.cnpj) || ch.slice(6, 20), ie: String(nd.ie || ""), uf: String(nd.uf || l.estado || ""), operacao: nd.tpNF === "0" ? "0 - ENTRADA" : "1 - SAIDA", protocolo: nd.protocolo ? nd.protocolo + (nd.dhRecbto ? " - " + dmyIso(nd.dhRecbto) : "") : "", semXml: !nd.protocolo, destinatario: String(((p.cliente || {}).nome) || ""), destino: [e.cidade, e.uf].filter(Boolean).join("/"), rastreio: env.codigoRastreio } });
 }
 async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Response> {
   if (op === "painel_fila") {   // R-273: fila única — só o que espera ação, já filtrado pelas lojas de quem pede
@@ -426,7 +436,7 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
       if (soPend && ["recebido", "postado", "cancelado"].includes(sit.cod)) continue;
       out.push({ id: p.id, numero: p.numero, indicacao: indicacaoDe(p), status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
         itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null },
-        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe, cancelar: !!pg.alertaNota }, estornoPendente: !!pg.estornoPendente, pagoEmCartao: pg.metodo === "cartao", via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
+        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe, cancelar: !!pg.alertaNota }, estornoPendente: !!pg.estornoPendente, danfeNaEtiqueta: !!env.danfeNaEtiqueta, xml: !!(pg.notaDados && pg.notaDados.protocolo), pagoEmCartao: pg.metodo === "cartao", via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
     return json({ ok: true, pedidos: out, gestao: ac.gestao });
   }
   // R-281: conferência da entrega nos Correios (fila única Loja On Line + Promoção). O OK só registra; NÃO muda o status e NÃO avisa a cliente.
@@ -481,6 +491,16 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
   if (op === "ped_nota_url") { const np = (p.pagamento || {}).notaPdf; if (!np) return json({ error: "Este pedido não tem nota anexada." }, 404); const u = await sb.storage.from("promo-notas").createSignedUrl(np.path, 600); if (u.error) throw u.error; return json({ ok: true, url: u.data.signedUrl, mime: np.mime }); }
   if (op === "ped_etiqueta") { const r = await gerarEtiquetaPed(p, quem); return r.error ? json(r, 409) : json(r); }
   if (op === "ped_rastrear") { if (!(p.envio || {}).codigoRastreio) return json({ error: "Sem código de rastreio." }, 400); return json({ ok: true, ...(await atualizarRastreioPed(p)) }); }
+  if (op === "ped_nota_xml") {   // R-284: XML da nota autorizada completa o mini DANFE (protocolo, IE, data)
+    const x = dadosXmlNFe(String(b.xml || "").slice(0, 400000)); if (!x.ok) return json({ error: x.erro }, 400);
+    let pg = p.pagamento || {};
+    if (pg.chaveNFe && pg.chaveNFe !== x.chave) return json({ error: "A chave deste XML não é a da nota anexada ao pedido." }, 409);
+    let extra: any = {};
+    if (!pg.chaveNFe) { const l = await ligarChaveNFePed(p, x.chave, quem); if (l.error) return json(l, 400); const { data: p2 } = await sb.from("site_pedidos").select("*").eq("id", p.id).maybeSingle(); if (p2) { pg = p2.pagamento || {}; } extra = await etiquetaAuto(p.id, quem); }
+    const ag = new Date().toISOString();
+    await sb.from("site_pedidos").update({ pagamento: { ...pg, notaDados: { ...x.d, em: ag, por: quem } }, historico: [...(((await sb.from("site_pedidos").select("historico").eq("id", p.id).maybeSingle()).data || {}).historico || p.historico || []), { em: ag, por: quem, acao: "XML da nota anexado (protocolo " + x.d.protocolo + ")" }], updated_at: ag }).eq("id", p.id);
+    return json({ ok: true, ...extra });
+  }
   if (op === "ped_cancelar") {   // R-283: só a diretoria; estorna na Yapay, cancela a venda no PDV e devolve a peça
     if (ac.lojas !== null) return json({ error: "Só a diretoria cancela pedido pago." }, 403);
     const r = await chamarCheckout("cancelarPago", { id: p.id, por: quem, motivo: String(b.motivo || "").slice(0, 200), estornadoManual: b.estornadoManual === true });

@@ -1042,7 +1042,8 @@ async function renderPedOl(){
   box.innerHTML = ps.map(p=>{ const e = p.envio||{}, sit = p.situacao||{}, correios = e.tipo==='correios', bt = [];
     if(g && correios && !e.codigoRastreio){ bt.push(`<button class="btn btn-ghost btn-sm" data-po="nota" data-id="${escapeHtml(p.id)}">${p.nota.arquivo?'Trocar nota':'Anexar nota'}</button>`); if(p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="etiqueta" data-id="${escapeHtml(p.id)}">Gerar etiqueta</button>`); }
     if(p.nota.arquivo) bt.push(`<button class="btn btn-ghost btn-sm" data-po="ver-nota" data-id="${escapeHtml(p.id)}">Ver nota</button>`);
-    if(g && correios && e.codigoRastreio && p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="imprimir-etq" data-id="${escapeHtml(p.id)}">🖨 Imprimir etiqueta + DANFE</button>`);
+    if(g && correios && e.codigoRastreio && p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="imprimir-etq" data-id="${escapeHtml(p.id)}">${p.danfeNaEtiqueta?'🖨 Reimprimir etiqueta + DANFE':'🖨 Imprimir etiqueta + DANFE'}</button>`);
+    if(g && p.nota.chave && !p.xml) bt.push(`<button class="btn btn-ghost btn-sm" data-po="xml" data-id="${escapeHtml(p.id)}">Anexar XML da nota</button>`);
     if(g && correios && e.codigoRastreio && p.status==='separado') bt.push(`<button class="btn btn-accent btn-sm" data-po="postado" data-id="${escapeHtml(p.id)}">Marcar postado</button>`);
     if(g && ['pago','conferido','separado'].includes(p.status) && !p.estornoPendente) bt.push(`<button class="btn btn-danger btn-sm" data-po="cancelar" data-id="${escapeHtml(p.id)}">Cancelar e estornar</button>`);
     if(g && p.nota && p.nota.cancelar) bt.push(`<button class="btn btn-accent btn-sm" data-po="nota-cancelada" data-id="${escapeHtml(p.id)}">NF-e já cancelada</button>`);
@@ -1119,22 +1120,33 @@ async function olImprimirEtiqueta(id){
   try{
     const r = await olApi('ped_etiqueta_pdf', { id }); const d = r.danfe;
     const { PDFDocument, StandardFonts, rgb } = await pmCarregarPdfLib();
-    const bin = Uint8Array.from(atob(r.pdf), c=>c.charCodeAt(0)); const doc = await PDFDocument.load(bin, { ignoreEncryption:true });
-    const pg0 = doc.getPage(0); const W = pg0.getWidth(), H = pg0.getHeight();
-    const pg = doc.addPage([W, H]); const f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold);
-    const T = t=> String(t==null?'':t).replace(/[^\x20-\xFF]/g,'');
-    const m = 10, k = W/283; let y = H - 18*k;
-    const lin = (t, o)=>{ o = o||{}; pg.drawText(T(t), { x:m, y, size:(o.s||8)*k, font:o.b?fb:f, color:rgb(0,0,0), maxWidth:W-2*m }); y -= (o.d||11)*k; };
-    lin('DANFE SIMPLIFICADO - ETIQUETA', { s:10, b:1, d:14 }); lin('Documento Auxiliar da Nota Fiscal Eletronica', { s:7, d:12 });
-    lin('Emitente: ' + d.emitente, { b:1 }); lin('CNPJ: ' + String(d.cnpj).replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5'), { d:13 });
-    lin('NF-e no ' + d.numero + '   Serie ' + d.serie + '   Emissao ' + d.emissao, { b:1, d:13 });
-    lin('Destinatario: ' + d.destinatario); lin('Destino: ' + d.destino, { d:14 });   // R-282: sem valor no DANFE da etiqueta
-    lin('Chave de acesso', { s:7, d:9 }); lin(d.chave.replace(/(\d{4})(?=\d)/g, '$1 '), { s:8.5, b:1, d:12 });
-    const barras = code128C(d.chave).split('').map(Number); const mods = barras.reduce((a,b)=>a+b, 0); const mw = (W-2*m)/mods; let x = m, barra = true; const bh = 60*k; y -= bh - 2*k;
-    barras.forEach(n=>{ if(barra) pg.drawRectangle({ x, y, width:n*mw, height:bh, color:rgb(0,0,0) }); x += n*mw; barra = !barra; });
-    y -= 14*k; lin('Rastreio ' + d.rastreio + '  |  Consulte a nota em nfe.fazenda.gov.br', { s:6.5 });
+    const src = await PDFDocument.load(Uint8Array.from(atob(r.pdf), c=>c.charCodeAt(0)), { ignoreEncryption:true });
+    const doc = await PDFDocument.create(); const W = 283, H = 425; const pg = doc.addPage([W, H]);
+    const f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold), k = rgb(0,0,0);
+    const T = t=> String(t==null?'':t).replace(/\u2013/g,'-').replace(/[^\x20-\xFF]/g,'');
+    const tx = (t,x,y,sz,b)=> pg.drawText(T(t), { x, y, size:sz, font:b?fb:f, color:k });
+    const campo = (t,v,x,y)=>{ tx(t,x,y,6,1); tx(v||'-',x,y-7.5,7); };
+    /* em cima: etiqueta oficial dos Correios, reduzida para caber */
+    const ch = 206, [emb] = await doc.embedPdf(src, [0]); const sc = Math.min((W-16)/emb.width, ch/emb.height);
+    pg.drawRectangle({ x:8, y:H-8-ch, width:W-16, height:ch, borderColor:k, borderWidth:1 });
+    pg.drawPage(emb, { x:8+((W-16)-emb.width*sc)/2, y:H-8-ch+(ch-emb.height*sc)/2, xScale:sc, yScale:sc });
+    /* embaixo: DANFE Simplificado - Etiqueta (NT 2020.004) */
+    const top = H-8-ch-6, hh = top-8; pg.drawRectangle({ x:8, y:8, width:W-16, height:hh, borderColor:k, borderWidth:1 });
+    const bars = code128C(d.chave).split('').map(Number), mods = bars.reduce((a,b)=>a+b,0), bw = 128, mw = bw/mods, bx0 = W-16-bw; let x = bx0, on = true;
+    bars.forEach(n=>{ if(on) pg.drawRectangle({ x, y:top-52, width:n*mw, height:34, color:k }); x += n*mw; on = !on; });
+    tx('CHAVE DE ACESSO', bx0, top-12, 6, 1);
+    tx(d.chave.slice(0,22).replace(/(\d{4})(?=\d)/g,'$1 '), bx0, top-61, 6); tx(d.chave.slice(22).replace(/(\d{4})(?=\d)/g,'$1 '), bx0, top-69, 6);
+    tx('DANFE SIMPLIFICADO', 16, top-12, 7, 1); tx('\u2013 ETIQUETA', 16, top-20, 7, 1);
+    campo('EMITENTE', d.emitente, 16, top-34);
+    campo('CNPJ', String(d.cnpj).replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5'), 16, top-53); campo('UF', d.uf, 100, top-53);
+    campo('INSCRICAO ESTADUAL', d.ie || '(anexe o XML da nota)', 16, top-72);
+    campo('OPERACAO', d.operacao, 16, top-91); campo('SERIE', d.serie, 70, top-91); campo('NUMERO', d.numero, 100, top-91);
+    campo('DATA DE EMISSAO', d.emissao || '(anexe o XML da nota)', 16, top-110);
+    campo('PROTOCOLO DE AUTORIZACAO DE USO', d.protocolo || '(anexe o XML da nota)', 16, top-130);
+    campo('DESTINATARIO', d.destinatario, 16, top-152);
+    if(d.semXml) tx('Falta o XML da nota: protocolo, IE e data ficam em branco.', 16, 14, 6);
     const bytes = await doc.save(); w.location.href = URL.createObjectURL(new Blob([bytes], { type:'application/pdf' }));
-    await olApi('ped_etiqueta_impressa', { id }).catch(()=>{}); showToast('Etiqueta pronta. Depois de imprimir, a nota sai da lista de notas para imprimir.', 6000);
+    await olApi('ped_etiqueta_impressa', { id }).catch(()=>{}); showToast(d.semXml ? 'Etiqueta pronta, mas sem o XML da nota (protocolo, IE e data em branco). Anexe o XML e reimprima.' : 'Etiqueta pronta (folha única).', 9000); renderPedOl();
   }catch(e){ try{ w.close(); }catch(_){} showToast(e.message, 8000); }
 }
 function olArquivoB64(f){ return new Promise((ok, ko)=>{ const r = new FileReader(); r.onload = ()=> ok(String(r.result).split(',')[1]||''); r.onerror = ko; r.readAsDataURL(f); }); }
@@ -1143,6 +1155,9 @@ async function acaoPedOl(a, id){
     if(a==='etiqueta'){ const r = await olApi('ped_etiqueta', { id }); showToast('Etiqueta gerada — rastreio '+r.codigoRastreio, 5000); return renderPedOl(); }
     if(a==='postado'){ await olApi('ped_postado', { id }); showToast('Marcado como postado.'); return renderPedOl(); }
     if(a==='rastrear'){ const r = await olApi('ped_rastrear', { id }); showToast(r.entregue ? 'Entregue.' : ((r.eventos||[]).length ? 'Em trânsito.' : 'Sem eventos ainda.')); return renderPedOl(); }
+    if(a==='xml'){ const alvo = document.querySelector('[data-ol-form="'+CSS.escape(id)+'"]'); if(!alvo) return;
+      alvo.innerHTML = `<div style="margin-top:10px;display:grid;gap:8px;"><label class="f">XML da nota autorizada</label><input type="file" id="olX_f" accept=".xml,text/xml,application/xml"><button class="btn btn-accent btn-sm" id="olX_ok" type="button">Salvar XML</button></div>`;
+      alvo.querySelector('#olX_ok').addEventListener('click', async ()=>{ try{ const fx = alvo.querySelector('#olX_f').files[0]; if(!fx){ showToast('Escolha o arquivo XML.'); return; } await olApi('ped_nota_xml', { id, xml: await fx.text() }); showToast('XML salvo. Reimprima a etiqueta.', 6000); renderPedOl(); }catch(e){ showToast(e.message, 6000); } }); return; }
     if(a==='cancelar') return olCancelarPedido(id);
     if(a==='nota-cancelada'){ if(!confirm('Confirma que a NF-e já foi cancelada no emissor?')) return; await olApi('ped_nota_cancelada', { id }); showToast('Anotado.'); return renderPedOl(); }
     if(a==='imprimir-etq') return olImprimirEtiqueta(id);
@@ -1150,11 +1165,12 @@ async function acaoPedOl(a, id){
     if(a==='retirada'){ const c = prompt('Código de retirada que a cliente mostrou (6 números):'); if(!c) return; await olApi('ped_retirada', { id, codigo:c }); showToast('Retirada confirmada.'); return renderPedOl(); }
     if(a==='nota'){
       const alvo = document.querySelector('[data-ol-form="'+CSS.escape(id)+'"]'); if(!alvo) return;
-      alvo.innerHTML = `<div style="margin-top:10px;display:grid;gap:8px;"><label class="f">Arquivo da nota (PDF, JPG ou PNG)</label><input type="file" id="olN_f" accept="application/pdf,image/jpeg,image/png"><label class="f">Chave de acesso da NF-e (44 números)</label><input class="inp" id="olN_c" inputmode="numeric" placeholder="digite ou cole a chave"><span class="muted">Sem a chave a nota fica guardada, mas a etiqueta só sai depois que a chave for ligada.</span><div><button type="button" class="btn btn-accent btn-sm" id="olN_ok">Salvar nota</button></div></div>`;
+      alvo.innerHTML = `<div style="margin-top:10px;display:grid;gap:8px;"><label class="f">Arquivo da nota (PDF, JPG ou PNG)</label><input type="file" id="olN_f" accept="application/pdf,image/jpeg,image/png"><label class="f">XML da nota (opcional — completa o mini DANFE)</label><input type="file" id="olN_x" accept=".xml,text/xml,application/xml"><label class="f">Chave de acesso da NF-e (44 números)</label><input class="inp" id="olN_c" inputmode="numeric" placeholder="digite ou cole a chave"><span class="muted">Sem a chave a nota fica guardada, mas a etiqueta só sai depois que a chave for ligada.</span><div><button type="button" class="btn btn-accent btn-sm" id="olN_ok">Salvar nota</button></div></div>`;
       alvo.querySelector('#olN_ok').addEventListener('click', async ()=>{ try{
         const f = alvo.querySelector('#olN_f').files[0], chave = alvo.querySelector('#olN_c').value.replace(/\D/g,'');
-        if(!f && !chave){ showToast('Escolha o arquivo ou digite a chave.'); return; }
-        const r = f ? await olApi('ped_nota', { id, mime:f.type, nomeArquivo:f.name, base64: await olArquivoB64(f), chave }) : await olApi('ped_nota_chave', { id, chave });
+        const fx = alvo.querySelector('#olN_x').files[0]; if(!f && !chave && !fx){ showToast('Escolha o arquivo, o XML ou digite a chave.'); return; }
+        let r = {}; if(f || chave) r = f ? await olApi('ped_nota', { id, mime:f.type, nomeArquivo:f.name, base64: await olArquivoB64(f), chave }) : await olApi('ped_nota_chave', { id, chave });
+        if(fx){ const rx = await olApi('ped_nota_xml', { id, xml: await fx.text() }); r = { ...r, ...rx }; }
         showToast(r.aviso ? r.aviso : r.etiqueta ? 'Nota salva e etiqueta gerada — rastreio '+r.etiqueta+'. Toque em Imprimir etiqueta + DANFE.' : (r.avisoEtiqueta ? 'Nota salva. Etiqueta ainda não: '+r.avisoEtiqueta : 'Nota salva.'), 8000); renderPedOl();
       }catch(e){ showToast(e.message, 5000); } });
     }
