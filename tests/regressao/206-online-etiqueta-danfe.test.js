@@ -14,6 +14,7 @@ module.exports = { casos: [
   t.ok(/rotulo\/assincrono\/pdf/.test(a) && /rotulo\/download\/assincrono/.test(a) && /formatoRotulo: "ET"/.test(a), 'pede o PDF da etiqueta aos Correios');
   t.ok(/"ped_etiqueta_pdf", "ped_etiqueta_impressa"/.test(a), 'só gerência/diretoria');
   t.ok(/danfeNaEtiqueta: true/.test(a), 'marca a etiqueta com DANFE');
+  t.ok(/CORREIOS_REFORMA/.test(a) && /from\("reforma_config"\)/.test(a), 'Correios: cai na conta do Serviço On Line');
   const h = ler('reforma-admin.html');
   t.ok(/data-po="imprimir-etq"/.test(h) && /Imprimir etiqueta \+ DANFE/.test(h) && /async function olImprimirEtiqueta/.test(h) && /ped_etiqueta_impressa/.test(h) && /DANFE SIMPLIFICADO/.test(h), 'tela: botão, folha do DANFE e marcação');
   const p = ler('promo-api.ts'); t.ok(/danfeNaEtiqueta\) continue/.test(p), 'relatório de notas pula quem já saiu com DANFE');

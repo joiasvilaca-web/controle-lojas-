@@ -244,7 +244,14 @@ const txt = (v: any, n = 200) => String(v ?? "").trim().slice(0, n);
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const qtdDe = (it: any) => Math.max(1, Math.floor(num(it && it.quantidade)) || 1);
 const notaDe = (pg: any) => String((pg && (pg.numeroNota || pg.notaFiscal)) || "");
-async function segredo(c: string): Promise<string> { const { data } = await sb.from("site_segredos").select("valor").eq("chave", c).maybeSingle(); return (data && data.valor) || ""; }
+// Correios: a mesma conta do Serviço On Line (reforma_config id=segredos) serve à Loja On Line — vale a de site_segredos se houver, senão a do Serviço On Line.
+const CORREIOS_REFORMA: Record<string, string> = { correios_usuario: "correiosUsuario", correios_codigo_acesso: "correiosCodigoAcesso", correios_cartao_postagem: "correiosCartao" };
+async function segredo(c: string): Promise<string> {
+  const { data } = await sb.from("site_segredos").select("valor").eq("chave", c).maybeSingle();
+  if (data && data.valor) return data.valor;
+  if (CORREIOS_REFORMA[c]) { const { data: r } = await sb.from("reforma_config").select("payload").eq("id", "segredos").maybeSingle(); return (r && r.payload && r.payload[CORREIOS_REFORMA[c]]) || ""; }
+  return "";
+}
 let tokenCorreios: { token: string; exp: number } | null = null;
 async function correiosToken(): Promise<string> {
   if (tokenCorreios && tokenCorreios.exp > Date.now() + 60e3) return tokenCorreios.token;
