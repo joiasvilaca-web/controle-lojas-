@@ -450,6 +450,7 @@ async function acaoFoto(p, fotoId, acao){
 function htmlParaTexto(h){ return String(h).replace(/<br\s*\/?>/gi,'\n').replace(/<\/p>\s*<p>/gi,'\n\n').replace(/<\/?p>/gi,'').replace(/<strong>(.*?)<\/strong>/gi,'**$1**').replace(/<b>(.*?)<\/b>/gi,'**$1**').replace(/<[^>]+>/g,'').trim(); }
 function textoParaHtml(t){ return t.trim().split(/\n{2,}/).map(par=>'<p>'+escapeHtml(par).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')+'</p>').join('\n'); }
 // ---- Vilaça On Line (R-266): Venda (padrão) / Promoção / Live no cadastro da peça. O cadastro do produto não muda; a campanha fica por cima. ----
+const s_ent = p => (p.site && p.site.entrega) || 'estoque';
 const fmtBr = iso => iso ? new Date(iso).toLocaleString('pt-BR',{ timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
 async function montarOnline(p){
   const box = $('#eP_onl'); if(!box) return;
@@ -476,7 +477,27 @@ async function montarOnline(p){
         <button class="btn btn-ghost" id="eO_criar" type="button">Só criar (ativar depois)</button>
         <button class="btn btn-accent" id="eO_ativar" type="button">Criar e ativar agora</button></div></div>
     </div>
-    <div id="eO_lista"></div>`;
+    <div id="eO_lista"></div>
+    <div class="section-label" style="margin-top:14px;">Como a peça é entregue</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 22px;">
+      <label class="chkl"><input type="radio" name="eO_e" value="estoque" ${s_ent(p)==='producao'?'':'checked'}> Em estoque (pronta entrega)</label>
+      <label class="chkl"><input type="radio" name="eO_e" value="producao" ${s_ent(p)==='producao'?'checked':''}> Produção (feita para você)</label>
+    </div>
+    <div id="eO_prod" style="${s_ent(p)==='producao'?'':'display:none;'}">
+      <div class="grid g3"><div><label class="f" for="eO_prazo">Prazo mínimo (dias, a partir do pagamento)</label><input class="inp" id="eO_prazo" inputmode="numeric" value="${(p.site&&p.site.prazoMinDias)||10}"></div></div>
+      <p class="dica">Só peça Vilaça (Reforma Joias fica fora). A cliente paga tudo antes; o pedido entra na agenda da fábrica (1 por dia) e a data de entrega é calculada na hora. Mínimo de 10 dias.</p>
+    </div>
+    <div class="acoes-row"><div class="esq"></div><div><button class="btn btn-ghost" id="eO_salvarEnt" type="button">Salvar entrega</button></div></div>`;
+  $$('input[name=eO_e]').forEach(r=> r.addEventListener('change', ()=>{ $('#eO_prod').style.display = document.querySelector('input[name=eO_e]:checked').value==='producao' ? '' : 'none'; }));
+  $('#eO_salvarEnt').addEventListener('click', async ()=>{
+    const ent = document.querySelector('input[name=eO_e]:checked').value;
+    try{
+      const r = await api('salvarProduto', { id:p.id, site:{ entrega:ent, prazoMinDias: ent==='producao' ? (parseInt($('#eO_prazo').value)||10) : null } });
+      p.site = r.site; $('#eP_enc').checked = !!r.site.sobEncomenda; $('#eP_prazo').value = r.site.prazoEncomenda || '';   // mantém o formulário principal coerente
+      if(ent==='producao') $('#eO_prazo').value = r.site.prazoMinDias;
+      toast(ent==='producao' ? 'Entrega: produção, mínimo de '+r.site.prazoMinDias+' dias.' : 'Entrega: em estoque (pronta entrega).'); renderProdutos();
+    }catch(e){ toast(e.message); }
+  });
   $$('input[name=eO_t]').forEach(r=> r.addEventListener('change', ()=>{
     const t = document.querySelector('input[name=eO_t]:checked').value;
     $('#eO_campos').style.display = t==='venda' ? 'none' : '';

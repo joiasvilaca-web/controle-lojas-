@@ -26,7 +26,8 @@ function podeSite(u: any) {
 
 const CAMPOS_SITE = ["publicado", "nome", "slug", "descricao", "seoTitulo", "seoDescricao", "destaque", "lancamento", "sobEncomenda", "prazoEncomenda",
   "personalizavel", "lojaId", "precoDe", "preco", "metal", "ordem", "numerosAro", "marca", "fotos", "caracteristicas",
-  "condicao", "estado", "historia", "garantiaDias", "lojaIds", "lojasAuto", "marketplaces"];
+  "condicao", "estado", "historia", "garantiaDias", "lojaIds", "lojasAuto", "marketplaces",
+  "entrega", "prazoMinDias"];   // R-267 (Vilaça On Line): entrega = "estoque" | "producao"
 const CAMPOS_CONFIG = ["nome", "whatsapp", "email", "instagram", "freteGratisAcima", "freteTabela", "prazoEnvio", "parcelasMax", "parcelaMinima", "descontoPix",
   "cupomPrimeiraCompra", "cupons", "lojasAtivas", "faixa", "banners", "hero", "checkoutModo", "fotoPadrao", "empresa", "garantiaDias"];
 const CANAIS = ["mercadolivre", "shopee", "tiktok", "amazon"];
@@ -133,6 +134,16 @@ Deno.serve(async (req) => {
       const atual = p.site || {};
       const novo: any = { ...atual };
       for (const k of CAMPOS_SITE) if (body.site && k in body.site) novo[k] = body.site[k];
+      // R-267: entrega da peça no Vilaça On Line. Só mexe quando o campo "entrega" vem no pedido (a tela só o manda com a chave ligada).
+      if (body.site && "entrega" in body.site) {
+        novo.entrega = novo.entrega === "producao" ? "producao" : "estoque";
+        if (novo.entrega === "producao") {
+          const lj = [...(Array.isArray(novo.lojaIds) ? novo.lojaIds : []), novo.lojaId].filter(Boolean);
+          if (lj.includes("loja_rj")) return json({ error: "Sob encomenda é só para peça Vilaça (Reforma Joias fica fora)." }, 400);
+          novo.prazoMinDias = Math.max(10, Math.floor(Number(novo.prazoMinDias) || 10));   // mínimo de 10 dias a partir do pagamento
+          novo.sobEncomenda = true; novo.prazoEncomenda = novo.prazoMinDias + " dias";      // mantém o site atual coerente
+        } else if (atual.entrega === "producao") { novo.sobEncomenda = false; novo.prazoMinDias = null; }
+      }
       if (novo.slug) novo.slug = slugify(novo.slug);
       if (!novo.slug) novo.slug = slugify(novo.nome || p.nome) + "-" + String(body.id).slice(-4);
       // slug único
