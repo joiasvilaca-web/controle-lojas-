@@ -69,8 +69,8 @@ async function registrarEvento(req: Request, ip: string, tipo: "visita" | "cliqu
   await sb.from("links_eventos").insert({ dia: agora.toISOString().slice(0, 10), hora: agora.getUTCHours(), tipo, pagina, chave,
     disp: await codigoAparelho(ip, ua), origem: origemDe(ua, txt(params.ref, 300), txt(params.utm, 60)), aparelho: aparelhoDe(ua) });
 }
-const CHAVES_FIXAS = ["acompanhar-meu-pedido", "acompanhar-busca", "abrir-reforma-joias", "reforma-joias", "promocao"];
-const NOMES_FIXOS: Record<string, string> = { "acompanhar-meu-pedido": "Acompanhar meu pedido (abrir)", "acompanhar-busca": "Acompanhar meu pedido (buscou)", "abrir-reforma-joias": "Reforma Joias (abrir o card)", "reforma-joias": "Reforma Joias (Instagram)", "promocao": "Promoção relâmpago (card em /cliente)" };
+const CHAVES_FIXAS = ["acompanhar-meu-pedido", "acompanhar-busca", "abrir-reforma-joias", "reforma-joias", "promocao", "loja-on-line", "minha-conta", "live", "live-agenda"];
+const NOMES_FIXOS: Record<string, string> = { "acompanhar-meu-pedido": "Acompanhar meu pedido (abrir)", "acompanhar-busca": "Acompanhar meu pedido (buscou)", "abrir-reforma-joias": "Reforma Joias (abrir o card)", "reforma-joias": "Reforma Joias (Instagram)", "promocao": "Promoção relâmpago (card em /cliente)", "loja-on-line": "Loja On Line (botão)", "minha-conta": "Minha conta (botão)", "live": "Live (ao vivo agora)", "live-agenda": "Live (adicionar à agenda)" };
 function sessaoOk(u: any, s: string): boolean {
   if (!u || !s || typeof s !== "string" || !s.startsWith("sess_") || u.bloqueado) return false;
   const agora = Date.now();
@@ -317,7 +317,7 @@ Deno.serve(async (req: Request) => {
       for (const b of (L.botoes || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Serviços"; }
       for (const b of (L.grupos || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Grupos de ofertas"; }
       for (const l of lojasDaConfig(c)) { nomes[`${l.id}-maps`] = `${l.nome}: Como chegar`; nomes[`${l.id}-avaliar`] = `${l.nome}: Avaliar`; grupoDe[`${l.id}-maps`] = "Lojas"; grupoDe[`${l.id}-avaliar`] = "Lojas"; }
-      for (const k of CHAVES_FIXAS) grupoDe[k] = k.includes("reforma") ? "Reforma Joias" : k === "promocao" ? "Promoção" : "Acompanhar pedido";
+      for (const k of CHAVES_FIXAS) grupoDe[k] = k.includes("reforma") ? "Reforma Joias" : k === "promocao" ? "Promoção" : ["loja-on-line", "minha-conta", "live", "live-agenda"].includes(k) ? "On Line" : "Acompanhar pedido";
       type G = { n: number; d: Set<string> }; const novo = (): G => ({ n: 0, d: new Set() });
       const soma = (m: Map<string, G>, k: string, disp: string) => { let x = m.get(k); if (!x) { x = novo(); m.set(k, x); } x.n++; if (disp) x.d.add(disp); };
       const vis = novo(), cli = novo(), promoV = novo(); const botao = new Map<string, G>(), aba = new Map<string, G>(), cart = new Map<string, G>();

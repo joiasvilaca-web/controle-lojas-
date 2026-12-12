@@ -248,6 +248,26 @@ async function opFrete(b: any) {
 }
 // peça da fila da live é comprada sozinha e só no Pix
 function erroFila(linhas: any[]): string { return linhas.some((l: any) => l.fila) && linhas.length > 1 ? "A peça da fila da live precisa ser comprada sozinha. Tire as outras peças da sacola." : ""; }
+// R-274: quem indicou a compra. Só vale "cliente" ou "cartao:<apelido>" de vendedora/gerente ATIVA (mesma regra do cartão); qualquer outra coisa vira vazio — nunca erro, nunca bloqueia a compra.
+async function indicacaoValida(bruta: any, cfg: any): Promise<string> {
+  const v = String(bruta || "").trim().toLowerCase().slice(0, 60);
+  if (v === "cliente") return "cliente";
+  const m = /^cartao:([a-z0-9-]{1,40})$/.exec(v); if (!m) return "";
+  try {
+    const slugDe = (t: string) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const users: any[] = Array.isArray(cfg.users) ? cfg.users : []; const funcs: any[] = Array.isArray(cfg.funcionarios) ? cfg.funcionarios : []; const lojas: any[] = Array.isArray(cfg.lojas) ? cfg.lojas : [];
+    const fora = ["inativo", "desligado", "bloqueado"]; const lista: any[] = [];
+    for (const u of users) {
+      if (!u || !["vendedora", "gerente"].includes(String(u.nivel)) || fora.includes(String(u.status)) || u.bloqueado) continue;
+      const f = funcs.find((x) => x && x.id === u.funcionarioId); if (f && (fora.includes(String(f.status)) || f.dataDesligamento)) continue;
+      const nome = (f && f.apelido) || (f && f.nome ? String(f.nome).split(" ")[0] : "") || ""; if (!nome) continue;
+      const abrev = (Array.isArray(u.lojas) ? u.lojas : []).map((id: string) => (lojas.find((l) => l && l.id === id) || {}).abreviacao).filter(Boolean)[0] || "";
+      lista.push({ base: slugDe(nome), abrev: slugDe(abrev) });
+    }
+    const cont: Record<string, number> = {}; for (const p of lista) cont[p.base] = (cont[p.base] || 0) + 1;
+    return lista.some((p) => (cont[p.base] > 1 && p.abrev ? `${p.base}-${p.abrev}` : p.base) === m[1]) ? "cartao:" + m[1] : "";
+  } catch (_e) { return ""; }
+}
 async function opReservar(b: any, daFila = false) {
   const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
   const metodo = b.metodo === "cartao" ? "cartao" : "pix"; const misto = String(b.misto || "separar");
@@ -279,7 +299,7 @@ async function opReservar(b: any, daFila = false) {
     pedidos.push({ loja_id: g.lojaId, itens: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, campanhaItemId: l.campanhaItemId || null, prazoMinDias: l.prazoMinDias || null })),
       subtotal: g.subtotal, frete, total: r2(g.subtotal + frete), envio });
   }
-  if (naFila) return await entrarNaFila(linhas[0].campanhaItemId, { itens: b.itens, misto, cliente: cli, endereco: end, entregas, metodo: "pix" });
+  if (naFila) return await entrarNaFila(linhas[0].campanhaItemId, { itens: b.itens, misto, cliente: cli, endereco: end, entregas, metodo: "pix", indicacao: String(b.indicacao || "").slice(0, 60) });
   // tempo para pagar: o menor entre as campanhas da sacola (live 5 min, promoção 15) e o padrão
   const reservaMin = Math.max(5, Math.floor(num(pc.reservaMin)) || 15);
   let minutos = reservaMin;
@@ -294,6 +314,7 @@ async function opReservar(b: any, daFila = false) {
     await admin.from("clientes_contas").upsert({ id: contaId, cpf: cli.cpf, nome: cli.nome, telefone: cli.telefone, email: cli.email }, { onConflict: "id" });
     await admin.from("site_pedidos").update({ conta_id: contaId, updated_at: agoraIso }).in("id", (data.pedidos || []).map((x: any) => x.id));
   } catch (e) { console.error("conta da cliente", String((e as any)?.message || e).slice(0, 80)); }
+  try { const ind = await indicacaoValida(b.indicacao, cfg); if (ind) await admin.from("site_pedidos").update({ origem_link: ind }).in("id", (data.pedidos || []).map((x: any) => x.id)); } catch (e) { console.error("indicação", String((e as any)?.message || e).slice(0, 80)); }   // R-274
   const out = (data.pedidos || []).map((x: any, i: number) => { const pd = pedidos[i]; return { token: x.token, numero: x.numero, lojaId: x.loja_id, lojaNome: lojaNome(cfg, x.loja_id), total: pd.total, totalCartao: totalCartaoPed({ itens: pd.itens, frete: pd.frete }), frete: pd.frete, retirada: pd.envio.tipo === "retirada", producao: !!pd.envio.producao }; });
   return { ok: true, grupo, expiraEm: data.expiraEm, pedidos: out, total: r2(out.reduce((a: number, x: any) => a + x.total, 0)), totalCartao: r2(out.reduce((a: number, x: any) => a + x.totalCartao, 0)) };
 }

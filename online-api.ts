@@ -154,8 +154,15 @@ async function opLive(op: string, body: any, quem: string, config: any): Promise
     const url = String(body.url || "").trim(); if (url && !/^https:\/\//.test(url)) return json({ error: "o link precisa começar com https://" }, 400);
     const youtube_id = plataforma === "youtube" ? ytId(url) : null;
     if (plataforma === "youtube" && url && !youtube_id) return json({ error: "não reconheci o link do YouTube" }, 400);
-    if (body.id) { const { error } = await sb.from("lives").update({ titulo, plataforma, url: url || null, youtube_id, updated_at: new Date().toISOString() }).eq("id", body.id); if (error) throw error; return json({ ok: true, id: body.id }); }
-    const id = rid("live"); const { error } = await sb.from("lives").insert({ id, titulo, plataforma, url: url || null, youtube_id, criado_por: quem }); if (error) throw error; return json({ ok: true, id });
+    // R-274: data e hora programadas (ISO em UTC vindo da tela, já convertido de Brasília). Vazio tira a programação; passado é recusado.
+    let agendada: string | null | undefined = undefined;
+    if ("agendada_para" in body) {
+      const bruto = String(body.agendada_para || "").trim();
+      if (!bruto) agendada = null;
+      else { const t = Date.parse(bruto); if (!isFinite(t)) return json({ error: "data e hora da live inválidas" }, 400); if (t < Date.now() - 60e3) return json({ error: "a data da live não pode ser no passado" }, 400); agendada = new Date(t).toISOString(); }
+    }
+    if (body.id) { const upd: any = { titulo, plataforma, url: url || null, youtube_id, updated_at: new Date().toISOString() }; if (agendada !== undefined) upd.agendada_para = agendada; const { error } = await sb.from("lives").update(upd).eq("id", body.id); if (error) throw error; return json({ ok: true, id: body.id }); }
+    const id = rid("live"); const ins: any = { id, titulo, plataforma, url: url || null, youtube_id, criado_por: quem }; if (agendada) ins.agendada_para = agendada; const { error } = await sb.from("lives").insert(ins); if (error) throw error; return json({ ok: true, id });
   }
   const { data: lv } = await sb.from("lives").select("*").eq("id", String(body.live_id || body.id || "")).maybeSingle();
   if (op === "live_status") {
@@ -335,10 +342,12 @@ type Acesso = { lojas: string[] | null; gestao: boolean; site: boolean };   // l
 const PEND_COD = ["alerta", "agenda", "nota", "etiqueta_falta", "etiqueta", "retirada"];   // o que espera ação de alguém da loja
 const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado"];
 async function pedidosVisiveis(ac: Acesso) {
-  let q = sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,loja_id,created_at,updated_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
+  let q = sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,loja_id,origem_link,created_at,updated_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
   if (ac.lojas) { if (!ac.lojas.length) return []; q = q.in("loja_id", ac.lojas); }
   const { data } = await q; return data || [];
 }
+// R-274: quem indicou (só o apelido da vendedora ou "cliente"); vem de site_pedidos.origem_link
+const indicacaoDe = (p: any) => { const o = String(p.origem_link || ""); return o === "cliente" ? "Página de links" : o.startsWith("cartao:") ? o.slice(7).slice(0, 40) : ""; };
 async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Response> {
   if (op === "painel_fila") {   // R-273: fila única — só o que espera ação, já filtrado pelas lojas de quem pede
     const cont: Record<string, number> = { alerta: 0, agenda: 0, nota: 0, etiqueta: 0, postar: 0, retirada: 0, fabrica: 0 }; const itens: any[] = [];
@@ -347,7 +356,7 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
       const via = await viaDoPedido(p); const sit = situacaoPed(p, via);
       const chave = sit.cod === "etiqueta_falta" ? "etiqueta" : sit.cod === "etiqueta" ? "postar" : sit.cod; if (chave in cont) cont[chave]++;
       if (!PEND_COD.includes(sit.cod)) continue;
-      itens.push({ id: p.id, numero: p.numero, cliente: String(((p.cliente || {}).nome) || "").trim().split(/\s+/)[0] || "", loja: p.loja_id, cod: chave, texto: sit.texto, desde: (p.pagamento || {}).pagoEm || p.updated_at || p.created_at });
+      itens.push({ id: p.id, numero: p.numero, indicacao: indicacaoDe(p), cliente: String(((p.cliente || {}).nome) || "").trim().split(/\s+/)[0] || "", loja: p.loja_id, cod: chave, texto: sit.texto, desde: (p.pagamento || {}).pagoEm || p.updated_at || p.created_at });
     }
     itens.sort((x, y) => (x.cod === "alerta" ? 0 : 1) - (y.cod === "alerta" ? 0 : 1) || String(x.desde).localeCompare(String(y.desde)));
     let live: any = null;
@@ -361,7 +370,7 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
     const soPend = b.somentePendentes !== false; const out: any[] = [];
     for (const p of await pedidosVisiveis(ac)) { const via = await viaDoPedido(p); const pg = p.pagamento || {}; const env = p.envio || {}; const sit = situacaoPed(p, via);
       if (soPend && ["recebido", "postado"].includes(sit.cod)) continue;
-      out.push({ id: p.id, numero: p.numero, status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
+      out.push({ id: p.id, numero: p.numero, indicacao: indicacaoDe(p), status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
         itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null },
         nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe }, via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
     return json({ ok: true, pedidos: out, gestao: ac.gestao });

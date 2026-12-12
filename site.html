@@ -569,7 +569,7 @@ function htmlLive(l){
       <span><b>Peça ${escapeHtml(i.codigo_curto||'')}</b> · ${escapeHtml(i.nome)} · ${brl(i.preco_venda)} · ${nomeLoja(i.loja_id)}<br><span class="dica">${i.restam} livre(s) de ${i.quantidade}${i.pagando?` · ${i.pagando} pagando`:''}${i.fila?` · ${i.fila} na fila`:''} · ${i.liberado?'<b>liberada</b>':'escondida'}</span></span>
       <span>${l.status!=='encerrada' ? `<button class="btn ${i.liberado?'btn-ghost':'btn-accent'}" data-la="${i.liberado?'esconder':'liberar'}" data-item="${escapeHtml(i.id)}">${i.liberado?'Esconder':'Liberar agora'}</button> <button class="btn btn-ghost" data-la="remover" data-item="${escapeHtml(i.id)}">Tirar</button>` : ''}</span></div>`).join('');
   return `<div class="card" style="padding:14px;margin-bottom:12px;">
-    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;"><span><b>${escapeHtml(l.titulo)}</b> <span class="badge ${st[1]}">${st[0]}</span><br><span class="dica">${escapeHtml(l.plataforma)}${l.url?' · '+escapeHtml(l.url):''}</span></span><span>${acoes} <button class="btn btn-ghost" data-la="editar" data-id="${escapeHtml(l.id)}">Editar</button></span></div></div>
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;"><span><b>${escapeHtml(l.titulo)}</b> <span class="badge ${st[1]}">${st[0]}</span><br><span class="dica">${escapeHtml(l.plataforma)}${l.url?' · '+escapeHtml(l.url):''}${l.status==='rascunho'&&l.agendada_para?' · programada para '+escapeHtml(liveDataBR(l.agendada_para)):''}</span></span><span>${acoes} <button class="btn btn-ghost" data-la="editar" data-id="${escapeHtml(l.id)}">Editar</button></span></div></div>
     <div class="section-label">Peças da live</div>${itens || '<p class="dica">Nenhuma peça ainda. As peças criadas antes ficam escondidas até você liberar.</p>'}
     ${l.status!=='encerrada' ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent" data-la="peca-rapida" data-id="${escapeHtml(l.id)}">Peça rápida (foto + preço)</button><button class="btn btn-ghost" data-la="peca-estoque" data-id="${escapeHtml(l.id)}">Peça do estoque</button></div>` : ''}`;
 }
@@ -583,14 +583,20 @@ async function acaoLive(a, id, item){
     if(a==='peca-estoque') return formPecaEstoque(id);
   }catch(e){ toast(e.message); }
 }
+// R-274: a data da live é digitada em horário de Brasília (UTC-3, sem horário de verão) e vai ao servidor em UTC
+function liveDataIso(v){ const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(v||'')); if(!m) return ''; return new Date(Date.UTC(+m[1], +m[2]-1, +m[3], +m[4]+3, +m[5])).toISOString(); }
+function liveDataLocal(iso){ if(!iso) return ''; const d = new Date(Date.parse(iso) - 3*3600e3); return isNaN(d) ? '' : d.toISOString().slice(0,16); }
+function liveDataBR(iso){ const d = new Date(Date.parse(iso) - 3*3600e3); if(isNaN(d)) return ''; const p = n=>String(n).padStart(2,'0'); return p(d.getUTCDate())+'/'+p(d.getUTCMonth()+1)+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes()); }
 function formLive(l){
   abrirModal(l ? 'Editar live' : 'Nova live', `
     <label class="f" for="eL_t">Título</label><input class="inp" id="eL_t" value="${escapeHtml(l?.titulo||'')}" placeholder="Ex.: Live de aliança e anel de formatura">
     <div class="grid g2"><div><label class="f" for="eL_p">Onde vai passar</label><select class="inp" id="eL_p"><option value="youtube">YouTube (o vídeo aparece na página)</option><option value="instagram">Instagram (botão para assistir lá)</option><option value="tiktok">TikTok (botão para assistir lá)</option></select></div>
     <div><label class="f" for="eL_u">Link da live</label><input class="inp" id="eL_u" value="${escapeHtml(l?.url||'')}" placeholder="https://"></div></div>
+    <label class="f" for="eL_d">Programar para (horário de Brasília)</label><input class="inp" id="eL_d" type="datetime-local" value="${escapeHtml(liveDataLocal(l?.agendada_para))}">
+    <div class="muted" style="font-size:12px;margin-top:4px">Aparece na página de links com a data e o botão "Adicionar à agenda". Deixe vazio se ainda não tem data.</div>
     <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eL_ok">Salvar</button></div>`);
   if(l) $('#eL_p').value = l.plataforma;
-  $('#eL_ok').addEventListener('click', async ()=>{ try{ const r = await apiOnline('live_salvar', { id:l?.id, titulo:$('#eL_t').value, plataforma:$('#eL_p').value, url:$('#eL_u').value }); liveAberta = r.id; fecharModal(); toast('Live salva.'); renderLives(); }catch(e){ toast(e.message); } });
+  $('#eL_ok').addEventListener('click', async ()=>{ try{ const r = await apiOnline('live_salvar', { id:l?.id, titulo:$('#eL_t').value, plataforma:$('#eL_p').value, url:$('#eL_u').value, ...(liveDataIso($('#eL_d').value) !== (l?.agendada_para ? new Date(l.agendada_para).toISOString() : '') ? { agendada_para: liveDataIso($('#eL_d').value) } : {}) }); liveAberta = r.id; fecharModal(); toast('Live salva.'); renderLives(); }catch(e){ toast(e.message); } });
 }
 $('#btnNovaLive').addEventListener('click', ()=> formLive(null));
 function lojasPeca(){ return (INIT?.lojas||[]).filter(l=>l.cnpj); }

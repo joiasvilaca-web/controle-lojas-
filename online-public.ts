@@ -101,6 +101,14 @@ Deno.serve(async (req) => {
   try {
     const { data: ch } = await sb.from("site_config").select("payload").eq("id", "online").maybeSingle();
     if (!ch || (ch as any).payload?.ligada !== true) return json({ ligada: false });
+    // R-274: faixa da página de links (/cliente) — só a live (título e data; nunca peças nem preços antes da hora). Leve, sem carregar a loja.
+    if (body.op === "faixa") {
+      const { data: ao } = await sb.from("lives").select("titulo").eq("status", "ao_vivo").limit(1);
+      if (ao && ao.length) return json({ ligada: true, live: { estado: "ao_vivo", titulo: String(ao[0].titulo || "").slice(0, 120) } });
+      const { data: pr } = await sb.from("lives").select("titulo,agendada_para").eq("status", "rascunho").gt("agendada_para", new Date().toISOString()).order("agendada_para", { ascending: true }).limit(1);
+      if (pr && pr.length && pr[0].agendada_para) return json({ ligada: true, live: { estado: "programada", titulo: String(pr[0].titulo || "").slice(0, 120), quando: pr[0].agendada_para } });
+      return json({ ligada: true, live: { estado: "nenhuma" } });
+    }
     const ctx = await carregar();
     const base = ctx.lista.filter((r: any) => visivel(r.payload));
 

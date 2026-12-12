@@ -5,6 +5,10 @@
   var CHAVE = 'vilaca_sacola_v1';
   var FORCADO = null;   // /live: a compra é de UMA peça só (não mexe na sacola da loja)
   function ler(){ if(FORCADO) return FORCADO.slice(); try { var v = JSON.parse(localStorage.getItem(CHAVE) || '[]'); return Array.isArray(v) ? v.filter(function(x){ return x && x.id && x.qtd > 0; }).slice(0, 10) : []; } catch(e){ return []; } }
+  // R-274: quem indicou (?de=cliente ou ?de=cartao:<apelido>) — guardado só nesta aba (sessionStorage), nunca em cookie
+  var DE = 'vilaca_de_v1';
+  (function(){ try { var d = (new URLSearchParams(location.search).get('de') || '').toLowerCase(); if(/^(cliente|cartao:[a-z0-9-]{1,40})$/.test(d)) sessionStorage.setItem(DE, d); } catch(e){} })();
+  function indicacao(){ try { return sessionStorage.getItem(DE) || ''; } catch(e){ return ''; } }
   function gravar(v){ if(FORCADO) return; try { localStorage.setItem(CHAVE, JSON.stringify(v)); } catch(e){} }
   function chamar(op, dados){
     return fetch(API, { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify(Object.assign({ op: op }, dados||{})) }).then(function(r){ return r.json(); });
@@ -128,7 +132,7 @@
       if(st.metodo === 'cartao' && (!v('kNum') || !v('kNome') || !v('kVal') || !v('kCvv'))){ erro('Confira os dados do cartão.'); return; }
       st.ocupado = true; var bt = document.getElementById('btFim'); bt.disabled = true; bt.textContent = 'Reservando suas peças…';
       var ent = {}; Object.keys(st.entregas).forEach(function(k){ ent[k] = { tipo:st.entregas[k].tipo, codigo:st.entregas[k].codigo }; });
-      chamar('reservar', { itens:itensReq(), misto:st.misto, cliente:cli, endereco:st.end, entregas:ent, metodo:st.metodo }).then(function(r){
+      chamar('reservar', { itens:itensReq(), misto:st.misto, cliente:cli, endereco:st.end, entregas:ent, metodo:st.metodo, indicacao:indicacao() }).then(function(r){
         if(r.error){ st.ocupado = false; bt.disabled = false; bt.textContent = st.rotulo; erro(r.error); return; }
         if(r.fila){ st.ocupado = false; try { S.limpar(); } catch(e){} esperarVez(r.filaToken); return; }
         st.reserva = r; bt.textContent = 'Processando o pagamento…';
