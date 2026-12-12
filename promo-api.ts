@@ -1,4 +1,4 @@
-// promo-api v18 (11/12/2026, R-260 blindagem contra cobrança em dobro, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254/R-255/R-256/R-258) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
+// promo-api v18 (11/12/2026, R-260 blindagem contra cobrança em dobro, R-211/R-212/R-214/R-215/R-239/R-240/R-241/R-242/R-244/R-253/R-254/R-255/R-256/R-258, R-265 etiqueta só com a nota anexada) — PROMOÇÃO RELÂMPAGO (vilaca.app/promo). Gateways: Vindi e Yapay Intermediador.
 // Público (sem login): ver, frete, reservar, pagar, status, refazer. Webhook da Vindi: POST ?vindi=<segredo>.
 // Gestão (sessão sess_…): adm* — config, promoção, mídias, pedidos, etiqueta e rastreio dos Correios.
 // Regras: 1 promoção ativa; vende quem TEM ESTOQUE e está HABILITADA (Vindi ligada e testada); Ecommerce nunca tem retirada;
@@ -866,6 +866,7 @@ async function gerarEtiqueta(p: any, porNome: string): Promise<any> {   // R-264
     const env = p.envio || {}; if (env.tipo !== "correios") return { error: "Este pedido é de retirada." };
     if (!["conferido", "separado"].includes(p.status)) return { error: p.status === "pago" ? "Antes, o financeiro confere o pagamento e informa o nº da nota (botão Conferir)." : "Só gera etiqueta de pedido conferido." };
     if (env.codigoRastreio) return { ok: true, codigoRastreio: env.codigoRastreio, idPrePostagem: env.idPrePostagem };
+    if (!(p.pagamento || {}).chaveNFe) return { error: "Sem a nota fiscal anexada a etiqueta não é gerada. Anexe a nota do pedido: a etiqueta sai sozinha 5 min depois, já com a NF-e." };   // R-265: etiqueta SÓ com a nota anexada (substitui a liberação de 11/12 18:32 da R-264)
     { const bloq = await pagamentoConfirmadoAoVivo(p); if (bloq) return { error: bloq }; }   // R-256: etiqueta só com a adquirente confirmando AO VIVO
     const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {}; const pc = await promoConfig(); const pk = pc.pacote || {};
     const tel = so(l.telefone), telC = so((p.cliente || {}).telefone), e = env.endereco || {};
@@ -1043,7 +1044,8 @@ async function opAdm(op: string, b: any, user: any) {
     const dif = r2((freteNovo || 0) - num(p.frete)); if (dif !== 0) aviso = "O frete deste CEP é " + brl(freteNovo || 0) + " (a cliente pagou " + brl(num(p.frete)) + "; diferença de " + brl(Math.abs(dif)) + (dif > 0 ? " a mais" : " a menos") + "). Nada foi cobrado nem devolvido.";
     const ag = new Date().toISOString(); const ant = env.endereco || {};
     const txtEnd = (e: any) => [e.logradouro, e.numero, e.complemento, e.bairro, e.cidade, e.uf, e.cep].filter(Boolean).join(", ");
-    await admin.from("site_pedidos").update({ envio: { ...env, endereco: n, enderecosAnteriores: [...(env.enderecosAnteriores || []), { ...ant, trocadoEm: ag, por: user.nome }] }, historico: [...(p.historico || []), { em: ag, por: user.nome, acao: "Endereço de entrega corrigido — de: " + txtEnd(ant) + " — para: " + txtEnd(n) + (aviso ? " — " + aviso : "") }], updated_at: ag }).eq("id", p.id);
+    const rearmar = !!(p.pagamento || {}).chaveNFe;   // R-265: nota já anexada → a etiqueta automática tenta de novo com o endereço certo
+    await admin.from("site_pedidos").update({ ...(rearmar ? { pagamento: { ...(p.pagamento || {}), etiquetaAutoApos: new Date(Date.now() + 60e3).toISOString(), etiquetaAutoTentativas: 0 } } : {}), envio: { ...env, endereco: n, enderecosAnteriores: [...(env.enderecosAnteriores || []), { ...ant, trocadoEm: ag, por: user.nome }] }, historico: [...(p.historico || []), { em: ag, por: user.nome, acao: "Endereço de entrega corrigido — de: " + txtEnd(ant) + " — para: " + txtEnd(n) + (aviso ? " — " + aviso : "") }], updated_at: ag }).eq("id", p.id);
     const pg = p.pagamento || {};
     if (pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); if (v) await admin.from("vendas_pdv").update({ payload: { ...v.payload, enderecoEntrega: { ...n, servico: env.servico || "" }, historico: [...(v.payload.historico || []), { em: ag, por: user.nome, acao: "Endereço de entrega corrigido no pedido da Promoção: " + txtEnd(n) }] } }).eq("id", pg.vendaId); }
     return { ok: true, aviso, freteNovo };
