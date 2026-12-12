@@ -221,7 +221,7 @@
   .hide{display:none!important;}
   /* 01/12 (R-075): ?modo=fator — só a calculadora, usada pelo botão Calcular fator do Orçamento */
   /* 06/12 (R-183): tela inicial — Serviço ou Fabricação — e avisos */
-  .escolha{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:4px 0 22px;}
+  .escolha{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:4px 0 22px;}
   .esc-card{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);cursor:pointer;font:inherit;min-height:158px;transition:border-color .15s, box-shadow .15s;}
   .esc-card:hover,.esc-card:focus-visible{border-color:var(--accent);box-shadow:0 2px 12px rgba(0,0,0,.08);outline:none;}
   .esc-card .esc-ic{display:inline-flex;width:44px;height:44px;border-radius:12px;align-items:center;justify-content:center;background:var(--surface-2);color:var(--accent);margin-bottom:4px;}
@@ -294,6 +294,7 @@
   <div class="escolha">
     <button type="button" class="esc-card" id="escServico"><span class="esc-ic"><i data-ic="ferramenta" data-tam="24"></i></span><b>Serviço</b><span class="esc-tx">Conserto, ajuste, solda, polimento ou reforma de uma peça do cliente.</span><span class="esc-ir">Lançar serviço</span></button>
     <button type="button" class="esc-card" id="escFabricacao"><span class="esc-ic"><i data-ic="joia" data-tam="24"></i></span><b>Fabricação</b><span class="esc-tx">Joia nova: calcule o peso e o valor pela foto e lance o pedido.</span><span class="esc-ir">Calcular e lançar fabricação</span></button>
+    <button type="button" class="esc-card hide" id="escCorreios"><span class="esc-ic"><i data-ic="lista" data-tam="24"></i></span><b>Conferência dos Correios</b><span class="esc-tx">Leia as etiquetas dos pacotes, veja a lista e gere a folha para entregar aos Correios.</span><span class="esc-go" style="color:var(--accent);font-weight:600;font-size:13px;">Conferir pacotes</span></button>
   </div>
   <div class="section-label">O que está esperando você</div>
   <div id="inicioAvisos" class="avisos-ini"><div class="carregando">Carregando…</div></div>
@@ -975,10 +976,10 @@ async function olApi(op, dados){
 function olLigarPainel(){
   const h = document.querySelector('#tab-inicio .page-title'); if(h) h.textContent = 'On Line';
   const sub = document.querySelector('#tab-inicio .page-sub'); if(sub) sub.textContent = 'Serviço, fabricação, promoção e loja on line num painel só. Toque num número para ver o que espera você.';
-  document.getElementById('olFilaBar').classList.remove('hide');
+  document.getElementById('olFilaBar').classList.remove('hide'); document.getElementById('escCorreios').classList.remove('hide'); /* R-289 */
   document.getElementById('olFilaVer').onclick = ()=> abrirFilaUnica('');
   document.getElementById('olFilaAtual').onclick = ()=>{ __olFila = null; document.getElementById('olFila').classList.add('hide'); carregarResumo(); };
-  document.getElementById('olPostagem').onclick = olConferencia;
+  document.getElementById('olPostagem').onclick = olConferencia; document.getElementById('escCorreios').onclick = olConferencia;
   document.getElementById('olPedPend').onclick = ()=>{ __olSoPend = true; __olEtapa = ''; renderPedOl(); };
   document.getElementById('olPedTodos').onclick = ()=>{ __olSoPend = false; __olEtapa = ''; renderPedOl(); };
   let tb = null; document.getElementById('olBusca').addEventListener('input', e=>{ clearTimeout(tb); tb = setTimeout(()=>{ __olTermo = e.target.value; renderPedOl(true); }, 150); });
@@ -1098,33 +1099,62 @@ async function renderPedOl(soDesenhar){
   box.querySelectorAll('[data-po]').forEach(b=> b.addEventListener('click', ()=> acaoPedOl(b.dataset.po, b.dataset.id)));
   if(__olDestaque){ const el = box.querySelector('[data-ol-ped="'+CSS.escape(__olDestaque)+'"]'); if(el) el.scrollIntoView({ block:'center' }); __olDestaque = null; }
 }
-/* R-281: conferência da entrega nos Correios — lê o código da etiqueta, mostra nome/item/quantidade, e o OK só registra (não muda status nem avisa a cliente; "postado" vem do rastreio dos Correios) */
+/* R-281/R-289: conferência da entrega nos Correios — cada leitura entra na lista da remessa (lida 2x avisa "já consta abaixo"); no fim, "Gerar conferência" registra tudo, imprime a folha para os Correios e libera os pacotes. Não muda status nem avisa a cliente. */
 let __olCamStop = null;
 function olFecharConferencia(){ if(__olCamStop){ try{ __olCamStop(); }catch(e){} __olCamStop = null; } closeModal(); }
 async function olConferencia(){
-  openModal(`<div class="modal-head"><div><h3>📮 Conferência dos Correios</h3><div class="modal-sub">Leia o código da etiqueta (QR ou barras), confira e dê OK. Pedidos da Loja On Line e da Promoção.</div></div><button class="btn-icone" id="cfFechar" title="Fechar" aria-label="Fechar">✕</button></div>
-    <div class="modal-body"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><button type="button" class="btn btn-accent btn-sm" id="cfCam">📷 Ler com a câmera</button><input class="inp" id="cfCod" placeholder="ou digite / leia com o leitor e tecle Enter" style="flex:1;min-width:180px;" autocomplete="off"><button type="button" class="btn btn-ghost btn-sm" id="cfBuscar">Buscar</button></div>
+  const CH = 'olConfLista'; let lista = []; try{ lista = JSON.parse(sessionStorage.getItem(CH) || '[]'); }catch(e){}
+  const salvar = ()=>{ try{ sessionStorage.setItem(CH, JSON.stringify(lista)); }catch(e){} };
+  openModal(`<div class="modal-head"><div><h3>📮 Conferência dos Correios</h3><div class="modal-sub">Leia a etiqueta de cada pacote (QR ou barras). Cada leitura entra na lista abaixo. No fim, gere a conferência e entregue a folha aos Correios.</div></div><button class="btn-icone" id="cfFechar" title="Fechar" aria-label="Fechar">✕</button></div>
+    <div class="modal-body"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><button type="button" class="btn btn-accent btn-sm" id="cfCam">📷 Ler com a câmera</button><input class="inp" id="cfCod" placeholder="ou digite / leia com o leitor e tecle Enter" style="flex:1;min-width:180px;" autocomplete="off"><button type="button" class="btn btn-ghost btn-sm" id="cfBuscar">Adicionar</button></div>
     <video id="cfVideo" playsinline muted style="display:none;width:100%;max-height:240px;border-radius:8px;background:#000;margin-bottom:8px;"></video>
-    <div id="cfRes"></div><div id="cfDia" class="muted" style="margin-top:12px;font-size:13px;"></div></div>`);
+    <div id="cfRes"></div><div id="cfLista" style="margin-top:10px;"></div><div id="cfDia" class="muted" style="margin-top:12px;font-size:13px;"></div></div>`);
   document.getElementById('cfFechar').onclick = olFecharConferencia;
-  const res = document.getElementById('cfRes'), E = escapeHtml; let ocupado = false;
-  async function dia(){ try{ const d = await olApi('postagem_dia'); const f = d.faltando||[], c = d.conferidosHoje||[];
-    document.getElementById('cfDia').innerHTML = `<b>Hoje:</b> ${c.length} conferido(s) · <b>${f.length}</b> ainda para conferir${f.length?`<div style="margin-top:4px;">${f.map(x=>`#${Number(x.numero)||0} ${E(x.cliente.split(' ')[0]||'')} <span class="muted">(${x.origem==='online'?'On Line':'Promoção'})</span>`).join(' · ')}</div>`:''}`; }catch(e){ document.getElementById('cfDia').textContent = ''; } }
-  async function buscar(cod){
-    if(ocupado || !String(cod||'').trim()) return; ocupado = true; res.innerHTML = '<div class="muted">Buscando…</div>';
-    try{ const r = await olApi('postagem_buscar', { codigo: cod }); const p = r.pedido;
-      res.innerHTML = `<div class="card" style="padding:12px;border-left:6px solid ${r.aviso?'#b42318':'#1a7f37'};"><div><b style="font-size:18px;">${E(p.cliente)}</b> <span class="muted">· pedido #${Number(p.numero)||0} (${p.origem==='online'?'On Line':'Promoção'})</span></div>
-        <div style="margin:8px 0;font-size:16px;">${(p.itens||[]).map(i=>`<div><b>${Number(i.quantidade)||1} ×</b> ${E(i.nome)}</div>`).join('')}</div>
-        <div class="muted">Etiqueta ${E(p.rastreio)}${p.nota?' · nota '+E(p.nota):' · <b style="color:#b45309">sem nota</b>'}</div>
-        ${r.aviso?`<div style="color:#b42318;font-weight:600;margin-top:6px;">${E(r.aviso)}</div>`:''}
-        <div style="margin-top:10px;display:flex;gap:8px;"><button type="button" class="btn btn-accent" id="cfOk" ${r.aviso?'disabled':''}>OK, entregue aos Correios</button><button type="button" class="btn btn-ghost" id="cfPula">Próximo</button></div></div>`;
-      document.getElementById('cfPula').onclick = ()=>{ res.innerHTML = ''; document.getElementById('cfCod').value = ''; document.getElementById('cfCod').focus(); };
-      document.getElementById('cfOk').onclick = async ()=>{ const b = document.getElementById('cfOk'); b.disabled = true; try{ await olApi('postagem_ok', { id:p.id }); res.innerHTML = `<div class="card" style="padding:12px;border-left:6px solid #1a7f37;">✔ Pedido #${Number(p.numero)||0} (${E(p.cliente)}) conferido. Pode ler o próximo.</div>`; document.getElementById('cfCod').value = ''; dia(); }catch(e){ b.disabled = false; showToast(e.message, 6000); } };
-    }catch(e){ res.innerHTML = `<div class="card" style="padding:12px;border-left:6px solid #b42318;color:#b42318;">${E(e.message)}</div>`; }
-    ocupado = false;
+  const res = document.getElementById('cfRes'), E = escapeHtml; let ocupado = false, ultimo = { cod:'', t:0 };
+  const aviso = (txt, cor)=>{ res.innerHTML = `<div class="card" style="padding:10px 12px;border-left:6px solid ${cor};color:${cor};font-weight:600;">${txt}</div>`; };
+  function desenhar(destaqueId){
+    const box = document.getElementById('cfLista'); if(!box) return;
+    if(!lista.length){ box.innerHTML = '<div class="muted">Nenhum pacote lido ainda.</div>'; return; }
+    box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Lidos nesta conferência: ${lista.length}</div>
+      <div style="display:grid;gap:6px;max-height:340px;overflow:auto;">${lista.map((p,i)=>`<div data-cf-id="${E(p.id)}" class="card" style="padding:8px 10px;border-left:6px solid #1a7f37;${p.id===destaqueId?'background:#fff7d6;':''}display:flex;gap:8px;align-items:flex-start;"><div style="flex:1;min-width:0;"><b>${i+1}. ${E(p.cliente)}</b> <span class="muted">· #${Number(p.numero)||0} (${p.origem==='online'?'On Line':'Promoção'}) · ${E(p.rastreio)}</span><div style="font-size:13px;">${(p.itens||[]).map(x=>(Number(x.quantidade)||1)+'× '+E(x.nome)).join(' · ')}</div></div><button type="button" class="btn btn-ghost btn-sm" data-cf-rm="${E(p.id)}" title="Tirar da lista" aria-label="Tirar da lista">✕</button></div>`).join('')}</div>
+      <div style="margin-top:10px;"><button type="button" class="btn btn-accent" id="cfGerar">Gerar conferência (${lista.length})</button></div>`;
+    box.querySelectorAll('[data-cf-rm]').forEach(b=> b.onclick = ()=>{ lista = lista.filter(x=>x.id!==b.dataset.cfRm); salvar(); desenhar(); });
+    document.getElementById('cfGerar').onclick = gerar;
+    if(destaqueId){ const el = box.querySelector('[data-cf-id="'+destaqueId+'"]'); if(el) el.scrollIntoView({ block:'nearest' }); }
   }
-  document.getElementById('cfBuscar').onclick = ()=> buscar(document.getElementById('cfCod').value);
-  document.getElementById('cfCod').addEventListener('keydown', ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); buscar(ev.target.value); } });
+  async function dia(){ try{ const d = await olApi('postagem_dia'); const f = d.faltando||[], c = d.conferidosHoje||[];
+    document.getElementById('cfDia').innerHTML = `<b>Hoje:</b> ${c.length} conferido(s) · <b>${f.length}</b> ainda para conferir${f.length?`<div style="margin-top:4px;">${f.map(x=>`#${Number(x.numero)||0} ${E((x.cliente||'').split(' ')[0]||'')} <span class="muted">(${x.origem==='online'?'On Line':'Promoção'})</span>`).join(' · ')}</div>`:''}`; }catch(e){ const el = document.getElementById('cfDia'); if(el) el.textContent = ''; } }
+  async function adicionar(cod, daCamera){
+    cod = String(cod||'').trim(); if(ocupado || !cod) return;
+    if(daCamera && ultimo.cod === cod && Date.now() - ultimo.t < 3000) return;   // câmera relê o mesmo pacote várias vezes
+    ultimo = { cod, t: Date.now() }; ocupado = true;
+    try{ const r = await olApi('postagem_buscar', { codigo: cod }); const p = r.pedido;
+      if(lista.some(x=>x.id===p.id)){ aviso(`Pacote de <b>${E(p.cliente)}</b> (#${Number(p.numero)||0}): <b>já consta abaixo</b>.`, '#b45309'); desenhar(p.id); }
+      else if(r.aviso){ aviso(`${E(p.cliente)} (#${Number(p.numero)||0}): ${E(r.aviso)}`, '#b42318'); }
+      else { lista.push(p); salvar(); aviso(`✔ ${E(p.cliente)} (#${Number(p.numero)||0}) adicionado — ${(p.itens||[]).map(x=>(Number(x.quantidade)||1)+'× '+E(x.nome)).join(', ')}`, '#1a7f37'); desenhar(p.id); }
+    }catch(e){ aviso(E(e.message), '#b42318'); }
+    document.getElementById('cfCod').value = ''; ocupado = false;
+    if(!daCamera) document.getElementById('cfCod').focus();
+  }
+  async function gerar(){
+    if(!lista.length) return; const b = document.getElementById('cfGerar');
+    if(!confirm('Gerar a conferência com '+lista.length+' pacote(s)?\n\nOs pacotes saem da lista "ainda para conferir" e a folha é impressa para entregar aos Correios.')) return;
+    b.disabled = true;
+    try{
+      const r = await olApi('postagem_conferencia', { ids: lista.map(x=>x.id) });
+      const linhas = (r.feitos||[]).map((p,i)=>`<tr><td>${i+1}</td><td>#${Number(p.numero)||0}<br><small>${p.origem==='online'?'On Line':'Promoção'}</small></td><td>${E(p.cliente)}</td><td>${(p.itens||[]).map(x=>(Number(x.quantidade)||1)+'× '+E(x.nome)).join('<br>')}</td><td>${E(p.rastreio)}</td><td>${p.nota?'NF '+E(p.nota):'—'}</td></tr>`).join('');
+      const quando = new Date(r.em).toLocaleString('pt-BR', { timeZone:'America/Sao_Paulo' });
+      abrirImpressao('Conferência '+r.lote, `<h2>Conferência de postagem — ${E(r.lote)}</h2><div class="sub">${E(quando)} · conferido por ${E(r.por||'')} · <b>${(r.feitos||[]).length} pacote(s)</b></div>
+        <table><tr><th>#</th><th>Pedido</th><th>Cliente</th><th>Itens</th><th>Etiqueta</th><th>Nota</th></tr>${linhas}</table>
+        ${(r.recusados||[]).length?`<div class="sub" style="margin-top:8px;">Não entraram: ${(r.recusados||[]).map(x=>'#'+Number(x.numero)+' ('+E(x.motivo)+')').join(', ')}</div>`:''}
+        <div style="margin-top:46px;display:flex;gap:40px;"><div style="flex:1;border-top:1px solid #000;padding-top:4px;">Entregue por (Vilaça)</div><div style="flex:1;border-top:1px solid #000;padding-top:4px;">Recebido por (Correios) — data e carimbo</div></div>`);
+      lista = []; salvar(); desenhar();
+      aviso(`✔ Conferência <b>${E(r.lote)}</b> gerada: ${(r.feitos||[]).length} pacote(s) liberado(s).${(r.recusados||[]).length?' '+(r.recusados||[]).length+' não entrou(ram).':''}`, '#1a7f37');
+      dia();
+    }catch(e){ aviso(E(e.message), '#b42318'); if(b) b.disabled = false; }
+  }
+  document.getElementById('cfBuscar').onclick = ()=> adicionar(document.getElementById('cfCod').value);
+  document.getElementById('cfCod').addEventListener('keydown', ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); adicionar(ev.target.value); } });
   document.getElementById('cfCam').onclick = async ()=>{
     if(__olCamStop){ __olCamStop(); __olCamStop = null; document.getElementById('cfVideo').style.display = 'none'; return; }
     if(!('BarcodeDetector' in window)){ showToast('Este navegador não lê código pela câmera. Use o leitor ou digite o código.', 6000); return; }
@@ -1132,11 +1162,11 @@ async function olConferencia(){
       const det = new BarcodeDetector({ formats:['qr_code','data_matrix','code_128'] });
       const stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' } }); const v = document.getElementById('cfVideo'); v.srcObject = stream; v.style.display = 'block'; await v.play();
       let vivo = true; __olCamStop = ()=>{ vivo = false; stream.getTracks().forEach(t=>t.stop()); };
-      const ciclo = async ()=>{ if(!vivo) return; try{ if(!ocupado){ const cods = await det.detect(v); if(cods.length){ const t = cods[0].rawValue || ''; if(/[A-Za-z]{2}\d{9}[A-Za-z]{2}/.test(t)){ document.getElementById('cfCod').value = t; await buscar(t); } } } }catch(e){} setTimeout(ciclo, 500); };
+      const ciclo = async ()=>{ if(!vivo) return; try{ if(!ocupado){ const cods = await det.detect(v); if(cods.length){ const t = cods[0].rawValue || ''; if(/[A-Za-z]{2}\d{9}[A-Za-z]{2}/.test(t)) await adicionar(t, true); } } }catch(e){} setTimeout(ciclo, 500); };
       ciclo();
     }catch(e){ showToast('Não consegui abrir a câmera: ' + e.message, 6000); }
   };
-  dia(); document.getElementById('cfCod').focus();
+  desenhar(); dia(); document.getElementById('cfCod').focus();
 }
 /* R-280: etiqueta dos Correios + DANFE simplificado (chave em código de barras) numa folha só, do mesmo tamanho da etiqueta */
 function code128C(d){var P='212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ');

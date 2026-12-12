@@ -441,7 +441,7 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
     return json({ ok: true, pedidos: out, contadores, gestao: ac.gestao });
   }
   // R-281: conferência da entrega nos Correios (fila única Loja On Line + Promoção). O OK só registra; NÃO muda o status e NÃO avisa a cliente.
-  if (op === "postagem_buscar" || op === "postagem_ok" || op === "postagem_dia") {
+  if (op === "postagem_buscar" || op === "postagem_ok" || op === "postagem_dia" || op === "postagem_conferencia") {
     if (!ac.gestao) return json({ error: "Só a gerência ou a diretoria fazem isso." }, 403);
     const hoje = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
     const resumo = (p: any) => ({ id: p.id, numero: p.numero, origem: p.origem, status: p.status, cliente: String(((p.cliente || {}).nome) || ""), itens: (p.itens || []).map((i: any) => ({ nome: String(i.nome || ""), quantidade: qtdDe(i) })), nota: notaDe(p.pagamento || {}) || null, rastreio: (p.envio || {}).codigoRastreio || "", conferidoEm: ((p.envio || {}).entregueCorreios || {}).em || null });
@@ -458,6 +458,23 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
       if (!data) return json({ error: "O código " + rast + " não é de nenhum pedido nosso." }, 404);
       const r = resumo(data); const aviso = ["cancelado", "expirado"].includes(data.status) ? "Pedido " + data.status + ": NÃO postar." : !["pago", "conferido", "separado", "enviado"].includes(data.status) ? "Pedido " + data.status + ": não está pago." : r.conferidoEm ? "Este pacote já foi conferido." : "";
       return json({ ok: true, pedido: r, aviso });
+    }
+    if (op === "postagem_conferencia") {   // R-289: fecha a remessa — confere de uma vez todos os pacotes lidos e devolve o nº da conferência
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map((x: any) => txt(x, 60)).filter(Boolean).slice(0, 300);
+      if (!ids.length) return json({ error: "Nenhum pacote na conferência." }, 400);
+      const { data: lista } = await sb.from("site_pedidos").select("*").in("id", ids).in("origem", ["online", "promo"]);
+      const ag = new Date().toISOString(); const dia = new Date(ag).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }).replace(/-/g, "");
+      const hora = new Date(ag).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":", "");
+      const lote = "CONF-" + dia + "-" + hora; const feitos: any[] = [], recusados: any[] = [];
+      for (const pp of lista || []) {
+        const env = pp.envio || {};
+        if (!env.codigoRastreio) { recusados.push({ numero: pp.numero, motivo: "sem etiqueta" }); continue; }
+        if (!["pago", "conferido", "separado", "enviado"].includes(pp.status)) { recusados.push({ numero: pp.numero, motivo: "pedido " + pp.status }); continue; }
+        if (env.entregueCorreios) { recusados.push({ numero: pp.numero, motivo: "já conferido antes" }); continue; }
+        await sb.from("site_pedidos").update({ envio: { ...env, entregueCorreios: { em: ag, por: quem, lote } }, historico: [...(pp.historico || []), { em: ag, por: quem, acao: "Conferido na entrega aos Correios (conferência " + lote + ", rastreio " + env.codigoRastreio + ")" }], updated_at: ag }).eq("id", pp.id);
+        feitos.push(resumo(pp));
+      }
+      return json({ ok: true, lote, em: ag, por: quem, feitos, recusados });
     }
     const { data: pp } = await sb.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).in("origem", ["online", "promo"]).maybeSingle();
     if (!pp) return json({ error: "Pedido não encontrado." }, 404);

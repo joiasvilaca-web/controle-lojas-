@@ -9,7 +9,7 @@ module.exports = { casos: [
   t.ok(/cancelado", "expirado"/.test(f) && /já foi conferido/.test(f), 'avisos de cancelado e de repetido');
   t.ok(/op\.startsWith\("postagem_"\)/.test(a), 'rota liberada no painel');
   const h = ler('reforma-admin.html');
-  t.ok(/id="olPostagem"/.test(h) && /async function olConferencia/.test(h) && /BarcodeDetector/.test(h) && /postagem_ok/.test(h) && /OK, entregue aos Correios/.test(h), 'tela com câmera/leitor, nome, item, quantidade e OK');
+  t.ok(/id="olPostagem"/.test(h) && /async function olConferencia/.test(h) && /BarcodeDetector/.test(h) && /postagem_buscar/.test(h) && /postagem_conferencia/.test(h) && /Gerar conferência/.test(h), 'tela com câmera/leitor, nome, item, quantidade e conferência (R-289 trocou o OK por pacote pela lista + Gerar conferência)');
 } },
 { nome: 'R-281: postado vem do rastreio; e-mail único, só e-mail, na Loja On Line e na Promoção', bug: 'aviso de postado duplicado, por WhatsApp ou sem vir do Correios', rodar: async ({ t, ler }) => {
   for (const [arq, fn] of [['online-api.ts', 'async function atualizarRastreioPed'], ['promo-api.ts', 'async function atualizarRastreio(']]) {
