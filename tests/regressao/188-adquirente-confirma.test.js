@@ -3,7 +3,7 @@ module.exports = { casos: [
 { nome: 'R-256: nova cobrança cancela a anterior e guarda a tentativa', bug: 'cartão em análise + Pix novo = duas cobranças vivas', rodar: async ({ t, ler }) => {
   const a = ler('promo-api.ts');
   t.ok(/if \(g\.aprovado\) \{ await confirmarPago\(p\.id, "pagamento achado ao tentar de novo"\)/.test(a) && /tentativas = \[\.\.\.tentativas, \{ em:/.test(a), 'consulta e cancela a anterior antes de cobrar');
-  t.ok(/\.contains\("pagamento", \{ tentativas: \[\{ yapayToken: tt \}\] \}\)/.test(a) && /Cobrança duplicada \(tentativa anterior/.test(a), 'aviso de tentativa antiga aprovada → estorno automático');
+  t.ok(/\.contains\("pagamento", \{ tentativas: \[\{ yapayToken: tt \}\] \}\)/.test(a) && /async function tratarCobrancaExtra/.test(a) && /ESTORNADA automaticamente/.test(a), 'aviso de tentativa antiga aprovada → estorno automático');
 } },
 { nome: 'R-256: conferência periódica e trava ao postar', bug: 'dava como pago e postava sem reconferir a adquirente', rodar: async ({ t, ler }) => {
   const a = ler('promo-api.ts');

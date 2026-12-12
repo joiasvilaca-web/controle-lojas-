@@ -4,7 +4,7 @@ const { pegar } = require('../lib/ts-func.js');
 module.exports = { casos: [
   { nome: 'Link: Google só no pedido entregue', bug: 'Google aparecia já na 1ª abertura da via', rodar: async ({ t, ler }) => {
     const r = ler('retirada-terceiro.ts');
-    t.ok(/google: tipo === "os" && via\.status === "entregue" \? li\.google : null/.test(r), 'servidor só devolve o Google do pedido entregue');
+    t.ok(/google: promo \? googlePromo : \(tipo === "os" && via\.status === "entregue" \? li\.google : null\)/.test(r) && /googlePromo = promo && promoEntregue \?/.test(r), 'servidor só devolve o Google do pedido entregue');
     t.ok(/via\.status !== "abandonada",/.test(r), 'via abandonada não pede avaliação');
     const c = ler('ciente-via.js'), a = ler('avaliacao-via.js');
     t.ok(/else if\(a && a\.google && AV && AV\.soGoogle\) AV\.soGoogle\(ov, a, fim, chamar\);/.test(c) && /function soGoogle\(ov, a, fim(, chamar)?\)/.test(a), 'pedido entregue já avaliado: mostra só o Google (uma vez por aparelho)');
