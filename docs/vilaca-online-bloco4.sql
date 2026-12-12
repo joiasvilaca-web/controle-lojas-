@@ -41,7 +41,10 @@ begin
         end if;
         update campanha_itens set vendidos = vendidos + v_q where id = v_ci.id;
         -- a peça sai da reserva da campanha e passa para a reserva do pedido (o estoque seguro não muda)
-        update estoque_reservas set quantidade = greatest(quantidade - v_q, 0), updated_at = now() where id = v_ci.reserva_id and status = 'ativa';
+        update estoque_reservas set quantidade = quantidade - v_q, updated_at = now() where id = v_ci.reserva_id and status = 'ativa' and quantidade > v_q;
+        if not found then   -- acabou a reserva da campanha (a última peça passa para o pedido): a tabela não aceita quantidade 0
+          update estoque_reservas set status = 'liberada', updated_at = now() where id = v_ci.reserva_id and status = 'ativa';
+        end if;
         insert into estoque_reservas (produto_id, loja_id, quantidade, origem_tipo, origem_id, status, usuario, observacao)
         values (v_ci.produto_id, ped->>'loja_id', v_q, 'online', v_ped.id::text, 'ativa', 'VILAÇA ON LINE', 'Sacola on line #' || v_ped.numero || ' (campanha)');
         v_camp := v_ci.campanha_id;
@@ -74,7 +77,10 @@ begin
       if v_ci.id is not null then
         update campanha_itens set vendidos = greatest(vendidos - v_q, 0) where id = v_ci.id;
         select * into v_c from campanhas where id = v_ci.campanha_id;
-        if coalesce(v_c.ativa,false) then update estoque_reservas set quantidade = quantidade + v_q, updated_at = now() where id = v_ci.reserva_id and status = 'ativa'; end if;
+        if coalesce(v_c.ativa,false) then
+          update estoque_reservas set quantidade = quantidade + v_q, updated_at = now() where id = v_ci.reserva_id and status = 'ativa';
+          if not found then update estoque_reservas set status = 'ativa', quantidade = v_q, updated_at = now() where id = v_ci.reserva_id and status = 'liberada'; end if;
+        end if;
       end if;
     end if;
   end loop;

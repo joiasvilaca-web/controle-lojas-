@@ -22,6 +22,7 @@ module.exports = { casos: [
   t.ok(/!daFila && emFila\.has\(x\.id\)/.test(c) && /ciFila = ci \|\| daFila \? null/.test(c), 'quem já espera não é ultrapassado: comprador novo entra na fila mesmo com peça livre');
   t.ok(/Na fila da live o pagamento é só por Pix/.test(c) && /precisa ser comprada sozinha/.test(c) && /Na fila da live é 1 peça por vez/.test(c), 'fila: só Pix, peça sozinha, 1 por vez');
   t.ok(/live_pegar_proximo/.test(c) && /v_ci\.quantidade - v_ci\.vendidos - v_proc < 1/.test(sql) && /for update skip locked/.test(sql) && /revoke execute on function public\.live_pegar_proximo/.test(sql), 'próximo da fila só com peça livre, com trava de linha e função fechada ao público');
+  t.ok(/and quantidade > v_q/.test(sql) && /set status = 'liberada'[^;]*where id = v_ci\.reserva_id/.test(sql) && /set status = 'ativa', quantidade = v_q/.test(sql), 'correção do bloco 4: vender a ÚLTIMA peça da campanha fecha a reserva (a tabela não aceita quantidade 0)');
   const trecho = c.slice(c.indexOf('// ---------- R-271 live: fila'), c.indexOf('async function pedidoPorToken'));
   t.ok(trecho.length > 2000 && !/whatsapp|gmail|send-email|disparo|fetch\(/i.test(trecho), 'a fila nunca envia mensagem nem chama serviço de fora (aviso só na tela)');
   t.ok(/body: \{\}/.test(trecho) && /fecharFila/.test(trecho), 'dados do pedido saem da fila quando ela termina para a pessoa');

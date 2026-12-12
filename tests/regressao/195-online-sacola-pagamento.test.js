@@ -33,7 +33,7 @@ module.exports = { casos: [
   t.ok(/'campanha','online'/.test(q), "reserva aceita a origem 'online'");
   t.ok(/raise exception 'ERRO:A peça/.test(q) && /raise exception 'ERRO:Restam só/.test(q) && /raise exception 'ERRO:O limite é de/.test(q), 'falta de peça/limite por CPF desfaz tudo (exception = rollback)');
   t.ok(/for update/.test(q) && /produtos_estoque where id = it->>'produtoId' for update/.test(q), 'trava a linha do estoque ao reservar (nunca vende duas vezes a mesma peça)');
-  t.ok(/update estoque_reservas set quantidade = greatest\(quantidade - v_q, 0\)/.test(q) && /quantidade = quantidade \+ v_q/.test(q), 'a campanha empresta a peça ao pedido e recebe de volta ao expirar');
+  t.ok(/update estoque_reservas set quantidade = quantidade - v_q[^;]*and quantidade > v_q/.test(q) && /set status = 'liberada'[^;]*where id = v_ci\.reserva_id and status = 'ativa'/.test(q) && /quantidade = quantidade \+ v_q/.test(q) && /set status = 'ativa', quantidade = v_q[^;]*status = 'liberada'/.test(q), 'a campanha empresta a peça ao pedido (a última peça fecha a reserva em vez de ficar com 0) e recebe de volta ao expirar');
 } },
 { nome: 'R-269: sacola no navegador — peça, dados, entrega, Pix gerado e código para copiar', bug: 'sacola sem total, sem frete ou sem Pix', rodar: async ({ browser, t, ler }) => {
   const resp = b => {
