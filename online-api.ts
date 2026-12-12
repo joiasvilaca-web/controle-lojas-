@@ -412,6 +412,13 @@ async function etiquetaPdf(p: any): Promise<Response> {
   const nd = pg.notaDados || {};
   return json({ ok: true, pdf, danfe: { chave: ch, numero: String(Number(ch.slice(25, 34))), serie: String(Number(ch.slice(22, 25))), emissao: nd.dhEmi ? dmyIso(nd.dhEmi).slice(0, 10) : "", emitente: String(nd.razao || l.razaoSocial || l.nome || ""), cnpj: so(nd.cnpj) || so(l.cnpj) || ch.slice(6, 20), ie: String(nd.ie || ""), uf: String(nd.uf || l.estado || ""), operacao: nd.tpNF === "0" ? "0 - ENTRADA" : "1 - SAIDA", protocolo: nd.protocolo ? nd.protocolo + (nd.dhRecbto ? " - " + dmyIso(nd.dhRecbto) : "") : "", semXml: !nd.protocolo, destinatario: String(((p.cliente || {}).nome) || ""), destino: [e.cidade, e.uf].filter(Boolean).join("/"), rastreio: env.codigoRastreio } });
 }
+/* R-290: dados do DANFE simplificado de um pedido (sem precisar da etiqueta dos Correios) — usado no cupom de 80 mm */
+async function danfeDe(p: any): Promise<any> {
+  const env = p.envio || {}, pg = p.pagamento || {}; const ch = so(pg.chaveNFe);
+  const cfgR = await sb.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const l = ((cfgR.data?.payload?.lojas || []) as any[]).find((x: any) => x.id === p.loja_id) || {};
+  const e = env.endereco || {}; const nd = pg.notaDados || {};
+  return { chave: ch, numero: String(Number(ch.slice(25, 34))), serie: String(Number(ch.slice(22, 25))), emissao: nd.dhEmi ? dmyIso(nd.dhEmi).slice(0, 10) : "", emitente: String(nd.razao || l.razaoSocial || l.nome || ""), cnpj: so(nd.cnpj) || so(l.cnpj) || ch.slice(6, 20), ie: String(nd.ie || ""), uf: String(nd.uf || l.estado || ""), operacao: nd.tpNF === "0" ? "0 - ENTRADA" : "1 - SAIDA", protocolo: nd.protocolo ? nd.protocolo + (nd.dhRecbto ? " - " + dmyIso(nd.dhRecbto) : "") : "", semXml: !nd.protocolo, destinatario: String(((p.cliente || {}).nome) || ""), destino: [e.cidade, e.uf].filter(Boolean).join("/"), rastreio: env.codigoRastreio };
+}
 async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Response> {
   if (op === "painel_fila") {   // R-273: fila única — só o que espera ação, já filtrado pelas lojas de quem pede
     const cont: Record<string, number> = { alerta: 0, agenda: 0, nota: 0, etiqueta: 0, postar: 0, retirada: 0, fabrica: 0, nota_cancelar: 0 }; const itens: any[] = [];
@@ -502,6 +509,11 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
   }
   if (op === "ped_nota_chave") { const r = await ligarChaveNFePed(p, String(b.chave || ""), quem); return r.error ? json(r, 400) : json({ ...r, ...(await etiquetaAuto(p.id, quem)) }); }
   if (op === "ped_etiqueta_pdf") return await etiquetaPdf(p);   // R-280
+  if (op === "ped_danfe_cupom") {   // R-290: dados da nota para imprimir no cupom (pedidos antigos sem DANFE na etiqueta)
+    if (!ac.gestao) return json({ error: "Só a gerência ou a diretoria fazem isso." }, 403);
+    if (!(p.pagamento || {}).chaveNFe) return json({ error: "Pedido sem a chave da nota." }, 409);
+    return json({ ok: true, danfe: await danfeDe(p) });
+  }
   if (op === "ped_etiqueta_impressa") {   // R-280: etiqueta saiu com o DANFE embutido → a nota some do relatório de notas (R-279)
     const env = p.envio || {}; if (!env.codigoRastreio) return json({ error: "Sem etiqueta." }, 409); const ag = new Date().toISOString();
     await sb.from("site_pedidos").update({ envio: { ...env, danfeNaEtiqueta: true, etiquetaImpressaEm: ag }, historico: [...(p.historico || []), { em: ag, por: quem, acao: "Etiqueta impressa com o DANFE embutido" }], updated_at: ag }).eq("id", p.id); return json({ ok: true });

@@ -313,7 +313,7 @@
       <button type="button" class="btn btn-accent btn-sm" id="olPedPend">Esperando ação</button><button type="button" class="btn btn-ghost btn-sm" id="olPedTodos">Ver todos</button>
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;">
-      <button type="button" class="btn btn-ghost btn-sm" id="olLoteEtq">🖨 Etiquetas pendentes</button><button type="button" class="btn btn-ghost btn-sm" id="olLoteNotas">🖨 Notas dos pedidos</button><button type="button" class="btn btn-ghost btn-sm" id="olRelat">📄 Relatório</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="olLoteEtq">🖨 Etiquetas pendentes</button><button type="button" class="btn btn-ghost btn-sm" id="olLoteCupom" title="Imprime no cupom de 80 mm a nota dos pedidos da lista que ficaram sem o DANFE na etiqueta">🧾 Notas no cupom</button><button type="button" class="btn btn-ghost btn-sm" id="olLoteNotas">🖨 Notas dos pedidos</button><button type="button" class="btn btn-ghost btn-sm" id="olRelat">📄 Relatório</button>
       <button type="button" class="btn btn-ghost btn-sm" id="olPostagem" style="margin-left:auto;">📮 Conferência dos Correios</button>
     </div>
   </div>
@@ -984,7 +984,7 @@ function olLigarPainel(){
   document.getElementById('olPedTodos').onclick = ()=>{ __olSoPend = false; __olEtapa = ''; renderPedOl(); };
   let tb = null; document.getElementById('olBusca').addEventListener('input', e=>{ clearTimeout(tb); tb = setTimeout(()=>{ __olTermo = e.target.value; renderPedOl(true); }, 150); });
   document.getElementById('olLoteEtq').onclick = ()=>{ const l = olFiltrados().filter(p=> p.nota && p.nota.chave && p.rastreio && ['pago','conferido','separado'].includes(p.status)); if(!l.length) return showToast('Nenhuma etiqueta com nota para imprimir nesta lista.'); if(confirm('Imprimir '+l.length+' etiqueta(s) com DANFE num PDF só?')) olImprimirEtiqueta(l.map(p=>p.id)); };
-  document.getElementById('olLoteNotas').onclick = olImprimirNotasLote;
+  document.getElementById('olLoteNotas').onclick = olImprimirNotasLote; document.getElementById('olLoteCupom').onclick = ()=> olImprimirCupom(olFiltrados().filter(p=> p.nota && p.nota.chave && !p.danfeNaEtiqueta && !['cancelado','cancelada','nota_cancelar'].includes(p.cod)).map(p=>p.id));
   document.getElementById('olRelat').onclick = olRelatorio;
 }
 function olHa(iso){ const t = new Date(iso).getTime(); if(!t) return ''; const m = Math.max(0, Math.round((Date.now()-t)/60000)); return m < 60 ? 'há '+m+' min' : m < 1440 ? 'há '+Math.round(m/60)+' h' : 'há '+Math.round(m/1440)+' d'; }
@@ -1086,6 +1086,7 @@ async function renderPedOl(soDesenhar){
     if(g && correios && !e.codigoRastreio){ bt.push(`<button class="btn btn-ghost btn-sm" data-po="nota" data-id="${escapeHtml(p.id)}">${p.nota.arquivo?'Trocar nota':'Anexar nota'}</button>`); if(p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="etiqueta" data-id="${escapeHtml(p.id)}">Gerar etiqueta</button>`); }
     if(p.nota.arquivo) bt.push(`<button class="btn btn-ghost btn-sm" data-po="ver-nota" data-id="${escapeHtml(p.id)}">Ver nota</button>`);
     if(g && correios && e.codigoRastreio && p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="imprimir-etq" data-id="${escapeHtml(p.id)}">${p.danfeNaEtiqueta?'🖨 Reimprimir etiqueta + DANFE':'🖨 Imprimir etiqueta + DANFE'}</button>`);
+    if(g && p.nota.chave && !['cancelado'].includes(p.cod)) bt.push(`<button class="btn btn-ghost btn-sm" data-po="cupom" data-id="${escapeHtml(p.id)}">🧾 Nota no cupom</button>`);   /* R-290 */
     if(g && p.nota.chave && !p.xml) bt.push(`<button class="btn btn-ghost btn-sm" data-po="xml" data-id="${escapeHtml(p.id)}">Anexar XML da nota</button>`);
     if(g && correios && e.codigoRastreio && p.status==='separado') bt.push(`<button class="btn btn-accent btn-sm" data-po="postado" data-id="${escapeHtml(p.id)}">Marcar postado</button>`);
     if(g && ['pago','conferido','separado','enviado'].includes(p.status) && !p.estornoPendente) bt.push(`<button class="btn btn-danger btn-sm" data-po="cancelar" data-id="${escapeHtml(p.id)}">Cancelar e estornar</button>`);
@@ -1236,6 +1237,33 @@ async function olImprimirEtiqueta(ids){
     if(typeof renderPedOl==='function') renderPedOl();
   }catch(e){ try{ w.close(); }catch(_){} showToast(e.message, 8000); }
 }
+/* R-290: DANFE simplificado no cupom de 80 mm (impressora térmica) — para pedidos antigos sem o DANFE na etiqueta; sem folha A4 */
+async function olImprimirCupom(ids){
+  ids = [].concat(ids).filter(Boolean); if(!ids.length) return showToast('Nenhum pedido da lista precisa da nota no cupom.');
+  if(ids.length>1 && !confirm('Imprimir '+ids.length+' nota(s) no cupom, uma atrás da outra?')) return;
+  const w = window.open('', '_blank'); if(!w) return showToast('Libere pop-ups para imprimir.');
+  w.document.write('<p style="font-family:sans-serif;padding:20px">Montando '+ids.length+' cupom(ns)…</p>');
+  const E = escapeHtml, feitos = [], falhas = [], blocos = [];
+  const par = (t,v)=> `<div class="c"><small>${E(t)}</small><b>${E(v||'-')}</b></div>`;
+  for(const id of ids){ try{
+    const d = (await olApi('ped_danfe_cupom', { id })).danfe; let barras = '';
+    try{ const bars = code128C(d.chave).split('').map(Number); let x = 0, on = true; const rects = []; bars.forEach(n=>{ if(on) rects.push(`<rect x="${x}" y="0" width="${n}" height="40"/>`); x += n; on = !on; }); barras = `<svg viewBox="0 0 ${x} 40" preserveAspectRatio="none" style="width:100%;height:16mm;display:block;margin:2mm 0 1mm;">${rects.join('')}</svg>`; }catch(e){}
+    const ch = String(d.chave).replace(/(\d{4})(?=\d)/g,'$1 ');
+    blocos.push(`<section><div class="t">DANFE SIMPLIFICADO - ETIQUETA</div>${barras}<div class="k">${E(ch)}</div><div class="s">CHAVE DE ACESSO</div>
+      ${par('EMITENTE', d.emitente)}${par('CNPJ', String(d.cnpj).replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')+(d.uf?'  UF '+d.uf:''))}${par('INSCRICAO ESTADUAL', d.ie || '(anexe o XML da nota)')}
+      ${par('OPERACAO', d.operacao)}<div class="l">${par('SERIE', d.serie)}${par('NUMERO', d.numero)}</div>${par('DATA DE EMISSAO', d.emissao || '(anexe o XML da nota)')}${par('PROTOCOLO DE AUTORIZACAO DE USO', d.protocolo || '(anexe o XML da nota)')}
+      ${par('DESTINATARIO', d.destinatario)}${d.destino?par('DESTINO', d.destino):''}${d.rastreio?par('ETIQUETA CORREIOS', d.rastreio):''}${d.semXml?'<div class="a">Falta o XML da nota: protocolo, IE e data ficam em branco.</div>':''}</section>`);
+    feitos.push(id);
+  }catch(e){ falhas.push(e.message); } }
+  if(!blocos.length){ try{ w.close(); }catch(_){} return showToast(falhas[0] || 'Não consegui montar a nota.', 8000); }
+  w.document.open(); w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Notas no cupom</title><style>
+    @page{size:80mm auto;margin:0;} html{background:#fff;} body{margin:0;width:72mm;padding:2mm 4mm;font-family:Arial,Helvetica,sans-serif;color:#000;}
+    section{page-break-after:always;padding:1mm 0 4mm;} section:last-child{page-break-after:auto;}
+    .t{font-weight:700;font-size:11px;text-align:center;border-bottom:1px solid #000;padding-bottom:1mm;} .k{font-size:10.5px;text-align:center;letter-spacing:.3px;word-break:break-all;} .s{font-size:8px;text-align:center;margin-bottom:2mm;}
+    .c{margin:1.2mm 0;} .c small{display:block;font-size:8px;font-weight:700;} .c b{display:block;font-size:11.5px;font-weight:600;word-break:break-word;} .l{display:flex;gap:6mm;} .a{font-size:9px;margin-top:2mm;border-top:1px dashed #000;padding-top:1mm;}
+    .np{text-align:center;margin:10px 0;} @media print{.np{display:none;}}</style></head><body>${blocos.join('')}<div class="np"><button onclick="window.print()">Imprimir</button></div><script>setTimeout(function(){window.print();},400);<\/script></body></html>`); w.document.close();
+  showToast(feitos.length+' nota(s) no cupom.'+(falhas.length?' '+falhas.length+' não saíram: '+falhas[0]:''), 8000);
+}
 /* R-287: notas dos pedidos da lista atual, num PDF só */
 async function olImprimirNotasLote(){
   const l = olFiltrados().filter(p=> p.nota && p.nota.arquivo); if(!l.length) return showToast('Nenhum pedido da lista tem nota anexa.');
@@ -1274,6 +1302,7 @@ async function acaoPedOl(a, id){
     if(a==='cancelar') return olCancelarPedido(id);
     if(a==='nota-cancelada'){ if(!confirm('Confirma que a NF-e já foi cancelada no emissor?')) return; await olApi('ped_nota_cancelada', { id }); showToast('Anotado.'); return renderPedOl(); }
     if(a==='imprimir-etq') return olImprimirEtiqueta(id);
+    if(a==='cupom') return olImprimirCupom(id);
     if(a==='ver-nota'){ const r = await olApi('ped_nota_url', { id }); window.open(r.url, '_blank', 'noopener'); return; }
     if(a==='retirada'){ const c = prompt('Código de retirada que a cliente mostrou (6 números):'); if(!c) return; await olApi('ped_retirada', { id, codigo:c }); showToast('Retirada confirmada.'); return renderPedOl(); }
     if(a==='nota'){
