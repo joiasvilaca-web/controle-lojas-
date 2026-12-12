@@ -1042,6 +1042,7 @@ async function renderPedOl(){
   box.innerHTML = ps.map(p=>{ const e = p.envio||{}, sit = p.situacao||{}, correios = e.tipo==='correios', bt = [];
     if(g && correios && !e.codigoRastreio){ bt.push(`<button class="btn btn-ghost btn-sm" data-po="nota" data-id="${escapeHtml(p.id)}">${p.nota.arquivo?'Trocar nota':'Anexar nota'}</button>`); if(p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="etiqueta" data-id="${escapeHtml(p.id)}">Gerar etiqueta</button>`); }
     if(p.nota.arquivo) bt.push(`<button class="btn btn-ghost btn-sm" data-po="ver-nota" data-id="${escapeHtml(p.id)}">Ver nota</button>`);
+    if(g && correios && e.codigoRastreio && p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="imprimir-etq" data-id="${escapeHtml(p.id)}">🖨 Imprimir etiqueta + DANFE</button>`);
     if(g && correios && e.codigoRastreio && p.status==='separado') bt.push(`<button class="btn btn-accent btn-sm" data-po="postado" data-id="${escapeHtml(p.id)}">Marcar postado</button>`);
     if(correios && e.codigoRastreio) bt.push(`<button class="btn btn-ghost btn-sm" data-po="rastrear" data-id="${escapeHtml(p.id)}">Rastrear</button>`);
     if(e.tipo==='retirada' && p.status!=='entregue') bt.push(`<button class="btn btn-accent btn-sm" data-po="retirada" data-id="${escapeHtml(p.id)}">Confirmar retirada</button>`);
@@ -1092,12 +1093,40 @@ async function olConferencia(){
   };
   dia(); document.getElementById('cfCod').focus();
 }
+/* R-280: etiqueta dos Correios + DANFE simplificado (chave em código de barras) numa folha só, do mesmo tamanho da etiqueta */
+function code128C(d){var P='212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ');
+  d=String(d).replace(/\D/g,''); if(!d.length||d.length%2) throw new Error('digitos pares'); var v=[105], i; for(i=0;i<d.length;i+=2) v.push(Number(d.substr(i,2))); var sum=105; for(i=1;i<v.length;i++) sum+=v[i]*i; v.push(sum%103); v.push(106); return v.map(function(x){return P[x];}).join(''); }
+async function olImprimirEtiqueta(id){
+  const w = window.open('', '_blank'); if(!w){ showToast('Libere pop-ups para imprimir.'); return; }
+  w.document.write('<p style="font-family:sans-serif;padding:20px">Buscando a etiqueta dos Correios…</p>');
+  try{
+    const r = await olApi('ped_etiqueta_pdf', { id }); const d = r.danfe;
+    const { PDFDocument, StandardFonts, rgb } = await pmCarregarPdfLib();
+    const bin = Uint8Array.from(atob(r.pdf), c=>c.charCodeAt(0)); const doc = await PDFDocument.load(bin, { ignoreEncryption:true });
+    const pg0 = doc.getPage(0); const W = pg0.getWidth(), H = pg0.getHeight();
+    const pg = doc.addPage([W, H]); const f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold);
+    const T = t=> String(t==null?'':t).replace(/[^\x20-\xFF]/g,'');
+    const m = 10, k = W/283; let y = H - 18*k;
+    const lin = (t, o)=>{ o = o||{}; pg.drawText(T(t), { x:m, y, size:(o.s||8)*k, font:o.b?fb:f, color:rgb(0,0,0), maxWidth:W-2*m }); y -= (o.d||11)*k; };
+    lin('DANFE SIMPLIFICADO - ETIQUETA', { s:10, b:1, d:14 }); lin('Documento Auxiliar da Nota Fiscal Eletronica', { s:7, d:12 });
+    lin('Emitente: ' + d.emitente, { b:1 }); lin('CNPJ: ' + String(d.cnpj).replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5'), { d:13 });
+    lin('NF-e no ' + d.numero + '   Serie ' + d.serie + '   Emissao ' + d.emissao, { b:1, d:13 });
+    lin('Destinatario: ' + d.destinatario); lin('Destino: ' + d.destino); lin('Valor total: R$ ' + Number(d.valor).toFixed(2).replace('.', ','), { d:14 });
+    lin('Chave de acesso', { s:7, d:9 }); lin(d.chave.replace(/(\d{4})(?=\d)/g, '$1 '), { s:8.5, b:1, d:12 });
+    const barras = code128C(d.chave).split('').map(Number); const mods = barras.reduce((a,b)=>a+b, 0); const mw = (W-2*m)/mods; let x = m, barra = true; const bh = 60*k; y -= bh - 2*k;
+    barras.forEach(n=>{ if(barra) pg.drawRectangle({ x, y, width:n*mw, height:bh, color:rgb(0,0,0) }); x += n*mw; barra = !barra; });
+    y -= 14*k; lin('Rastreio ' + d.rastreio + '  |  Consulte a nota em nfe.fazenda.gov.br', { s:6.5 });
+    const bytes = await doc.save(); w.location.href = URL.createObjectURL(new Blob([bytes], { type:'application/pdf' }));
+    await olApi('ped_etiqueta_impressa', { id }).catch(()=>{}); showToast('Etiqueta pronta. Depois de imprimir, a nota sai da lista de notas para imprimir.', 6000);
+  }catch(e){ try{ w.close(); }catch(_){} showToast(e.message, 8000); }
+}
 function olArquivoB64(f){ return new Promise((ok, ko)=>{ const r = new FileReader(); r.onload = ()=> ok(String(r.result).split(',')[1]||''); r.onerror = ko; r.readAsDataURL(f); }); }
 async function acaoPedOl(a, id){
   try{
     if(a==='etiqueta'){ const r = await olApi('ped_etiqueta', { id }); showToast('Etiqueta gerada — rastreio '+r.codigoRastreio, 5000); return renderPedOl(); }
     if(a==='postado'){ await olApi('ped_postado', { id }); showToast('Marcado como postado.'); return renderPedOl(); }
     if(a==='rastrear'){ const r = await olApi('ped_rastrear', { id }); showToast(r.entregue ? 'Entregue.' : ((r.eventos||[]).length ? 'Em trânsito.' : 'Sem eventos ainda.')); return renderPedOl(); }
+    if(a==='imprimir-etq') return olImprimirEtiqueta(id);
     if(a==='ver-nota'){ const r = await olApi('ped_nota_url', { id }); window.open(r.url, '_blank', 'noopener'); return; }
     if(a==='retirada'){ const c = prompt('Código de retirada que a cliente mostrou (6 números):'); if(!c) return; await olApi('ped_retirada', { id, codigo:c }); showToast('Retirada confirmada.'); return renderPedOl(); }
     if(a==='nota'){
@@ -1107,7 +1136,7 @@ async function acaoPedOl(a, id){
         const f = alvo.querySelector('#olN_f').files[0], chave = alvo.querySelector('#olN_c').value.replace(/\D/g,'');
         if(!f && !chave){ showToast('Escolha o arquivo ou digite a chave.'); return; }
         const r = f ? await olApi('ped_nota', { id, mime:f.type, nomeArquivo:f.name, base64: await olArquivoB64(f), chave }) : await olApi('ped_nota_chave', { id, chave });
-        showToast(r.aviso ? r.aviso : 'Nota salva.', 5000); renderPedOl();
+        showToast(r.aviso ? r.aviso : r.etiqueta ? 'Nota salva e etiqueta gerada — rastreio '+r.etiqueta+'. Toque em Imprimir etiqueta + DANFE.' : (r.avisoEtiqueta ? 'Nota salva. Etiqueta ainda não: '+r.avisoEtiqueta : 'Nota salva.'), 8000); renderPedOl();
       }catch(e){ showToast(e.message, 5000); } });
     }
   }catch(e){ showToast(e.message, 5000); }

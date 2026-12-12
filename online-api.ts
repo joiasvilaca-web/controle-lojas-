@@ -364,7 +364,7 @@ async function gerarEtiquetaPed(p: any, por: string): Promise<any> {
 }
 type Acesso = { lojas: string[] | null; gestao: boolean; site: boolean };   // lojas null = todas (diretoria)
 const PEND_COD = ["alerta", "agenda", "nota", "etiqueta_falta", "etiqueta", "retirada"];   // o que espera ação de alguém da loja
-const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado"];
+const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado", "ped_etiqueta_pdf", "ped_etiqueta_impressa"];
 async function pedidosVisiveis(ac: Acesso) {
   let q = sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,loja_id,origem_link,created_at,updated_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
   if (ac.lojas) { if (!ac.lojas.length) return []; q = q.in("loja_id", ac.lojas); }
@@ -372,6 +372,26 @@ async function pedidosVisiveis(ac: Acesso) {
 }
 // R-274: quem indicou (só o apelido da vendedora ou "cliente"); vem de site_pedidos.origem_link
 const indicacaoDe = (p: any) => { const o = String(p.origem_link || ""); return o === "cliente" ? "Página de links" : o.startsWith("cartao:") ? o.slice(7).slice(0, 40) : ""; };
+// R-280: ao anexar a nota (com a chave) a etiqueta dos Correios já é gerada; se não puder (peça na fábrica, pagamento, retirada…), só avisa
+async function etiquetaAuto(id: string, quem: string): Promise<any> {
+  try { const { data: p } = await sb.from("site_pedidos").select("*").eq("id", id).maybeSingle(); if (!p) return {}; const e = p.envio || {};
+    if (e.tipo !== "correios") return {}; const r = await gerarEtiquetaPed(p, quem); return r.ok ? { etiqueta: r.codigoRastreio } : { avisoEtiqueta: String(r.error || "Não gerou a etiqueta.") };
+  } catch (e) { return { avisoEtiqueta: String((e as any)?.message || e).slice(0, 200) }; }
+}
+// R-280: PDF da etiqueta dos Correios (pré-postagem) + dados do DANFE simplificado; a tela junta os dois e imprime
+async function etiquetaPdf(p: any): Promise<Response> {
+  const env = p.envio || {}, pg = p.pagamento || {};
+  if (!env.codigoRastreio) return json({ error: "Gere a etiqueta antes." }, 409);
+  if (!pg.chaveNFe) return json({ error: "Pedido sem a chave da nota." }, 409);
+  const tk = await correiosToken(); const H = { Authorization: "Bearer " + tk, "Content-Type": "application/json", Accept: "application/json" };
+  const r1 = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens/rotulo/assincrono/pdf", { method: "POST", headers: H, body: JSON.stringify({ codigosObjeto: [env.codigoRastreio], idCorreios: await segredo("correios_usuario"), numeroCartaoPostagem: await segredo("correios_cartao_postagem"), tipoRotulo: "P", formatoRotulo: "ET", layoutImpressao: "PADRAO" }) });
+  const j1: any = await r1.json().catch(() => ({})); if (!r1.ok || !j1.idRecibo) return json({ error: "Os Correios não aceitaram o pedido da etiqueta: " + JSON.stringify(j1.msgs || j1).slice(0, 200) }, 502);
+  let pdf = ""; for (let i = 0; i < 8 && !pdf; i++) { await new Promise((ok) => setTimeout(ok, 1200)); const r2 = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens/rotulo/download/assincrono/" + j1.idRecibo, { headers: H }); const j2: any = await r2.json().catch(() => ({})); if (r2.ok && j2.dados) pdf = String(j2.dados); }
+  if (!pdf) return json({ error: "A etiqueta dos Correios ainda não ficou pronta. Tente de novo em instantes." }, 504);
+  const ch = so(pg.chaveNFe); const cfgR = await sb.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const l = ((cfgR.data?.payload?.lojas || []) as any[]).find((x: any) => x.id === p.loja_id) || {};
+  const e = env.endereco || {};
+  return json({ ok: true, pdf, danfe: { chave: ch, numero: String(Number(ch.slice(25, 34))), serie: String(Number(ch.slice(22, 25))), emissao: ch.slice(4, 6) + "/20" + ch.slice(2, 4), emitente: String(l.razaoSocial || l.nome || ""), cnpj: so(l.cnpj) || ch.slice(6, 20), destinatario: String(((p.cliente || {}).nome) || ""), destino: [e.cidade, e.uf].filter(Boolean).join("/"), valor: num(p.total), rastreio: env.codigoRastreio } });
+}
 async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Response> {
   if (op === "painel_fila") {   // R-273: fila única — só o que espera ação, já filtrado pelas lojas de quem pede
     const cont: Record<string, number> = { alerta: 0, agenda: 0, nota: 0, etiqueta: 0, postar: 0, retirada: 0, fabrica: 0 }; const itens: any[] = [];
@@ -440,9 +460,14 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
     const ag = new Date().toISOString(); const pg = p.pagamento || {};
     await sb.from("site_pedidos").update({ pagamento: { ...pg, notaPdf: { path, mime, nome: txt(b.nomeArquivo, 120), em: ag, por: quem, chave: chave || null } }, historico: [...(p.historico || []), { em: ag, por: quem, acao: "Nota fiscal (arquivo) anexada" }], updated_at: ag }).eq("id", p.id);
     if (!chave) return json({ ok: true, semChave: true });
-    const { data: p2 } = await sb.from("site_pedidos").select("*").eq("id", p.id).maybeSingle(); const lig = await ligarChaveNFePed(p2 || p, chave, quem); if (lig.error) return json({ ok: true, aviso: lig.error }); return json({ ok: true, ...lig });
+    const { data: p2 } = await sb.from("site_pedidos").select("*").eq("id", p.id).maybeSingle(); const lig = await ligarChaveNFePed(p2 || p, chave, quem); if (lig.error) return json({ ok: true, aviso: lig.error }); return json({ ok: true, ...lig, ...(await etiquetaAuto(p.id, quem)) });
   }
-  if (op === "ped_nota_chave") { const r = await ligarChaveNFePed(p, String(b.chave || ""), quem); return r.error ? json(r, 400) : json(r); }
+  if (op === "ped_nota_chave") { const r = await ligarChaveNFePed(p, String(b.chave || ""), quem); return r.error ? json(r, 400) : json({ ...r, ...(await etiquetaAuto(p.id, quem)) }); }
+  if (op === "ped_etiqueta_pdf") return await etiquetaPdf(p);   // R-280
+  if (op === "ped_etiqueta_impressa") {   // R-280: etiqueta saiu com o DANFE embutido → a nota some do relatório de notas (R-279)
+    const env = p.envio || {}; if (!env.codigoRastreio) return json({ error: "Sem etiqueta." }, 409); const ag = new Date().toISOString();
+    await sb.from("site_pedidos").update({ envio: { ...env, danfeNaEtiqueta: true, etiquetaImpressaEm: ag }, historico: [...(p.historico || []), { em: ag, por: quem, acao: "Etiqueta impressa com o DANFE embutido" }], updated_at: ag }).eq("id", p.id); return json({ ok: true });
+  }
   if (op === "ped_nota_url") { const np = (p.pagamento || {}).notaPdf; if (!np) return json({ error: "Este pedido não tem nota anexada." }, 404); const u = await sb.storage.from("promo-notas").createSignedUrl(np.path, 600); if (u.error) throw u.error; return json({ ok: true, url: u.data.signedUrl, mime: np.mime }); }
   if (op === "ped_etiqueta") { const r = await gerarEtiquetaPed(p, quem); return r.error ? json(r, 409) : json(r); }
   if (op === "ped_rastrear") { if (!(p.envio || {}).codigoRastreio) return json({ error: "Sem código de rastreio." }, 400); return json({ ok: true, ...(await atualizarRastreioPed(p)) }); }
