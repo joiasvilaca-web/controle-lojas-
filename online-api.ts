@@ -214,12 +214,166 @@ async function opLive(op: string, body: any, quem: string, config: any): Promise
   return json({ error: "op desconhecida" }, 400);
 }
 
+
+// ============================================================================================
+// R-272 (bloco 7): pedidos on line pagos → nota, etiqueta dos Correios, postado, recebido. Mesmo contrato dos Correios para todas as lojas.
+// Nunca manda mensagem à cliente. Etiqueta só com a NF-e anexada (R-265) e com a adquirente confirmando AO VIVO (R-256).
+// ============================================================================================
+const PAGOS = ["pago", "conferido", "separado", "enviado", "entregue"];
+const so = (v: any) => String(v ?? "").replace(/\D/g, "");
+const txt = (v: any, n = 200) => String(v ?? "").trim().slice(0, n);
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const qtdDe = (it: any) => Math.max(1, Math.floor(num(it && it.quantidade)) || 1);
+const notaDe = (pg: any) => String((pg && (pg.numeroNota || pg.notaFiscal)) || "");
+async function segredo(c: string): Promise<string> { const { data } = await sb.from("site_segredos").select("valor").eq("chave", c).maybeSingle(); return (data && data.valor) || ""; }
+let tokenCorreios: { token: string; exp: number } | null = null;
+async function correiosToken(): Promise<string> {
+  if (tokenCorreios && tokenCorreios.exp > Date.now() + 60e3) return tokenCorreios.token;
+  const usuario = await segredo("correios_usuario"), codigo = await segredo("correios_codigo_acesso"), cartao = await segredo("correios_cartao_postagem");
+  if (!usuario || !codigo || !cartao) throw new Error("Envio pelos Correios ainda não configurado.");
+  const r = await fetch("https://api.correios.com.br/token/v1/autentica/cartaopostagem", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(usuario + ":" + codigo) }, body: JSON.stringify({ numero: cartao }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok || !j.token) throw new Error("Correios recusou o acesso: " + (j.msgs || j.message || r.status));
+  tokenCorreios = { token: j.token, exp: j.expiraEm ? new Date(j.expiraEm).getTime() : Date.now() + 3600e3 }; return j.token;
+}
+async function correiosGet(path: string) {
+  const t = await correiosToken(); const r = await fetch("https://api.correios.com.br" + path, { headers: { Authorization: "Bearer " + t, Accept: "application/json" } });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Correios: " + JSON.stringify(j.msgs || j).slice(0, 200)); return j;
+}
+function chaveNFeInfo(c: string): { ok: boolean; cnpj?: string; numero?: string; erro?: string } {
+  const d = so(c); if (d.length !== 44) return { ok: false, erro: "a chave tem " + d.length + " números (são 44)" };
+  let soma = 0, peso = 2; for (let i = 42; i >= 0; i--) { soma += Number(d[i]) * peso; peso = peso === 9 ? 2 : peso + 1; }
+  const r = soma % 11; const dv = r < 2 ? 0 : 11 - r; if (dv !== Number(d[43])) return { ok: false, erro: "dígito verificador da chave não confere (digitação errada?)" };
+  return { ok: true, cnpj: d.slice(6, 20), numero: String(Number(d.slice(25, 34))) };
+}
+async function viaDoPedido(p: any): Promise<any> {
+  const id = p.pagamento && p.pagamento.viaId; if (!id) return null;
+  const { data } = await sb.from("ordens_servico").select("id,payload").eq("id", id).maybeSingle(); return data ? { id: data.id, ...(data.payload || {}) } : null;
+}
+const VIA_NA_FABRICA = ["aguardando", "enviado_fabrica", "em_producao", "pendencia"];
+const dmy = (iso: string) => String(iso || "").split("-").reverse().join("/");
+function situacaoPed(p: any, via: any): { cod: string; texto: string } {
+  const pg = p.pagamento || {}; const env = p.envio || {};
+  if (pg.alertaAdquirente) return { cod: "alerta", texto: "ALERTA da adquirente — diretoria precisa resolver" };
+  if (p.status === "entregue") return { cod: "recebido", texto: env.tipo === "retirada" ? "Retirado na loja" : "Recebido pela cliente" };
+  if (p.status === "enviado") return { cod: "postado", texto: "Postado nos Correios" + (env.codigoRastreio ? " — " + env.codigoRastreio : "") };
+  if (pg.aguardaFabrica) return { cod: "agenda", texto: "Aguardando vaga na agenda da fábrica" };
+  if (via && via.status === "cancelado") return { cod: "cancelada", texto: "Via da fábrica cancelada" };
+  if (via && VIA_NA_FABRICA.includes(via.status)) return { cod: "fabrica", texto: "Na fábrica — previsão " + dmy(via.data) };
+  if (via && !["oficina_pronto", "pronto", "entregue"].includes(via.status)) return { cod: "fabrica", texto: "Via da fábrica em " + via.status };
+  if (env.tipo === "retirada") return { cod: "retirada", texto: "Pronto para retirada na loja" };
+  if (p.status === "separado") return { cod: "etiqueta", texto: "Etiqueta gerada — falta postar" };
+  if (!pg.chaveNFe) return { cod: "nota", texto: "Falta anexar a nota fiscal" };
+  return { cod: "etiqueta_falta", texto: "Nota anexada — falta gerar a etiqueta" };
+}
+async function marcarViaEntregue(p: any, por: string, como: string) {
+  const via = await viaDoPedido(p); if (!via || via.status === "entregue" || via.status === "cancelado") return;
+  const ag = new Date().toISOString(); const { id, ...resto } = via;
+  await sb.from("ordens_servico").update({ payload: { ...resto, status: "entregue", statusEm: Date.now(), recebidoEm: Date.now(), historico: [...(resto.historico || []), { em: ag, por, acao: "Entregue (" + como + ") — Vilaça On Line" }] }, updated_at: ag }).eq("id", id);
+}
+async function atualizarRastreioPed(p: any) {
+  const j = await correiosGet("/srorastro/v1/objetos/" + p.envio.codigoRastreio + "?resultado=T");
+  const ev = (((j.objetos || [])[0] || {}).eventos || []).map((e: any) => ({ em: e.dtHrCriado, descricao: e.descricao, local: e.unidade && e.unidade.endereco ? (e.unidade.endereco.cidade + "/" + e.unidade.endereco.uf) : "" }));
+  const entregue = ev.some((e: any) => /entregue ao destinat/i.test(e.descricao || ""));
+  const novo = entregue ? "entregue" : (ev.length ? "enviado" : p.status);
+  const mudou = novo !== p.status; const ag = new Date().toISOString();
+  await sb.from("site_pedidos").update({ envio: { ...p.envio, eventos: ev }, status: novo, ...(mudou ? { historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: novo === "entregue" ? "Entregue pelos Correios" : "Postado nos Correios (objeto em trânsito)" }] } : {}), updated_at: ag }).eq("id", p.id);
+  if (novo === "entregue" && mudou) await marcarViaEntregue(p, "SISTEMA", "Correios");
+  return { eventos: ev, entregue };
+}
+async function chamarCheckout(op: string, corpo: any): Promise<any> {
+  const tk = await segredo("online_cron_token"); if (!tk) return { ok: false, erro: "token interno não configurado" };
+  const r = await fetch(Deno.env.get("SUPABASE_URL")! + "/functions/v1/online-checkout", { method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk, Authorization: "Bearer " + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, apikey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")! }, body: JSON.stringify({ op, ...corpo }) });
+  return await r.json().catch(() => ({ ok: false, erro: "sem resposta" }));
+}
+async function ligarChaveNFePed(p: any, chave: string, por: string): Promise<any> {
+  const info = chaveNFeInfo(chave); if (!info.ok) return { error: "Chave da nota inválida: " + info.erro };
+  const cfgR = await sb.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const l = ((cfgR.data?.payload?.lojas || []) as any[]).find((x: any) => x.id === p.loja_id) || {};
+  if (so(l.cnpj) && so(l.cnpj) !== info.cnpj) return { error: "Esta nota é de outro CNPJ (" + info.cnpj + "), não da loja do pedido (" + so(l.cnpj) + ")." };
+  const { data: dup } = await sb.from("site_pedidos").select("numero").eq("pagamento->>chaveNFe", so(chave)).neq("id", p.id).limit(1);
+  if (dup && dup.length) return { error: "Esta nota já está no pedido #" + dup[0].numero + "." };
+  const pg = p.pagamento || {}; const ag = new Date().toISOString();
+  await sb.from("site_pedidos").update({ pagamento: { ...pg, chaveNFe: so(chave), numeroNota: info.numero, notaFiscal: info.numero }, historico: [...(p.historico || []), { em: ag, por, acao: "Nota fiscal nº " + info.numero + " ligada ao pedido (chave da NF-e)" }], updated_at: ag }).eq("id", p.id);
+  return { ok: true, nota: info.numero };
+}
+async function gerarEtiquetaPed(p: any, por: string): Promise<any> {
+  const env = p.envio || {}; const pg = p.pagamento || {};
+  if (env.tipo !== "correios") return { error: "Este pedido é de retirada na loja." };
+  if (!PAGOS.includes(p.status) || ["enviado", "entregue"].includes(p.status)) return { error: "Pedido " + p.status + ": não gera etiqueta." };
+  if (env.codigoRastreio) return { ok: true, codigoRastreio: env.codigoRastreio };
+  if (pg.aguardaFabrica) return { error: "A peça de produção ainda não entrou na agenda da fábrica." };
+  const via = await viaDoPedido(p); if (via && !["oficina_pronto", "pronto", "entregue"].includes(via.status)) return { error: "A peça ainda está na fábrica (via em " + via.status + "). A etiqueta só sai com a via LIBERADO FÁBRICA ou PRONTO." };
+  if (!pg.chaveNFe) return { error: "Sem a nota fiscal anexada a etiqueta não é gerada. Anexe a nota do pedido." };   // R-265
+  const ag = await chamarCheckout("confAoVivo", { id: p.id }); if (!ag.ok) return { error: "Não consegui conferir o pagamento: " + (ag.erro || ag.error || "sem resposta") }; if (ag.bloqueio) return { error: ag.bloqueio };   // R-256
+  const cfgR = await sb.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const l = ((cfgR.data?.payload?.lojas || []) as any[]).find((x: any) => x.id === p.loja_id) || {};
+  const pcR = await sb.from("site_config").select("payload").eq("id", "promocao").maybeSingle(); const pk = (pcR.data?.payload?.pacote) || {};
+  const tel = so(l.telefone), telC = so((p.cliente || {}).telefone), e = env.endereco || {};
+  const corpo = { idCorreios: await segredo("correios_usuario"),
+    remetente: { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } },
+    destinatario: { nome: (p.cliente || {}).nome, cpfCnpj: (p.cliente || {}).cpf, dddCelular: telC.slice(-11, -9), celular: telC.slice(-9), email: (p.cliente || {}).email, endereco: { cep: e.cep, logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cidade: e.cidade, uf: e.uf } },
+    codigoServico: env.codigoServico, pesoInformado: String(pk.pesoG || 300), codigoFormatoObjetoInformado: "2", alturaInformada: String(pk.altura || 5), larguraInformada: String(pk.largura || 11), comprimentoInformado: String(pk.comprimento || 16),
+    cienteObjetoNaoProibido: "1", chaveNFe: String(pg.chaveNFe), numeroNotaFiscal: String(notaDe(pg) || ""), numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
+    itensDeclaracaoConteudo: (p.itens || []).slice(0, 5).map((i: any) => ({ conteudo: i.nome || "JOIA", quantidade: String(qtdDe(i)), valor: String(r2(num(i.preco))) })) };
+  const t = await correiosToken();
+  const r = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens", { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({})); if (!r.ok || !j.codigoObjeto) return { error: "Correios não gerou a etiqueta: " + JSON.stringify(j.msgs || j).slice(0, 300) };
+  await sb.from("site_pedidos").update({ envio: { ...env, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id }, status: "separado", historico: [...(p.historico || []), { em: new Date().toISOString(), por, acao: "Etiqueta gerada — rastreio " + j.codigoObjeto }], updated_at: new Date().toISOString() }).eq("id", p.id);
+  return { ok: true, codigoRastreio: j.codigoObjeto };
+}
+async function opPed(op: string, b: any, quem: string): Promise<Response> {
+  if (op === "ped_listar") {
+    const { data } = await sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,historico,loja_id,created_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
+    const out: any[] = [];
+    for (const p of data || []) { const via = await viaDoPedido(p); const pg = p.pagamento || {}; const env = p.envio || {};
+      out.push({ id: p.id, numero: p.numero, status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
+        itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null, codigoRetirada: env.codigoRetirada || null },
+        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe }, via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: situacaoPed(p, via) }); }
+    return json({ ok: true, pedidos: out });
+  }
+  const { data: p } = await sb.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle();
+  if (!p) return json({ error: "Pedido não encontrado." }, 404);
+  if (op === "ped_nota") {   // PDF ou foto da nota; bucket PRIVADO promo-notas, pasta online/
+    const mime = txt(b.mime, 40); if (!/^(application\/pdf|image\/(jpeg|png))$/.test(mime)) return json({ error: "Envie o PDF da nota (ou foto JPG/PNG)." }, 400);
+    const bin = Uint8Array.from(atob(String(b.base64 || "")), (c) => c.charCodeAt(0)); if (bin.length > 10 * 1024 * 1024) return json({ error: "Arquivo maior que 10 MB." }, 400);
+    const chave = so(b.chave || ""); if (chave) { const i = chaveNFeInfo(chave); if (!i.ok) return json({ error: "Chave da nota inválida: " + i.erro }, 400); }
+    const path = "online/" + p.numero + "/" + Date.now() + (mime === "application/pdf" ? ".pdf" : mime === "image/png" ? ".png" : ".jpg");
+    const up = await sb.storage.from("promo-notas").upload(path, bin, { contentType: mime }); if (up.error) throw up.error;
+    const ag = new Date().toISOString(); const pg = p.pagamento || {};
+    await sb.from("site_pedidos").update({ pagamento: { ...pg, notaPdf: { path, mime, nome: txt(b.nomeArquivo, 120), em: ag, por: quem, chave: chave || null } }, historico: [...(p.historico || []), { em: ag, por: quem, acao: "Nota fiscal (arquivo) anexada" }], updated_at: ag }).eq("id", p.id);
+    if (!chave) return json({ ok: true, semChave: true });
+    const { data: p2 } = await sb.from("site_pedidos").select("*").eq("id", p.id).maybeSingle(); const lig = await ligarChaveNFePed(p2 || p, chave, quem); if (lig.error) return json({ ok: true, aviso: lig.error }); return json({ ok: true, ...lig });
+  }
+  if (op === "ped_nota_chave") { const r = await ligarChaveNFePed(p, String(b.chave || ""), quem); return r.error ? json(r, 400) : json(r); }
+  if (op === "ped_nota_url") { const np = (p.pagamento || {}).notaPdf; if (!np) return json({ error: "Este pedido não tem nota anexada." }, 404); const u = await sb.storage.from("promo-notas").createSignedUrl(np.path, 600); if (u.error) throw u.error; return json({ ok: true, url: u.data.signedUrl, mime: np.mime }); }
+  if (op === "ped_etiqueta") { const r = await gerarEtiquetaPed(p, quem); return r.error ? json(r, 409) : json(r); }
+  if (op === "ped_rastrear") { if (!(p.envio || {}).codigoRastreio) return json({ error: "Sem código de rastreio." }, 400); return json({ ok: true, ...(await atualizarRastreioPed(p)) }); }
+  if (op === "ped_postado") {   // marca postado à mão (quem postou no balcão): exige a etiqueta
+    if (!(p.envio || {}).codigoRastreio || p.status !== "separado") return json({ error: "Só marca postado depois da etiqueta gerada." }, 409);
+    const ag = new Date().toISOString(); await sb.from("site_pedidos").update({ status: "enviado", historico: [...(p.historico || []), { em: ag, por: quem, acao: "Marcado como postado nos Correios" }], updated_at: ag }).eq("id", p.id); return json({ ok: true });
+  }
+  if (op === "ped_retirada") {   // a cliente lê o código na loja; a pessoa digita aqui
+    const env = p.envio || {}; if (env.tipo !== "retirada") return json({ error: "Este pedido é para envio pelos Correios." }, 409);
+    if (!["pago", "conferido", "separado"].includes(p.status)) return json({ error: "Pedido " + p.status + "." }, 409);
+    const pg = p.pagamento || {}; if (pg.aguardaFabrica) return json({ error: "A peça ainda está na agenda da fábrica." }, 409);
+    const via = await viaDoPedido(p); if (via && !["oficina_pronto", "pronto", "entregue"].includes(via.status)) return json({ error: "A peça ainda está na fábrica (via em " + via.status + ")." }, 409);
+    if (so(b.codigo) !== so(env.codigoRetirada)) return json({ error: "Código de retirada não confere." }, 409);
+    const ag = new Date().toISOString(); await sb.from("site_pedidos").update({ status: "entregue", historico: [...(p.historico || []), { em: ag, por: quem, acao: "Retirado na loja (código conferido)" }], updated_at: ag }).eq("id", p.id);
+    await marcarViaEntregue(p, quem, "retirada na loja"); return json({ ok: true });
+  }
+  return json({ error: "op desconhecida" }, 400);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "json inválido" }, 400); }
   const { op, senha } = body || {};
   try {
+    if (op === "cronRastrear") {   // R-272: chamado pelo pg_cron a cada 30 min com o token interno
+      const tk = await segredo("online_cron_token"); if (!tk || req.headers.get("x-cron-token") !== tk) return json({ error: "não autorizado" }, 401);
+      const { data: ps } = await sb.from("site_pedidos").select("*").eq("origem", "online").in("status", ["separado", "enviado"]).not("envio->>codigoRastreio", "is", null).limit(100);
+      let n = 0; for (const p of ps || []) { try { await atualizarRastreioPed(p); n++; } catch (e) { console.error("rastreio", e); } }
+      return json({ ok: true, atualizados: n, checkout: await chamarCheckout("cron", {}) });
+    }
     const { data: cfgRow } = await sb.from("gestao_config").select("payload").eq("id", "config").single();
     const config = cfgRow?.payload || {};
     const user = (Array.isArray(config.users) ? config.users : []).find((u: any) => sessaoValida(u, senha));
@@ -262,6 +416,7 @@ Deno.serve(async (req) => {
       await encerrarCampanha(c.id, "encerrada por " + quem);
       return json({ ok: true });
     }
+    if (typeof op === "string" && op.startsWith("ped_")) return await opPed(op, body, quem);
     if (op === "lives_listar" || (typeof op === "string" && op.startsWith("live_"))) return await opLive(op, body, quem, config);
     return json({ error: "op desconhecida" }, 400);
   } catch (e) {

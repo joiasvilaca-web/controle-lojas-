@@ -474,7 +474,7 @@ Deno.serve(async (req: Request) => {
         const { data } = await admin.from("ordens_servico").select("id,payload").gte("updated_at", new Date(Date.now() - 60 * 86400000).toISOString()).range(from, from + 999);
         for (const r of (data || [])) {
           const o = r.payload || {};
-          if (o.rascunho || o.status === "cancelado") continue;
+          if (o.rascunho || o.status === "cancelado" || o.onlinePedidoId) continue;   // R-272: via do Vilaça On Line fica fora dos disparos automáticos até o Felipe mandar
           const jaLog = (k: string) => (Array.isArray(o.acoesLog) ? o.acoesLog : []).some((a: any) => a && a.passo === k);
           let prontoSaldo = false;   // v27: pronto com pagamento em aberto sai sozinho
           if (o.status === "pronto" && po.prontoAuto !== true && Number(o.statusEm || 0) >= PRONTO_SALDO_DESDE && !(o.msgEnviadas && o.msgEnviadas.pronto) && !jaLog("os_pronto")) {
@@ -508,7 +508,7 @@ Deno.serve(async (req: Request) => {
         const { data } = await admin.from("ordens_servico").select("id,payload").eq("payload->>status", "pronto").range(from, from + 999);
         for (const r of (data || [])) {
           const o = r.payload || {};
-          if (o.rascunho || o.status !== "pronto") continue;
+          if (o.rascunho || o.status !== "pronto" || o.onlinePedidoId) continue;   // R-272
           const ab = o.abandono || {}, et = ab.etapas || {};
           let pago = pagoDiretoOS(o); if (o.fiadoDebitoId) pago += await fiadoPagoOS(o);
           const pz = prazoAbandono(o, agora.dia, pago);

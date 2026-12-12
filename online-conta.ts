@@ -132,7 +132,18 @@ const humano = (s: string) => { const t = String(s || "").replace(/_/g, " ").tri
 async function opEu(b: any) {
   const conta = await contaDaSessao(b.sessao); if (!conta) return { error: "sessao", sessaoExpirada: true };
   const { data: peds } = await admin.from("site_pedidos").select("token,numero,status,total,frete,itens,envio,pagamento,created_at,loja_id").eq("origem", "online").eq("conta_id", conta.id).order("created_at", { ascending: false }).limit(30);
-  const pedidos = (peds || []).map((p: any) => ({ token: p.token, numero: p.numero, status: p.status, pago: PAGOS.includes(p.status), aberto: ["reservado", "aguardando_pagamento"].includes(p.status) && !!(p.pagamento || {}).expiraEm && new Date(p.pagamento.expiraEm).getTime() > Date.now(),
+  // R-272: linha do tempo do pedido (só datas e passos; nunca nome de funcionário)
+  const dmy = (iso: string) => String(iso || "").split("-").reverse().join("/");
+  const viaStatus: Record<string, string> = {};
+  for (const p of peds || []) { const vid = (p.pagamento || {}).viaId; if (vid) { const { data: v } = await admin.from("ordens_servico").select("payload->>status as st").eq("id", vid).maybeSingle(); viaStatus[p.token] = (v && (v as any).st) || ""; } }
+  const linha = (p: any) => {
+    if (!PAGOS.includes(p.status)) return [] as any[]; const pg = p.pagamento || {}, env = p.envio || {}, st = viaStatus[p.token] || ""; const passos: any[] = [{ rot: "Pagamento confirmado", ok: true, data: pg.pagoEm ? String(pg.pagoEm).slice(0, 10) : null }];
+    if (pg.viaId || pg.aguardaFabrica) { const pronta = ["oficina_pronto", "pronto", "entregue"].includes(st); passos.push({ rot: pronta ? "Peça pronta" : "Peça sendo feita" + (pg.dataFabrica ? " — previsão " + dmy(pg.dataFabrica) : ""), ok: pronta }); }
+    if (env.tipo === "retirada") passos.push({ rot: "Retirada na loja", ok: p.status === "entregue" });
+    else { passos.push({ rot: "Enviado pelos Correios", ok: ["enviado", "entregue"].includes(p.status) }); passos.push({ rot: "Recebido", ok: p.status === "entregue" }); }
+    return passos;
+  };
+  const pedidos = (peds || []).map((p: any) => ({ linhaTempo: linha(p), token: p.token, numero: p.numero, status: p.status, pago: PAGOS.includes(p.status), aberto: ["reservado", "aguardando_pagamento"].includes(p.status) && !!(p.pagamento || {}).expiraEm && new Date(p.pagamento.expiraEm).getTime() > Date.now(),
     total: num(p.total), criadoEm: p.created_at, itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: Math.max(1, num(i.quantidade)), entrega: i.entrega })),
     producao: !!(p.envio || {}).producao, tipoEnvio: (p.envio || {}).tipo || null, rastreio: (p.envio || {}).codigoRastreio || null, codigoRetirada: ["pago", "conferido", "separado"].includes(p.status) ? (p.envio || {}).codigoRetirada || null : null }));
   let servicos: any[] = [];

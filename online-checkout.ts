@@ -444,7 +444,7 @@ async function cobrarPedido(b: any, p: any, pc: any, metodo: string) {
   return { ok: true, pago: false, pix, emAnalise: metodo === "cartao" };
 }
 async function opStatus(b: any) {
-  await expirarVencidos().catch(() => 0); await avancarFila().catch(() => 0);   // R-271: a vez da fila da live avança também enquanto alguém acompanha um pedido
+  await expirarVencidos().catch(() => 0); await avancarFila().catch(() => 0); await tentarFabrica().catch(() => 0);   // R-271 / R-272: a vez da fila da live avança também enquanto alguém acompanha um pedido
   const tokens: string[] = (Array.isArray(b.tokens) ? b.tokens : []).map((t: any) => txt(t, 64)).filter(Boolean).slice(0, 10); const cfg = await gestaoConfig(); const out: any[] = [];
   for (const tk of tokens) {
     const p = await pedidoPorToken(tk); if (!p) { out.push({ token: tk, error: "Pedido não encontrado." }); continue; }
@@ -492,7 +492,69 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const hist = [...(p.historico || []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""})` + (codigoVia ? ` — venda ${codigoVia} no PDV` : "") + (fabrica.length ? " — peça(s) de produção aguardam a agenda da fábrica" : "") }];
   const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(Math.floor(100000 + Math.random() * 900000)) } : env;
   await admin.from("site_pedidos").update({ historico: hist, envio, pagamento: { ...pg, pagoEm: new Date().toISOString(), vendaId: vendaId || null, codigoVia: codigoVia || null, aguardaFabrica: fabrica.length > 0 }, updated_at: new Date().toISOString() }).eq("id", p.id);
+  if (fabrica.length) { try { await agendarFabrica(p.id); } catch (e) { console.error("agendarFabrica", e); } }   // R-272: se falhar, fica aguardaFabrica e o status/cron tenta de novo
   return { ok: true, codigoVia };
+}
+
+// R-256 (igual à Promoção): antes de gerar etiqueta/postar, a adquirente precisa confirmar o pagamento AO VIVO. Devolve "" se está tudo certo, ou o motivo do bloqueio.
+async function conferirAoVivo(p: any): Promise<string> {
+  const pg = p.pagamento || {}; if (pg.alertaAdquirente) return "Pagamento com ALERTA da adquirente (" + (pg.alertaAdquirente.texto || "?") + "). Não poste: a diretoria precisa resolver.";
+  const pc = await promoConfig(); const g = await consultarGateway(pc, p);
+  if (!g.ok) return "Não consegui confirmar o pagamento na adquirente agora (" + g.texto + "). Tente de novo em instantes.";
+  const ag = new Date().toISOString();
+  if (!g.aprovado) { await admin.from("site_pedidos").update({ pagamento: { ...pg, adqConferidoEm: ag, adqStatus: g.texto, alertaAdquirente: { em: ag, texto: g.texto, sid: (g as any).sid ?? null } }, historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: "ALERTA na hora de postar: adquirente informa \"" + g.texto + "\" — bloqueado" }], updated_at: ag }).eq("id", p.id); return "A adquirente informa \"" + g.texto + "\" — não poste."; }
+  await admin.from("site_pedidos").update({ pagamento: { ...pg, adqConferidoEm: ag, adqStatus: g.texto } }).eq("id", p.id);
+  return "";
+}
+
+// ---------- R-272: peça de PRODUÇÃO paga → via de Pedido "E-commerce" na agenda da fábrica ----------
+// Domingo e feriado não têm vaga (mesma regra da agenda das vias). 1 E-commerce por dia e o dia ainda precisa ter vaga no grupo da agenda.
+function feriadosDoAno(y: number): string[] {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  const pascoa = new Date(Date.UTC(y, mes - 1, dia)); const off = (n: number) => { const x = new Date(pascoa); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  return ["01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "11-20", "12-25"].map((x) => y + "-" + x).concat([off(-48), off(-47), off(-2)]);
+}
+const diaFechadoFab = (iso: string, extras: string[]) => { const d = new Date(iso + "T12:00:00Z"); return d.getUTCDay() === 0 || feriadosDoAno(d.getUTCFullYear()).includes(iso) || extras.includes(iso); };
+async function agendarFabrica(pedidoId: string): Promise<{ ok: boolean; erro?: string }> {
+  const { data: p } = await admin.from("site_pedidos").select("*").eq("id", pedidoId).eq("origem", "online").maybeSingle();
+  if (!p || !PAGOS.includes(p.status)) return { ok: false, erro: "pedido não está pago" };
+  const pg = p.pagamento || {}; const fabrica = (p.itens || []).filter((i: any) => i.entrega === "producao");
+  if (!fabrica.length) return { ok: true };
+  if (pg.viaId) return { ok: true };
+  const cfg = await gestaoConfig(); const loja = (cfg.lojas || []).find((l: any) => l.id === p.loja_id) || {}; const cli = p.cliente || {}; const env = p.envio || {};
+  const tipos0: any[] = cfg.tiposServico || [];
+  const grupos = tipos0.filter((t: any) => t.grupoId && t.id !== "st_ecommerce").map((t: any) => t.grupoId); const grupo = grupos.sort((x: string, y: string) => grupos.filter((v: string) => v === y).length - grupos.filter((v: string) => v === x).length)[0] || "";
+  const { data: tipo } = await admin.rpc("online_garantir_tipo_ecommerce", { p_grupo: grupo }); if (!tipo) return { ok: false, erro: "tipo E-commerce não criado" };
+  const { data: cfg2 } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const todos: any[] = (cfg2 && cfg2.payload && cfg2.payload.tiposServico) || [];
+  const tipoAtual = todos.find((t: any) => t.id === "st_ecommerce") || tipo;
+  const idsGrupo = tipoAtual.grupoId ? todos.filter((t: any) => t.grupoId === tipoAtual.grupoId).map((t: any) => t.id) : ["st_ecommerce"];
+  const maxGrupo = tipoAtual.grupoId ? Math.max(1, ...todos.filter((t: any) => t.grupoId === tipoAtual.grupoId && t.id !== "st_ecommerce").map((t: any) => num(t.maxPorDia) || 0)) : Math.max(1, num(tipoAtual.maxPorDia) || 1);
+  const minDias = Math.max(num(tipoAtual.prazoMinimoDias) || 10, ...fabrica.map((i: any) => num(i.prazoMinDias) || 10));
+  const extras: string[] = Array.isArray(cfg.feriados) ? cfg.feriados : []; const base = new Date(hojeBR() + "T12:00:00Z"); base.setUTCDate(base.getUTCDate() + minDias);
+  const dias: string[] = []; for (let k = 0; k < 180; k++) { const iso = base.toISOString().slice(0, 10); if (!diaFechadoFab(iso, extras)) dias.push(iso); base.setUTCDate(base.getUTCDate() + 1); }
+  const ab = String(loja.abreviacao || "EC").toUpperCase(); const { data: n } = await admin.rpc("incrementar_via_sequence", { p_chave: `codigo_${ab}_pedido` }); const codigoVia = `${ab}${n}P`;
+  const viaId = "ord_online_" + String(p.numero) + "_" + Date.now().toString(36);
+  const cartao = pg.metodo === "cartao"; const valorPago = num(pg.totalCobrado) || num(p.total);
+  const itens = fabrica.map((it: any, ix: number) => ({ id: "it_" + viaId.slice(4) + "_" + ix, produto: it.nome, produtoEstoqueId: it.produtoId, quantidade: qtdDe(it), precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + (ix === 0 && !(p.itens || []).some((i: any) => i.entrega !== "producao") ? num(p.frete) / qtdDe(it) : 0)), avulso: false, tipoItem: "produto", _modo: "ok", observacaoItem: "VILAÇA ON LINE #" + p.numero }));
+  const total = cartao ? valorPago : r2(fabrica.reduce((a: number, i: any) => a + num(i.preco) * qtdDe(i), 0) + num(p.frete));
+  const forma = pg.metodo === "pix" ? "pt_pix" : ((cfg.formasPagamento || []).find((f: any) => /^CART/i.test(f.nome || "")) || {}).id || "pt_ms62v6266b21r";
+  const payload: any = { cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "", via: codigoVia, codigoVia, numeroNota: "", vendedora: "VILAÇA ON LINE", lojaId: p.loja_id,
+    descricao: "VILAÇA ON LINE #" + p.numero + " — peça de produção (feita para a cliente)", serviceTypeId: "st_ecommerce", serviceTypeName: String(tipoAtual.nome || "E-COMMERCE"), vagas: 1, status: "aguardando",
+    valorTotal: total, pagamentos: [{ data: hojeBR(), valor: total, ...(cartao ? { valorBase: total, noTotal: true } : {}), formaId: forma, parcelas: pg.parcelas || 1, pessoa: "PF", origem: "yapay", yapayToken: pg.yapayToken || null }],
+    momentoPagamento: "agora", emissaoNota: "sim", lojaNotaId: p.loja_id, localAtual: "loja", historicoLocal: [{ local: "loja", em: Date.now(), por: "VILAÇA ON LINE" }], observacoes: [], fotos: [], pesoObrigatorio: false,
+    itens, criadoEm: Date.now(), criadoPor: "VILAÇA ON LINE", origem: "online", onlinePedidoId: p.id, onlineNumero: p.numero,
+    ...(env.tipo === "correios" && env.endereco ? { enderecoEntrega: { ...env.endereco, servico: env.servico || "" } } : {}),
+    pgConfirmado: { em: new Date().toISOString(), adquirente: "Yapay", metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: valorPago, transacao: String(pg.yapayId || "") },
+    historico: [{ em: new Date().toISOString(), por: "VILAÇA ON LINE", acao: `Pedido criado pela sacola on line (#${p.numero}) — via ${codigoVia} — pagamento já confirmado na adquirente` }] };
+  const { data: r, error } = await admin.rpc("online_criar_via_fabrica", { p_id: viaId, p_payload: payload, p_tipo: "st_ecommerce", p_max: Math.max(1, num(tipoAtual.maxPorDia) || 1), p_tipos_grupo: idsGrupo, p_max_grupo: maxGrupo, p_dias: dias });
+  if (error || !r) { console.error("agendarFabrica", error); return { ok: false, erro: String((error as any)?.message || "sem data livre") }; }
+  const { data: p2 } = await admin.from("site_pedidos").select("pagamento,historico").eq("id", p.id).maybeSingle();
+  await admin.from("site_pedidos").update({ pagamento: { ...((p2 && p2.pagamento) || pg), viaId: r.id, dataFabrica: r.data, aguardaFabrica: false }, historico: [...((p2 && p2.historico) || p.historico || []), { em: new Date().toISOString(), por: "SISTEMA", acao: `Peça de produção na agenda da fábrica: entrega prevista da fábrica em ${String(r.data).split("-").reverse().join("/")} (via ${(r.ja ? "" : codigoVia)})` }], updated_at: new Date().toISOString() }).eq("id", p.id);
+  return { ok: true };
+}
+async function tentarFabrica() {
+  const { data } = await admin.from("site_pedidos").select("id").eq("origem", "online").in("status", PAGOS).eq("pagamento->>aguardaFabrica", "true").limit(10);
+  let n = 0; for (const x of data || []) { const r = await agendarFabrica(x.id).catch(() => ({ ok: false })); if (r.ok) n++; } return n;
 }
 
 // ---------- prazo vencido: confere a adquirente antes de soltar as peças ----------
@@ -569,6 +631,12 @@ Deno.serve(async (req) => {
       return json(await avisoYapay(tt));
     }
     const b = await req.json().catch(() => ({})); const op = String(b.op || "");
+    if (op === "cron" || op === "confAoVivo") {   // R-272: só o online-api / pg_cron chamam, com o token interno (guardado no banco, nunca no repositório)
+      const tk = await segredo("online_cron_token"); if (!tk || req.headers.get("x-cron-token") !== tk) return json({ error: "não autorizado" }, 401);
+      if (op === "cron") { const e = await expirarVencidos().catch(() => 0); const f = await tentarFabrica().catch(() => 0); await avancarFila().catch(() => 0); return json({ ok: true, expirados: e, fabrica: f }); }
+      const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle(); if (!p) return json({ ok: false, bloqueio: "Pedido não encontrado." });
+      return json({ ok: true, bloqueio: await conferirAoVivo(p) });
+    }
     if (op === "status") return json(await opStatus(b));
     if (!(await onlineLigado())) return json({ ligada: false, error: "A loja on line ainda não está aberta." }, 403);
     if (op === "sacola") return json(await opSacola(b));
