@@ -1,0 +1,481 @@
+// online-checkout v1 (12/12/2026, R-269) — Vilaça On Line, bloco 4: SACOLA e PAGAMENTO com várias peças. Público (sem login).
+// Atrás da chave site_config 'online'.ligada (desligada = recusa tudo, menos status e aviso da adquirente).
+// "Cada loja cobra a sua": a sacola vira UM pedido por loja (site_pedidos origem 'online', mesmo `grupo`), cada um com cobrança, frete e nota próprios.
+// Só Yapay (a Vindi tem um aviso só por conta e já aponta para a promo-api). Mesmas travas da promo-api: R-254/255/256/260 (um número de pedido novo a cada tentativa,
+// cartão recusado não cancela o pedido, nunca duas cobranças vivas, trava de 90 s, confere na adquirente antes de cobrar de novo).
+// Retirada na loja só com Pix; cartão sempre pelos Correios. Preço, estoque e frete SEMPRE calculados aqui (o navegador só pede).
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const num = (v: any) => { const n = Number(String(v ?? "").replace(",", ".")); return isFinite(n) ? n : 0; };
+const so = (v: any) => String(v ?? "").replace(/\D/g, "");
+const txt = (v: any, n = 200) => String(v ?? "").trim().slice(0, n);
+const hojeBR = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+const LOJA_EC = "loja_ec", LOJA_RJ = "loja_rj";
+const FATOR_CARTAO = 1.2;
+const cartaoDe = (v: number) => r2(num(v) * FATOR_CARTAO);
+const MAX_LINHAS = 10, MAX_QTD = 5;
+const qtdDe = (it: any) => Math.max(1, Math.floor(num(it && it.quantidade)) || 1);
+const totalCartaoPed = (p: any) => r2((p.itens || []).reduce((a: number, it: any) => a + cartaoDe(it.preco) * qtdDe(it), 0) + num(p.frete));
+const PAGOS = ["pago", "conferido", "separado", "enviado", "entregue"];
+let ipReq = "";
+
+// ---------- configuração ----------
+async function gestaoConfig(): Promise<any> { const { data } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); return (data && data.payload) || {}; }
+async function promoConfig(): Promise<any> { const { data } = await admin.from("site_config").select("payload").eq("id", "promocao").maybeSingle(); return (data && data.payload) || {}; }
+async function onlineLigado(): Promise<boolean> { const { data } = await admin.from("site_config").select("payload").eq("id", "online").maybeSingle(); return !!(data && data.payload && data.payload.ligada === true); }
+const CORREIOS_REFORMA: Record<string, string> = { correios_usuario: "correiosUsuario", correios_codigo_acesso: "correiosCodigoAcesso", correios_cartao_postagem: "correiosCartao" };
+async function segredo(chave: string): Promise<string> {
+  const { data } = await admin.from("site_segredos").select("valor").eq("chave", chave).maybeSingle();
+  if (data && data.valor) return data.valor;
+  if (CORREIOS_REFORMA[chave]) { const { data: r } = await admin.from("reforma_config").select("payload").eq("id", "segredos").maybeSingle(); return (r && r.payload && r.payload[CORREIOS_REFORMA[chave]]) || ""; }
+  return "";
+}
+// loja só vende on line se tiver Yapay configurada E testada (R-211)
+async function lojasHabilitadas(pc: any): Promise<string[]> {
+  const out: string[] = [];
+  for (const [id, l] of Object.entries<any>(pc.lojas || {})) { if (l && l.vende && l.gateway === "yapay" && l.yapayTestadoEm && await segredo("yapay_token_" + id)) out.push(id); }
+  return out.sort((a, b) => (a === LOJA_EC ? -1 : b === LOJA_EC ? 1 : 0));
+}
+const lojaNome = (cfg: any, id: string) => { const l = (cfg.lojas || []).find((x: any) => x.id === id) || {}; return String(l.nomePublico || l.nomeFantasia || l.nome || "Vilaça Joias"); };
+
+// ---------- Correios ----------
+let tokenCorreios: { token: string; exp: number } | null = null;
+async function correiosToken(): Promise<string> {
+  if (tokenCorreios && tokenCorreios.exp > Date.now() + 60e3) return tokenCorreios.token;
+  const usuario = await segredo("correios_usuario"), codigo = await segredo("correios_codigo_acesso"), cartao = await segredo("correios_cartao_postagem");
+  if (!usuario || !codigo || !cartao) throw new Error("Envio pelos Correios ainda não configurado.");
+  const r = await fetch("https://api.correios.com.br/token/v1/autentica/cartaopostagem", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(usuario + ":" + codigo) }, body: JSON.stringify({ numero: cartao }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.token) throw new Error("Correios recusou o acesso.");
+  tokenCorreios = { token: j.token, exp: j.expiraEm ? new Date(j.expiraEm).getTime() : Date.now() + 3600e3 };
+  return j.token;
+}
+async function correiosGet(path: string) {
+  const t = await correiosToken();
+  const r = await fetch("https://api.correios.com.br" + path, { headers: { Authorization: "Bearer " + t, Accept: "application/json" } });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Correios: " + JSON.stringify(j.msgs || j).slice(0, 160)); return j;
+}
+async function cotarFrete(pc: any, cepOrigem: string, cepDestino: string, valorDeclarado: number) {
+  const pk = pc.pacote || {}; const out: any[] = [];
+  for (const s of (pc.correios && pc.correios.servicos) || []) {
+    const q = `cepOrigem=${so(cepOrigem)}&cepDestino=${so(cepDestino)}`;
+    const preco = await correiosGet(`/preco/v1/nacional/${s.codigo}?${q}&psObjeto=${pk.pesoG || 300}&tpObjeto=2&comprimento=${pk.comprimento || 16}&largura=${pk.largura || 11}&altura=${pk.altura || 5}${pc.valorDeclarado ? `&servicosAdicionais=019&vlDeclarado=${r2(valorDeclarado)}` : ""}`);
+    const prazo = await correiosGet(`/prazo/v1/nacional/${s.codigo}?${q}`).catch(() => ({}));
+    let valor = num(preco.pcFinal);
+    if (pc.freteGratisAcima && valorDeclarado >= num(pc.freteGratisAcima)) valor = 0;
+    out.push({ servico: s.nome, codigo: s.codigo, valor: r2(valor), prazoDias: num(prazo.prazoEntrega) || null });
+  }
+  return out;
+}
+async function cepDaLoja(lojaId: string) { const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === lojaId) || {}; return so(l.cep); }
+
+// ---------- Yapay (mesmo comportamento da promo-api) ----------
+async function tokenWebhookYapay(): Promise<string> { let t = await segredo("yapay_webhook_token"); if (!t) { t = crypto.randomUUID().replace(/-/g, ""); await admin.from("site_segredos").upsert({ chave: "yapay_webhook_token", valor: t, updated_at: new Date().toISOString() }); } return t; }
+const yapayBase = (pc: any) => pc.yapayAmbiente === "sandbox" ? "https://api.intermediador.sandbox.yapay.com.br" : "https://api.intermediador.yapay.com.br";
+async function yapayToken(lojaId: string): Promise<string> { const t = await segredo("yapay_token_" + lojaId); if (!t) throw new Error("Pagamento desta loja ainda não configurado."); return t; }
+function yapayErro(j: any): string {
+  const er = (j && j.error_response) || {}; const l = [...(er.validation_errors || []), ...(er.general_errors || [])];
+  return l.map((e: any) => e.message_complete || e.message).filter(Boolean).join("; ") || "recusado";
+}
+const yapayTx = (j: any) => (j && j.data_response && (j.data_response.transaction || j.data_response)) || (j && j.transaction) || j || {};
+async function yapayConsultar(pc: any, lojaId: string, tokenTransacao: string) {
+  const q = "token_account=" + encodeURIComponent(await yapayToken(lojaId)) + "&token_transaction=" + encodeURIComponent(tokenTransacao);
+  const r = await fetch(yapayBase(pc) + "/api/v3/transactions/get_by_token?" + q, { headers: { Accept: "application/json" } });
+  const j = await r.json().catch(() => ({})); return { ok: r.ok, status: r.status, j };
+}
+async function yapayCobrar(pc: any, p: any, metodo: string, parcelas: number, cartao: any, fingerprint: string) {
+  const cli = p.cliente || {}; const env = p.envio || {}; const e = env.endereco || {}; const tok = await tokenWebhookYapay();
+  const corpo: any = { token_account: await yapayToken(p.loja_id), finger_print: fingerprint || undefined,
+    customer: { name: cli.nome, email: cli.email, cpf: cli.cpf, contacts: [{ type_contact: "M", number_contact: cli.telefone }],
+      addresses: e.cep ? [{ type_address: "D", postal_code: so(e.cep), street: e.logradouro, number: e.numero, completion: e.complemento || "", neighborhood: e.bairro, city: e.cidade, state: e.uf }] : undefined },
+    transaction: { order_number: "online_" + p.numero + "_" + Date.now().toString(36), customer_ip: ipReq || undefined, shipping_price: String(r2(num(p.frete))), shipping_type: env.servico || (env.tipo === "retirada" ? "Retirada" : "Frete"), max_split_transaction: String(num(pc.parcelasMax) || 1),
+      url_notification: (Deno.env.get("SUPABASE_URL") || "") + "/functions/v1/online-checkout?yapay=" + tok },
+    transaction_product: (p.itens || []).map((it: any) => ({ description: String(it.nome || "Peça").slice(0, 120), quantity: String(qtdDe(it)), price_unit: String(metodo === "cartao" ? cartaoDe(it.preco) : r2(num(it.preco))) })),
+    payment: metodo === "pix" ? { payment_method_id: "27" } : { payment_method_id: String(cartao.metodoId || "3"), split: String(parcelas), card_name: cartao.nome, card_number: so(cartao.numero), card_expdate_month: cartao.mes, card_expdate_year: cartao.ano, card_cvv: cartao.cvv } };
+  const r = await fetch(yapayBase(pc) + "/api/v3/transactions/payment", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { erro: yapayErro(j) };
+  const t = yapayTx(j); return { t, pay: t.payment || {} };
+}
+const YAPAY_APROVADA = 6; const YAPAY_NEGADA = [7, 88, 89]; const YAPAY_CONTESTADA = 24;
+const YAPAY_CANCELA_API = false;   // igual à promo-api: cancelar/estornar é no painel da adquirente
+const nomeStatusYapay = (s: number) => ({ 4: "Aguardando pagamento", 5: "Em processamento", 6: "Aprovada", 7: "Cancelada", 24: "Contestada", 87: "Em monitoramento", 88: "Reprovada", 89: "Em recuperação" } as Record<number, string>)[s] || ("código " + s);
+const METODO_CARTAO: Record<string, string> = { visa: "3", mastercard: "4", american_express: "5", elo: "16", discover: "15", jcb: "19", aura: "18", hipercard: "20", hiper: "25" };
+async function consultarGateway(pc: any, p: any) {
+  const pg = p.pagamento || {};
+  try {
+    if (pg.gateway === "yapay" && pg.yapayToken) {
+      const rr = await yapayConsultar(pc, p.loja_id, pg.yapayToken); if (!rr.ok) return { ok: false, aprovado: false, negado: false, contestado: false, texto: "Yapay não respondeu (" + rr.status + ")" };
+      const t = yapayTx(rr.j); const sid = num(t.status_id);
+      return { ok: true, aprovado: sid === YAPAY_APROVADA, negado: YAPAY_NEGADA.includes(sid), contestado: sid === YAPAY_CONTESTADA, texto: "Yapay: " + nomeStatusYapay(sid), sid };
+    }
+    return { ok: false, aprovado: false, negado: false, contestado: false, texto: "sem cobrança na adquirente" };
+  } catch (e) { return { ok: false, aprovado: false, negado: false, contestado: false, texto: "falha ao consultar: " + String((e as any)?.message || e).slice(0, 80) }; }
+}
+async function yapayCancelarTx(pc: any, lojaId: string, txId: any): Promise<{ ok: boolean; erro?: string }> {
+  if (!YAPAY_CANCELA_API) return { ok: false, erro: "cancelamento automático indisponível — cancelar/estornar no painel da adquirente" };
+  try {
+    const tk = await yapayToken(lojaId);
+    const r = await fetch(yapayBase(pc) + "/api/v3/transactions/cancel", { method: "PATCH", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_token: tk, token_account: tk, transaction_id: Number(txId) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || (j.error_response && Object.keys(j.error_response).length)) return { ok: false, erro: yapayErro(j) };
+    return { ok: true };
+  } catch (e) { return { ok: false, erro: String((e as any)?.message || e).slice(0, 120) }; }
+}
+// cancela a cobrança ATUAL só se AINDA NÃO foi paga (se já aprovou, devolve aprovado:true)
+async function cancelarCobrancaPendente(pc: any, p: any): Promise<{ ok: boolean; aprovado?: boolean; erro?: string }> {
+  const pg = p.pagamento || {};
+  if (pg.gateway === "yapay" && pg.yapayId) {
+    if (pg.yapayToken) {
+      const rr = await yapayConsultar(pc, p.loja_id, pg.yapayToken); const sid = num(yapayTx(rr.j).status_id);
+      if (rr.ok && sid === YAPAY_APROVADA) return { ok: false, aprovado: true };
+      if (rr.ok && (sid === 7 || YAPAY_NEGADA.includes(sid))) return { ok: true };
+    }
+    return await yapayCancelarTx(pc, p.loja_id, pg.yapayId);
+  }
+  return { ok: true };
+}
+
+// ---------- peças da sacola: preço, loja e estoque (sempre do servidor) ----------
+const CAMPOS = ["site", "nome", "estoquePorLoja", "fotos", "precoVenda", "vendavel", "promocao"];
+async function montarLinhas(itens: any[], pc: any, habil: string[]) {
+  const erros: string[] = []; const linhas: any[] = []; const problemas: { id: string; erro: string }[] = [];
+  const falha = (id: string, msg: string) => { erros.push(msg); problemas.push({ id, erro: msg }); };
+  if (!Array.isArray(itens) || !itens.length) return { linhas, erros: ["A sacola está vazia."] };
+  if (itens.length > MAX_LINHAS) return { linhas, erros: ["A sacola aceita até " + MAX_LINHAS + " peças diferentes."] };
+  const ids = [...new Set(itens.map((i: any) => txt(i.id, 80)))];
+  const { data: prods } = await admin.from("produtos_estoque").select("id," + CAMPOS.map((c) => `${c}:payload->${c}`).join(",")).in("id", ids);
+  const { data: res } = await admin.from("estoque_reservas").select("produto_id,loja_id,quantidade").eq("status", "ativa").in("produto_id", ids);
+  const { data: camps } = await admin.from("campanhas").select("*").eq("ativa", true);
+  const vivas = (camps || []).filter((c: any) => !c.fim || new Date(c.fim).getTime() + num(c.tolerancia_min) * 60e3 > Date.now());
+  const { data: cits } = vivas.length ? await admin.from("campanha_itens").select("*").in("campanha_id", vivas.map((c: any) => c.id)).in("produto_id", ids) : { data: [] };
+  const usados: Record<string, number> = {};   // peças já alocadas nesta sacola por produto+loja
+  for (const i of itens) {
+    const id = txt(i.id, 80); const q = Math.floor(num(i.qtd));
+    if (q < 1 || q > MAX_QTD) { falha(id, "Quantidade inválida (de 1 a " + MAX_QTD + ")."); continue; }
+    const r: any = (prods || []).find((x: any) => x.id === id); const s = (r && r.site) || {};
+    if (!r || !(s.publicado === true && r.vendavel !== false)) { falha(id, "Uma das peças não está mais à venda."); continue; }
+    const nome = String(s.nome || r.nome || "Peça"); const est = r.estoquePorLoja || {};
+    let base = num(s.preco ?? r.precoVenda); let cheio = num(s.precoDe) > base ? num(s.precoDe) : 0;
+    const pr = r.promocao, t = Date.now();
+    if (pr && !pr.encerrada && !(Date.parse(pr.inicio) > t) && !(Date.parse(pr.fim) <= t) && base > 0) {
+      const pp = pr.modo === "valor" && num(pr.valorVenda) > 0 ? Math.round(num(pr.valorVenda)) : Math.round(base * (1 - Math.min(100, Math.max(0, num(pr.desconto))) / 100));
+      if (pp > 0 && pp < base) { cheio = base; base = pp; }
+    }
+    const foto = ((s.fotos && s.fotos.length ? s.fotos : r.fotos) || []).map((f: any) => (typeof f === "string" ? f : (f && f.tipo !== "video" && !f.ocultarSite ? (f.siteUrl || f.driveUrl || f.url) : ""))).filter(Boolean)[0] || null;
+    const ci = (cits || []).find((x: any) => x.produto_id === id && x.liberado !== false && num(x.quantidade) - num(x.vendidos) > 0);
+    let linha: any = null;
+    if (ci) {
+      const restam = num(ci.quantidade) - num(ci.vendidos);
+      if (q > restam) { falha(id, "Restam só " + restam + " peça(s) na campanha de \"" + nome + "\"."); continue; }
+      if (!habil.includes(ci.loja_id)) { falha(id, "\"" + nome + "\" ainda não pode ser comprada pela loja on line."); continue; }
+      linha = { produtoId: id, nome, foto, preco: num(ci.preco_venda), precoCheio: num(ci.preco_cheio) || cheio || 0, quantidade: q, lojaId: ci.loja_id, entrega: "estoque", campanhaItemId: ci.id };
+    } else if (s.entrega === "producao") {
+      const loja = habil.includes(LOJA_EC) ? LOJA_EC : habil[0];
+      if (!loja) { falha(id, "\"" + nome + "\" ainda não pode ser comprada pela loja on line."); continue; }
+      linha = { produtoId: id, nome, foto, preco: base, precoCheio: cheio, quantidade: q, lojaId: loja, entrega: "producao", prazoMinDias: Math.max(10, Math.floor(num(s.prazoMinDias) || 10)) };
+    } else {
+      let loja = "";
+      for (const l of habil) {
+        const reservado = (res || []).filter((x: any) => x.produto_id === id && x.loja_id === l).reduce((a: number, x: any) => a + num(x.quantidade), 0);
+        const livre = Math.floor(num(est[l])) - reservado - (usados[id + "|" + l] || 0);
+        if (livre >= q) { loja = l; break; }
+      }
+      if (!loja) { falha(id, "\"" + nome + "\" esgotou."); continue; }
+      usados[id + "|" + loja] = (usados[id + "|" + loja] || 0) + q;
+      linha = { produtoId: id, nome, foto, preco: base, precoCheio: cheio, quantidade: q, lojaId: loja, entrega: "estoque" };
+    }
+    if (!(linha.preco > 0)) { falha(id, "\"" + nome + "\" está sem preço."); continue; }
+    linhas.push(linha);
+  }
+  return { linhas, erros, problemas };
+}
+// um pedido por loja; peça de produção vai em pedido à parte (2 fretes) a não ser que a cliente peça para juntar
+function agrupar(linhas: any[], misto: string) {
+  const m = new Map<string, any>();
+  for (const l of linhas) {
+    const chave = l.lojaId + (misto !== "juntar" && l.entrega === "producao" ? "|p" : "");
+    if (!m.has(chave)) m.set(chave, { chave, lojaId: l.lojaId, linhas: [] });
+    m.get(chave).linhas.push(l);
+  }
+  return [...m.values()].map((g) => ({ ...g, subtotal: r2(g.linhas.reduce((a: number, l: any) => a + l.preco * l.quantidade, 0)), producao: g.linhas.some((l: any) => l.entrega === "producao"),
+    retiradaOk: g.lojaId !== LOJA_EC && g.lojaId !== LOJA_RJ && g.linhas.every((l: any) => l.entrega === "estoque") }));
+}
+function cpfOk(c: string) {
+  c = so(c); if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false;
+  for (const n of [9, 10]) { let s = 0; for (let i = 0; i < n; i++) s += Number(c[i]) * (n + 1 - i); const d = ((s * 10) % 11) % 10; if (d !== Number(c[n])) return false; }
+  return true;
+}
+
+// ---------- ops públicas ----------
+async function opSacola(b: any) {
+  const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
+  const { linhas, erros, problemas } = await montarLinhas(b.itens, pc, habil);
+  const grupos = agrupar(linhas, String(b.misto || "separar")).map((g) => ({ chave: g.chave, lojaId: g.lojaId, lojaNome: lojaNome(cfg, g.lojaId), subtotal: g.subtotal, subtotalCartao: r2(g.linhas.reduce((a: number, l: any) => a + cartaoDe(l.preco) * l.quantidade, 0)), producao: g.producao, retiradaOk: g.retiradaOk, linhas: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, foto: l.foto, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, prazoMinDias: l.prazoMinDias || null })) }));
+  const subtotal = r2(grupos.reduce((a, g) => a + g.subtotal, 0));
+  return { ok: erros.length === 0, erros, problemas, grupos, subtotal, parcelasMax: Math.max(1, Math.min(12, Math.floor(num(pc.parcelasMax)) || 12)), misto: grupos.some((g) => g.producao) && grupos.some((g) => !g.producao && g.lojaId === (grupos.find((x) => x.producao) || {} as any).lojaId) };
+}
+async function opFrete(b: any) {
+  const cep = so(b.cep); if (cep.length !== 8) return { error: "CEP inválido." };
+  const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
+  const { linhas, erros } = await montarLinhas(b.itens, pc, habil); if (erros.length) return { error: erros[0], erros };
+  const out: any[] = [];
+  for (const g of agrupar(linhas, String(b.misto || "separar"))) {
+    const origem = await cepDaLoja(g.lojaId); if (!origem) return { error: "Loja sem CEP cadastrado." };
+    try { out.push({ chave: g.chave, lojaId: g.lojaId, lojaNome: lojaNome(cfg, g.lojaId), servicos: await cotarFrete(pc, origem, cep, g.subtotal) }); }
+    catch (e) { return { error: "Não foi possível calcular o frete agora: " + String((e as any)?.message || e).slice(0, 120) }; }
+  }
+  return { ok: true, grupos: out };
+}
+async function opReservar(b: any) {
+  const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
+  const metodo = b.metodo === "cartao" ? "cartao" : "pix"; const misto = String(b.misto || "separar");
+  const { linhas, erros } = await montarLinhas(b.itens, pc, habil); if (erros.length) return { error: erros[0], erros };
+  const c = b.cliente || {}; const cli = { nome: txt(c.nome, 80), cpf: so(c.cpf), email: txt(c.email, 120).toLowerCase(), telefone: so(c.telefone).replace(/^55(\d{11})$/, "$1") };
+  if (cli.nome.split(/\s+/).length < 2) return { error: "Informe nome e sobrenome." };
+  if (!cpfOk(cli.cpf)) return { error: "CPF inválido." };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cli.email)) return { error: "E-mail inválido." };
+  if (![10, 11].includes(cli.telefone.length)) return { error: "Telefone inválido (com DDD)." };
+  const e = b.endereco || {}; const end = { cep: so(e.cep), logradouro: txt(e.logradouro, 120), numero: txt(e.numero, 20), complemento: txt(e.complemento, 60), bairro: txt(e.bairro, 80), cidade: txt(e.cidade, 80), uf: txt(e.uf, 2).toUpperCase() };
+  const grupos = agrupar(linhas, misto); const entregas = b.entregas || {}; const pedidos: any[] = [];
+  for (const g of grupos) {
+    const en = entregas[g.chave] || {}; let envio: any; let frete = 0;
+    if (en.tipo === "retirada") {
+      if (metodo !== "pix") return { error: "Retirada na loja é só com Pix. Para cartão a entrega é pelos Correios." };
+      if (!g.retiradaOk) return { error: "A retirada na loja não está disponível para " + lojaNome(cfg, g.lojaId) + "." };
+      envio = { tipo: "retirada", lojaId: g.lojaId, lojaNome: lojaNome(cfg, g.lojaId) };
+    } else {
+      if (end.cep.length !== 8 || !end.logradouro || !end.numero || !end.bairro || !end.cidade || end.uf.length !== 2) return { error: "Confira o endereço de entrega." };
+      let servs: any[] = []; const origem = await cepDaLoja(g.lojaId); if (!origem) return { error: "Loja sem CEP cadastrado." };
+      try { servs = await cotarFrete(pc, origem, end.cep, g.subtotal); } catch (er) { return { error: "Não foi possível calcular o frete agora." }; }
+      const sv = servs.find((x) => String(x.codigo) === String(en.codigo)); if (!sv) return { error: "Escolha a forma de envio de " + lojaNome(cfg, g.lojaId) + "." };
+      frete = sv.valor; envio = { tipo: "correios", servico: sv.servico, codigoServico: sv.codigo, prazoDias: sv.prazoDias, endereco: end };
+    }
+    if (g.producao) envio.producao = true;
+    pedidos.push({ loja_id: g.lojaId, itens: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, campanhaItemId: l.campanhaItemId || null, prazoMinDias: l.prazoMinDias || null })),
+      subtotal: g.subtotal, frete, total: r2(g.subtotal + frete), envio });
+  }
+  // tempo para pagar: o menor entre as campanhas da sacola (live 5 min, promoção 15) e o padrão
+  const reservaMin = Math.max(5, Math.floor(num(pc.reservaMin)) || 15);
+  let minutos = reservaMin;
+  for (const l of linhas) if (l.campanhaItemId) { const { data: ci } = await admin.from("campanha_itens").select("campanha_id").eq("id", l.campanhaItemId).maybeSingle(); const { data: ca } = ci ? await admin.from("campanhas").select("reserva_min").eq("id", ci.campanha_id).maybeSingle() : { data: null }; if (ca && num(ca.reserva_min) > 0) minutos = Math.min(minutos, num(ca.reserva_min)); }
+  await expirarVencidos();
+  const grupo = crypto.randomUUID();
+  const { data, error } = await admin.rpc("online_reservar", { p_grupo: grupo, p_cliente: { ...cli, endereco: end.cep ? end : null }, p_minutos: minutos, p_pedidos: pedidos });
+  if (error) { const m = String(error.message || ""); const ix = m.indexOf("ERRO:"); return { error: ix >= 0 ? m.slice(ix + 5).split("\n")[0] : "Não foi possível reservar agora. Tente de novo." }; }
+  const out = (data.pedidos || []).map((x: any, i: number) => { const pd = pedidos[i]; return { token: x.token, numero: x.numero, lojaId: x.loja_id, lojaNome: lojaNome(cfg, x.loja_id), total: pd.total, totalCartao: totalCartaoPed({ itens: pd.itens, frete: pd.frete }), frete: pd.frete, retirada: pd.envio.tipo === "retirada", producao: !!pd.envio.producao }; });
+  return { ok: true, grupo, expiraEm: data.expiraEm, pedidos: out, total: r2(out.reduce((a: number, x: any) => a + x.total, 0)), totalCartao: r2(out.reduce((a: number, x: any) => a + x.totalCartao, 0)) };
+}
+async function pedidoPorToken(token: string) { const { data } = await admin.from("site_pedidos").select("*").eq("token", String(token || "")).eq("origem", "online").maybeSingle(); return data; }
+
+async function opPagar(b: any) {
+  const tokens: string[] = (Array.isArray(b.tokens) ? b.tokens : []).map((t: any) => txt(t, 64)).filter(Boolean).slice(0, 10);
+  if (!tokens.length) return { error: "Pedido não encontrado." };
+  const pc = await promoConfig(); const metodo = b.metodo === "cartao" ? "cartao" : "pix"; const resultados: any[] = [];
+  for (const tk of tokens) {
+    const p = await pedidoPorToken(tk); if (!p) { resultados.push({ token: tk, error: "Pedido não encontrado." }); continue; }
+    let r: any;
+    if (PAGOS.includes(p.status)) r = { ok: true, pago: true };
+    else if (!["reservado", "aguardando_pagamento"].includes(p.status)) r = { error: "Este pedido não pode mais ser pago (" + p.status + "). Faça a sacola de novo." };
+    else if (p.pagamento && p.pagamento.expiraEm && new Date(p.pagamento.expiraEm).getTime() < Date.now() && !(p.pagamento.metodo === "cartao" && p.pagamento.yapayId)) r = { error: "O tempo para pagar acabou. Faça a sacola de novo." };
+    else if (metodo === "cartao" && (p.envio || {}).tipo === "retirada") r = { error: "Cartão é só com entrega pelos Correios. Refaça a sacola escolhendo entrega." };
+    else {
+      const pgT = p.pagamento || {};
+      if (pgT.cobrandoEm && Date.now() - new Date(pgT.cobrandoEm).getTime() < 90e3) r = { error: "Estamos processando o seu pagamento. Aguarde alguns segundos e atualize a página — não pague de novo." };
+      else {
+        const marca = new Date().toISOString();
+        const { data: trava } = await admin.from("site_pedidos").update({ pagamento: { ...pgT, cobrandoEm: marca }, updated_at: marca }).eq("id", p.id).eq("updated_at", p.updated_at).select("id");
+        if (!trava || !trava.length) r = { error: "Estamos processando o seu pagamento. Aguarde alguns segundos e atualize a página — não pague de novo." };
+        else {
+          try { r = await cobrarPedido(b, p, pc, metodo); }
+          catch (e) { r = { error: "Não foi possível processar agora. Aguarde um instante e atualize a página antes de tentar de novo." }; console.error("cobrar", e); }
+          finally { try { const { data: d } = await admin.from("site_pedidos").select("pagamento").eq("id", p.id).maybeSingle(); const pgd = (d && d.pagamento) || {}; if (pgd.cobrandoEm === marca) { const { cobrandoEm: _c, ...resto } = pgd; await admin.from("site_pedidos").update({ pagamento: resto }).eq("id", p.id).eq("pagamento->>cobrandoEm", marca); } } catch (_e) { /* expira sozinha em 90 s */ } }
+        }
+      }
+    }
+    resultados.push({ token: tk, numero: p.numero, ...r });
+  }
+  return { ok: resultados.every((x) => x.ok), resultados };
+}
+async function cobrarPedido(b: any, p: any, pc: any, metodo: string) {
+  let tentativas: any[] = ((p.pagamento || {}).tentativas || []); const pg0 = p.pagamento || {};
+  if (metodo === "pix" && p.status === "aguardando_pagamento" && pg0.metodo === "pix" && pg0.pix && (pg0.pix.copiaCola || pg0.pix.qrImagem)) return { ok: true, pago: false, pix: pg0.pix };
+  if (p.status === "aguardando_pagamento" && pg0.yapayId) {
+    let fim = pg0.cartaoRecusado ? "recusada pela adquirente" : "cancelada para nova tentativa";
+    if (!pg0.cartaoRecusado) {
+      const g = await consultarGateway(pc, p);
+      if (g.aprovado) { await confirmarPago(p.id, "pagamento achado ao tentar de novo"); return { ok: true, pago: true }; }
+      if (!g.ok) return { error: "Não conseguimos confirmar o pagamento anterior agora. Aguarde um instante e tente de novo — assim você não é cobrado duas vezes." };
+      if (g.negado) fim = "recusada pela adquirente";
+      else {
+        if (pg0.metodo === "cartao") return { error: "Seu cartão ainda está em análise pela operadora. Aguarde a confirmação (normalmente poucos minutos) e atualize a página — não tente de novo para não ser cobrado duas vezes.", emAnalise: true };
+        const c = await cancelarCobrancaPendente(pc, p);
+        if (c.aprovado) { await confirmarPago(p.id, "pagamento achado ao tentar de novo"); return { ok: true, pago: true }; }
+        fim = c.ok ? "cancelada para nova tentativa (confirmado na adquirente)" : "trocada por nova tentativa — continua aberta na adquirente (vigiada)";
+      }
+    }
+    tentativas = [...tentativas, { em: new Date().toISOString(), metodo: pg0.metodo, yapayToken: pg0.yapayToken || null, yapayId: pg0.yapayId || null, pix: pg0.metodo === "pix" ? (pg0.pix || null) : null, fim }].slice(-20);
+  }
+  const lojaCfg = (pc.lojas || {})[p.loja_id] || {};
+  if (lojaCfg.gateway !== "yapay" || !lojaCfg.yapayTestadoEm) return { error: "Pagamento desta loja ainda não configurado." };
+  const parcelas = metodo === "cartao" ? Math.max(1, Math.min(num(b.parcelas) || 1, num(pc.parcelasMax) || 1)) : 1;
+  let cartao: any = null;
+  if (metodo === "cartao") {
+    const c = b.cartao || {}; const m = String(c.validade || "").match(/^(\d{1,2})\s*\/\s*(\d{4})$/);
+    if (!m || !so(c.numero) || !txt(c.nome, 60) || !so(c.cvv)) return { error: "Confira os dados do cartão." };
+    cartao = { nome: txt(c.nome, 60), numero: so(c.numero), mes: m[1].padStart(2, "0"), ano: m[2], cvv: so(c.cvv), metodoId: METODO_CARTAO[String(c.bandeira || "")] || "3" };
+  }
+  const rr: any = await yapayCobrar(pc, p, metodo, parcelas, cartao, txt(b.fingerprint, 200));
+  if (rr.erro) return { error: metodo === "cartao" ? "Cartão não aprovado: " + rr.erro : "Não foi possível gerar o Pix: " + rr.erro };
+  const sid = num(rr.t.status_id); const pay = rr.pay || {};
+  const a = String(pay.qrcode_path || ""), bq = String(pay.qrcode_original_path || "");
+  const img = /^https?:/i.test(a) ? a : (/^https?:/i.test(bq) ? bq : ""); const copia = [a, bq].find((x) => x && !/^https?:/i.test(x)) || "";
+  const pix = metodo === "pix" ? { copiaCola: copia, qrImagem: img } : null;
+  const pagamento = { ...(p.pagamento || {}), gateway: "yapay", metodo, parcelas, cartaoRecusado: null, tentativas, totalCobrado: metodo === "cartao" ? totalCartaoPed(p) : num(p.total), yapayToken: rr.t.token_transaction, yapayId: rr.t.transaction_id, yapayStatus: sid, pix };
+  await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento, updated_at: new Date().toISOString() }).eq("id", p.id);
+  if (sid === YAPAY_APROVADA) { await confirmarPago(p.id, "yapay aprovado na hora"); return { ok: true, pago: true }; }
+  if (metodo === "cartao" && YAPAY_NEGADA.includes(sid)) { await admin.from("site_pedidos").update({ status: "reservado", pagamento: { ...pagamento, cartaoRecusado: new Date().toISOString() }, updated_at: new Date().toISOString() }).eq("id", p.id); return { error: "O cartão foi recusado. Tente outro cartão ou o Pix." }; }
+  return { ok: true, pago: false, pix, emAnalise: metodo === "cartao" };
+}
+async function opStatus(b: any) {
+  await expirarVencidos().catch(() => 0);
+  const tokens: string[] = (Array.isArray(b.tokens) ? b.tokens : []).map((t: any) => txt(t, 64)).filter(Boolean).slice(0, 10); const cfg = await gestaoConfig(); const out: any[] = [];
+  for (const tk of tokens) {
+    const p = await pedidoPorToken(tk); if (!p) { out.push({ token: tk, error: "Pedido não encontrado." }); continue; }
+    const pg = p.pagamento || {}; const env = p.envio || {};
+    out.push({ token: tk, numero: p.numero, lojaNome: lojaNome(cfg, p.loja_id), status: p.status, pago: PAGOS.includes(p.status), total: num(p.total), frete: num(p.frete), expiraEm: pg.expiraEm || null,
+      pix: p.status === "aguardando_pagamento" && pg.metodo === "pix" ? pg.pix || null : null, recusado: !!pg.cartaoRecusado,
+      emAnalise: p.status === "aguardando_pagamento" && pg.metodo === "cartao" && !pg.cartaoRecusado, itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), preco: num(i.preco), entrega: i.entrega })),
+      envio: { tipo: env.tipo, servico: env.servico || null, prazoDias: env.prazoDias || null, producao: !!env.producao, codigoRastreio: env.codigoRastreio || null, codigoRetirada: PAGOS.includes(p.status) && ["pago", "conferido", "separado"].includes(p.status) ? env.codigoRetirada || null : null } });
+  }
+  return { ok: true, pedidos: out };
+}
+
+// ---------- pagamento confirmado → venda no PDV (só das peças que já existem) ----------
+async function confirmarPago(pedidoId: string, origem: string) {
+  const { data: p } = await admin.from("site_pedidos").update({ status: "pago", updated_at: new Date().toISOString() }).eq("id", pedidoId).eq("origem", "online").in("status", ["reservado", "aguardando_pagamento", "expirado"]).select("*").maybeSingle();
+  if (!p) return { ja: true };
+  const cfg = await gestaoConfig(); const loja = (cfg.lojas || []).find((l: any) => l.id === p.loja_id) || {};
+  const pg = p.pagamento || {}; const env = p.envio || {}; const cli = p.cliente || {};
+  const prontas = (p.itens || []).filter((i: any) => i.entrega !== "producao"); const fabrica = (p.itens || []).filter((i: any) => i.entrega === "producao");
+  const adquirente = "Yapay"; const valorPago = num(pg.totalCobrado) || num(p.total); let vendaId = "", codigoVia = "";
+  if (prontas.length) {
+    const ab = String(loja.abreviacao || "EC").toUpperCase();
+    const { data: n } = await admin.rpc("incrementar_via_sequence", { p_chave: `codigo_${ab}_venda` });
+    codigoVia = `${ab}${n}V`; vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
+    const formaId = pg.metodo === "pix" ? "pt_pix" : ((cfg.formasPagamento || []).find((f: any) => /^CART/i.test(f.nome || "")) || {}).id || "pt_ms62v6266b21r";
+    const itens: any[] = []; const consumido: Record<string, number> = {}; let primeiro = true;
+    for (const it of prontas) for (let k = 0; k < qtdDe(it); k++) {
+      itens.push({ id: "it_" + vendaId.slice(6) + "_" + itens.length, produto: it.nome, produtoEstoqueId: it.produtoId, quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + (primeiro ? num(p.frete) : 0)), avulso: false, observacaoItem: "VILAÇA ON LINE #" + p.numero, estoqueConsumidoItem: { [it.produtoId]: 1 } });
+      consumido[it.produtoId] = (consumido[it.produtoId] || 0) + 1; primeiro = false;
+    }
+    const cartao = pg.metodo === "cartao"; const totalVenda = cartao ? valorPago : r2(prontas.reduce((a: number, i: any) => a + num(i.preco) * qtdDe(i), 0) + num(p.frete));
+    const payload: any = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
+      codigoVia, criadoEm: Date.now(), criadoPor: "VILAÇA ON LINE", vendedora: "VILAÇA ON LINE", itens, estoqueConsumido: consumido, estoqueLojaId: p.loja_id, valorTotal: totalVenda, descTotalR: "",
+      ...(cartao ? { valorAVista: r2(totalVenda / FATOR_CARTAO), acrescimoCartao: r2(totalVenda - totalVenda / FATOR_CARTAO) } : {}),
+      pagamentos: [{ data: hojeBR(), valor: totalVenda, ...(cartao ? { valorBase: totalVenda, noTotal: true } : {}), formaId, parcelas: pg.parcelas || 1, pessoa: "PF", origem: "yapay", yapayToken: pg.yapayToken || null }],
+      emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", onlinePedidoId: p.id,
+      ...(env.tipo === "correios" && env.endereco ? { enderecoEntrega: { ...env.endereco, servico: env.servico || "" } } : {}),
+      pgConfirmado: { em: new Date().toISOString(), adquirente, metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: valorPago, transacao: String(pg.yapayId || "") },
+      historico: [{ em: new Date().toISOString(), por: "VILAÇA ON LINE", acao: `Venda criada pela sacola on line (pedido #${p.numero}, ${origem}) — via ${codigoVia}` },
+        { em: new Date().toISOString(), por: "YAPAY", acao: `PG — Pagamento confirmado pela adquirente: ${pg.metodo === "cartao" ? "cartão " + (pg.parcelas || 1) + "x" : "Pix"} — R$ ${valorPago.toFixed(2).replace(".", ",")}${pg.yapayId ? " — transação " + pg.yapayId : ""}` }] };
+    const { error: ev } = await admin.from("vendas_pdv").insert({ id: vendaId, payload }); if (ev) throw ev;
+    for (const [pid, q] of Object.entries(consumido)) await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "venda", p_quantidade: -q, p_usuario: "VILAÇA ON LINE", p_referencia_id: vendaId, p_observacao: "Sacola on line #" + p.numero });
+  }
+  await admin.from("estoque_reservas").update({ status: "baixada", updated_at: new Date().toISOString() }).eq("origem_tipo", "online").eq("origem_id", String(p.id)).eq("status", "ativa");
+  const hist = [...(p.historico || []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""})` + (codigoVia ? ` — venda ${codigoVia} no PDV` : "") + (fabrica.length ? " — peça(s) de produção aguardam a agenda da fábrica" : "") }];
+  const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(Math.floor(100000 + Math.random() * 900000)) } : env;
+  await admin.from("site_pedidos").update({ historico: hist, envio, pagamento: { ...pg, pagoEm: new Date().toISOString(), vendaId: vendaId || null, codigoVia: codigoVia || null, aguardaFabrica: fabrica.length > 0 }, updated_at: new Date().toISOString() }).eq("id", p.id);
+  return { ok: true, codigoVia };
+}
+
+// ---------- prazo vencido: confere a adquirente antes de soltar as peças ----------
+async function expirarVencidos() {
+  const { data } = await admin.from("site_pedidos").select("*").eq("origem", "online").in("status", ["reservado", "aguardando_pagamento"]).limit(200);
+  const vencidos = (data || []).filter((x: any) => { const pg = x.pagamento || {}; if (!pg.expiraEm) return false; const analise = pg.metodo === "cartao" && !pg.cartaoRecusado && pg.yapayId; return new Date(pg.expiraEm).getTime() + (analise ? 2 * 3600e3 : 0) < Date.now(); });
+  if (!vencidos.length) return 0; const pc = await promoConfig(); let n = 0;
+  for (const x of vencidos) {
+    if ((x.pagamento || {}).yapayId) {
+      let c: any = { ok: false }; try { c = await cancelarCobrancaPendente(pc, x); } catch (_e) { /* tenta na próxima volta */ }
+      if (c.aprovado) { try { await confirmarPago(x.id, "pagamento achado ao vencer a reserva"); } catch (e) { console.error("confirmar ao expirar", e); } continue; }
+    }
+    const { data: ok } = await admin.rpc("online_liberar", { p_pedido: x.id, p_status: "expirado" }); if (ok) n++;
+  }
+  return n;
+}
+
+// ---------- aviso da adquirente (webhook) ----------
+async function avisoYapay(tt: string) {
+  const pc = await promoConfig();
+  const { data: p } = await admin.from("site_pedidos").select("*").eq("origem", "online").eq("pagamento->>yapayToken", tt).maybeSingle();
+  if (!p) {   // cobrança que NÃO é a atual de nenhum pedido (tentativa antiga ou perdida): nunca ignora — aprovada sem dono certo = estorno/alerta
+    let ant: any = (await admin.from("site_pedidos").select("*").eq("origem", "online").contains("pagamento", { tentativas: [{ yapayToken: tt }] }).maybeSingle()).data; let t: any = null;
+    if (ant) { const rr = await yapayConsultar(pc, ant.loja_id, tt); if (rr.ok) t = yapayTx(rr.j); }
+    else for (const lj of Object.keys(pc.lojas || {}).filter((k) => ((pc.lojas || {})[k] || {}).gateway === "yapay")) {
+      try { const rr = await yapayConsultar(pc, lj, tt); const tx = yapayTx(rr.j); if (!rr.ok || !tx.transaction_id) continue; t = tx; const m = String(tx.order_number || "").match(/^online_(\d+)/); if (m) ant = (await admin.from("site_pedidos").select("*").eq("origem", "online").eq("numero", Number(m[1])).maybeSingle()).data; break; } catch (_e) { /* próxima loja */ }
+    }
+    if (!ant || !t) return { ok: true, ignorado: "pedido não achado" };
+    return await tratarExtra(pc, ant, t, tt);
+  }
+  const rr = await yapayConsultar(pc, p.loja_id, tt); const sid = num(yapayTx(rr.j).status_id);   // confere direto na adquirente
+  if (sid === YAPAY_APROVADA && p.status === "cancelado") return await tratarExtra(pc, p, yapayTx(rr.j), tt);
+  if (sid === YAPAY_APROVADA) return await confirmarPago(p.id, "aviso da Yapay");
+  if (YAPAY_NEGADA.includes(sid) && ["reservado", "aguardando_pagamento"].includes(p.status)) {
+    const ag = new Date().toISOString();
+    if ((p.pagamento || {}).metodo === "cartao") { await admin.from("site_pedidos").update({ status: "reservado", pagamento: { ...(p.pagamento || {}), cartaoRecusado: ag }, historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: "Cartão não aprovado (Yapay: " + nomeStatusYapay(sid) + ") — reserva mantida, a cliente pode tentar de novo" }], updated_at: ag }).eq("id", p.id); return { ok: true, cartaoRecusado: true }; }
+    await admin.rpc("online_liberar", { p_pedido: p.id, p_status: "cancelado" });
+  }
+  if ((sid === YAPAY_CONTESTADA || YAPAY_NEGADA.includes(sid)) && PAGOS.includes(p.status)) {
+    const ag = new Date().toISOString(); const pg = p.pagamento || {};
+    await admin.from("site_pedidos").update({ pagamento: { ...pg, adqConferidoEm: ag, adqStatus: "Yapay: " + nomeStatusYapay(sid), alertaAdquirente: { em: ag, texto: "Yapay: " + nomeStatusYapay(sid), sid } }, historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: "ALERTA: aviso da adquirente \"" + nomeStatusYapay(sid) + "\" em pedido já pago — NÃO POSTAR" }], updated_at: ag }).eq("id", p.id);
+  }
+  return { ok: true };
+}
+async function tratarExtra(pc: any, ped: any, t: any, tt: string) {
+  const ag = new Date().toISOString(); const pg = ped.pagamento || {}; const txId = String(t.transaction_id || ""); const sid = num(t.status_id);
+  const hist = [...(ped.historico || [])]; const tent: any[] = [...(pg.tentativas || [])];
+  if (sid === YAPAY_APROVADA) {
+    if (PAGOS.includes(ped.status) || ped.status === "cancelado") {
+      const c = ped.status === "cancelado" ? { ok: false, erro: "pedido cancelado — diretoria decide" } : await yapayCancelarTx(pc, ped.loja_id, txId);
+      hist.push({ em: ag, por: "SISTEMA", acao: "ALERTA: cobrança extra " + txId + " APROVADA em pedido " + (ped.status === "cancelado" ? "cancelado" : "já pago") + (c.ok ? " — estornada" : " — ESTORNAR NO PAINEL DA ADQUIRENTE (" + (c as any).erro + ")") });
+      await admin.from("site_pedidos").update({ pagamento: { ...pg, alertaAdquirente: { em: ag, texto: "cobrança extra " + txId + " aprovada — estornar", sid }, tentativas: tent }, historico: hist, updated_at: ag }).eq("id", ped.id);
+      return { ok: true, alerta: true };
+    }
+    // pedido ainda não pago e a cobrança atual não aprovou: esta passa a ser o pagamento do pedido
+    tent.push({ em: ag, metodo: pg.metodo, yapayToken: pg.yapayToken || null, yapayId: pg.yapayId || null, fim: "substituída: outra cobrança do pedido foi aprovada" });
+    await admin.from("site_pedidos").update({ pagamento: { ...pg, tentativas: tent.slice(-20), gateway: "yapay", yapayToken: t.token_transaction || tt, yapayId: t.transaction_id, yapayStatus: sid, cartaoRecusado: null, metodo: num(t.payment && t.payment.payment_method_id) === 27 ? "pix" : "cartao" }, updated_at: ag }).eq("id", ped.id);
+    return await confirmarPago(ped.id, "aviso da Yapay (cobrança " + txId + ")");
+  }
+  if (!(sid === 7 || YAPAY_NEGADA.includes(sid))) { const c = await yapayCancelarTx(pc, ped.loja_id, txId); tent.push({ em: ag, yapayToken: tt, yapayId: t.transaction_id, fim: c.ok ? "cancelada pelo sistema (não era a cobrança do pedido)" : "pendente fora do pedido — vigiada" }); await admin.from("site_pedidos").update({ pagamento: { ...pg, tentativas: tent.slice(-20) } }).eq("id", ped.id); }
+  return { ok: true, tentativa: sid };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    ipReq = String(req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+    const url = new URL(req.url);
+    if (url.searchParams.has("yapay")) {
+      const tok = await segredo("yapay_webhook_token"); if (!tok || url.searchParams.get("yapay") !== tok) return json({ error: "não autorizado" }, 401);
+      const raw = await req.text(); const f = new URLSearchParams(raw); let tt = f.get("token_transaction") || f.get("transaction[transaction_token]") || "";
+      if (!tt) { try { tt = JSON.parse(raw).token_transaction || ""; } catch (_) { /* form */ } }
+      if (!tt) return json({ ok: true, ignorado: "sem token_transaction" });
+      return json(await avisoYapay(tt));
+    }
+    const b = await req.json().catch(() => ({})); const op = String(b.op || "");
+    if (op === "status") return json(await opStatus(b));
+    if (!(await onlineLigado())) return json({ ligada: false, error: "A loja on line ainda não está aberta." }, 403);
+    if (op === "sacola") return json(await opSacola(b));
+    if (op === "frete") return json(await opFrete(b));
+    if (op === "reservar") return json(await opReservar(b));
+    if (op === "pagar") return json(await opPagar(b));
+    return json({ error: "op desconhecida" }, 400);
+  } catch (e) {
+    console.error("online-checkout", e); return json({ error: "Não foi possível agora. Tente de novo em instantes." }, 500);
+  }
+});

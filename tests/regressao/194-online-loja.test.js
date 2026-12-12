@@ -10,7 +10,7 @@ async function abrirLoja(browser, ler, url, resposta) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, locale: 'pt-BR' });
   const page = await ctx.newPage(); page.pedidos = []; page.errosJs = []; page.on('pageerror', e => page.errosJs.push(e.message));
   const html = ler('loja.html').replace('<script src="/supabase-config.js"></script>', '<script>window.SUPABASE_URL="https://fake.supabase.co";window.SUPABASE_ANON_KEY="k";</script>');
-  await page.route('http://loja.test/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: html }));
+  await page.route('http://loja.test/**', r => r.request().url().endsWith('.js') ? r.fulfill({ status: 200, contentType: 'application/javascript', body: ler('loja-sacola.js') }) : r.fulfill({ status: 200, contentType: 'text/html', body: html }));
   await page.route(/fonts\.g/, r => r.abort());
   await page.route(/functions\/v1\/online-public/, async r => { const b = JSON.parse(r.request().postData() || '{}'); page.pedidos.push(b); await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(resposta(b)) }); });
   await page.goto(url, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(600);
@@ -37,12 +37,12 @@ module.exports = { casos: [
   t.ok(page.pedidos.some(p => p.categoria === 'brincos'), 'filtro por categoria vai ao servidor');
   await page.context().close();
 } },
-{ nome: 'R-268: página da peça produção mostra o prazo e a sacola ainda não existe', bug: 'prazo da peça sob encomenda sem aparecer', rodar: async ({ browser, t, ler }) => {
+{ nome: 'R-268: página da peça produção mostra o prazo e botão da sacola', bug: 'prazo da peça sob encomenda sem aparecer', rodar: async ({ browser, t, ler }) => {
   const peca = Object.assign({}, MOCK.produtos[1], { fotos: [], descricao: 'Aliança de ouro.\n\nFeita à mão.', numerosAro: ['16', '17'], prazoMinDias: 10, personalizavel: true });
   const page = await abrirLoja(browser, ler, 'http://loja.test/loja?p=alianca-classica', () => ({ ligada: true, peca, relacionados: [] }));
   const txt = await page.locator('#app').textContent();   // textContent: innerText aplicaria o maiúsculas do CSS
   t.ok(/Aliança Clássica 4 mm/.test(txt) && /Pronta a partir de 10 dias/.test(txt) && /Aros: 16, 17/.test(txt) && /Feita à mão/.test(txt), 'nome, prazo, aros e descrição');
-  t.ok(await page.locator('button.bt[disabled]').count() === 1, 'botão da sacola desligado até o bloco 4');
+  t.ok(await page.locator('button.bt', { hasText: 'Adicionar à sacola' }).count() === 1 && await page.locator('button.bt[disabled]').count() === 0, 'botão da sacola ligado pelo bloco 4 (R-269)');
   await page.context().close();
 } },
 { nome: 'R-268: servidor público só lê, respeita a chave e deixa a Reforma de fora', bug: 'API pública gravando ou vazando custo', rodar: async ({ t, ler }) => {
