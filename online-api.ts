@@ -21,6 +21,18 @@ function sessaoValida(u: any, senha: string) {
   if (u.senha === senha && (!u.sessaoExpiraEm || Number(u.sessaoExpiraEm) > Date.now())) return true;
   return sessoesVivas(u).some((s: any) => s.token === senha);
 }
+function podeReforma(u: any) {   // mesma regra do card Serviço On Line (reforma-api)
+  const p = u.permissoes;
+  if (p && p.reforma && typeof p.reforma.ativo === "boolean") return p.reforma.ativo;
+  return u.nivel !== "oficina";
+}
+// a sessão pode ter uma loja extra autorizada pela gerência (users[].sessoes[].lojaExtra)
+function lojasDaSessao(u: any, token: string): string[] {
+  const base: string[] = Array.isArray(u?.lojas) ? u.lojas.map(String) : [];
+  const s = (Array.isArray(u?.sessoes) ? u.sessoes : []).find((x: any) => x && x.token === token);
+  const e = s && s.lojaExtra;
+  return e && e.id && Number(e.ate) > Date.now() && !base.includes(String(e.id)) ? [...base, String(e.id)] : base;
+}
 function podeSite(u: any) {
   const p = u.permissoes;
   if (p && p.site && typeof p.site.ativo === "boolean") return p.site.ativo;
@@ -319,18 +331,45 @@ async function gerarEtiquetaPed(p: any, por: string): Promise<any> {
   await sb.from("site_pedidos").update({ envio: { ...env, codigoRastreio: j.codigoObjeto, idPrePostagem: j.id }, status: "separado", historico: [...(p.historico || []), { em: new Date().toISOString(), por, acao: "Etiqueta gerada — rastreio " + j.codigoObjeto }], updated_at: new Date().toISOString() }).eq("id", p.id);
   return { ok: true, codigoRastreio: j.codigoObjeto };
 }
-async function opPed(op: string, b: any, quem: string): Promise<Response> {
-  if (op === "ped_listar") {
-    const { data } = await sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,historico,loja_id,created_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
-    const out: any[] = [];
-    for (const p of data || []) { const via = await viaDoPedido(p); const pg = p.pagamento || {}; const env = p.envio || {};
-      out.push({ id: p.id, numero: p.numero, status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
-        itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null, codigoRetirada: env.codigoRetirada || null },
-        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe }, via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: situacaoPed(p, via) }); }
-    return json({ ok: true, pedidos: out });
+type Acesso = { lojas: string[] | null; gestao: boolean; site: boolean };   // lojas null = todas (diretoria)
+const PEND_COD = ["alerta", "agenda", "nota", "etiqueta_falta", "etiqueta", "retirada"];   // o que espera ação de alguém da loja
+const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado"];
+async function pedidosVisiveis(ac: Acesso) {
+  let q = sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,loja_id,created_at,updated_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
+  if (ac.lojas) { if (!ac.lojas.length) return []; q = q.in("loja_id", ac.lojas); }
+  const { data } = await q; return data || [];
+}
+async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Response> {
+  if (op === "painel_fila") {   // R-273: fila única — só o que espera ação, já filtrado pelas lojas de quem pede
+    const cont: Record<string, number> = { alerta: 0, agenda: 0, nota: 0, etiqueta: 0, postar: 0, retirada: 0, fabrica: 0 }; const itens: any[] = [];
+    for (const p of await pedidosVisiveis(ac)) {
+      if (p.status === "entregue" || p.status === "enviado") continue;
+      const via = await viaDoPedido(p); const sit = situacaoPed(p, via);
+      const chave = sit.cod === "etiqueta_falta" ? "etiqueta" : sit.cod === "etiqueta" ? "postar" : sit.cod; if (chave in cont) cont[chave]++;
+      if (!PEND_COD.includes(sit.cod)) continue;
+      itens.push({ id: p.id, numero: p.numero, cliente: String(((p.cliente || {}).nome) || "").trim().split(/\s+/)[0] || "", loja: p.loja_id, cod: chave, texto: sit.texto, desde: (p.pagamento || {}).pagoEm || p.updated_at || p.created_at });
+    }
+    itens.sort((x, y) => (x.cod === "alerta" ? 0 : 1) - (y.cod === "alerta" ? 0 : 1) || String(x.desde).localeCompare(String(y.desde)));
+    let live: any = null;
+    if (ac.site) { const { data: lv } = await sb.from("lives").select("id,titulo,campanha_id").eq("status", "ao_vivo").maybeSingle();
+      if (lv) { let pagando = 0, fila = 0; if (lv.campanha_id) { const { data: its } = await sb.from("campanha_itens").select("id").eq("campanha_id", lv.campanha_id); const ids = (its || []).map((i: any) => i.id);
+          if (ids.length) { const { data: fs } = await sb.from("fila_compra").select("status").in("item_id", ids).in("status", ["aguardando", "processando", "na_vez"]); for (const f of fs || []) { if (f.status === "na_vez") pagando++; else fila++; } } }
+        live = { titulo: lv.titulo, pagando, fila }; } }
+    return json({ ok: true, contadores: cont, pendentes: itens.length, itens, live, gestao: ac.gestao });
   }
+  if (op === "ped_listar") {
+    const soPend = b.somentePendentes !== false; const out: any[] = [];
+    for (const p of await pedidosVisiveis(ac)) { const via = await viaDoPedido(p); const pg = p.pagamento || {}; const env = p.envio || {}; const sit = situacaoPed(p, via);
+      if (soPend && ["recebido", "postado"].includes(sit.cod)) continue;
+      out.push({ id: p.id, numero: p.numero, status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
+        itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null },
+        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe }, via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
+    return json({ ok: true, pedidos: out, gestao: ac.gestao });
+  }
+  if (SO_GESTAO.includes(op) && !ac.gestao) return json({ error: "Só a gerência ou a diretoria fazem isso." }, 403);
   const { data: p } = await sb.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle();
   if (!p) return json({ error: "Pedido não encontrado." }, 404);
+  if (ac.lojas && !ac.lojas.includes(String(p.loja_id))) return json({ error: "Este pedido é de outra loja." }, 403);
   if (op === "ped_nota") {   // PDF ou foto da nota; bucket PRIVADO promo-notas, pasta online/
     const mime = txt(b.mime, 40); if (!/^(application\/pdf|image\/(jpeg|png))$/.test(mime)) return json({ error: "Envie o PDF da nota (ou foto JPG/PNG)." }, 400);
     const bin = Uint8Array.from(atob(String(b.base64 || "")), (c) => c.charCodeAt(0)); if (bin.length > 10 * 1024 * 1024) return json({ error: "Arquivo maior que 10 MB." }, 400);
@@ -378,11 +417,14 @@ Deno.serve(async (req) => {
     const config = cfgRow?.payload || {};
     const user = (Array.isArray(config.users) ? config.users : []).find((u: any) => sessaoValida(u, senha));
     if (!user) return json({ error: "sessão expirada" }, 401);
-    if (!podeSite(user)) return json({ error: "sem permissão para o módulo Site" }, 403);
+    // R-273: o painel único (card On Line do PDV) usa só config, painel_fila e ped_*; campanhas e lives continuam exigindo o módulo Site
+    const opPainel = op === "config" || op === "painel_fila" || (typeof op === "string" && op.startsWith("ped_"));
+    if (!(podeSite(user) || (opPainel && podeReforma(user)))) return json({ error: "sem permissão para o módulo Site" }, 403);
     const quem = user.apelido || user.nome || "usuário";
     const ch = await chave();
     if (op === "config") return json({ ok: true, ...ch });
     if (!ch.painel) return json({ error: "Vilaça On Line está desligado" }, 403);
+    if (opPainel) return await opPed(op, body, quem, { lojas: user.nivel === "diretoria" ? null : lojasDaSessao(user, senha), gestao: user.nivel === "diretoria" || user.nivel === "gerente", site: podeSite(user) });
     await varrer();
 
     if (op === "listar") return json({ ok: true, campanhas: await listar(body) });
@@ -416,7 +458,6 @@ Deno.serve(async (req) => {
       await encerrarCampanha(c.id, "encerrada por " + quem);
       return json({ ok: true });
     }
-    if (typeof op === "string" && op.startsWith("ped_")) return await opPed(op, body, quem);
     if (op === "lives_listar" || (typeof op === "string" && op.startsWith("live_"))) return await opLive(op, body, quem, config);
     return json({ error: "op desconhecida" }, 400);
   } catch (e) {

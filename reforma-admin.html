@@ -297,6 +297,16 @@
   </div>
   <div class="section-label">O que está esperando você</div>
   <div id="inicioAvisos" class="avisos-ini"><div class="carregando">Carregando…</div></div>
+  <!-- R-273: fila única dos serviços on line (só com a chave online.painel ligada; a lista só abre ao tocar) -->
+  <div id="olFilaBar" class="hide" style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn btn-accent btn-sm" id="olFilaVer">Ver tudo que espera ação</button><button type="button" class="btn btn-ghost btn-sm" id="olFilaAtual">Atualizar</button></div>
+  <div id="olFila" class="hide" style="margin-top:12px;"></div>
+</div>
+
+<!-- ===== R-273: LOJA ON LINE — pedidos pagos da loja on line (veio do SITE › Pedidos on line, R-272) ===== -->
+<div class="tab-content" id="tab-lojaol">
+  <div class="page-head"><div><h1 class="page-title">Loja On Line</h1><p class="page-sub">Pedidos pagos da loja on line: fábrica, nota fiscal, etiqueta dos Correios, postado e retirada. Nada aqui manda mensagem para a cliente.</p></div></div>
+  <div class="card" style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="btn btn-accent btn-sm" id="olPedPend">Esperando ação</button><button type="button" class="btn btn-ghost btn-sm" id="olPedTodos">Ver todos</button></div>
+  <div id="olPedBox"><div class="carregando">Abra esta aba para carregar.</div></div>
 </div>
 
 <div class="tab-content" id="tab-fila">
@@ -933,11 +943,134 @@ async function carregarResumo(){
     box.innerHTML = col('servicos','Serviços', r.servico) + col('fabricacoes','Fabricações', r.fabricacao);
     box.querySelectorAll('[data-av-tab]').forEach(b=>b.addEventListener('click', ()=>{ statusSel = new Set([b.dataset.avSt]); renderChips(); setTab(b.dataset.avTab); }));
     carregarAvisoPromo(box);   // R-243: coluna Promoção (só gestão)
+    carregarAvisoOnline(box, r.total||0);   // R-273: colunas Loja On Line e Live (só com a chave ligada)
     try{ parent.postMessage({ type:'reformaResumo', modulo:'reforma', total:r.total||0 }, '*'); }catch(e){}
   }catch(e){ box.innerHTML = erroHtml(e.message); }
 }
 /* R-243: coluna "Promoção" do Início — mesmo desenho das outras; só Diretoria e Gerente (a API da promoção é da gestão). */
 let __pmIniEm = 0;
+/* ============================================================
+   R-273 (12/12, Felipe): PAINEL ÚNICO dos serviços on line. Tudo atrás da chave site_config 'online'.painel:
+   desligada, a tela Início fica idêntica. Fila única = só o que espera ação; cada linha abre a tela que já existe.
+   Nada aqui manda mensagem para a cliente.
+   ============================================================ */
+let ONLINE = { painel:false }, __olFila = null, __olFiltro = { origem:'', loja:'' }, __olSoPend = true, __olDestaque = null;
+const OL_URL = SUPABASE_URL + '/functions/v1/online-api';
+async function olApi(op, dados){
+  const r = await fetch(OL_URL, { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, senha: __senha, ...(dados||{}) }) });
+  let j = null; try{ j = await r.json(); }catch(e){}
+  if(!r.ok || !j || j.error) throw new Error((j && j.error) || 'Sem conexão.'); return j;
+}
+function olLigarPainel(){
+  const h = document.querySelector('#tab-inicio .page-title'); if(h) h.textContent = 'On Line';
+  const sub = document.querySelector('#tab-inicio .page-sub'); if(sub) sub.textContent = 'Serviço, fabricação, promoção e loja on line num painel só. Toque num número para ver o que espera você.';
+  document.getElementById('olFilaBar').classList.remove('hide');
+  document.getElementById('olFilaVer').onclick = ()=> abrirFilaUnica('');
+  document.getElementById('olFilaAtual').onclick = ()=>{ __olFila = null; document.getElementById('olFila').classList.add('hide'); carregarResumo(); };
+  document.getElementById('olPedPend').onclick = ()=>{ __olSoPend = true; renderPedOl(); };
+  document.getElementById('olPedTodos').onclick = ()=>{ __olSoPend = false; renderPedOl(); };
+}
+function olHa(iso){ const t = new Date(iso).getTime(); if(!t) return ''; const m = Math.max(0, Math.round((Date.now()-t)/60000)); return m < 60 ? 'há '+m+' min' : m < 1440 ? 'há '+Math.round(m/60)+' h' : 'há '+Math.round(m/1440)+' d'; }
+async function carregarAvisoOnline(box, totalServico){
+  if(!ONLINE.painel) return;
+  try{
+    const r = await olApi('painel_fila'); const c = r.contadores || {};
+    const lin = (k, n, txt)=>`<button type="button" class="aviso-lin ${n?'tem':''}" data-ol-go="${k}"><span>${txt}</span><b>${n}</b></button>`;
+    const col = document.createElement('div'); col.className = 'aviso-col'; col.id = 'olColLoja';
+    col.innerHTML = `<h3>Loja On Line</h3>${c.alerta?lin('alerta', c.alerta, '⚠ Alerta da adquirente'):''}${lin('nota', c.nota||0, 'Falta anexar a nota fiscal')}${lin('etiqueta', c.etiqueta||0, 'Falta gerar a etiqueta')}${lin('postar', c.postar||0, 'Falta postar')}${lin('retirada', c.retirada||0, 'Pronto para retirada')}${c.agenda?lin('agenda', c.agenda, 'Aguardando vaga na fábrica'):''}<div class="aviso-lin" style="opacity:.75"><span>Na fábrica (só para saber)</span><b>${c.fabrica||0}</b></div>`;
+    const velho = document.getElementById('olColLoja'); if(velho) velho.remove(); box.appendChild(col);
+    col.querySelectorAll('[data-ol-go]').forEach(b=>b.addEventListener('click', ()=> abrirFilaUnica('loja')));
+    const lv0 = document.getElementById('olColLive'); if(lv0) lv0.remove();
+    if(r.live){ const lv = document.createElement('div'); lv.className = 'aviso-col'; lv.id = 'olColLive';
+      lv.innerHTML = `<h3>Live</h3><button type="button" class="aviso-lin tem" id="olLiveGo"><span>Ao vivo agora — ${Number(r.live.pagando)||0} pagando, ${Number(r.live.fila)||0} na fila</span><b>●</b></button>`;
+      box.appendChild(lv); lv.querySelector('#olLiveGo').addEventListener('click', olAbrirLive); }
+    try{ parent.postMessage({ type:'reformaResumo', modulo:'reforma', total:(totalServico||0) + (Number(r.pendentes)||0) }, '*'); }catch(e){}
+  }catch(e){ /* sem acesso ou sem rede: a coluna não aparece e o resto do Início continua */ }
+}
+function olAbrirLive(){ try{ parent.postMessage({ type:'irParaModulo', alvo:'site', tab:'lives' }, '*'); }catch(e){} }
+/* Fila única: junta Serviço/Fabricação (reforma-api), Promoção (promo-api, só gestão) e Loja On Line (online-api). Só carrega ao tocar. */
+async function abrirFilaUnica(origem){
+  const box = document.getElementById('olFila'); box.classList.remove('hide'); box.innerHTML = carregandoHtml('Juntando o que espera ação…'); __olFiltro.origem = origem||'';
+  const linhas = []; const falhas = [];
+  const [rs, rp, ro] = await Promise.all([
+    api('listar', { status:['novo','aprovado','os_gerada'], tipo:'', lojaId:'', de:'', ate:'', busca:'' }).catch(e=>{ falhas.push('Serviço'); return null; }),
+    (INIT && INIT.gestao) ? pmApi('admPedidos').catch(e=>{ falhas.push('Promoção'); return null; }) : Promise.resolve(null),
+    olApi('painel_fila').catch(e=>{ falhas.push('Loja On Line'); return null; })
+  ]);
+  ((rs && rs.pedidos) || []).forEach(p=>{
+    const falta = p.status==='novo' ? 'Aguardando orçamento' : (p.aguardaCiente && p.entrega==='correios') ? 'Aprovado: falta o ciente da vendedora' : p.faltaEnvio ? 'Falta rastreio / código reverso' : '';
+    if(!falta) return;
+    linhas.push({ origem: p.tipo==='fabricacao' ? 'fabricacao' : 'servico', rot: p.tipo==='fabricacao' ? 'Fabricação' : 'Serviço', num: p.codigo||'', cliente: String((p.cliente&&p.cliente.nome)||'').split(' ')[0], loja: p.lojaId, falta, desde: p.criadoEm, alerta:false, abrir: ()=> abrirPedido(p.id) });
+  });
+  ((rp && rp.pedidos) || []).forEach(p=>{
+    const pg = p.pagamento||{}; const dup = (pg.duplicidade||[]).some(d=>!d.resolvido);
+    const col = p.status==='pago' ? 'nota' : p.status==='conferido' ? 'etiqueta' : p.status==='separado' ? 'postar' : '';
+    const falta = pg.alertaAdquirente ? '⚠ Alerta da adquirente — não postar' : dup ? '⚠ Cobrança em dobro para estornar' : col==='nota' ? 'Falta nota fiscal (financeiro)' : col==='etiqueta' ? 'Falta etiqueta / separar' : col==='postar' ? 'Falta postar / entregar' : '';
+    if(!falta || ['cancelado','expirado','entregue','enviado'].includes(p.status) && !dup && !pg.alertaAdquirente) return;
+    linhas.push({ origem:'promo', rot:'Promoção', num:'#'+p.numero, cliente: String((p.cliente&&p.cliente.nome)||'').split(' ')[0], loja: p.loja_id, falta, desde: pg.pagoEm || p.created_at, alerta: !!(pg.alertaAdquirente||dup), abrir: ()=> pmIr('pedidos', col||'nota') });
+  });
+  ((ro && ro.itens) || []).forEach(i=>{ linhas.push({ origem:'loja', rot:'Loja', num:'#'+i.numero, cliente:i.cliente||'', loja:i.loja, falta:i.texto, desde:i.desde, alerta:i.cod==='alerta', abrir: ()=>{ __olDestaque = i.id; setTab('lojaol'); } }); });
+  if(ro && ro.live) linhas.push({ origem:'live', rot:'Live', num:'', cliente:'', loja:'', falta:'Ao vivo agora — '+(Number(ro.live.pagando)||0)+' pagando, '+(Number(ro.live.fila)||0)+' na fila', desde:'', alerta:false, abrir: olAbrirLive });
+  linhas.sort((a,b)=> (a.alerta?0:1)-(b.alerta?0:1) || String(a.desde||'9').localeCompare(String(b.desde||'9')));
+  __olFila = { linhas, falhas }; desenharFilaUnica();
+}
+function desenharFilaUnica(){
+  const box = document.getElementById('olFila'); if(!__olFila) return; const f = __olFiltro;
+  const origens = [['','Tudo'],['servico','Serviço'],['fabricacao','Fabricação'],['promo','Promoção'],['loja','Loja On Line'],['live','Live']].filter(o=> !o[0] || __olFila.linhas.some(l=>l.origem===o[0]));
+  const lojas = Array.from(new Set(__olFila.linhas.map(l=>l.loja).filter(Boolean)));
+  const lista = __olFila.linhas.filter(l=> (!f.origem || l.origem===f.origem) && (!f.loja || l.loja===f.loja));
+  const cor = { servico:'#0b63d6', fabricacao:'#6b4b8a', promo:'#b54708', loja:'#1a7f37', live:'#b42318' };
+  box.innerHTML = `<div class="section-label">Fila única — ${lista.length} esperando ação</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${origens.map(o=>`<button type="button" class="btn btn-sm ${f.origem===o[0]?'btn-accent':'btn-ghost'}" data-ol-or="${o[0]}">${o[1]}</button>`).join('')}${lojas.length>1?`<select class="inp" id="olFilaLoja" style="width:auto;"><option value="">Todas as lojas</option>${lojas.map(l=>`<option value="${escapeHtml(l)}" ${f.loja===l?'selected':''}>${escapeHtml(lojaNome(l))}</option>`).join('')}</select>`:''}</div>
+    ${__olFila.falhas.length?`<div class="muted" style="margin-bottom:8px;">Não consegui carregar: ${escapeHtml(__olFila.falhas.join(', '))}.</div>`:''}
+    ${lista.length ? lista.map((l,i)=>`<div class="card ol-lin" style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;margin-bottom:6px;${l.alerta?'border-color:#b42318;':''}">
+      <span><b style="color:${cor[l.origem]||'#344054'}">${escapeHtml(l.rot)}</b> ${escapeHtml(l.num)}${l.cliente?' · '+escapeHtml(l.cliente):''}${l.loja?' · '+escapeHtml(lojaNome(l.loja)):''}<br><span>${escapeHtml(l.falta)}</span>${l.desde?` <span class="muted">· ${escapeHtml(olHa(l.desde))}</span>`:''}</span>
+      <button type="button" class="btn btn-ghost btn-sm" data-ol-ab="${__olFila.linhas.indexOf(l)}">Abrir</button></div>`).join('') : '<div class="muted">Nada esperando ação. 🎉</div>'}`;
+  box.querySelectorAll('[data-ol-or]').forEach(b=>b.addEventListener('click', ()=>{ __olFiltro.origem = b.dataset.olOr; desenharFilaUnica(); }));
+  const sl = document.getElementById('olFilaLoja'); if(sl) sl.addEventListener('change', ()=>{ __olFiltro.loja = sl.value; desenharFilaUnica(); });
+  box.querySelectorAll('[data-ol-ab]').forEach(b=>b.addEventListener('click', ()=>{ const l = __olFila.linhas[Number(b.dataset.olAb)]; if(l) l.abrir(); }));
+}
+/* Aba Loja On Line: pedidos pagos da loja on line (nota e etiqueta só gestão; vendedora vê a situação e confirma a retirada) */
+async function renderPedOl(){
+  const box = document.getElementById('olPedBox'); box.innerHTML = carregandoHtml('Buscando pedidos…'); let r;
+  document.getElementById('olPedPend').className = 'btn btn-sm ' + (__olSoPend ? 'btn-accent' : 'btn-ghost'); document.getElementById('olPedTodos').className = 'btn btn-sm ' + (__olSoPend ? 'btn-ghost' : 'btn-accent');
+  try{ r = await olApi('ped_listar', { somentePendentes: __olSoPend }); }catch(e){ box.innerHTML = erroHtml(e.message); return; }
+  const ps = r.pedidos || []; const g = !!r.gestao;
+  if(!ps.length){ box.innerHTML = `<div class="card muted">${__olSoPend ? 'Nenhum pedido esperando ação.' : 'Nenhum pedido pago ainda.'}</div>`; return; }
+  const cor = { alerta:'#b42318', nota:'#b54708', fabrica:'#6b4b8a', agenda:'#b54708', recebido:'#1a7f37', postado:'#0b63d6' };
+  box.innerHTML = ps.map(p=>{ const e = p.envio||{}, sit = p.situacao||{}, correios = e.tipo==='correios', bt = [];
+    if(g && correios && !e.codigoRastreio){ bt.push(`<button class="btn btn-ghost btn-sm" data-po="nota" data-id="${escapeHtml(p.id)}">${p.nota.arquivo?'Trocar nota':'Anexar nota'}</button>`); if(p.nota.chave) bt.push(`<button class="btn btn-accent btn-sm" data-po="etiqueta" data-id="${escapeHtml(p.id)}">Gerar etiqueta</button>`); }
+    if(p.nota.arquivo) bt.push(`<button class="btn btn-ghost btn-sm" data-po="ver-nota" data-id="${escapeHtml(p.id)}">Ver nota</button>`);
+    if(g && correios && e.codigoRastreio && p.status==='separado') bt.push(`<button class="btn btn-accent btn-sm" data-po="postado" data-id="${escapeHtml(p.id)}">Marcar postado</button>`);
+    if(correios && e.codigoRastreio) bt.push(`<button class="btn btn-ghost btn-sm" data-po="rastrear" data-id="${escapeHtml(p.id)}">Rastrear</button>`);
+    if(e.tipo==='retirada' && p.status!=='entregue') bt.push(`<button class="btn btn-accent btn-sm" data-po="retirada" data-id="${escapeHtml(p.id)}">Confirmar retirada</button>`);
+    return `<div class="card" data-ol-ped="${escapeHtml(p.id)}" style="padding:12px;margin-bottom:8px;${__olDestaque===p.id?'outline:2px solid var(--wait);':''}"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span><b>Pedido #${Number(p.numero)||0}</b> · ${escapeHtml(p.cliente||'')} · ${pmMoeda(p.total)} · ${escapeHtml(lojaNome(p.loja))}<br>
+      <span class="muted">${(p.itens||[]).map(i=>`${Number(i.quantidade)||1} × ${escapeHtml(i.nome)}${i.entrega==='producao'?' (produção)':''}`).join(' · ')}</span><br>
+      <b style="color:${cor[sit.cod]||'#344054'}">${escapeHtml(sit.texto||'')}</b>${p.via?`<br><span class="muted">Via ${escapeHtml(p.via.codigo||'')}</span>`:''}${p.nota.numero?`<br><span class="muted">Nota nº ${escapeHtml(p.nota.numero)}</span>`:''}${e.codigoRastreio?`<br><span class="muted">Rastreio ${escapeHtml(e.codigoRastreio)}</span>`:''}</span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start;">${bt.join('')}</span></div><div data-ol-form="${escapeHtml(p.id)}"></div></div>`; }).join('');
+  box.querySelectorAll('[data-po]').forEach(b=> b.addEventListener('click', ()=> acaoPedOl(b.dataset.po, b.dataset.id)));
+  if(__olDestaque){ const el = box.querySelector('[data-ol-ped="'+CSS.escape(__olDestaque)+'"]'); if(el) el.scrollIntoView({ block:'center' }); __olDestaque = null; }
+}
+function olArquivoB64(f){ return new Promise((ok, ko)=>{ const r = new FileReader(); r.onload = ()=> ok(String(r.result).split(',')[1]||''); r.onerror = ko; r.readAsDataURL(f); }); }
+async function acaoPedOl(a, id){
+  try{
+    if(a==='etiqueta'){ const r = await olApi('ped_etiqueta', { id }); showToast('Etiqueta gerada — rastreio '+r.codigoRastreio, 5000); return renderPedOl(); }
+    if(a==='postado'){ await olApi('ped_postado', { id }); showToast('Marcado como postado.'); return renderPedOl(); }
+    if(a==='rastrear'){ const r = await olApi('ped_rastrear', { id }); showToast(r.entregue ? 'Entregue.' : ((r.eventos||[]).length ? 'Em trânsito.' : 'Sem eventos ainda.')); return renderPedOl(); }
+    if(a==='ver-nota'){ const r = await olApi('ped_nota_url', { id }); window.open(r.url, '_blank', 'noopener'); return; }
+    if(a==='retirada'){ const c = prompt('Código de retirada que a cliente mostrou (6 números):'); if(!c) return; await olApi('ped_retirada', { id, codigo:c }); showToast('Retirada confirmada.'); return renderPedOl(); }
+    if(a==='nota'){
+      const alvo = document.querySelector('[data-ol-form="'+CSS.escape(id)+'"]'); if(!alvo) return;
+      alvo.innerHTML = `<div style="margin-top:10px;display:grid;gap:8px;"><label class="f">Arquivo da nota (PDF, JPG ou PNG)</label><input type="file" id="olN_f" accept="application/pdf,image/jpeg,image/png"><label class="f">Chave de acesso da NF-e (44 números)</label><input class="inp" id="olN_c" inputmode="numeric" placeholder="digite ou cole a chave"><span class="muted">Sem a chave a nota fica guardada, mas a etiqueta só sai depois que a chave for ligada.</span><div><button type="button" class="btn btn-accent btn-sm" id="olN_ok">Salvar nota</button></div></div>`;
+      alvo.querySelector('#olN_ok').addEventListener('click', async ()=>{ try{
+        const f = alvo.querySelector('#olN_f').files[0], chave = alvo.querySelector('#olN_c').value.replace(/\D/g,'');
+        if(!f && !chave){ showToast('Escolha o arquivo ou digite a chave.'); return; }
+        const r = f ? await olApi('ped_nota', { id, mime:f.type, nomeArquivo:f.name, base64: await olArquivoB64(f), chave }) : await olApi('ped_nota_chave', { id, chave });
+        showToast(r.aviso ? r.aviso : 'Nota salva.', 5000); renderPedOl();
+      }catch(e){ showToast(e.message, 5000); } });
+    }
+  }catch(e){ showToast(e.message, 5000); }
+}
 async function carregarAvisoPromo(box){
   if(!(INIT && INIT.gestao)) return;
   try{
@@ -1548,7 +1681,7 @@ function setTab(id){
     document.querySelectorAll('.tab-content').forEach(t=>t.classList.toggle('active', t.id==='tab-fila'));
     parent.postMessage({ type:'activeTab', modulo:'reforma', tabId:'pedidos' }, '*'); buscarPedidos(); return;
   }
-  if(id==='inicio') carregarResumo(); if(id==='links') carregarLinksEstat(); if(id==='promo') pmCarregar();
+  if(id==='inicio') carregarResumo(); if(id==='links') carregarLinksEstat(); if(id==='promo') pmCarregar(); if(id==='lojaol'){ if(!ONLINE.painel) return; renderPedOl(); }
   currentTab = id; document.querySelectorAll('.tab-content').forEach(t=>t.classList.toggle('active', t.id==='tab-'+id)); parent.postMessage({ type:'activeTab', modulo:'reforma', tabId:id }, '*'); if(id==='config') renderConfig(); if(id==='calc') renderCalc(); if(id==='est') buscarEstimativas(); }
 function atualizarFaixaLoja(){ const faixa = document.getElementById('lojaFaixa'); if(!faixa) return; if(window.__lojaAtual && window.__lojaAtual.nome){ faixa.style.display='block'; faixa.style.setProperty('--loja-cor', window.__lojaAtual.cor || 'var(--accent)'); faixa.textContent = window.__lojaAtual.nome; } else faixa.style.display='none'; }
 function preencherSelects(){
@@ -1569,7 +1702,9 @@ window.addEventListener('message', async ev=>{
     try{ INIT = await api('init'); }catch(e){ if(MODO_FATOR) showToast(e.message, 5000); else document.getElementById('lista').innerHTML = erroHtml(e.message); return; }
     if(MODO_FATOR){ iniciarModoFator(); return; }   // 01/12 (R-075): Calcular fator do Orçamento — só a calculadora
     preencherSelects(); renderChips();
-    const tabs = [ { id:'inicio', label:'Início', icon:'' }, { id:'pedidos', label:'Pedidos', icon:'' }, { id:'est', label:'Estimativas', icon:'' } ]; if(INIT.gestao) tabs.push({ id:'links', label:'Links (estatística)', icon:'' }); if(INIT.gestao) tabs.push({ id:'promo', label:'Promoção', icon:'' }); if(INIT.gestao) tabs.push({ id:'config', label:'Configurações', icon:'' });
+    try{ ONLINE = await olApi('config'); }catch(e){ ONLINE = { painel:false }; }   // R-273: desligado, sem permissão ou sem função = tela igual a antes
+    if(ONLINE.painel) olLigarPainel();
+    const tabs = [ { id:'inicio', label: ONLINE.painel ? 'Painel' : 'Início', icon:'' }, { id:'pedidos', label:'Pedidos', icon:'' }, ...(ONLINE.painel ? [{ id:'lojaol', label:'Loja On Line', icon:'' }] : []), { id:'est', label:'Estimativas', icon:'' } ]; if(INIT.gestao) tabs.push({ id:'links', label:'Links (estatística)', icon:'' }); if(INIT.gestao) tabs.push({ id:'promo', label:'Promoção', icon:'' }); if(INIT.gestao) tabs.push({ id:'config', label:'Configurações', icon:'' });
     parent.postMessage({ type:'tabs', modulo:'reforma', tabs, active:'inicio' }, '*'); carregarResumo();
   }
   if(d.type==='gotoTab' && d.tabId) setTab(d.tabId);

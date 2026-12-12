@@ -196,15 +196,6 @@
   <div id="mkBox"><div class="empty"><span class="ico-slot" data-ico="carrinho" data-tam="28"></span><b>Contas por loja</b>Aperte “Carregar marketplaces” para ver e editar as contas de cada loja.</div></div>
 </div>
 
-<!-- ============ PEDIDOS ON LINE (Vilaça On Line, R-272) ============ -->
-<div class="tab-content" id="tab-pedon">
-  <div class="page-head">
-    <div><h1 class="page-title">Pedidos On Line</h1><p class="page-sub">Pedidos pagos da loja on line: situação da fábrica, nota fiscal, etiqueta dos Correios, postado e recebido. Nada aqui manda mensagem para a cliente.</p></div>
-    <div class="page-actions"><button class="btn btn-ghost" id="btnPedOnAtual" onclick="renderPedOn()">Atualizar</button></div>
-  </div>
-  <div id="pedOnBox"><div class="empty"><b>Pedidos On Line</b>Carregando…</div></div>
-</div>
-
 <!-- ============ LIVES (Vilaça On Line, R-271) ============ -->
 <div class="tab-content" id="tab-lives">
   <div class="page-head">
@@ -553,48 +544,6 @@ async function listaOnline(p){
 /* ============================================================ LIVES (R-271) ============================================================ */
 const ST_LIVE = { rascunho:['Rascunho','b-info'], ao_vivo:['Ao vivo','b-danger'], encerrada:['Encerrada','b-info'] };
 let livesDados = [], liveAberta = null, livesTimer = null;
-/* ---- Pedidos On Line (R-272) ---- */
-async function renderPedOn(){
-  const box = $('#pedOnBox'); let r;
-  try{ r = await apiOnline('ped_listar'); }catch(e){ box.innerHTML = htmlErro(e.message); return; }
-  const ps = r.pedidos || [];
-  if(!ps.length){ box.innerHTML = `<div class="empty"><b>Nenhum pedido pago ainda</b>Quando uma cliente pagar na loja on line, o pedido aparece aqui.</div>`; return; }
-  const cor = { alerta:'#b42318', nota:'#b54708', fabrica:'#6b4b8a', agenda:'#b54708', recebido:'#1a7f37', postado:'#0b63d6' };
-  box.innerHTML = ps.map(p=>{ const e = p.envio||{}, sit = p.situacao||{};
-    const correios = e.tipo==='correios';
-    const bt = [];
-    if(correios && !e.codigoRastreio){ bt.push(`<button class="btn btn-ghost" data-po="nota" data-id="${escapeHtml(p.id)}">${p.nota.arquivo?'Trocar nota':'Anexar nota'}</button>`);
-      if(p.nota.chave) bt.push(`<button class="btn btn-accent" data-po="etiqueta" data-id="${escapeHtml(p.id)}">Gerar etiqueta</button>`); }
-    if(p.nota.arquivo) bt.push(`<button class="btn btn-ghost" data-po="ver-nota" data-id="${escapeHtml(p.id)}">Ver nota</button>`);
-    if(correios && e.codigoRastreio && p.status==='separado') bt.push(`<button class="btn btn-accent" data-po="postado" data-id="${escapeHtml(p.id)}">Marcar postado</button>`);
-    if(correios && e.codigoRastreio) bt.push(`<button class="btn btn-ghost" data-po="rastrear" data-id="${escapeHtml(p.id)}">Rastrear</button>`);
-    if(e.tipo==='retirada' && p.status!=='entregue') bt.push(`<button class="btn btn-accent" data-po="retirada" data-id="${escapeHtml(p.id)}">Confirmar retirada</button>`);
-    return `<div class="card" style="padding:14px;margin-bottom:10px;"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span><b>Pedido #${p.numero}</b> · ${escapeHtml(p.cliente||'')} · ${brl(p.total)} · ${nomeLoja(p.loja)}<br>
-      <span class="dica">${(p.itens||[]).map(i=>`${i.quantidade} × ${escapeHtml(i.nome)}${i.entrega==='producao'?' (produção)':''}`).join(' · ')}</span><br>
-      <b style="color:${cor[sit.cod]||'#344054'}">${escapeHtml(sit.texto||'')}</b>${p.via?`<br><span class="dica">Via ${escapeHtml(p.via.codigo||'')} · ${escapeHtml(p.via.status||'')}</span>`:''}${p.nota.numero?`<br><span class="dica">Nota nº ${escapeHtml(p.nota.numero)}</span>`:''}</span><span style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start;">${bt.join('')}</span></div></div>`; }).join('');
-  $$('#pedOnBox [data-po]').forEach(b=> b.addEventListener('click', ()=> acaoPedOn(b.dataset.po, b.dataset.id)));
-}
-function lerArquivoB64(f){ return new Promise((ok, ko)=>{ const r = new FileReader(); r.onload = ()=> ok(String(r.result).split(',')[1]||''); r.onerror = ko; r.readAsDataURL(f); }); }
-async function acaoPedOn(a, id){
-  try{
-    if(a==='etiqueta'){ const r = await apiOnline('ped_etiqueta', { id }); toast('Etiqueta gerada — rastreio '+r.codigoRastreio); return renderPedOn(); }
-    if(a==='postado'){ await apiOnline('ped_postado', { id }); toast('Marcado como postado.'); return renderPedOn(); }
-    if(a==='rastrear'){ const r = await apiOnline('ped_rastrear', { id }); toast(r.entregue?'Entregue.':((r.eventos||[]).length?'Em trânsito.':'Sem eventos ainda.')); return renderPedOn(); }
-    if(a==='ver-nota'){ const r = await apiOnline('ped_nota_url', { id }); window.open(r.url, '_blank', 'noopener'); return; }
-    if(a==='retirada'){ const c = prompt('Código de retirada que a cliente mostrou (6 números):'); if(!c) return; await apiOnline('ped_retirada', { id, codigo:c }); toast('Retirada confirmada.'); return renderPedOn(); }
-    if(a==='nota'){
-      abrirModal('Nota fiscal do pedido', `<div class="field"><label>Arquivo da nota (PDF, JPG ou PNG)</label><input type="file" id="pN_f" accept="application/pdf,image/jpeg,image/png"></div><div class="field"><label>Chave de acesso da NF-e (44 números)</label><input id="pN_c" inputmode="numeric" placeholder="digite ou cole a chave"></div><p class="dica">Sem a chave a nota fica guardada, mas a etiqueta só sai depois que a chave for ligada.</p><button class="btn btn-accent" id="pN_ok">Salvar nota</button>`);
-      $('#pN_ok').addEventListener('click', async ()=>{ try{
-        const f = $('#pN_f').files[0], chave = $('#pN_c').value.replace(/\D/g,'');
-        if(!f && !chave) return toast('Escolha o arquivo ou digite a chave.');
-        let r = {};
-        if(f) r = await apiOnline('ped_nota', { id, mime:f.type, nomeArquivo:f.name, base64:await lerArquivoB64(f), chave });
-        else r = await apiOnline('ped_nota_chave', { id, chave });
-        fecharModal(); toast(r.aviso ? r.aviso : 'Nota salva.'); renderPedOn();
-      }catch(e){ toast(e.message); } });
-    }
-  }catch(e){ toast(e.message); }
-}
 function pararLives(){ clearTimeout(livesTimer); livesTimer = null; }
 async function renderLives(){
   pararLives();
@@ -956,7 +905,6 @@ function setTab(id){
   if(id==='config'){ cfgSite = null; renderConfig(); }
   if(id==='lives') renderLives();
   else pararLives();
-  if(id==='pedon') renderPedOn();
 }
 function atualizarFaixaLoja(){ const f=$('#lojaFaixa'); if(window.__lojaAtual && window.__lojaAtual.nome){ f.style.display='block'; f.style.setProperty('--loja-cor', window.__lojaAtual.cor || 'var(--t-primary)'); f.textContent=window.__lojaAtual.nome; } else f.style.display='none'; }
 function preencherSelects(){
@@ -978,7 +926,7 @@ window.addEventListener('message', async ev=>{
     catch(e){ $('#resumoBox').innerHTML = htmlErro(e.message); return; }
     try{ ONLINE = await apiOnline('config'); }catch(e){ ONLINE = { painel:false }; }   // desligado/sem permissão/sem função: a seção nem aparece
     preencherSelects();
-    const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, ...(ONLINE.painel ? [{ id:'lives', label:'Lives' }, { id:'pedon', label:'Pedidos on line' }] : []), { id:'config', label:'Configurações' } ];
+    const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, ...(ONLINE.painel ? [{ id:'lives', label:'Lives' }] : []), { id:'config', label:'Configurações' } ];
     parent.postMessage({ type:'tabs', modulo:'site', tabs, active:'resumo' }, '*');
   }
   if(d.type==='gotoTab' && d.tabId) setTab(d.tabId);
