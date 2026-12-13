@@ -6846,9 +6846,26 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     box.innerHTML = st + (pode ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px;"><button type="button" class="btn btn-ghost" data-appm="venda">'+(a&&a.modo==='venda'?'Editar: disponível no app em vendas':'Disponível no app — em vendas')+'</button><button type="button" class="btn btn-ghost" data-appm="promocao">'+(a&&a.modo==='promocao'?'Editar: disponível no app em promoção':'Disponível no app — em promoção')+'</button>'+(a?'<button type="button" class="btn '+(on?'btn-primary':'btn-ghost')+'" id="pe_appTog" aria-pressed="'+on+'">'+(on?'● LIGADO (toque para desligar)':'○ DESLIGADO (toque para ligar)')+'</button>':'')+'</div>' : '');
     // R-333: tudo do app num lugar só (venda/promoção, valor, apelido, estoque do Ecommerce, variações, fotos, capa, Experimentar, régua, tirar do ar, arquivar)
     if(pode){ box.insertAdjacentHTML('afterbegin', '<div style="border:2px solid var(--accent,#0B6B4F);border-radius:12px;padding:10px 12px;margin:0 0 10px;"><b>APP — tudo num lugar só</b><div class="muted" style="font-size:12.5px;margin:2px 0 8px;">Venda ou promoção, valor, nome no app, estoque do Ecommerce, variações, fotos com capa, Experimentar (fundo branco), régua, girar/enquadrar, tirar do ar e arquivar.</div>'+(produto?'<button type="button" class="btn btn-primary" id="pe_appTudo">Abrir o produto no app</button>':'<span class="muted" style="font-size:12.5px;">Salve o produto primeiro; depois este botão abre tudo do app.</span>')+'</div>');
-      const bt = document.getElementById('pe_appTudo'); if(bt) bt.addEventListener('click', ()=> abrirAppEmbutido(idAtual, ()=>{ showToast('Para ver o que mudou no app aqui, feche e abra o produto de novo.'); })); }
+      const bt = document.getElementById('pe_appTudo'); if(bt) bt.addEventListener('click', ()=> abrirAppEmbutido(idAtual, recarregarDoApp)); }
     box.querySelectorAll('[data-appm]').forEach(b=>b.addEventListener('click', ()=>abrirAppProduto(b.dataset.appm)));
     const tg = document.getElementById('pe_appTog'); if(tg) tg.addEventListener('click', ()=>{ d.appDisp = { ...d.appDisp, ativo: !on }; renderAppProduto(); recalcularTipoVenda(); showToast(on ? 'Desligado: sai do app e o balcão volta à regra antiga. Clique em Salvar alterações.' : 'Ligado. Clique em Salvar alterações.'); });
+  }
+  // R-334: ao fechar o editor do app, traz do banco o que ele mudou (valor/marcação, estoque do Ecommerce, variações),
+  // senão o "Salvar alterações" do cadastro gravaria por cima os valores antigos
+  async function recarregarDoApp(){
+    try{
+      const r = await gatewayCall({ op:'selectOne', table:'produtos_estoque', params:{ column:'id', value:idAtual } });
+      const f = r && r.data && r.data.payload; if(!f) return;
+      const ecNovo = Number((f.estoquePorLoja||{}).loja_ec)||0;
+      if(produto){ produto.estoquePorLoja = { ...(produto.estoquePorLoja||{}), loja_ec: ecNovo }; produto.appDisp = f.appDisp || null; produto.varLoja = { ...(produto.varLoja||{}) }; if(f.varLoja && f.varLoja.loja_ec) produto.varLoja.loja_ec = f.varLoja.loja_ec; else delete produto.varLoja.loja_ec; }
+      d.estoquePorLoja.loja_ec = ecNovo;
+      const inp = document.getElementById('pe_est_loja_ec'); if(inp) inp.value = ecNovo;
+      d.appDisp = f.appDisp ? JSON.parse(JSON.stringify(f.appDisp)) : null;
+      if(!d.varLoja) d.varLoja = {};
+      if(f.varLoja && Array.isArray(f.varLoja.loja_ec)) d.varLoja.loja_ec = JSON.parse(JSON.stringify(f.varLoja.loja_ec)); else delete d.varLoja.loja_ec;
+      renderAppProduto(); try{ renderVarLoja(); }catch(e){} try{ recalcularTipoVenda(); }catch(e){}
+      showToast('Atualizado com o que foi feito no app.');
+    }catch(e){ console.error('recarregar do app', e); showToast('Feche e abra o produto de novo antes de salvar (não consegui atualizar o que mudou no app).'); }
   }
   function abrirAppProduto(modo){
     const a = d.appDisp || {};

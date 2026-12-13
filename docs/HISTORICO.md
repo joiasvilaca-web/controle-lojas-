@@ -740,3 +740,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 13/12 R-331: variações acompanham pedido/O.S., transferências e ajustes (banco cria/zera/marca pendência).
 - 13/12 R-332: ícones desenhados (SVG) nos cards de categoria da página do cliente.
 - 13/12 R-333: editor único do produto no app (venda/promo, valor, apelido, Ecommerce, variações, fotos, capa, Experimentar tratado, enquadrar, arquivar), aberto do Cadastro, On Line e Produtos do App; idioma no rastreio dos Correios.
+- 13/12 R-334: cadastro recarrega o que o editor do app mudou ao fechar (evita regravar estoque/valor antigos).
