@@ -1,3 +1,4 @@
+// insumos-api v26 (13/12, R-312): resumoVia devolve `terceirizado` (tag na Oficina).
 // insumos-api v21 (13/12, Felipe — REGRAS.md R-311): link da via para FÁBRICA TERCEIRIZADA. op `viaLink` (com sessão, quem vê as vias) cria/reaproveita
 //   um link de 30 dias (tabela via_links); `viaLinkRevogar` desativa; `viaPublica` (SEM sessão, só com o token) devolve o cartão da via para quem é de fora:
 //   código, tipo, entrega (1 dia antes), descrição, informação interna, itens, observações e fotos — NUNCA valores, pagamento, cliente, telefone, CPF ou vendedora.
@@ -581,6 +582,7 @@ Deno.serve(async (req: Request) => {
       const v: any = { id: r.id, codigoVia: o.codigoVia || o.via || "", via: o.via || "", numero: o.numero || "", cliente: o.cliente || "", telefone: o.telefone || "",
         lojaId: o.lojaId || "", serviceTypeId: o.serviceTypeId || "",
         serviceTypeName: o.serviceTypeName || "", data: o.data || "", status: o.status || "", descricao: o.descricao || "", infoInterna: o.infoInterna || "", localAtual: o.localAtual || "loja",
+        terceirizado: o.terceirizado ? { nome: String(o.terceirizado.nome || ""), retorno: !!o.terceirizado.retorno, pronto: !!o.terceirizado.pronto } : null,   // R-312
         criadoEm: o.criadoEm || null, pesoObrigatorio: !!o.pesoObrigatorio, vendedora: o.vendedora || "", encaixe: !!o.encaixe, finalidade: finalidadeDoTipo(o.serviceTypeName || ""), itens, fotos,
         observacoes: obs.map((x: any) => ({ id: x.id, nome: x.nome, descricao: x.descricao, criadoEm: x.criadoEm, ciente: !!x.ciente, cienteNome: x.cienteNome || null, avisaLoja: (x.notificarPara || []).length > 0, origem: x.origem || "" })),
         historicoOficina: Array.isArray(o.historicoOficina) ? o.historicoOficina.slice(-20) : [],

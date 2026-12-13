@@ -712,3 +712,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **App do cliente (13/12, R-307 a R-310):** ícones planos (sem vidro) e botão verde dos grupos; Vilacinha do cliente em `cli/vilacinha.js` (home, loja, live, conta) com novidades; Live na Configuração do site (`cli/config-live.js`), peça paga some da /live, live do painel vem primeiro; grupos em linhas na configuração. Funções: online-checkout, online-public, vilacinha-cliente. Teste 225.
 
 - **Via para fábrica terceirizada (13/12, R-311):** insumos-api v21 (`viaLink`/`viaLinkRevogar`/`viaPublica`), tabela `via_links` (real e teste), `via-fabrica.html`, botão na via do card FÁBRICA. Sem valores e sem dados do cliente. Teste 226.
+
+- **O.S. Terceirizada, parte 1 (13/12, R-312):** função `terceirizada-api` (terceirizados, lotes, envio com foto/texto, pendência automática, despachar, receber), tabelas `terceirizados`, `terc_lotes`, `terc_itens`, `terc_pagamentos`, `terc_links` (real e teste), `os-terceirizada.html`, card no ADM, tag na Oficina (`insumos-api` v26).
