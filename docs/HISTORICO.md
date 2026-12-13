@@ -718,3 +718,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **O.S. Terceirizada, partes 2–4 (13/12, R-313):** link público do terceirizado (`terc.html`), pronto com valor, despacho dele (código reverso/em mãos), ver meus dados, valores e pagamento nos Gastos (Ecommerce), etiqueta Correios (mais barata, seguro, declaração de conteúdo) e entrega em mãos; cadastro com apelido e CPF.
 
 - **Produtos do App (13/12, R-314):** card PRODUTOS DO APP (APP VENDA/APP PROMOÇÃO, fotos com tratamento perguntado, foto do Experimentar, régua em cm); tabela `app_produtos`.
+
+- **Terceirizado, fotos e link direto (13/12, R-315):** fotos da via visíveis na página dele; envio do link pela Meta (modelo de Utilidade `terc_link`).

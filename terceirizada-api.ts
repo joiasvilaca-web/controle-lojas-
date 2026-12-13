@@ -529,6 +529,58 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, via: { codigo: v.codigo }, lote: await carregarLote(lote.id) });
     }
 
+    // ===== R-315: link direto pelo WhatsApp oficial (Meta), modelo de UTILIDADE curto — só o link =====
+    if (op === "modeloSolicitar" || op === "linkEnviar") {
+      const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), waba = Deno.env.get("WHATSAPP_WABA_ID"), pid = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
+      const G = "https://graph.facebook.com/v21.0";
+      const metaLista = async () => { if (!tk || !waba) return null; const r = await fetch(`${G}/${waba}/message_templates?limit=200&fields=name,status,category,rejected_reason`, { headers: { Authorization: "Bearer " + tk } }); const j: any = await r.json().catch(() => ({})); return r.ok && Array.isArray(j.data) ? j.data : null; };
+      const lerModelo = async () => (await admin.from("meta_modelos").select("*").eq("chave", "terc_link").maybeSingle()).data;
+      const sincronizaModelo = async () => {   // promove a versão aprovada (mesma lógica da tela Modelos de mensagem)
+        const m = await lerModelo(); if (!m) return null; const lista = await metaLista(); if (!lista) return m;
+        const por: Record<string, any> = {}; for (const t of lista) por[t.name] = t;
+        const upd: any = {}; const r = m.rascunho_nome && por[m.rascunho_nome];
+        if (r) { if (r.status === "APPROVED") Object.assign(upd, { nome_template: m.rascunho_nome, corpo: m.rascunho_corpo, categoria: r.category || m.categoria, status: "APPROVED", botao_dinamico: !!m.rascunho_botao_dinamico, rascunho_botao_dinamico: false, rascunho_nome: null, rascunho_corpo: null, rascunho_status: null, rascunho_motivo: null }); else if (r.status !== m.rascunho_status) Object.assign(upd, { rascunho_status: r.status, rascunho_motivo: r.status === "REJECTED" ? String(r.rejected_reason || "") : null }); }
+        if (Object.keys(upd).length) { upd.atualizado_em = new Date().toISOString(); await admin.from("meta_modelos").update(upd).eq("chave", "terc_link"); return await lerModelo(); }
+        return m;
+      };
+      if (op === "modeloSolicitar") {
+        if (!podePagar) return erro("Só a diretoria solicita a aprovação do modelo.", 403);
+        if (!tk || !waba) return erro("Faltam as chaves da Meta no servidor.", 409);
+        const ex = await sincronizaModelo();
+        if (ex && ex.status === "APPROVED") return json({ ok: true, status: "APPROVED" });
+        if (ex && ex.rascunho_nome && ["PENDING", "IN_APPEAL"].includes(String(ex.rascunho_status))) return json({ ok: true, status: "PENDING", nome: ex.rascunho_nome });
+        const lista = (await metaLista()) || []; let maior = 0;
+        for (const t of lista) { const mm = String(t.name).match(/^terc_link_v(\d+)$/); if (mm) maior = Math.max(maior, Number(mm[1])); }
+        const nome = "terc_link_v" + (maior + 1);
+        const corpo = "Olá, {{1}}. As peças da Vilaça Joias para você estão no link abaixo.";
+        const extras = [{ type: "BUTTONS", buttons: [{ type: "URL", text: "Abrir peças", url: "https://vilaca.app/terc.html?t={{1}}", example: "https://vilaca.app/terc.html?t=exemplo123" }] }];
+        const components = [{ type: "BODY", text: corpo, example: { body_text: [["Antonio"]] } }, { type: "BUTTONS", buttons: [{ type: "URL", text: "Abrir peças", url: "https://vilaca.app/terc.html?t={{1}}", example: ["https://vilaca.app/terc.html?t=exemplo123"] }] }];
+        const r = await fetch(`${G}/${waba}/message_templates`, { method: "POST", headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ name: nome, language: "pt_BR", category: "UTILITY", components }) });
+        const j: any = await r.json().catch(() => ({}));
+        if (!r.ok || !j.id) { const e = j && j.error; return erro("A Meta recusou: " + String((e && (e.error_user_msg || e.error_user_title || e.message)) || r.status).slice(0, 300), 409); }
+        const linha = { rascunho_nome: nome, rascunho_corpo: corpo, rascunho_status: String(j.status || "PENDING"), rascunho_motivo: null, rascunho_botao_dinamico: true, atualizado_em: new Date().toISOString() };
+        if (ex) await admin.from("meta_modelos").update(linha).eq("chave", "terc_link");
+        else await admin.from("meta_modelos").insert({ chave: "terc_link", local_nome: "Link do terceirizado", descricao: "Envia só o link das peças ao terceirizado (O.S. Terceirizada). Pede Utilidade (mais barata).", nome_template: "terc_link_v0", categoria: "UTILITY", corpo: "Olá, {{1}}. Segue o link.", exemplos: ["Antonio"], variaveis: ["Nome do terceirizado"], status: "PENDING", ordem: 90, extras, botao_dinamico: true, ...linha });
+        return json({ ok: true, status: linha.rascunho_status, nome });
+      }
+      // linkEnviar
+      const lote = await carregarLote(texto(p.loteId, 80));
+      if (!lote) return erro("Lote não encontrado.", 404);
+      const m = await sincronizaModelo();
+      if (!m || m.status !== "APPROVED") return erro("O modelo do WhatsApp ainda não foi aprovado pela Meta. Use \"Enviar no WhatsApp\" manual por enquanto.", 409);
+      if (!tk || !pid) return erro("API oficial sem token configurado.", 409);
+      const { data: t } = await admin.from("terceirizados").select("nome,apelido,telefone").eq("id", lote.terceirizado_id).maybeSingle();
+      const fone = so(t && t.telefone); if (fone.length < 10) return erro("O terceirizado está sem telefone válido.", 409);
+      const { data: ex2 } = await admin.from("terc_links").select("token").eq("lote_id", lote.id).eq("revogado", false).limit(1);
+      let token = ex2 && ex2[0] && ex2[0].token;
+      if (!token) { token = novoToken(); const { error } = await admin.from("terc_links").insert({ token, terceirizado_id: lote.terceirizado_id, lote_id: lote.id, criado_em: new Date().toISOString() }); if (error) throw error; }
+      const nomeT = String((t && (t.apelido || String(t.nome).split(" ")[0])) || "").toLowerCase().replace(/(^|\s)\S/g, (c: string) => c.toUpperCase()) || "tudo bem";
+      const r = await fetch(`${G}/${pid}/messages`, { method: "POST", headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: "55" + fone, type: "template", template: { name: m.nome_template, language: { code: "pt_BR" }, components: [{ type: "body", parameters: [{ type: "text", text: nomeT }] }, { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: token }] }] } }) });
+      const j: any = await r.json().catch(() => ({}));
+      if (!r.ok || !(j.messages && j.messages[0])) { const e = j && j.error; return erro("Meta: " + String((e && (e.error_user_msg || e.message)) || r.status).slice(0, 200), 502); }
+      return json({ ok: true, enviado: true, para: "55" + fone.slice(0, 2) + "*****" + fone.slice(-4) });
+    }
+
     // ===== R-313: link do lote, valores, avisos, pagamento (Gastos) e etiqueta =====
     if (op === "linkLote") {
       const lote = await carregarLote(texto(p.loteId, 80));
@@ -537,7 +589,7 @@ Deno.serve(async (req: Request) => {
       let token = ex && ex[0] && ex[0].token;
       if (!token) { token = novoToken(); const { error } = await admin.from("terc_links").insert({ token, terceirizado_id: lote.terceirizado_id, lote_id: lote.id, criado_em: new Date().toISOString() }); if (error) throw error; }
       const { data: t } = await admin.from("terceirizados").select("nome,apelido,telefone").eq("id", lote.terceirizado_id).maybeSingle();
-      return json({ ok: true, url: "https://vilaca.app/terc.html?t=" + token, nome: (t && (t.apelido || t.nome)) || "", telefone: podeValores && t ? t.telefone : "" });
+      return json({ ok: true, loteId: lote.id, url: "https://vilaca.app/terc.html?t=" + token, nome: (t && (t.apelido || t.nome)) || "", telefone: podeValores && t ? t.telefone : "" });
     }
     if (op === "itemValor") {
       if (!podeValores) return erro("Só a diretoria e a oficina editam valores.", 403);
