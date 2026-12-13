@@ -2,10 +2,11 @@
 module.exports = { casos: [
  { nome: 'R-317: link do terceirizado — abrir lote, via a via, observações todas, conferência', bug: 'terceirizado devolve sem conferir ou não vê as observações', rodar: async ({ t, ler }) => {
    const h = ler('terc.html');
-   t.ok(/data-abrir/.test(h) && /ABRIR LOTE/.test(h) && /data-via=/.test(h), 'ABRIR LOTE lista as vias e cada uma abre ao tocar');
+   t.ok(!/ABRIR LOTE/.test(h) && !/data-abrir/.test(h) && /data-via=/.test(h), 'sem botão ABRIR LOTE: as peças já vêm listadas e abrem ao tocar (R-321)');
+   t.ok(/\.neq\("status", "aberto"\)/.test(ler('terceirizada-api.ts')) && /\.in\("id", pend\.map/.test(ler('terceirizada-api.ts')), 'lista junta todos os lotes pendentes dele e a devolução vale para todos (R-321)');
    t.ok(!/<details/.test(h) && /viaHtml\(it\.via\)/.test(h), 'observações da via sempre visíveis (sem esconder)');
    t.ok(/class="av"/.test(h) && /vialin/.test(h), 'lista destacada com mini foto (avatar)');
-   t.ok(/DEVOLVER LOTE/.test(h) && /data-conf=/.test(h) && /conferidos:/.test(h), 'conferência dos itens antes de devolver');
+   t.ok(/DEVOLVER PEÇAS/.test(h) && /data-conf=/.test(h) && /conferidos:/.test(h), 'conferência dos itens antes de devolver');
    t.ok(/entregaTxt/.test(h) && /Entrega até/.test(h), 'data prevista de entrega visível');
    const api = ler('terceirizada-api.ts');
    t.ok(/Confira todas as peças do lote antes de devolver/.test(api), 'servidor exige a conferência de todas as peças');

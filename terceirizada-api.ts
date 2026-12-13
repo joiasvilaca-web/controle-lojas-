@@ -220,10 +220,22 @@ Deno.serve(async (req: Request) => {
       const { link, terc } = ac;
       const nomeT = String(terc.apelido || terc.nome || "TERCEIRIZADO").toUpperCase();
       const opP = String(b.op), pp = b.params || {};
+      /* R-321: o terceirizado vê TODAS as peças que estão com ele (de todos os lotes despachados e ainda não devolvidos), sem abrir lote.
+         Sem pendência, mostra o último lote devolvido (mesmo dia/hora). */
       const carregarLoteT = async () => {
-        const { data: l } = await admin.from("terc_lotes").select("*").eq("id", link.lote_id).maybeSingle();
-        const { data: its } = await admin.from("terc_itens").select("*").eq("lote_id", link.lote_id).order("criado_em", { ascending: true });
-        return { l, its: (its || []) as any[] };
+        const { data: l0 } = await admin.from("terc_lotes").select("*").eq("id", link.lote_id).maybeSingle();
+        const { data: todosL } = await admin.from("terc_lotes").select("*").eq("terceirizado_id", terc.id).neq("status", "aberto");
+        const lotes = (todosL || []) as any[];
+        let pend = lotes.filter((x) => x.terc_status !== "despachado");
+        let l: any = l0, mostrar = pend;
+        if (!pend.length) {
+          const dev = lotes.filter((x) => x.terc_status === "despachado").sort((a, b) => String(b.terc_despachado_em || "").localeCompare(String(a.terc_despachado_em || "")));
+          mostrar = dev.length ? dev.filter((x) => x.terc_despachado_em === dev[0].terc_despachado_em) : (l0 ? [l0] : []);
+          l = mostrar[0] || l0;
+        } else l = { ...pend[0], codigo: pend.map((x) => x.codigo).join(" · "), terc_status: null };
+        const ids = mostrar.map((x) => x.id);
+        const { data: its } = ids.length ? await admin.from("terc_itens").select("*").in("lote_id", ids).order("criado_em", { ascending: true }) : { data: [] };
+        return { l, its: (its || []) as any[], pend };
       };
       const itemDoLote = async (id: string) => { const { its } = await carregarLoteT(); return its.find((x) => x.id === id && x.status !== "recebido") || null; };
       const viaDe = async (osId: string, tipoVia: string) => {
@@ -236,7 +248,7 @@ Deno.serve(async (req: Request) => {
         return row ? cartaoVia((row as any).payload || {}) : null;
       };
       if (opP === "tPublica") {
-        const { l, its } = await carregarLoteT();
+        const { l, its, pend } = await carregarLoteT();
         if (!l) return erro(ERRO_LINK, 404);
         const itens = [];
         for (const it of its) {
@@ -244,12 +256,12 @@ Deno.serve(async (req: Request) => {
           itens.push({ entregaAte: (via && (via as any).entregaAte) || await entregaAteDe(it.os_id, it.tipo_via), id: it.id, codigo: it.codigo, retorno: !!it.retorno, status: it.status, valor: it.valor, infoTerc: it.info_terc || "", textoNosso: it.texto, fotosNossas: fotosDe(it.fotos), via });
         }
         const rev = l.terc_reverso || null;
-        return json({ ok: true, terceirizado: nomeT, lote: { codigo: l.codigo, status: l.status, tercStatus: l.terc_status, tercEntrega: l.terc_entrega, reverso: rev ? { codigo: rev.codigo } : null }, itens });
+        return json({ ok: true, terceirizado: nomeT, lote: { codigo: l.codigo, status: l.status, tercStatus: pend.length ? "" : "despachado", tercEntrega: l.terc_entrega, reverso: rev ? { codigo: rev.codigo } : null }, itens });
       }
-      const { l, its } = await carregarLoteT();
+      const { l, its, pend } = await carregarLoteT();
       if (!l) return erro(ERRO_LINK, 404);
-      if (l.status === "aberto") return erro("O lote ainda não foi despachado pela Vilaça.", 409);
-      if (["tPronto", "tInfo", "tDespachar"].includes(opP) && l.terc_status === "despachado") return erro("Você já despachou este lote. Para ajustes, fale com a Vilaça.", 409);
+      if (l.status === "aberto" && !pend.length) return erro("O lote ainda não foi despachado pela Vilaça.", 409);
+      if (["tPronto", "tInfo", "tDespachar"].includes(opP) && !pend.length) return erro("Você já despachou este lote. Para ajustes, fale com a Vilaça.", 409);
       if (opP === "tPronto") {
         const it = its.find((x) => x.id === texto(pp.itemId, 80) && x.status !== "recebido");
         if (!it) return erro("Peça não encontrada neste lote.", 404);
@@ -289,20 +301,21 @@ Deno.serve(async (req: Request) => {
         const conf = Array.isArray(pp.conferidos) ? pp.conferidos.map((x: any) => String(x)) : [];
         const naoConf = ativos.filter((x) => !conf.includes(x.id));
         if (naoConf.length) return erro("Confira todas as peças do lote antes de devolver. Faltam: " + naoConf.map((x) => x.codigo).join(", ") + ".", 409);
+        const agoraIso = new Date().toISOString();
         const entrega = String(pp.entrega) === "maos" ? "maos" : "correios";
         let reverso: any = null;
         if (entrega === "correios") {
           const config = (await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle()).data?.payload || {};
           const loja = lojaEcommerce(config);
           const caixa = await caixaDe({});
-          const peso = Number(l.peso_g) || 0;
-          const seguro = Number(l.seguro) || calcSeguro(peso || 10, await ouro18kDoDia(config));
+          const peso = pend.reduce((x: number, y: any) => x + (Number(y.peso_g) || 0), 0);
+          const seguro = pend.reduce((x: number, y: any) => x + (Number(y.seguro) || 0), 0) || calcSeguro(peso || 10, await ouro18kDoDia(config));
           const { data: tcompleto } = await admin.from("terceirizados").select("*").eq("id", terc.id).maybeSingle();
           const srv = await servicoMaisBarato(String(tcompleto.cep || ""), so(loja.cep), caixa, seguro);
           const pre = await criarPrePostagem(parteTerc(tcompleto), parteLoja(loja), srv, caixa, seguro, ativos.length);
           reverso = { codigo: pre.codigo, idPrePostagem: pre.idPrePostagem, servico: srv.servico, valor: srv.valor, seguro, em: new Date().toISOString() };
         }
-        const { error } = await admin.from("terc_lotes").update({ terc_status: "despachado", terc_despachado_em: new Date().toISOString(), terc_entrega: entrega, terc_reverso: reverso }).eq("id", l.id);
+        const { error } = await admin.from("terc_lotes").update({ terc_status: "despachado", terc_despachado_em: agoraIso, terc_entrega: entrega, terc_reverso: reverso }).in("id", pend.map((x: any) => x.id));
         if (error) throw error;
         return json({ ok: true, entrega, reverso: reverso ? { codigo: reverso.codigo } : null });
       }
