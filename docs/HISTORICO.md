@@ -710,3 +710,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Compartilhar produto e promoção (13/12, R-306):** `cli/compartilhar.js` (menu do celular ou WhatsApp) na loja, peça, /promo e card da home. Teste 224.
 
 - **App do cliente (13/12, R-307 a R-310):** ícones planos (sem vidro) e botão verde dos grupos; Vilacinha do cliente em `cli/vilacinha.js` (home, loja, live, conta) com novidades; Live na Configuração do site (`cli/config-live.js`), peça paga some da /live, live do painel vem primeiro; grupos em linhas na configuração. Funções: online-checkout, online-public, vilacinha-cliente. Teste 225.
+
+- **Via para fábrica terceirizada (13/12, R-311):** insumos-api v21 (`viaLink`/`viaLinkRevogar`/`viaPublica`), tabela `via_links` (real e teste), `via-fabrica.html`, botão na via do card FÁBRICA. Sem valores e sem dados do cliente. Teste 226.
