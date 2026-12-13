@@ -640,7 +640,7 @@ async function processarLembretes(forca = false) {
     }
     const h = horaBR(); if (h < 8 || h >= 21) continue;   // sem mensagem de madrugada/noite: espera abrir (8h–21h, Brasília)
     const passo = Math.max(...vencidos);
-    if (!carregou) { carregou = true; promo = await promoAtiva(); if (promo) { const s = await saldos(promo, await lojasHabilitadas(pc)); restam = s.restam; } }
+    if (!carregou) { carregou = true; const chk = await admin.from("promocoes").select("id").limit(1); if (chk.error) return out;   /* R-330: falha passageira do banco não para lembretes para sempre */ promo = await promoAtiva(); if (promo) { const s = await saldos(promo, await lojasHabilitadas(pc)); restam = s.restam; } }
     const it = (p.itens || [])[0] || {};
     // R-323: promoção desativada, encerrada ou outra no lugar (produto desativado por qualquer motivo) → PARA os lembretes de pagamento deste pedido, para sempre
     if (!promo || it.promoId !== promo.id) { await admin.from("site_pedidos").update({ pagamento: { ...pg, lembretes: { ...lem, parados: new Date().toISOString() } } }).eq("id", p.id); continue; }

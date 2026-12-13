@@ -64,7 +64,7 @@
         g.linhas.forEach(function(l){
           bloco.appendChild(h('div', { class:'lin' }, [ h('div', { class:'lin-f' }, [ l.foto && l.foto.indexOf('https://')===0 ? h('img', { src:l.foto, alt:'' }) : '◆' ]),
             h('div', { class:'lin-i' }, [ h('div', { text:l.nome }), h('div', { class:'parc', text:l.quantidade + ' × ' + brl(l.preco) + (l.entrega==='producao' ? ' · pronta a partir de ' + l.prazoMinDias + ' dias' : '') }) ]),
-            h('button', { type:'button', class:'x', text:'Tirar', onclick:function(){ S.remover(l.produtoId, l.variacao); desenhar(); } }) ]));
+            h('button', { type:'button', class:'x', text:'Tirar', onclick:function(){ S.remover(l.produtoId, l.variacao || ''); desenhar(); } }) ]));
         });
         bloco.appendChild(h('div', { class:'parc', text:'Subtotal ' + brl(g.subtotal) }));
         raiz.appendChild(bloco);

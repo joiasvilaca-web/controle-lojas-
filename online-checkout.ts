@@ -16,6 +16,8 @@ const so = (v: any) => String(v ?? "").replace(/\D/g, "");
 const txt = (v: any, n = 200) => String(v ?? "").trim().slice(0, n);
 const hojeBR = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 const LOJA_EC = "loja_ec", LOJA_RJ = "loja_rj";
+// R-330: peça "Disponível no app" (ligada, no ar, com estoque no Ecommerce) — valor e nome do app valem na compra, e só sai do Ecommerce
+function appValidoCk(p: any) { const a = p && p.appDisp; if (!a || a.ativo !== true || a.noAr || a.arquivado || !(Number(a.valor) > 0)) return null; return Math.floor(Number((p.estoquePorLoja || {})[LOJA_EC]) || 0) > 0 ? a : null; }
 const FATOR_CARTAO = 1.2;
 const cartaoDe = (v: number) => r2(num(v) * FATOR_CARTAO);
 const MAX_LINHAS = 10, MAX_QTD = 5;
@@ -167,11 +169,12 @@ async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = fal
     const r: any = (prods || []).find((x: any) => x.id === id); const s = (r && r.site) || {};
     const ciLive = (cits || []).find((x: any) => x.produto_id === id && x.liberado !== false && (campDe(x) || {}).tipo === "live");
     if (r && r.appDisp && (r.appDisp.noAr || r.appDisp.arquivado)) { falha(id, "Uma das peças não está mais à venda."); continue; }   // R-328
-    if (!r || r.vendavel === false || !(s.publicado === true || ciLive)) { falha(id, "Uma das peças não está mais à venda."); continue; }
-    const nome = String(s.nome || r.nome || "Peça"); const est = r.estoquePorLoja || {};
-    let base = num(s.preco ?? r.precoVenda); let cheio = num(s.precoDe) > base ? num(s.precoDe) : 0;
+    const apk = appValidoCk(r);   // R-330
+    if (!r || r.vendavel === false || !(s.publicado === true || ciLive || apk)) { falha(id, "Uma das peças não está mais à venda."); continue; }
+    const nome = String((apk && apk.nome) || s.nome || r.nome || "Peça"); const est = r.estoquePorLoja || {};
+    let base = apk ? num(apk.valor) : num(s.preco ?? r.precoVenda); let cheio = apk ? (apk.modo === "promocao" && num(r.precoVenda) > base ? num(r.precoVenda) : 0) : (num(s.precoDe) > base ? num(s.precoDe) : 0);
     const pr = r.promocao, t = Date.now();
-    if (pr && !pr.encerrada && !(Date.parse(pr.inicio) > t) && !(Date.parse(pr.fim) <= t) && base > 0) {
+    if (!apk && pr && !pr.encerrada && !(Date.parse(pr.inicio) > t) && !(Date.parse(pr.fim) <= t) && base > 0) {
       const pp = pr.modo === "valor" && num(pr.valorVenda) > 0 ? Math.round(num(pr.valorVenda)) : Math.round(base * (1 - Math.min(100, Math.max(0, num(pr.desconto))) / 100));
       if (pp > 0 && pp < base) { cheio = base; base = pp; }
     }
@@ -189,13 +192,13 @@ async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = fal
       if (q > restam) { falha(id, "Restam só " + restam + " peça(s) na campanha de \"" + nome + "\"."); continue; }
       if (!habil.includes(ci.loja_id)) { falha(id, "\"" + nome + "\" ainda não pode ser comprada pela loja on line."); continue; }
       linha = { produtoId: id, nome, foto, preco: num(ci.preco_venda), precoCheio: num(ci.preco_cheio) || cheio || 0, quantidade: q, lojaId: ci.loja_id, entrega: "estoque", campanhaItemId: ci.id };
-    } else if (s.entrega === "producao") {
+    } else if (!apk && s.entrega === "producao") {
       const loja = habil.includes(LOJA_EC) ? LOJA_EC : habil[0];
       if (!loja) { falha(id, "\"" + nome + "\" ainda não pode ser comprada pela loja on line."); continue; }
       linha = { produtoId: id, nome, foto, preco: base, precoCheio: cheio, quantidade: q, lojaId: loja, entrega: "producao", prazoMinDias: Math.max(10, Math.floor(num(s.prazoMinDias) || 10)) };
     } else {
       let loja = "";
-      for (const l of habil) {
+      for (const l of (apk ? habil.filter((x: string) => x === LOJA_EC) : habil)) {   // R-330: peça do app só sai do Ecommerce
         const reservado = (res || []).filter((x: any) => x.produto_id === id && x.loja_id === l).reduce((a: number, x: any) => a + num(x.quantidade), 0);
         const livre = Math.floor(num(est[l])) - reservado - (usados[id + "|" + l] || 0);
         if (livre >= q) { loja = l; break; }
