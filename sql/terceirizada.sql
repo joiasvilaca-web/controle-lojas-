@@ -73,3 +73,8 @@ alter table public.terc_itens enable row level security;
 alter table public.terc_pagamentos enable row level security;
 alter table public.terc_links enable row level security;
 revoke all on public.terceirizados, public.terc_lotes, public.terc_itens, public.terc_pagamentos, public.terc_links from anon, authenticated;
+
+-- R-312 (parte 2): apelido e CPF do terceirizado; limite de tentativas no "Ver meus dados"; observação da informação acrescentada por ele.
+alter table public.terceirizados add column if not exists apelido text, add column if not exists cpf text;
+alter table public.terc_links add column if not exists tentativas int not null default 0, add column if not exists bloqueado_ate timestamptz;
+alter table public.terc_itens add column if not exists info_obs_id text;

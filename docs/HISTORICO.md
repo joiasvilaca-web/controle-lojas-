@@ -714,3 +714,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Via para fábrica terceirizada (13/12, R-311):** insumos-api v21 (`viaLink`/`viaLinkRevogar`/`viaPublica`), tabela `via_links` (real e teste), `via-fabrica.html`, botão na via do card FÁBRICA. Sem valores e sem dados do cliente. Teste 226.
 
 - **O.S. Terceirizada, parte 1 (13/12, R-312):** função `terceirizada-api` (terceirizados, lotes, envio com foto/texto, pendência automática, despachar, receber), tabelas `terceirizados`, `terc_lotes`, `terc_itens`, `terc_pagamentos`, `terc_links` (real e teste), `os-terceirizada.html`, card no ADM, tag na Oficina (`insumos-api` v26).
+
+- **O.S. Terceirizada, partes 2–4 (13/12, R-313):** link público do terceirizado (`terc.html`), pronto com valor, despacho dele (código reverso/em mãos), ver meus dados, valores e pagamento nos Gastos (Ecommerce), etiqueta Correios (mais barata, seguro, declaração de conteúdo) e entrega em mãos; cadastro com apelido e CPF.

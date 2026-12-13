@@ -43,6 +43,144 @@ async function chamarProducao(op: string, params: any) {
   return j;
 }
 
+
+/* ---------- R-312 parte 2–4: helpers de link público, valores e Correios ---------- */
+const so = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+const r2 = (n: number) => Math.round(n * 100) / 100;
+/** "12,50" · "1.200,50" · 12.5 → número; vazio/inválido → NaN */
+const dinheiro = (v: unknown): number => {
+  if (typeof v === "number") return v;
+  const s = String(v ?? "").trim().replace(/[^\d.,-]/g, "");
+  if (!s) return NaN;
+  return Number(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s);
+};
+const hojeBR = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+const pesoNum = (v: unknown) => { const n = dinheiro(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 10000) / 10000 : 0; };
+const fotosDe = (arr: any) => (Array.isArray(arr) ? arr : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter((u: any) => typeof u === "string" && /^(https:\/\/|data:image\/)/.test(u)).slice(0, 8);
+const diaAntes = (iso: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); if (!m) return ""; return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]) - 86400e3).toISOString().slice(0, 10); };
+const novoToken = () => Array.from(crypto.getRandomValues(new Uint8Array(20))).map((x) => x.toString(16).padStart(2, "0")).join("");
+
+/** cartão da via para quem é de fora (igual ao link da fábrica, R-311): nada de valores, pagamento, cliente, telefone, CPF ou vendedora */
+function cartaoVia(o: any) {
+  const itens = (Array.isArray(o.itens) ? o.itens : []).map((i: any) => ({ descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1, metal: String(i.metal || ""),
+    obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, fotos: fotosDe(i.fotos),
+    gravacao: i.gravacao && typeof i.gravacao === "object" && (i.gravacao.nome || i.gravacao.observacoes) ? { texto: String(i.gravacao.nome || ""), tipo: String(i.gravacao.tipo || ""), orientacao: String(i.gravacao.orientacao || ""), obs: String(i.gravacao.observacoes || "") } : null }));
+  const obs = (Array.isArray(o.observacoes) ? o.observacoes : []).map((x: any) => ({ descricao: String(x.descricao || x.recado || ""), nome: String(x.nome || ""), origem: String(x.origem || ""), criadoEm: x.criadoEm || null, fotos: fotosDe(x.fotos) }))
+    .filter((x: any) => x.descricao || x.fotos.length).slice(-200);
+  const tipo = String(o.serviceTypeName || "");
+  const cravacao = /CRAVA/i.test([tipo, o.descricao, ...itens.map((i: any) => i.descricao + " " + i.obs)].join(" "));
+  return { codigoVia: String(o.codigoVia || o.via || ""), tipo, entregaAte: diaAntes(o.data || ""), encaixe: !!o.encaixe, cravacao, descricao: String(o.descricao || ""), infoInterna: String(o.infoInterna || ""), itens, fotos: fotosDe(o.fotos), observacoes: obs };
+}
+
+async function acessoLink(token: string) {
+  if (!/^[a-f0-9]{40}$/.test(token)) return null;
+  const { data: link } = await admin.from("terc_links").select("*").eq("token", token).maybeSingle();
+  if (!link || link.revogado) return null;
+  const { data: terc } = await admin.from("terceirizados").select("id,nome,apelido,telefone,ativo").eq("id", link.terceirizado_id).maybeSingle();
+  return terc ? { link, terc } : null;
+}
+const ERRO_LINK = "Link inválido ou desativado. Peça um novo à Vilaça Joias.";
+
+/** nota na via: observação de origem "terceirizada" (sem Ciente) */
+async function notaNaVia(osId: string, descricao: string, extra?: (o: any) => void) {
+  const { data: row } = await admin.from("ordens_servico").select("id,payload").eq("id", osId).maybeSingle();
+  if (!row) return;
+  const o = row.payload || {};
+  o.observacoes = Array.isArray(o.observacoes) ? o.observacoes : [];
+  if (descricao) o.observacoes.push({ id: rid("obs"), nome: "TERCEIRIZADO", descricao, notificarPara: [], criadoEm: Date.now(), ciente: false, cienteNome: null, cienteEm: null, fotos: [], origem: "terceirizada" });
+  if (extra) extra(o);
+  await admin.from("ordens_servico").update({ payload: o, updated_at: new Date().toISOString() }).eq("id", osId);
+}
+
+/* ----- Correios (mesmo contrato e credenciais da loja on line / promoção) ----- */
+const CORREIOS_REFORMA: Record<string, string> = { correios_usuario: "correiosUsuario", correios_codigo_acesso: "correiosCodigoAcesso", correios_cartao_postagem: "correiosCartao" };
+async function segredo(chave: string): Promise<string> {
+  const { data } = await admin.from("site_segredos").select("valor").eq("chave", chave).maybeSingle();
+  if (data && data.valor) return data.valor;
+  if (CORREIOS_REFORMA[chave]) { const { data: r } = await admin.from("reforma_config").select("payload").eq("id", "segredos").maybeSingle(); return (r && r.payload && r.payload[CORREIOS_REFORMA[chave]]) || ""; }
+  return "";
+}
+let tokenCorreios: { token: string; exp: number } | null = null;
+async function correiosToken(): Promise<string> {
+  if (tokenCorreios && tokenCorreios.exp > Date.now() + 60e3) return tokenCorreios.token;
+  const usuario = await segredo("correios_usuario"), codigo = await segredo("correios_codigo_acesso"), cartao = await segredo("correios_cartao_postagem");
+  if (!usuario || !codigo || !cartao) throw new Error("Envio pelos Correios ainda não configurado.");
+  const r = await fetch("https://api.correios.com.br/token/v1/autentica/cartaopostagem", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(usuario + ":" + codigo) }, body: JSON.stringify({ numero: cartao }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.token) throw new Error("Correios recusou o acesso: " + (j.msgs || j.message || r.status));
+  tokenCorreios = { token: j.token, exp: j.expiraEm ? new Date(j.expiraEm).getTime() : Date.now() + 3600e3 };
+  return j.token;
+}
+async function correiosGet(path: string) {
+  const t = await correiosToken();
+  const r = await fetch("https://api.correios.com.br" + path, { headers: { Authorization: "Bearer " + t, Accept: "application/json" } });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Correios: " + JSON.stringify(j.msgs || j).slice(0, 200)); return j;
+}
+const PAC = ["03298", "04510", "03336"];
+/** seguro = metade do peso das peças × ouro 18k (Balcão do dia). Mínimo/máximo do valor declarado dos Correios. */
+function calcSeguro(pesoPecasG: number, ouro18: number) { return Math.min(10000, Math.max(25, r2((pesoPecasG / 2) * ouro18))); }
+async function ouro18kDoDia(config: any): Promise<number> {
+  const v = Number(config && config.fator && config.fator.compraMetal && config.fator.compraMetal.ouroBalcaoDia);
+  if (!(v > 0)) throw Object.assign(new Error("O valor do ouro 18k Balcão do dia não está definido. Defina-o na compra de ouro antes de gerar a etiqueta."), { status: 409 });
+  return v;
+}
+/** serviço MAIS BARATO entre os cadastrados da loja on line (PAC/SEDEX…), já com o valor declarado */
+async function servicoMaisBarato(cepOrigem: string, cepDestino: string, caixa: any, seguro: number) {
+  const { data: pc } = await admin.from("site_config").select("payload").eq("id", "promocao").maybeSingle();
+  const lista: any[] = (pc && pc.payload && pc.payload.correios && pc.payload.correios.servicos) || [{ nome: "PAC", codigo: "03298" }, { nome: "SEDEX", codigo: "03220" }];
+  const out: any[] = [];
+  for (const s of lista) {
+    try {
+      const adic = PAC.includes(String(s.codigo)) ? "064" : "019";
+      const q = `cepOrigem=${so(cepOrigem)}&cepDestino=${so(cepDestino)}&psObjeto=${caixa.pesoG}&tpObjeto=2&comprimento=${caixa.comprimento}&largura=${caixa.largura}&altura=${caixa.altura}&servicosAdicionais=${adic}&vlDeclarado=${seguro.toFixed(2)}`;
+      const preco = await correiosGet(`/preco/v1/nacional/${s.codigo}?${q}`);
+      const valor = Number(preco.pcFinal);
+      if (Number.isFinite(valor) && valor > 0) out.push({ servico: s.nome, codigo: String(s.codigo), valor: r2(valor), adicional: adic });
+    } catch (_e) { /* serviço que não atende o CEP: ignora */ }
+  }
+  if (!out.length) throw Object.assign(new Error("Os Correios não devolveram preço para este trajeto. Confira os CEPs e tente de novo."), { status: 409 });
+  return out.sort((a, b) => a.valor - b.valor)[0];
+}
+const caixaDe = async (p: any) => {
+  const { data: pc } = await admin.from("site_config").select("payload").eq("id", "promocao").maybeSingle();
+  const pk = (pc && pc.payload && pc.payload.pacote) || {};
+  const n = (v: any, d: number) => { const x = dinheiro(v); return Number.isFinite(x) && x > 0 ? x : d; };
+  return { pesoG: Math.round(n(p && p.caixaPesoG, Number(pk.pesoG) || 300)), altura: Math.round(n(p && p.caixaAltura, Number(pk.altura) || 6)), largura: Math.round(n(p && p.caixaLargura, Number(pk.largura) || 11)), comprimento: Math.round(n(p && p.caixaComprimento, Number(pk.comprimento) || 16)) };
+};
+const lojaEcommerce = (config: any) => {
+  const ls: any[] = config.lojas || [];
+  return ls.find((x: any) => x.id === "loja_ec") || ls.find((x: any) => /ECOMMERCE/i.test(String(x.nome || ""))) || {};
+};
+const parteLoja = (l: any) => { const tel = so(l.telefone); return { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } }; };
+const parteTerc = (t: any) => { const tel = so(t.telefone); return { nome: t.nome, cpfCnpj: so(t.cpf), dddCelular: tel.slice(0, 2), celular: tel.slice(2), endereco: { cep: so(t.cep), logradouro: t.rua, numero: t.numero, complemento: t.complemento || "", bairro: t.bairro, cidade: t.cidade, uf: t.uf } }; };
+/** pré-postagem com DECLARAÇÃO DE CONTEÚDO (sem nota): sempre "SERVIÇO / REPAROS DE PEÇAS", com valor declarado (seguro) */
+async function criarPrePostagem(remetente: any, destinatario: any, servico: any, caixa: any, seguro: number, qtd: number) {
+  const corpo = { idCorreios: await segredo("correios_usuario"), remetente, destinatario, codigoServico: servico.codigo,
+    pesoInformado: String(caixa.pesoG), codigoFormatoObjetoInformado: "2", alturaInformada: String(caixa.altura), larguraInformada: String(caixa.largura), comprimentoInformado: String(caixa.comprimento),
+    servicosAdicionais: [{ codigoServicoAdicional: servico.adicional, valorDeclarado: String(seguro.toFixed(2)) }],
+    cienteObjetoNaoProibido: "1", numeroCartaoPostagem: await segredo("correios_cartao_postagem"),
+    itensDeclaracaoConteudo: [{ conteudo: "SERVIÇO / REPAROS DE PEÇAS", quantidade: String(Math.max(1, qtd)), valor: String(seguro.toFixed(2)) }] };
+  const t = await correiosToken();
+  const r = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens", { method: "POST", headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.codigoObjeto) throw Object.assign(new Error("Correios não gerou a etiqueta: " + JSON.stringify(j.msgs || j).slice(0, 300)), { status: 400 });
+  return { codigo: j.codigoObjeto, idPrePostagem: j.id };
+}
+async function rotuloPdf(codigo: string): Promise<string> {
+  const token = await correiosToken(), usuario = await segredo("correios_usuario"), cartao = await segredo("correios_cartao_postagem");
+  const H = { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" };
+  const r1 = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens/rotulo/assincrono/pdf", { method: "POST", headers: H, body: JSON.stringify({ idCorreios: usuario, numeroCartaoPostagem: cartao, codigosObjeto: [codigo], tipoRotulo: "P", formatoRotulo: "ET", layoutImpressao: "PADRAO" }) });
+  const j1 = await r1.json().catch(() => ({})); const recibo = j1 && (j1.idRecibo || j1.recibo);
+  if (!r1.ok || !recibo) throw new Error("Correios não gerou o PDF da etiqueta: " + JSON.stringify(j1.msgs || j1).slice(0, 300));
+  for (let i = 0; i < 8; i++) {
+    await new Promise((res) => setTimeout(res, i === 0 ? 1200 : 1800));
+    const r2_ = await fetch("https://api.correios.com.br/prepostagem/v1/prepostagens/rotulo/download/assincrono/" + encodeURIComponent(String(recibo)), { headers: { Authorization: "Bearer " + token, Accept: "application/json" } });
+    const j2 = await r2_.json().catch(() => ({}));
+    if (r2_.ok && j2 && j2.dados) return j2.dados;
+  }
+  throw Object.assign(new Error("Os Correios ainda estão preparando o PDF. Tente de novo em alguns segundos."), { status: 202 });
+}
+
 /** acha via por código/id (ex. MC12P) ou ordem de produção (OP-001, op_…) */
 async function acharVia(termo: string) {
   const cod = texto(termo, 60).toUpperCase().replace(/[^A-Z0-9_-]/g, "");
@@ -68,6 +206,116 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return erro("method not allowed", 405);
   let b: any; try { b = await req.json(); } catch { return erro("json inválido"); }
   try {
+    // ===== R-313: ops PÚBLICAS do terceirizado (link com token de 40 hex; nunca valores da via, cliente, CPF ou Pix) =====
+    if (String(b.op || "").startsWith("t") && b.token) {
+      const ac = await acessoLink(String(b.token));
+      if (!ac) return erro(ERRO_LINK, 404);
+      const { link, terc } = ac;
+      const nomeT = String(terc.apelido || terc.nome || "TERCEIRIZADO").toUpperCase();
+      const opP = String(b.op), pp = b.params || {};
+      const carregarLoteT = async () => {
+        const { data: l } = await admin.from("terc_lotes").select("*").eq("id", link.lote_id).maybeSingle();
+        const { data: its } = await admin.from("terc_itens").select("*").eq("lote_id", link.lote_id).order("criado_em", { ascending: true });
+        return { l, its: (its || []) as any[] };
+      };
+      const itemDoLote = async (id: string) => { const { its } = await carregarLoteT(); return its.find((x) => x.id === id && x.status !== "recebido") || null; };
+      const viaDe = async (osId: string, tipoVia: string) => {
+        if (tipoVia === "op") {
+          const { data: op } = await admin.from("ordens_producao").select("id,payload").eq("id", osId).maybeSingle();
+          const o: any = (op && (op as any).payload) || {};
+          return { codigoVia: String(o.codigo || o.codigoOP || osId), tipo: "ORDEM DE PRODUÇÃO", descricao: String(o.descricao || o.observacao || ""), itens: [], fotos: fotosDe(o.fotos), observacoes: [] };
+        }
+        const { data: row } = await admin.from("ordens_servico").select("id,payload").eq("id", osId).maybeSingle();
+        return row ? cartaoVia((row as any).payload || {}) : null;
+      };
+      if (opP === "tPublica") {
+        const { l, its } = await carregarLoteT();
+        if (!l) return erro(ERRO_LINK, 404);
+        const itens = [];
+        for (const it of its) {
+          const via = await viaDe(it.os_id, it.tipo_via);
+          itens.push({ id: it.id, codigo: it.codigo, retorno: !!it.retorno, status: it.status, valor: it.valor, infoTerc: it.info_terc || "", textoNosso: it.texto, fotosNossas: fotosDe(it.fotos), via });
+        }
+        const rev = l.terc_reverso || null;
+        return json({ ok: true, terceirizado: nomeT, lote: { codigo: l.codigo, status: l.status, tercStatus: l.terc_status, tercEntrega: l.terc_entrega, reverso: rev ? { codigo: rev.codigo } : null }, itens });
+      }
+      const { l, its } = await carregarLoteT();
+      if (!l) return erro(ERRO_LINK, 404);
+      if (l.status === "aberto") return erro("O lote ainda não foi despachado pela Vilaça.", 409);
+      if (["tPronto", "tInfo", "tDespachar"].includes(opP) && l.terc_status === "despachado") return erro("Você já despachou este lote. Para ajustes, fale com a Vilaça.", 409);
+      if (opP === "tPronto") {
+        const it = its.find((x) => x.id === texto(pp.itemId, 80) && x.status !== "recebido");
+        if (!it) return erro("Peça não encontrada neste lote.", 404);
+        const v = dinheiro(pp.valor);
+        if (!Number.isFinite(v) || v < 0) return erro("Informe o valor do serviço (pode ser zero).");
+        const valor = r2(v);
+        const upd: any = { status: "pronto", valor, pronto_em: new Date().toISOString() };
+        const { error } = await admin.from("terc_itens").update(upd).eq("id", it.id);
+        if (error) throw error;
+        if (it.tipo_via === "via") await notaNaVia(it.os_id, "[TERCEIRIZADO — " + nomeT + "] PRONTO", (o) => { if (o.terceirizado) o.terceirizado.pronto = true; });
+        return json({ ok: true });
+      }
+      if (opP === "tInfo") {
+        const it = its.find((x) => x.id === texto(pp.itemId, 80) && x.status !== "recebido");
+        if (!it) return erro("Peça não encontrada neste lote.", 404);
+        const txt = texto(pp.texto, 1500);
+        if (txt.length < 2) return erro("Escreva a informação.");
+        const fotos = fotosOk(pp.fotos);
+        const novo = (it.info_terc ? it.info_terc + "\n" : "") + txt;
+        await admin.from("terc_itens").update({ info_terc: novo.slice(-3000) }).eq("id", it.id);
+        // vira uma observação NOVA na via (a nossa continua intacta)
+        if (it.tipo_via === "via") {
+          const { data: row } = await admin.from("ordens_servico").select("id,payload").eq("id", it.os_id).maybeSingle();
+          if (row) {
+            const o = (row as any).payload || {}; o.observacoes = Array.isArray(o.observacoes) ? o.observacoes : [];
+            o.observacoes.push({ id: rid("obs"), nome: "TERCEIRIZADO", descricao: "[TERCEIRIZADO — " + nomeT + "] " + txt, notificarPara: [], criadoEm: Date.now(), ciente: false, cienteNome: null, cienteEm: null, fotos: fotos.map((u: string) => ({ url: u })), origem: "terceirizada" });
+            await admin.from("ordens_servico").update({ payload: o, updated_at: new Date().toISOString() }).eq("id", it.os_id);
+          }
+        }
+        return json({ ok: true });
+      }
+      if (opP === "tDespachar") {
+        const ativos = its.filter((x) => x.status !== "recebido");
+        if (!ativos.length) return erro("Nada a despachar.", 409);
+        const faltam = ativos.filter((x) => x.status !== "pronto");
+        if (faltam.length) return erro("Dê baixa em todas as peças (pronto + valor) antes de despachar. Faltam: " + faltam.map((x) => x.codigo).join(", ") + ".", 409);
+        const entrega = String(pp.entrega) === "maos" ? "maos" : "correios";
+        let reverso: any = null;
+        if (entrega === "correios") {
+          const config = (await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle()).data?.payload || {};
+          const loja = lojaEcommerce(config);
+          const caixa = await caixaDe({});
+          const peso = Number(l.peso_g) || 0;
+          const seguro = Number(l.seguro) || calcSeguro(peso || 10, await ouro18kDoDia(config));
+          const { data: tcompleto } = await admin.from("terceirizados").select("*").eq("id", terc.id).maybeSingle();
+          const srv = await servicoMaisBarato(String(tcompleto.cep || ""), so(loja.cep), caixa, seguro);
+          const pre = await criarPrePostagem(parteTerc(tcompleto), parteLoja(loja), srv, caixa, seguro, ativos.length);
+          reverso = { codigo: pre.codigo, idPrePostagem: pre.idPrePostagem, servico: srv.servico, valor: srv.valor, seguro, em: new Date().toISOString() };
+        }
+        const { error } = await admin.from("terc_lotes").update({ terc_status: "despachado", terc_despachado_em: new Date().toISOString(), terc_entrega: entrega, terc_reverso: reverso }).eq("id", l.id);
+        if (error) throw error;
+        return json({ ok: true, entrega, reverso: reverso ? { codigo: reverso.codigo } : null });
+      }
+      if (opP === "tDados") {
+        const agora = Date.now();
+        if (link.bloqueado_ate && new Date(link.bloqueado_ate).getTime() > agora) return erro("Muitas tentativas. Tente de novo mais tarde.", 429);
+        const u4 = so(pp.ultimos4);
+        const ok = u4.length === 4 && so(terc.telefone).slice(-4) === u4;
+        if (!ok) {
+          const t = (link.tentativas || 0) + 1;
+          await admin.from("terc_links").update(t >= 5 ? { tentativas: 0, bloqueado_ate: new Date(agora + 30 * 60e3).toISOString() } : { tentativas: t }).eq("token", link.token);
+          return erro("Os 4 últimos números do telefone não conferem.", 403);
+        }
+        await admin.from("terc_links").update({ tentativas: 0, bloqueado_ate: null }).eq("token", link.token);
+        const { data: todos } = await admin.from("terc_itens").select("*,terc_lotes!inner(terceirizado_id,codigo,terc_status,terc_despachado_em)").eq("terc_lotes.terceirizado_id", terc.id).order("criado_em", { ascending: false }).limit(500);
+        const { data: pgs } = await admin.from("terc_pagamentos").select("id,valor,pago_em,itens").eq("terceirizado_id", terc.id).order("pago_em", { ascending: false }).limit(100);
+        const linhas = (todos || []).map((i: any) => ({ codigo: i.codigo, retorno: !!i.retorno, status: i.status, valor: i.valor, pago: !!i.pago, lote: i.terc_lotes && i.terc_lotes.codigo, prontoEm: i.pronto_em }));
+        const aberto = (todos || []).filter((i: any) => i.valor != null && !i.pago && i.terc_lotes && i.terc_lotes.terc_status === "despachado").reduce((s: number, i: any) => s + Number(i.valor || 0), 0);
+        return json({ ok: true, linhas, pagamentos: (pgs || []).map((x: any) => ({ valor: x.valor, pagoEm: x.pago_em, qtd: (x.itens || []).length })), aReceber: r2(aberto) });
+      }
+      return erro("operação desconhecida");
+    }
+
     const { data: cfgRow } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle();
     const config = (cfgRow && cfgRow.payload) || {};
     const user = (config.users || []).find((u: any) => sessaoValida(u, b.senha));
@@ -108,7 +356,9 @@ Deno.serve(async (req: Request) => {
       if (cep.length !== 8) return erro("Informe o CEP completo (8 números).");
       const rua = texto(p.rua, 160).toUpperCase(), numero = texto(p.numero, 20).toUpperCase(), bairro = texto(p.bairro, 80).toUpperCase(), cidade = texto(p.cidade, 80).toUpperCase(), uf = texto(p.uf, 2).toUpperCase();
       if (!rua || !numero || !bairro || !cidade || uf.length !== 2) return erro("Informe o endereço completo: rua, número, bairro, cidade e UF.");
-      const linha: any = { nome, telefone: tel, cep, rua, numero, complemento: texto(p.complemento, 80).toUpperCase(), bairro, cidade, uf, pix: texto(p.pix, 140), ativo: p.ativo === false ? false : true };
+      const cpfOk = digitos(p.cpf, 11);
+      if (cpfOk && cpfOk.length !== 11) return erro("CPF deve ter 11 números.");
+      const linha: any = { nome, telefone: tel, cep, rua, numero, complemento: texto(p.complemento, 80).toUpperCase(), bairro, cidade, uf, apelido: texto(p.apelido, 60).toUpperCase(), cpf: cpfOk, pix: texto(p.pix, 140), ativo: p.ativo === false ? false : true };
       const id = texto(p.id, 80);
       if (id) { const { error } = await admin.from("terceirizados").update(linha).eq("id", id); if (error) throw error; return json({ ok: true, id }); }
       const novo = rid("terc");
@@ -229,9 +479,25 @@ Deno.serve(async (req: Request) => {
       if (!lote) return erro("Lote não encontrado.", 404);
       if (lote.status !== "aberto") return erro("Este lote já foi despachado.", 409);
       if (!lote.itens.length) return erro("O lote está vazio: lance pelo menos uma via antes de despachar.");
-      const { error } = await admin.from("terc_lotes").update({ status: "despachado", despachado_em: new Date().toISOString(), despachado_por: quem }).eq("id", lote.id);
+      const entrega = p.entrega === "maos" ? "maos" : p.entrega === "correios" ? "correios" : "";
+      const upd: any = { status: "despachado", despachado_em: new Date().toISOString(), despachado_por: quem };
+      let etiqueta: any = null;
+      if (entrega === "correios") {
+        const peso = pesoNum(p.pesoG);
+        if (!peso) return erro("Digite o peso das peças (em gramas) para calcular o seguro.");
+        const { data: t } = await admin.from("terceirizados").select("*").eq("id", lote.terceirizado_id).maybeSingle();
+        const loja = lojaEcommerce(config);
+        const caixa = await caixaDe(p);
+        const seguro = calcSeguro(peso, await ouro18kDoDia(config));
+        const srv = await servicoMaisBarato(so(loja.cep), String(t.cep || ""), caixa, seguro);
+        const pre = await criarPrePostagem(parteLoja(loja), parteTerc(t), srv, caixa, seguro, lote.itens.length);
+        etiqueta = { codigo: pre.codigo, idPrePostagem: pre.idPrePostagem, servico: srv.servico, valor: srv.valor, seguro, caixa, em: new Date().toISOString() };
+        Object.assign(upd, { peso_g: peso, seguro, etiqueta });
+      }
+      if (entrega) upd.entrega = entrega;
+      const { error } = await admin.from("terc_lotes").update(upd).eq("id", lote.id);
       if (error) throw error;
-      return json({ ok: true, lote: await carregarLote(lote.id) });
+      return json({ ok: true, etiqueta: etiqueta ? { codigo: etiqueta.codigo, servico: etiqueta.servico, valor: etiqueta.valor, seguro: etiqueta.seguro } : null, lote: await carregarLote(lote.id) });
     }
 
     if (op === "receber") {
@@ -261,6 +527,74 @@ Deno.serve(async (req: Request) => {
       const { data: resta } = await admin.from("terc_itens").select("id").eq("lote_id", lote.id).in("status", ["enviado", "pronto"]).limit(1);
       if (!resta || !resta[0]) await admin.from("terc_lotes").update({ status: "recebido" }).eq("id", lote.id);
       return json({ ok: true, via: { codigo: v.codigo }, lote: await carregarLote(lote.id) });
+    }
+
+    // ===== R-313: link do lote, valores, avisos, pagamento (Gastos) e etiqueta =====
+    if (op === "linkLote") {
+      const lote = await carregarLote(texto(p.loteId, 80));
+      if (!lote) return erro("Lote não encontrado.", 404);
+      const { data: ex } = await admin.from("terc_links").select("token").eq("lote_id", lote.id).eq("revogado", false).limit(1);
+      let token = ex && ex[0] && ex[0].token;
+      if (!token) { token = novoToken(); const { error } = await admin.from("terc_links").insert({ token, terceirizado_id: lote.terceirizado_id, lote_id: lote.id, criado_em: new Date().toISOString() }); if (error) throw error; }
+      const { data: t } = await admin.from("terceirizados").select("nome,apelido,telefone").eq("id", lote.terceirizado_id).maybeSingle();
+      return json({ ok: true, url: "https://vilaca.app/terc.html?t=" + token, nome: (t && (t.apelido || t.nome)) || "", telefone: podeValores && t ? t.telefone : "" });
+    }
+    if (op === "itemValor") {
+      if (!podeValores) return erro("Só a diretoria e a oficina editam valores.", 403);
+      const v = dinheiro(p.valor);
+      if (!Number.isFinite(v) || v < 0) return erro("Informe um valor válido (pode ser zero).");
+      const { data: it } = await admin.from("terc_itens").select("id,pago").eq("id", texto(p.itemId, 80)).maybeSingle();
+      if (!it) return erro("Item não encontrado.", 404);
+      if (it.pago) return erro("Este item já foi pago.", 409);
+      await admin.from("terc_itens").update({ valor: r2(v) }).eq("id", it.id);
+      return json({ ok: true });
+    }
+    if (op === "avisos") {
+      if (!podeValores) return json({ ok: true, prontos: [], retirada: [] });
+      const { data: its } = await admin.from("terc_itens").select("id,codigo,status,retorno,terc_lotes!inner(codigo,terceirizado_id,terc_status,terc_entrega,status)").eq("status", "pronto").limit(200);
+      const { data: ts } = await admin.from("terceirizados").select("id,nome,apelido");
+      const nm = (id: string) => { const t = (ts || []).find((x: any) => x.id === id); return t ? (t.apelido || t.nome) : ""; };
+      const prontos = (its || []).map((i: any) => ({ codigo: i.codigo, terceirizado: nm(i.terc_lotes.terceirizado_id), lote: i.terc_lotes.codigo, entrega: i.terc_lotes.terc_status === "despachado" ? i.terc_lotes.terc_entrega : null, despachado: i.terc_lotes.terc_status === "despachado" }));
+      return json({ ok: true, prontos, retirada: prontos.filter((x) => x.despachado && x.entrega === "maos") });
+    }
+    if (op === "resumoTerceirizados") {
+      if (!podeValores) return erro("Sem permissão.", 403);
+      const { data: its } = await admin.from("terc_itens").select("id,codigo,valor,pago,status,retorno,pronto_em,terc_lotes!inner(codigo,terceirizado_id,terc_status)").not("valor", "is", null).eq("pago", false).limit(1000);
+      const { data: pgs } = await admin.from("terc_pagamentos").select("*").order("pago_em", { ascending: false }).limit(200);
+      const dev: Record<string, any> = {};
+      for (const i of (its || []) as any[]) {
+        if (i.terc_lotes.terc_status !== "despachado") continue;
+        const k = i.terc_lotes.terceirizado_id; dev[k] = dev[k] || { total: 0, itens: [] };
+        dev[k].total = r2(dev[k].total + Number(i.valor)); dev[k].itens.push({ id: i.id, codigo: i.codigo, valor: i.valor, retorno: !!i.retorno, lote: i.terc_lotes.codigo });
+      }
+      return json({ ok: true, devendo: dev, pagamentos: pgs || [] });
+    }
+    if (op === "terceirizadoPagar") {
+      if (!podePagar) return erro("Só a diretoria paga terceirizados.", 403);
+      const tid = texto(p.terceirizadoId, 80);
+      const { data: t } = await admin.from("terceirizados").select("nome").eq("id", tid).maybeSingle();
+      if (!t) return erro("Terceirizado não encontrado.", 404);
+      const { data: its } = await admin.from("terc_itens").select("id,codigo,valor,terc_lotes!inner(terceirizado_id,terc_status)").eq("terc_lotes.terceirizado_id", tid).eq("terc_lotes.terc_status", "despachado").eq("pago", false).not("valor", "is", null);
+      const lista = (its || []) as any[];
+      if (!lista.length) return erro("Nada a pagar para este terceirizado.", 409);
+      const total = r2(lista.reduce((s, i) => s + Number(i.valor), 0));
+      const pagId = rid("tpg"); let gastoId: string | null = null; const hoje = hojeBR();
+      if (total > 0) {
+        gastoId = "g" + crypto.randomUUID().replace(/-/g, "").slice(0, 15);
+        const { error } = await admin.from("gastos").insert({ id: gastoId, payload: { id: gastoId, nome: "TERCEIRIZADO — " + t.nome, categoria: "Terceirizado", valor: total, lojaId: "loja_ec", status: "pago", pago: true, vencimento: hoje, dataPagamento: hoje, formaPagamento: "PIX", criadoEm: hoje, responsavel: quem, obs: "Pagamento de " + lista.length + " serviço(s) terceirizado(s): " + lista.map((i) => i.codigo).join(", ") } });
+        if (error) throw error;
+      }
+      const { error: e2 } = await admin.from("terc_pagamentos").insert({ id: pagId, terceirizado_id: tid, valor: total, itens: lista.map((i) => ({ id: i.id, codigo: i.codigo, valor: i.valor })), pago_em: new Date().toISOString(), pago_por: quem, gasto_id: gastoId });
+      if (e2) throw e2;
+      await admin.from("terc_itens").update({ pago: true, pagamento_id: pagId }).in("id", lista.map((i) => i.id));
+      return json({ ok: true, total, gastoId, qtd: lista.length });
+    }
+    if (op === "etiquetaPdf") {
+      const { data: l } = await admin.from("terc_lotes").select("*").eq("id", texto(p.loteId, 80)).maybeSingle();
+      if (!l) return erro("Lote não encontrado.", 404);
+      const cod = p.lado === "reverso" ? (l.terc_reverso || {}).codigo : (l.etiqueta || {}).codigo;
+      if (!cod) return erro("Este lote não tem etiqueta dos Correios.", 404);
+      return json({ ok: true, nome: "etiqueta-" + cod + ".pdf", base64: await rotuloPdf(String(cod)), codigo: cod });
     }
 
     return erro("operação desconhecida");

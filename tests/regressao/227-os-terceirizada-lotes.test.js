@@ -55,7 +55,7 @@ module.exports = { casos: [
    await page.evaluate(() => { FOTOS.push({ driveUrl: 'data:image/jpeg;base64,AAAA', nome: 'x.jpg' }); desenharFotos(); });
    await page.check('#fRet'); await page.click('#fSalva'); await page.waitForTimeout(300);
    t.ok(chamadas.includes('loteAdd') && /MC12P/.test(await page.locator('#itensLote').innerText()) && /RETORNO/.test(await page.locator('#itensLote').innerText()), 'com foto e texto entra no lote, marcado RETORNO');
-   await page.click('#btnDesp'); await page.waitForTimeout(300);
+   await page.click('#btnDesp'); await page.waitForSelector('#dEtq'); await page.click('#dMaos'); await page.waitForTimeout(300);
    t.ok(chamadas.includes('loteDespachar') && (await page.locator('#btnDesp').count()) === 0 && (await page.locator('[data-ed]').count()) === 0, 'despachado trava: sem botão de despachar, editar ou tirar');
    t.ok(!erros.length, 'sem erro de JS: ' + erros.join(' | ')); await page.close();
  } } ] };
