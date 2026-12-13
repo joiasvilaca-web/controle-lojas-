@@ -93,7 +93,7 @@ async function correiosToken(): Promise<string> {
 }
 async function correiosGet(path: string) {
   const t = await correiosToken();
-  const r = await fetch("https://api.correios.com.br" + path, { headers: { Authorization: "Bearer " + t, Accept: "application/json" } });
+  const r = await fetch("https://api.correios.com.br" + path, { headers: { Authorization: "Bearer " + t, Accept: "application/json", "Accept-Language": "pt-BR" } });   // R-333: o rastreio (SRO) recusa sem o idioma (SRO-018)
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Correios: " + JSON.stringify(j.msgs || j).slice(0, 200)); return j;
 }
 let rawFrete: any[] = [];

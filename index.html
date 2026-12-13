@@ -1220,6 +1220,15 @@ function readFileAsDataUrl(file){
  * `tratar`: true pede o tratamento automático (remoção de fundo, recorte quadrado,
  * ajuste de tom) — só faz sentido pra fotos de produto, nunca pra vídeo.
  */
+/** R-333: abre o editor completo do produto no app (produtos-app.html?id=) por cima da tela */
+function abrirAppEmbutido(produtoId, aoFechar){
+  const ant = document.getElementById('appEmbOv'); if(ant) ant.remove();
+  const ov = document.createElement('div'); ov.id = 'appEmbOv'; ov._aoFechar = aoFechar;
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10000;display:flex;align-items:stretch;justify-content:center;padding:10px;';
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:100%;max-width:760px;display:flex;flex-direction:column;overflow:hidden;"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #eee;"><b>Produto no app</b><button type="button" class="btn btn-ghost btn-sm" id="appEmbX">Fechar</button></div><iframe src="produtos-app.html?id='+encodeURIComponent(produtoId)+'" style="flex:1;border:0;width:100%;" title="Produto no app"></iframe></div>';
+  document.body.appendChild(ov);
+  ov.querySelector('#appEmbX').addEventListener('click', ()=>{ ov.remove(); if(typeof aoFechar === 'function') aoFechar(); });
+}
 async function uploadFotoParaDrive(dataUrl, filename, pasta, tratar){
   const { data, error } = await realSupabaseClient.functions.invoke('upload-foto-drive', {
     body: { dataUrl, filename, pasta, tratar, senha: __gatewaySenha }
@@ -3621,6 +3630,10 @@ window.addEventListener('message', (ev)=>{
     atualizarBadgeAvisos(Number(d.total)||0);
   } else if(d.type === 'atendimentoTotal'){
     atualizarBadgeModulo('atendimento', Number(d.total)||0);
+  } else if(d.type === 'ready' && d.modulo === 'appprodEmbed'){   // R-333: editor do app aberto por cima do cadastro
+    if(ev.source && currentUser) ev.source.postMessage({ type:'auth', user: currentUser, abas:null, configCache: config || null }, '*');
+  } else if(d.type === 'appprodFechar'){
+    const ov = document.getElementById('appEmbOv'); if(ov){ const cb = ov._aoFechar; ov.remove(); if(typeof cb === 'function') cb(); }
   } else if(d.type === 'ready'){
     const iframe = acharIframe(d.modulo);
     if(!iframe || !ev.source) return;
@@ -6831,6 +6844,9 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     const valendo = !!PromoProduto.app(d), ec = Number(d.estoquePorLoja && d.estoquePorLoja.loja_ec) || 0;
     const st = a ? '<p class="cad-dica" style="margin:0 0 8px;"><b>DISPONÍVEL NO APP — '+(a.modo==='promocao'?'EM PROMOÇÃO':'EM VENDAS')+' · '+(on?'LIGADO':'DESLIGADO')+'</b> · valor '+cadBrl(a.valor)+(a.nome?' · nome "'+escapeHtml(a.nome)+'"':'')+(on&&!valendo?' · <b>sem estoque: já voltou à regra antiga</b>':'')+'. Ligado: vale no balcão e no app (no app, a quantidade é o estoque do Ecommerce: '+ec+'). Desligado: sai do app e o balcão volta à regra antiga; os dados ficam guardados. Clique em <b>Salvar alterações</b> para valer.</p>' : '';
     box.innerHTML = st + (pode ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px;"><button type="button" class="btn btn-ghost" data-appm="venda">'+(a&&a.modo==='venda'?'Editar: disponível no app em vendas':'Disponível no app — em vendas')+'</button><button type="button" class="btn btn-ghost" data-appm="promocao">'+(a&&a.modo==='promocao'?'Editar: disponível no app em promoção':'Disponível no app — em promoção')+'</button>'+(a?'<button type="button" class="btn '+(on?'btn-primary':'btn-ghost')+'" id="pe_appTog" aria-pressed="'+on+'">'+(on?'● LIGADO (toque para desligar)':'○ DESLIGADO (toque para ligar)')+'</button>':'')+'</div>' : '');
+    // R-333: tudo do app num lugar só (venda/promoção, valor, apelido, estoque do Ecommerce, variações, fotos, capa, Experimentar, régua, tirar do ar, arquivar)
+    if(pode){ box.insertAdjacentHTML('afterbegin', '<div style="border:2px solid var(--accent,#0B6B4F);border-radius:12px;padding:10px 12px;margin:0 0 10px;"><b>APP — tudo num lugar só</b><div class="muted" style="font-size:12.5px;margin:2px 0 8px;">Venda ou promoção, valor, nome no app, estoque do Ecommerce, variações, fotos com capa, Experimentar (fundo branco), régua, girar/enquadrar, tirar do ar e arquivar.</div>'+(produto?'<button type="button" class="btn btn-primary" id="pe_appTudo">Abrir o produto no app</button>':'<span class="muted" style="font-size:12.5px;">Salve o produto primeiro; depois este botão abre tudo do app.</span>')+'</div>');
+      const bt = document.getElementById('pe_appTudo'); if(bt) bt.addEventListener('click', ()=> abrirAppEmbutido(idAtual, ()=>{ showToast('Para ver o que mudou no app aqui, feche e abra o produto de novo.'); })); }
     box.querySelectorAll('[data-appm]').forEach(b=>b.addEventListener('click', ()=>abrirAppProduto(b.dataset.appm)));
     const tg = document.getElementById('pe_appTog'); if(tg) tg.addEventListener('click', ()=>{ d.appDisp = { ...d.appDisp, ativo: !on }; renderAppProduto(); recalcularTipoVenda(); showToast(on ? 'Desligado: sai do app e o balcão volta à regra antiga. Clique em Salvar alterações.' : 'Ligado. Clique em Salvar alterações.'); });
   }

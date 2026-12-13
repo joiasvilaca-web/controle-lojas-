@@ -1,5 +1,5 @@
 // app-produtos-api — R-314: cadastro dos produtos do aplicativo (APP VENDA / APP PROMOÇÃO), fotos tratadas, foto do Experimentar e régua.
-// Sessão do Gestão (campo "senha"); só diretoria/gerência. Ops: init, buscar, produto, flags, fotoAdd, fotoRemover, fotoUsos, fotoRegua, experimentarSet, experimentarRemover
+// Sessão do Gestão (campo "senha"); só diretoria/gerência. Ops: lista, appSalvar (R-333), init, buscar, produto, flags, fotoAdd, fotoRemover, fotoUsos, fotoRegua, experimentarSet, experimentarRemover
 import { createClient } from "npm:@supabase/supabase-js@2";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -106,7 +106,56 @@ Deno.serve(async (req: Request) => {
       const { data } = await admin.from("produtos_estoque").select("id,payload").or(`payload->>nome.ilike.%${q}%,payload->>codigoInterno.ilike.%${q}%`).limit(25);
       return json({ ok: true, produtos: (data || []).map((r: any) => ({ id: r.id, nome: r.payload.nome, codigo: r.payload.codigoInterno || "", preco: r.payload.precoVenda ?? null })) });
     }
-    if (op === "produto") { return json({ ok: true, produto: await garantir(txt(p.id, 80)) }); }
+    // R-333: tudo do produto do app num lugar só — marcação (venda/promoção), valor, apelido, estoque do Ecommerce, variações, no ar/arquivado
+    const dispDe = (r: any) => { const pl = (r && r.payload) || {}, a = pl.appDisp || {}; return { id: r.id, nome: pl.nome || "", codigo: pl.codigoInterno || "", precoVenda: pl.precoVenda ?? null, ec: Math.max(0, Math.floor(Number((pl.estoquePorLoja || {}).loja_ec) || 0)), variacoes: Array.isArray((pl.varLoja || {}).loja_ec) ? pl.varLoja.loja_ec : [], marcado: Number(a.valor) > 0, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor) || null, nomeApp: a.nome || "", ativo: a.ativo === true, noAr: !!a.noAr, arquivado: !!a.arquivado, fotosCadastro: (pl.fotos || []).filter((f: any) => f && f.tipo !== "video").length }; };
+    const dispProduto = async (id: string) => { const { data } = await admin.from("produtos_estoque").select("id,payload").eq("id", id).maybeSingle(); if (!data) throw Object.assign(new Error("Produto não encontrado."), { status: 404 }); return dispDe(data); };
+    if (op === "lista") {
+      const { data: l } = await admin.from("produtos_estoque").select("id,payload").not("payload->appDisp->>valor", "is", null).limit(800);
+      const ids = (l || []).map((r: any) => r.id);
+      const { data: af } = ids.length ? await admin.from("app_produtos").select("produto_id,fotos,experimentar").in("produto_id", ids) : { data: [] as any[] };
+      const fm = new Map((af || []).map((x: any) => [x.produto_id, x]));
+      const lista = (l || []).map(dispDe).filter((x: any) => x.marcado).map((x: any) => { const f: any = fm.get(x.id) || {}; const fs = f.fotos || []; const capa = fs.find((y: any) => y.capa) || fs[0]; return { ...x, qtdFotos: fs.length, capa: capa ? capa.url : null, temExperimentar: !!f.experimentar }; });
+      lista.sort((a: any, b: any) => a.nome.localeCompare(b.nome));
+      return json({ ok: true, lista });
+    }
+    if (op === "produto") { const id = txt(p.id, 80); return json({ ok: true, produto: await garantir(id), disp: await dispProduto(id) }); }
+    if (op === "appSalvar") {
+      const id = txt(p.id, 80);
+      const { data: row } = await admin.from("produtos_estoque").select("payload").eq("id", id).maybeSingle();
+      if (!row) return erro("Produto não encontrado.", 404);
+      const pl = row.payload || {}, a: any = { ...(pl.appDisp || {}) };
+      const soStatus = p.valor === undefined;
+      if (!soStatus) {
+        const v = Number(String(p.valor ?? "").replace(/\./g, "").replace(",", "."));
+        if (!(v > 0)) return erro("Informe o valor no app (maior que zero).");
+        const qtd = Math.floor(Number(p.qtd));
+        if (!(qtd >= 0) || qtd > 100000) return erro("Informe a quantidade do Ecommerce (0 ou mais).");
+        const vars = (Array.isArray(p.variacoes) ? p.variacoes : []).map((x: any) => ({ nome: String(x.nome || "").trim().slice(0, 60), qtd: Math.max(0, Math.floor(Number(x.qtd) || 0)) })).filter((x: any) => x.nome || x.qtd);
+        if (vars.length) {
+          if (vars.some((x: any) => !x.nome || x.nome.includes("@@"))) return erro("Toda variação precisa de um nome.");
+          if (new Set(vars.map((x: any) => x.nome.toLowerCase())).size !== vars.length) return erro("Há variações com o mesmo nome.");
+          if (vars.reduce((t: number, x: any) => t + x.qtd, 0) !== qtd) return erro("A soma das variações precisa ser igual à quantidade do Ecommerce.");
+        }
+        const antes = Math.floor(Number((pl.estoquePorLoja || {}).loja_ec) || 0), delta = qtd - antes;
+        if (delta !== 0) {   // ajuste direto no Ecommerce, registrado no histórico de estoque (R-329)
+          const { error: er } = await admin.rpc("registrar_movimento_estoque", { p_produto_id: id, p_loja_id: "loja_ec", p_tipo_movimento: "AJUSTE_INVENTARIO", p_quantidade: delta, p_usuario: quem, p_referencia_id: id, p_observacao: "Ajuste do estoque do app (Produtos do App)" });
+          if (er) return erro("Não consegui ajustar o estoque: " + er.message);
+        }
+        a.modo = p.modo === "promocao" ? "promocao" : "venda"; a.valor = Math.round(v * 100) / 100; a.nome = String(p.nome || "").trim().toUpperCase().slice(0, 120);
+        a.ativo = true; a.desde = a.desde || new Date().toISOString();
+        if (a.arquivado) { a.arquivado = false; a.noAr = false; }
+        p.__vars = vars;
+      }
+      if (typeof p.noAr === "boolean") a.noAr = p.noAr;
+      if (typeof p.arquivado === "boolean") { a.arquivado = p.arquivado; a.noAr = p.arquivado ? true : false; }
+      if (typeof p.ativo === "boolean") a.ativo = p.ativo;
+      const { data: row2 } = await admin.from("produtos_estoque").select("payload").eq("id", id).single();
+      const novo: any = { ...row2.payload, appDisp: a };
+      if (!soStatus) { const vl = { ...(novo.varLoja || {}) }; if (p.__vars.length) vl.loja_ec = p.__vars; else delete vl.loja_ec; novo.varLoja = vl; }
+      const { error: eu } = await admin.from("produtos_estoque").update({ payload: novo, updated_at: new Date().toISOString() }).eq("id", id);
+      if (eu) throw eu;
+      return json({ ok: true, disp: await dispProduto(id) });
+    }
     if (op === "flags") {
       const id = txt(p.id, 80); await garantir(id);
       const campos: any = {};
@@ -131,8 +180,9 @@ Deno.serve(async (req: Request) => {
         const out = await tratarFoto(original, (site && site.payload && site.payload.fotoPadrao) || {});
         url = await subir(`${base}-fundo-branco.webp`, out, "image/webp");
       }
+      if (p.capa === true || !(ap.fotos || []).length) p.__capa = true;   // R-333: a primeira foto já vira capa
       const regua = reguaOk(p.regua);
-      const fotos = [...(ap.fotos || []), { id: fid, url, original, modo, regua, criadoEm: new Date().toISOString() }];
+      const fotos = [...(ap.fotos || []).map((x: any) => p.__capa ? { ...x, capa: false } : x), { id: fid, url, original, modo, regua, capa: !!p.__capa, criadoEm: new Date().toISOString() }];
       return json({ ok: true, foto: fotos[fotos.length - 1], produto: await salvar(id, { fotos }) });
     }
     if (op === "fotoRemover") {
@@ -163,8 +213,13 @@ Deno.serve(async (req: Request) => {
     if (op === "experimentarSet") {
       const id = txt(p.id, 80), ap = await garantir(id);
       const { bytes, tipo, ext } = bytesDe(p.dataUrl);
-      const url = await subir(`app/${id}/experimentar-${Date.now()}.${ext}`, bytes, tipo);   // foto específica: guardada como veio (a peça precisa estar nítida e inteira)
-      return json({ ok: true, produto: await salvar(id, { experimentar: { url, original: url, regua: reguaOk(p.regua), criadoEm: new Date().toISOString() } }) });
+      const base = `app/${id}/experimentar-${Date.now()}`, original = await subir(`${base}-orig.${ext}`, bytes, tipo);
+      let url = original, aviso = "";
+      if (p.tratar !== false) {   // R-333: a foto do Experimentar é recortada, fundo branco e tratada (o espelho precisa só da peça)
+        try { const { data: site } = await admin.from("site_config").select("payload").eq("id", "site").maybeSingle(); const pad = { ...((site && site.payload && site.payload.fotoPadrao) || {}), sombra: "nenhuma" }; url = await subir(`${base}-fundo-branco.webp`, await tratarFoto(original, pad), "image/webp"); }
+        catch (e: any) { console.error("experimentar tratar", e); aviso = "Não consegui tirar o fundo agora (" + String(e && e.message || e).slice(0, 80) + "). A foto ficou como veio; use Refazer para tentar de novo."; }
+      }
+      return json({ ok: true, aviso, produto: await salvar(id, { experimentar: { url, original, tratada: url !== original, regua: reguaOk(p.regua), criadoEm: new Date().toISOString() } }) });
     }
     if (op === "experimentarRemover") { const id = txt(p.id, 80); await garantir(id); return json({ ok: true, produto: await salvar(id, { experimentar: null }) }); }
     return erro("operação desconhecida");

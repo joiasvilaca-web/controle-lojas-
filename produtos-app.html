@@ -52,15 +52,27 @@
   .ph img{width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border-radius:6px;display:block;}
   .rg{position:relative;display:inline-block;max-width:100%;touch-action:none;cursor:crosshair;} .rg img{max-width:100%;max-height:60vh;display:block;}
   .rg svg{position:absolute;inset:0;width:100%;height:100%;}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px;} .chip{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:6px 14px;font-weight:600;font-size:13px;cursor:pointer;color:var(--ink);} .chip.on{background:var(--accent);border-color:var(--accent);color:#fff;}
+  .lp{display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:center;}
+  .lp img,.lp .semfoto{width:64px;height:64px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--ink-faint);}
+  @media (max-width:560px){ .lp{grid-template-columns:56px 1fr;} .lp .acoes{grid-column:1/-1;} }
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:4px 0 10px;} .seg button{border:0;background:var(--surface);padding:9px 16px;font-weight:700;font-size:13.5px;cursor:pointer;color:var(--ink);} .seg button.on{background:var(--accent);color:#fff;}
+  .vrow{display:grid;grid-template-columns:1fr 90px 40px;gap:6px;margin:4px 0;} .vrow input{min-height:38px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-size:14px;width:100%;background:var(--surface);color:var(--ink);}
+  .bdg{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;margin-left:4px;} .b-on{background:var(--accent-soft);color:var(--accent);} .b-off{background:var(--wait-soft);color:var(--wait);} .b-arq{background:#eee;color:#555;}
+  .sec{border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;}
+  .sec h3{margin:0 0 6px;font-size:15px;}
+  .sec .grid{align-items:end;} .field > label{min-height:1.3em;} .ph > .muted{grid-column:1/-1;}
   .op{display:flex;gap:8px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0;cursor:pointer;} .op input{margin-top:3px;}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="page-head"><div><h1 class="page-title">PRODUTOS DO APP</h1><p class="page-sub">Fotos dos produtos do aplicativo: tratadas, foto do Experimentar e régua de medida. Valor e nome do app ficam no cadastro do produto (Disponível no app).</p></div></div>
-  <div class="card"><div class="busca"><input id="inQ" placeholder="Buscar produto por nome ou código" autocomplete="off"><button class="btn btn-accent" id="btnQ" type="button">Buscar</button></div><div id="resBusca"></div></div>
-  <h3 style="margin:14px 0 6px">No aplicativo</h3>
+  <div class="page-head" id="cab"><div><h1 class="page-title">PRODUTOS DO APP</h1><p class="page-sub">Tudo do produto no app num lugar só: venda ou promoção, valor, nome no app, estoque do Ecommerce, variações, fotos (capa, Experimentar, régua) e tirar do ar / arquivar.</p></div></div>
+  <div id="corpoLista">
+  <div class="card"><div class="small" style="font-weight:600">Colocar um produto no app</div><div class="busca"><input id="inQ" placeholder="Buscar produto do PDV por nome ou código" autocomplete="off"><button class="btn btn-accent" id="btnQ" type="button">Buscar</button></div><div id="resBusca"></div></div>
+  <div class="chips" id="abas"></div>
   <div id="lista"><div class="empty">Carregando…</div></div>
+  </div>
 </div>
 <div class="modal" id="modal"><div class="modal-box" id="modalBox"></div></div>
 <div id="toast"></div>
@@ -79,41 +91,92 @@ async function api(op, params){
 }
 const modal = document.getElementById('modal'), box = document.getElementById('modalBox');
 function abrirModal(h){ box.innerHTML = h; modal.style.display = 'flex'; }
-function fecharModal(){ modal.style.display = 'none'; box.innerHTML = ''; PROD = null; carregarLista(); }
 
+/* R-333: lista do app (Venda / Promoção / Arquivados) direto do cadastro; cada produto com Editar, Tirar do ar e Arquivar */
+const LST = { aba:'venda', lista:[] };
+const EMBED_ID = new URLSearchParams(location.search).get('id');
+const numBR = v => Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 async function carregarLista(){
   const el = document.getElementById('lista');
-  try{
-    const r = await api('init');
-    el.innerHTML = r.lista.length ? r.lista.map(x=>`<div class="card"><div class="lote-cab"><div><b>${esc(x.nome)}</b> <div class="muted small">${x.qtdFotos} foto(s)${x.temExperimentar?' · com foto do Experimentar':' · sem foto do Experimentar'}</div></div><div class="acoes"><button class="btn btn-sm" data-abre="${esc(x.produto_id)}">Abrir</button></div></div></div>`).join('') : '<div class="empty">Nenhum produto marcado ainda. Busque acima.</div>';
-  }catch(e){ el.innerHTML = '<div class="empty">'+esc(e.message)+'</div>'; }
+  try{ LST.lista = (await api('lista')).lista; desenharLista(); }
+  catch(e){ el.innerHTML = '<div class="empty">'+esc(e.message)+'</div>'; }
 }
+function desenharLista(){
+  const n = k => LST.lista.filter(x=> k==='arq' ? x.arquivado : (!x.arquivado && x.modo===k)).length;
+  document.getElementById('abas').innerHTML = [['venda','Venda no app'],['promocao','Promoção no app'],['arq','Arquivados']].map(([k,t])=>`<button class="chip ${LST.aba===k?'on':''}" data-aba="${k}">${t} (${n(k)})</button>`).join('');
+  const l = LST.lista.filter(x=> LST.aba==='arq' ? x.arquivado : (!x.arquivado && x.modo===LST.aba));
+  document.getElementById('lista').innerHTML = l.length ? l.map(x=>`<div class="card"><div class="lp">
+    ${x.capa?`<img src="${esc(x.capa)}" alt="">`:'<div class="semfoto">sem foto</div>'}
+    <div><b>${esc(x.nomeApp||x.nome)}</b>${x.arquivado?'<span class="bdg b-arq">arquivado</span>':(x.noAr||!x.ativo?'<span class="bdg b-off">fora do ar</span>':'<span class="bdg b-on">no ar</span>')}
+      <div class="muted small">${esc(x.codigo)} · app ${brl(x.valor)} · balcão ${brl(x.precoVenda)} · Ecommerce: ${x.ec} un.${x.variacoes.length?' · '+x.variacoes.length+' variações':''}</div>
+      <div class="muted small">${x.qtdFotos} foto(s) do app${x.temExperimentar?' · com Experimentar':' · sem Experimentar'}${x.ec<=0?' · <b>sem estoque no Ecommerce (não aparece na loja)</b>':''}</div></div>
+    <div class="acoes"><button class="btn btn-sm btn-accent" data-abre="${esc(x.id)}">Editar</button>${x.arquivado?'':`<button class="btn btn-sm" data-noar="${esc(x.id)}">${x.noAr||!x.ativo?'Voltar ao ar':'Tirar do ar'}</button>`}<button class="btn btn-sm" data-arq="${esc(x.id)}">${x.arquivado?'Desarquivar':'Arquivar'}</button></div>
+  </div></div>`).join('') : '<div class="empty">Nenhum produto aqui.</div>';
+}
+async function mudarStatus(id, campos, msg){ try{ await api('appSalvar', { id, ...campos }); toast(msg); await carregarLista(); }catch(e){ toast(e.message, 5000); } }
 async function buscar(){
   const q = document.getElementById('inQ').value.trim(); if(q.length<2){ toast('Digite pelo menos 2 letras.'); return; }
-  try{ const r = await api('buscar', { q }); document.getElementById('resBusca').innerHTML = r.produtos.length ? r.produtos.map(p=>`<div class="item"><div class="txt"><b>${esc(p.nome)}</b><br><span class="muted small">${esc(p.codigo)} ${p.preco!=null?'· '+brl(p.preco):''}</span></div><div class="acoes"><button class="btn btn-sm btn-accent" data-abre="${esc(p.id)}">Cadastrar no app</button></div></div>`).join('') : '<div class="empty">Nada encontrado.</div>'; }catch(e){ toast(e.message, 4500); }
+  try{ const r = await api('buscar', { q }); document.getElementById('resBusca').innerHTML = r.produtos.length ? r.produtos.map(p=>`<div class="item"><div class="txt"><b>${esc(p.nome)}</b><br><span class="muted small">${esc(p.codigo)} ${p.preco!=null?'· '+brl(p.preco):''}</span></div><div class="acoes"><button class="btn btn-sm btn-accent" data-abre="${esc(p.id)}">Escolher</button></div></div>`).join('') : '<div class="muted small">Nada encontrado.</div>'; }catch(e){ toast(e.message, 4500); }
 }
 document.getElementById('btnQ').addEventListener('click', buscar);
 document.getElementById('inQ').addEventListener('keydown', e=>{ if(e.key==='Enter') buscar(); });
-document.addEventListener('click', e=>{ const b = e.target.closest('[data-abre]'); if(b) abrirProduto(b.dataset.abre); });
+document.addEventListener('click', e=>{
+  const ab = e.target.closest('[data-aba]'); if(ab){ LST.aba = ab.dataset.aba; desenharLista(); return; }
+  const b = e.target.closest('[data-abre]'); if(b){ abrirProduto(b.dataset.abre); return; }
+  const na = e.target.closest('[data-noar]'); if(na){ const x = LST.lista.find(y=>y.id===na.dataset.noar); if(x){ const fora = x.noAr||!x.ativo; mudarStatus(x.id, fora?{ noAr:false, ativo:true }:{ noAr:true }, fora?'De volta ao ar.':'Fora do ar (só no app e na loja on line; o PDV não muda).'); } return; }
+  const ar = e.target.closest('[data-arq]'); if(ar){ const x = LST.lista.find(y=>y.id===ar.dataset.arq); if(x){ if(!x.arquivado && !confirm('Arquivar "'+(x.nomeApp||x.nome)+'"? Sai do app e da loja on line e vai para Arquivados. O PDV não muda.')) return; mudarStatus(x.id, { arquivado:!x.arquivado }, x.arquivado?'Desarquivado e de volta ao ar.':'Arquivado.'); } return; }
+});
 
-async function abrirProduto(id){ try{ PROD = (await api('produto', { id })).produto; telaProduto(); }catch(e){ toast(e.message, 4500); } }
+let DISP = null;
+async function abrirProduto(id){ try{ const r = await api('produto', { id }); PROD = r.produto; DISP = r.disp; telaProduto(); }catch(e){ toast(e.message, 4500); } }
+function fecharModal(){ modal.style.display = 'none'; box.innerHTML = ''; PROD = null; DISP = null; if(EMBED_ID){ parent.postMessage({ type:'appprodFechar' }, '*'); return; } carregarLista(); }
 function reguaTxt(r){ return r ? ' · régua '+String(r.cm).replace('.',',')+' cm' : ''; }
 const MODOS = { recortada:'fundo branco (recortada)', mantida:'tratada, fundo original', original:'sem tratamento (só dimensionada)' };
-function sobreRegua(r){ return r ? `<svg viewBox="0 0 1000 1000" preserveAspectRatio="none" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"><line x1="${r.x1*1000}" y1="${r.y1*1000}" x2="${r.x2*1000}" y2="${r.y2*1000}" stroke="#d12" stroke-width="8" stroke-dasharray="26 14"/><circle cx="${r.x1*1000}" cy="${r.y1*1000}" r="16" fill="#d12" stroke="#fff" stroke-width="5"/><circle cx="${r.x2*1000}" cy="${r.y2*1000}" r="16" fill="#d12" stroke="#fff" stroke-width="5"/></svg>` : ''; }
-function miniatura(url, regua){ return `<div style="position:relative;display:inline-block;max-width:100%"><img src="${esc(url)}" alt="foto" style="display:block;max-width:100%">${sobreRegua(regua)}</div>`; }
+function sobreRegua(r){ return r ? `<svg viewBox="0 0 1000 1000" preserveAspectRatio="none" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"><line x1="${r.x1*1000}" y1="${r.y1*1000}" x2="${r.x2*1000}" y2="${r.y2*1000}" stroke="#d12" stroke-width="8" stroke-dasharray="26 14"/><circle cx="${r.x1*1000}" cy="${r.y1*1000}" r="14" fill="#d12"/><circle cx="${r.x2*1000}" cy="${r.y2*1000}" r="14" fill="#d12"/></svg>` : ''; }
+function miniatura(url, regua){ return `<div style="position:relative;display:block;width:100%">${'<img src="'+esc(url)+'" alt="foto">'}${sobreRegua(regua)}</div>`; }
+function varLinha(n, q){ return `<div class="vrow" data-vrow><input data-vn placeholder="Variação (ex.: Aro 16, letra A)" value="${esc(n||'')}"><input data-vq inputmode="numeric" placeholder="Qtd" value="${q==null?'':q}"><button class="btn btn-sm" data-vdel type="button" aria-label="Tirar variação">×</button></div>`; }
 function telaProduto(){
-  const p = PROD, exp = p.experimentar;
-  abrirModal(`<h2>${esc(p.nome)}</h2>
-  <div class="muted small" style="margin:8px 0">Valor, nome e a marcação <b>Disponível no app (vendas ou promoção)</b> ficam no cadastro do produto (Produtos › editar). Aqui ficam as fotos.</div>
-  <h3 style="margin:14px 0 4px">Fotos do app</h3>
-  <div class="muted small">Em cada foto: <b>Capa</b> (a primeira que a cliente vê), <b>Experimentar</b> (a que o espelho usa), <b>Régua</b> (marcação em cm) e <b>Girar</b>. Uma mesma foto pode ser capa e Experimentar, ou cada uma ser uma foto diferente.</div>
-  <div class="ph">${(p.fotos||[]).map(f=>{ const ehExp = exp && exp.fotoId===f.id; return `<div class="f">${miniatura(f.url, f.regua)}<div class="small muted">${MODOS[f.modo]||'tratada'}${f.regua?reguaTxt(f.regua):' · sem régua'}${f.capa?' · <b>★ CAPA</b>':''}${ehExp?' · <b>EXPERIMENTAR</b>':''}</div><div class="acoes" style="margin-top:4px;flex-wrap:wrap"><button class="btn btn-sm ${f.capa?'btn-accent':''}" data-capa="${esc(f.id)}">${f.capa?'★ Capa':'Usar como capa'}</button><button class="btn btn-sm ${ehExp?'btn-accent':''}" data-uexp="${esc(f.id)}">${ehExp?'✓ Experimentar':'Usar no Experimentar'}</button><button class="btn btn-sm" data-reg="${esc(f.id)}">${f.regua?'Régua ✎':'Marcar régua'}</button><button class="btn btn-sm" data-adj="${esc(f.id)}">Girar / refazer</button><button class="btn btn-sm btn-danger" data-del="${esc(f.id)}">Tirar</button></div></div>`; }).join('')||'<div class="muted small">Nenhuma foto ainda.</div>'}</div>
+  const p = PROD, d = DISP || {}, exp = p.experimentar, modo = d.marcado ? d.modo : (LST.aba==='promocao'?'promocao':'venda');
+  const status = !d.marcado ? '<span class="bdg b-off">ainda não está no app</span>' : d.arquivado ? '<span class="bdg b-arq">arquivado</span>' : (d.noAr||!d.ativo) ? '<span class="bdg b-off">fora do ar</span>' : '<span class="bdg b-on">no ar</span>';
+  abrirModal(`<h2>${esc(d.nome||p.nome)}</h2><div class="muted small">${esc(d.codigo||'')} · balcão ${brl(d.precoVenda)} ${status}</div>
+  <div class="sec"><h3>1. No app</h3>
+    <div class="seg" id="segModo"><button type="button" data-modo="venda" class="${modo==='venda'?'on':''}">Venda no app</button><button type="button" data-modo="promocao" class="${modo==='promocao'?'on':''}">Promoção no app</button></div>
+    <div class="grid">
+      <div class="field"><label for="aValor">Valor no app (R$)</label><input id="aValor" inputmode="decimal" value="${d.valor?numBR(d.valor):''}" placeholder="0,00"></div>
+      <div class="field"><label for="aQtd">Qtd. no Ecommerce</label><input id="aQtd" inputmode="numeric" value="${d.ec||0}"></div>
+    </div>
+    <div class="field"><label for="aNome">Nome no app (apelido — opcional; também acha na busca do PDV)</label><input id="aNome" value="${esc(d.nomeApp||'')}" placeholder="${esc(d.nome||'')}"></div>
+    <div class="small" style="font-weight:600;margin:4px 0">Variações no Ecommerce (opcional — a soma tem que bater com a quantidade)</div>
+    <div id="aVars">${(d.variacoes||[]).map(v=>varLinha(v.nome, v.qtd)).join('')}</div>
+    <button class="btn btn-sm" id="aVarAdd" type="button">+ Variação</button>
+    <div class="muted small" style="margin-top:6px">A quantidade ajusta o estoque do Ecommerce (fica no histórico). NCM, CFOP e o produto do PDV não mudam.</div>
+    <div class="acoes" style="margin-top:10px"><button class="btn btn-accent" id="aSalvar">${d.marcado&&!d.arquivado?'SALVAR':'SALVAR E COLOCAR NO AR'}</button>
+      ${d.marcado&&!d.arquivado?`<button class="btn" id="aNoAr">${d.noAr||!d.ativo?'Voltar ao ar':'Tirar do ar'}</button>`:''}
+      ${d.marcado?`<button class="btn" id="aArq">${d.arquivado?'Desarquivar':'Arquivar'}</button>`:''}</div>
+  </div>
+  <div class="sec"><h3>2. Fotos do app</h3>
+  <div class="muted small">Toque em <b>★ Capa</b> para escolher a primeira foto. Em cada foto: <b>Experimentar</b>, <b>Régua</b> e <b>Girar / enquadrar</b>. A primeira foto enviada já vira a capa.</div>
+  <div class="ph">${(p.fotos||[]).map(f=>{ const ehExp = exp && exp.fotoId===f.id; return `<div class="f">${miniatura(f.url, f.regua)}<div class="small muted">${MODOS[f.modo]||'tratada'}${f.regua?reguaTxt(f.regua):' · sem régua'}${ehExp?' · <b>EXPERIMENTAR</b>':''}</div><div class="acoes" style="margin-top:4px;flex-wrap:wrap"><button class="btn btn-sm ${f.capa?'btn-accent':''}" data-capa="${esc(f.id)}">${f.capa?'★ Capa':'☆ Capa'}</button><button class="btn btn-sm ${ehExp?'btn-accent':''}" data-uexp="${esc(f.id)}">${ehExp?'✓ Experimentar':'Experimentar'}</button><button class="btn btn-sm" data-reg="${esc(f.id)}">${f.regua?'Régua ✎':'Régua'}</button><button class="btn btn-sm" data-adj="${esc(f.id)}">Girar / enquadrar</button><button class="btn btn-sm btn-danger" data-del="${esc(f.id)}">Tirar</button></div></div>`; }).join('')||'<div class="muted small">Nenhuma foto do app ainda.'+(d.fotosCadastro?' Enquanto isso a loja usa as '+d.fotosCadastro+' foto(s) do cadastro.':'')+'</div>'}</div>
   <div class="acoes" style="margin-top:8px"><button class="btn btn-accent" id="bAdd">+ Adicionar foto</button></div>
-  <h3 style="margin:14px 0 4px">Foto do Experimentar</h3>
-  <div class="muted small">Pode ser uma das fotos acima (botão "Usar no Experimentar") ou uma foto específica, só da peça, nítida e inteira. Não aparece na vitrine.</div>
-  ${exp?`<div class="ph"><div class="f">${miniatura(exp.url, exp.regua)}<div class="small muted">${exp.fotoId?'uma das fotos acima':'foto específica'}${exp.regua?reguaTxt(exp.regua):' · sem régua'}</div><div class="acoes" style="margin-top:4px"><button class="btn btn-sm" data-reg="__exp">${exp.regua?'Régua ✎':'Marcar régua'}</button><button class="btn btn-sm btn-danger" data-del="__exp">Tirar</button></div></div></div>`:''}
+  </div>
+  <div class="sec"><h3>3. Foto do Experimentar</h3>
+  <div class="muted small">Pode ser uma das fotos acima (botão Experimentar) ou uma foto específica: o fundo sai, fica branco e a peça é tratada. Marque a régua para o tamanho ficar certo no espelho. Não aparece na vitrine.</div>
+  ${exp?`<div class="ph"><div class="f">${miniatura(exp.url, exp.regua)}<div class="small muted">${exp.fotoId?'uma das fotos acima':(exp.tratada?'foto específica, fundo branco':'foto específica, sem tratamento')}${exp.regua?reguaTxt(exp.regua):' · <b>sem régua</b>'}</div><div class="acoes" style="margin-top:4px"><button class="btn btn-sm" data-reg="__exp">${exp.regua?'Régua ✎':'Marcar régua'}</button><button class="btn btn-sm btn-danger" data-del="__exp">Tirar</button></div></div></div>`:''}
   <div class="acoes" style="margin-top:8px"><button class="btn" id="bExp">${exp?'Trocar por':'Enviar'} foto específica do Experimentar</button></div>
+  </div>
   <div class="acoes" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="fecharModal()">Fechar</button></div>`);
+  let modoSel = modo;
+  box.querySelectorAll('[data-modo]').forEach(b=>b.addEventListener('click', ()=>{ modoSel = b.dataset.modo; box.querySelectorAll('[data-modo]').forEach(x=>x.classList.toggle('on', x===b)); }));
+  document.getElementById('aVarAdd').addEventListener('click', ()=> document.getElementById('aVars').insertAdjacentHTML('beforeend', varLinha('', '')));
+  document.getElementById('aVars').addEventListener('click', e=>{ const x = e.target.closest('[data-vdel]'); if(x) x.closest('[data-vrow]').remove(); });
+  document.getElementById('aSalvar').addEventListener('click', async ()=>{
+    const vars = Array.from(box.querySelectorAll('[data-vrow]')).map(r=>({ nome:r.querySelector('[data-vn]').value, qtd:r.querySelector('[data-vq]').value }));
+    const bt = document.getElementById('aSalvar'); bt.disabled = true;
+    try{ DISP = (await api('appSalvar', { id:p.produto_id, modo:modoSel, valor:document.getElementById('aValor').value, qtd:document.getElementById('aQtd').value, nome:document.getElementById('aNome').value, variacoes:vars })).disp; LST.aba = DISP.modo; toast(DISP.ec>0?'Salvo e no ar.':'Salvo. Atenção: sem estoque no Ecommerce não aparece na loja.', 5000); telaProduto(); }
+    catch(e){ toast(e.message, 5000); bt.disabled = false; }
+  });
+  const bNoAr = document.getElementById('aNoAr'); if(bNoAr) bNoAr.addEventListener('click', async ()=>{ const fora = d.noAr||!d.ativo; try{ DISP = (await api('appSalvar', { id:p.produto_id, ...(fora?{ noAr:false, ativo:true }:{ noAr:true }) })).disp; toast(fora?'De volta ao ar.':'Fora do ar.'); telaProduto(); }catch(e){ toast(e.message, 5000); } });
+  const bArq = document.getElementById('aArq'); if(bArq) bArq.addEventListener('click', async ()=>{ if(!d.arquivado && !confirm('Arquivar? Sai do app e da loja on line. O PDV não muda.')) return; try{ DISP = (await api('appSalvar', { id:p.produto_id, arquivado:!d.arquivado })).disp; toast(d.arquivado?'Desarquivado.':'Arquivado.'); telaProduto(); }catch(e){ toast(e.message, 5000); } });
   document.getElementById('bAdd').addEventListener('click', ()=>{ ARQ_MODO = 'foto'; document.getElementById('fArq').value=''; document.getElementById('fArq').click(); });
   document.getElementById('bExp').addEventListener('click', ()=>{ ARQ_MODO = 'exp'; document.getElementById('fArq').value=''; document.getElementById('fArq').click(); });
   box.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click', async ()=>{
@@ -121,12 +184,12 @@ function telaProduto(){
     try{ PROD = (b.dataset.del==='__exp' ? await api('experimentarRemover', { id:PROD.produto_id }) : await api('fotoRemover', { id:PROD.produto_id, fotoId:b.dataset.del })).produto; telaProduto(); }catch(e){ toast(e.message, 4500); }
   }));
   box.querySelectorAll('[data-capa]').forEach(b=>b.addEventListener('click', async ()=>{
-    const f = PROD.fotos.find(x=>x.id===b.dataset.capa); if(!f) return;
-    try{ PROD = (await api('fotoUsos', { id:PROD.produto_id, fotoId:f.id, capa:!f.capa })).produto; telaProduto(); }catch(e){ toast(e.message, 4500); }
+    const f = PROD.fotos.find(x=>x.id===b.dataset.capa); if(!f || f.capa) return;
+    try{ PROD = (await api('fotoUsos', { id:PROD.produto_id, fotoId:f.id, capa:true })).produto; toast('Capa escolhida.'); telaProduto(); }catch(e){ toast(e.message, 4500); }
   }));
   box.querySelectorAll('[data-uexp]').forEach(b=>b.addEventListener('click', async ()=>{
     const f = PROD.fotos.find(x=>x.id===b.dataset.uexp); if(!f) return; const ja = PROD.experimentar && PROD.experimentar.fotoId===f.id;
-    try{ PROD = (await api('fotoUsos', { id:PROD.produto_id, fotoId:f.id, experimentar:!ja })).produto; if(!ja && !f.regua) toast('Foto definida. Falta marcar a régua (botão Marcar régua).', 5000); telaProduto(); }catch(e){ toast(e.message, 4500); }
+    try{ PROD = (await api('fotoUsos', { id:PROD.produto_id, fotoId:f.id, experimentar:!ja })).produto; if(!ja && !f.regua) toast('Foto do Experimentar definida. Falta marcar a régua.', 5000); telaProduto(); }catch(e){ toast(e.message, 4500); }
   }));
   box.querySelectorAll('[data-reg]').forEach(b=>b.addEventListener('click', async ()=>{
     const ehExp = b.dataset.reg==='__exp', f = ehExp ? PROD.experimentar : PROD.fotos.find(x=>x.id===b.dataset.reg); if(!f) return;
@@ -135,7 +198,7 @@ function telaProduto(){
   }));
   box.querySelectorAll('[data-adj]').forEach(b=>b.addEventListener('click', async ()=>{
     const f = PROD.fotos.find(x=>x.id===b.dataset.adj); if(!f) return;
-    let im; try{ im = await carregarUrl(f.original || f.url); }catch(e){ toast('Não consegui abrir a foto original para girar.', 5000); return; }
+    let im; try{ im = await carregarUrl(f.original || f.url); }catch(e){ toast('Não consegui abrir a foto original.', 5000); return; }
     editorFoto(im, { tratar:true, modo: f.modo==='recortada'?'recortar':(f.modo==='original'?'original':'manter'), refazer:f });
   }));
 }
@@ -155,6 +218,14 @@ function aplicarAcabamento(c, ex){   // R-326: acabamento editorial (cor/luz) �
   if(ex.realce) FotoEditorial.realcar(img, ex.realce); else if(ex.luz) FotoEditorial.luz(img);
   x.putImageData(img, 0, 0); return c;
 }
+// R-333: enquadrar — foto quadrada, fundo branco, peça girada, no tamanho (zoom) e na posição escolhidos
+function compor(im, ang, zoom, ox, oy, S){
+  const rad = (ang||0)*Math.PI/180, cs = Math.abs(Math.cos(rad)), sn = Math.abs(Math.sin(rad));
+  const W = im.width*cs + im.height*sn, H = im.width*sn + im.height*cs, k = S/Math.max(W, H)*(zoom||1);
+  const c = document.createElement('canvas'); c.width = S; c.height = S; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); x.imageSmoothingQuality = 'high';
+  x.translate(S/2 + (ox||0)*S, S/2 + (oy||0)*S); x.rotate(rad); x.drawImage(im, -im.width*k/2, -im.height*k/2, im.width*k, im.height*k); return c;
+}
 function reduzir(im, melhorar, ang, ex){ return aplicarAcabamento(girarCanvas(im, ang||0, false, 1600), ex || (melhorar ? { luz:true } : null)).toDataURL('image/jpeg', 0.92); }
 document.getElementById('fArq').addEventListener('change', async e=>{
   const file = e.target.files[0]; if(!file) return;
@@ -167,37 +238,48 @@ function editorFoto(im, o){
   abrirModal(`<h2>${o.exp?'Foto específica do Experimentar':(o.refazer?'Girar / refazer a foto':'Nova foto')}</h2>
   <div style="text-align:center;margin:8px 0"><canvas id="edCv" style="max-width:100%;max-height:320px;border:1px solid #ddd;border-radius:8px"></canvas></div>
   <div class="field"><label for="edAng">Girar: <b id="edAngTxt">0°</b> (arraste para ajustar o ângulo)</label><input id="edAng" type="range" min="-180" max="180" step="0.5" value="0" style="width:100%"></div>
-  <div class="acoes" style="margin-bottom:8px"><button class="btn btn-sm" id="edM90">⟲ −90°</button><button class="btn btn-sm" id="edP90">⟳ +90°</button><button class="btn btn-sm" id="edZ">Zerar</button></div>
+  <div class="acoes" style="margin-bottom:8px"><button class="btn btn-sm" id="edM90">⟲ −90°</button><button class="btn btn-sm" id="edP90">⟳ +90°</button><button class="btn btn-sm" id="edZ">Zerar giro</button></div>
+  <div class="field"><label for="edZoom">Enquadrar — tamanho da peça: <b id="edZoomTxt">100%</b> (arraste a foto para posicionar)</label><input id="edZoom" type="range" min="40" max="300" step="1" value="100" style="width:100%"></div>
+  <div class="acoes" style="margin-bottom:8px"><button class="btn btn-sm" id="edCentro">Centralizar</button></div>
+  ${o.exp?'<div class="ok">A foto do Experimentar sai <b>recortada, com fundo branco e tratada</b>. Deixe só a peça, inteira e nítida.</div>':''}
   ${o.tratar?`<div class="small" style="font-weight:600;margin:6px 0 2px">Como tratar esta foto?</div>
   <label class="op"><input type="radio" name="trat" value="recortar" ${(o.modo||'recortar')==='recortar'?'checked':''}><div><b>Recortar, fundo branco e tratar</b><div class="muted small">Tira o fundo, centraliza a peça, sombra suave (padrão do site).</div></div></label>
   <label class="op"><input type="radio" name="trat" value="manter" ${o.modo==='manter'?'checked':''}><div><b>Só tratar a imagem, mantendo o fundo</b><div class="muted small">Melhora luz e cor; o fundo fica como foi tirado.</div></div></label>
   <label class="op"><input type="radio" name="trat" value="original" ${o.modo==='original'?'checked':''}><div><b>Sem tratamento (só dimensionar)</b><div class="muted small">Usa a foto como veio; apenas reduz o tamanho para o app.</div></div></label>`:''}
-  ${o.tratar?`<div id="edRealceBox"><label class="op"><input type="checkbox" id="qRealce" checked><div><b>Acabamento editorial (cor e brilho)</b><div class="muted small">Ouro com cor de ouro, prata espelhada, chapas polidas, pedras coloridas vivas e pedras brancas brilhantes. Só cor e luz: a forma da joia não muda.</div></div></label>
+  ${(o.tratar||o.exp)?`<div id="edRealceBox"><label class="op"><input type="checkbox" id="qRealce" checked><div><b>Acabamento editorial (cor e brilho)</b><div class="muted small">Ouro com cor de ouro, prata espelhada, chapas polidas, pedras coloridas vivas e pedras brancas brilhantes. Só cor e luz: a forma da joia não muda.</div></div></label>
   <div class="acoes" style="margin:0 0 8px 28px"><select id="edMetal" aria-label="Metal"><option value="auto">Metal: automático</option><option value="ouro">Só ouro</option><option value="prata">Só prata</option></select><select id="edForca" aria-label="Força"><option value="0.5">Suave</option><option value="0.8" selected>Padrão</option><option value="1">Forte</option></select></div></div>`:''}
-  <label class="op"><input type="checkbox" id="qReg" ${o.refazer&&o.refazer.regua?'checked':''}><div><b>Colocar régua de marcação</b><div class="muted small">Marcar início e fim e dizer quantos centímetros (altura ou largura da peça). Vale a foto já girada.</div></div></label>
+  <label class="op"><input type="checkbox" id="qReg" ${(o.refazer&&o.refazer.regua)||o.exp?'checked':''}><div><b>Colocar régua de marcação</b><div class="muted small">Marcar início e fim e dizer quantos centímetros (altura ou largura da peça). Vale a foto já girada.</div></div></label>
   ${o.tratar?`<div class="small" style="font-weight:600;margin:6px 0 2px">Esta foto serve para:</div>
-  <label class="op"><input type="checkbox" id="qCapa" ${o.refazer&&o.refazer.capa?'checked':''}><div><b>Capa</b> <span class="muted small">(primeira foto da peça na loja)</span></div></label>
+  <label class="op"><input type="checkbox" id="qCapa" ${(o.refazer&&o.refazer.capa)||!(PROD.fotos||[]).length?'checked':''}><div><b>Capa</b> <span class="muted small">(primeira foto da peça na loja)</span></div></label>
   <label class="op"><input type="checkbox" id="qExp" ${o.refazer&&PROD.experimentar&&PROD.experimentar.fotoId===o.refazer.id?'checked':''}><div><b>Experimentar</b> <span class="muted small">(a que o espelho usa)</span></div></label>`:''}
   <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="qVolta">Cancelar</button><button class="btn btn-accent" id="qOk">ENVIAR FOTO</button></div>`);
   const cv = document.getElementById('edCv'), sl = document.getElementById('edAng'), tx = document.getElementById('edAngTxt');
-  const acab = ()=>{ if(!o.tratar) return null; const md = box.querySelector('input[name=trat]:checked'); const modo = md ? md.value : 'original'; if(modo==='original') return null;
+  const zl = document.getElementById('edZoom'), zt = document.getElementById('edZoomTxt'); let ox = 0, oy = 0;
+  const acab = ()=>{ if(o.exp){ const rb = document.getElementById('qRealce'); return rb && rb.checked ? { realce:{ metal:document.getElementById('edMetal').value, forca:Number(document.getElementById('edForca').value) } } : null; }
+    if(!o.tratar) return null; const md = box.querySelector('input[name=trat]:checked'); const modo = md ? md.value : 'original'; if(modo==='original') return null;
     const rb = document.getElementById('qRealce'); if(modo==='manter') return { luz:true }; if(rb && rb.checked) return { realce:{ metal:document.getElementById('edMetal').value, forca:Number(document.getElementById('edForca').value) } }; return null; };
-  const desenhar = ()=>{ const a = Number(sl.value)||0; tx.textContent = String(a).replace('.',',')+'°'; const c = aplicarAcabamento(girarCanvas(im, a, false, 640), acab()); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); };
-  box.querySelectorAll('input[name=trat],#qRealce,#edMetal,#edForca').forEach(el=>el.addEventListener('change', ()=>{ const md = box.querySelector('input[name=trat]:checked'); const ce = document.getElementById('edRealceBox'); if(ce) ce.style.display = md && md.value==='recortar' ? '' : 'none'; desenhar(); }));
+  const desenhar = ()=>{ const a = Number(sl.value)||0, z = (Number(zl.value)||100)/100; tx.textContent = String(a).replace('.',',')+'°'; zt.textContent = Math.round(z*100)+'%'; const c = aplicarAcabamento(compor(im, a, z, ox, oy, 640), acab()); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); };
+  zl.addEventListener('input', desenhar); document.getElementById('edCentro').addEventListener('click', ()=>{ ox = 0; oy = 0; desenhar(); });
+  { let arr = null; cv.style.touchAction = 'none'; cv.style.cursor = 'grab';
+    cv.addEventListener('pointerdown', ev=>{ arr = { x:ev.clientX, y:ev.clientY, ox, oy }; try{ cv.setPointerCapture(ev.pointerId); }catch(e){} });
+    cv.addEventListener('pointermove', ev=>{ if(!arr) return; const w = cv.getBoundingClientRect().width || 1; ox = Math.max(-.6, Math.min(.6, arr.ox + (ev.clientX-arr.x)/w)); oy = Math.max(-.6, Math.min(.6, arr.oy + (ev.clientY-arr.y)/w)); desenhar(); });
+    ['pointerup','pointercancel'].forEach(t=>cv.addEventListener(t, ()=>{ arr = null; })); }
+  box.querySelectorAll('input[name=trat],#qRealce,#edMetal,#edForca').forEach(el=>el.addEventListener('change', ()=>{ const md = box.querySelector('input[name=trat]:checked'); const ce = document.getElementById('edRealceBox'); if(ce) ce.style.display = (o.exp || (md && md.value==='recortar')) ? '' : 'none'; desenhar(); }));
   const ajusta = d=>{ let a = (Number(sl.value)||0)+d; if(a>180) a-=360; if(a<-180) a+=360; sl.value = a; desenhar(); };
   sl.addEventListener('input', desenhar); document.getElementById('edM90').addEventListener('click', ()=>ajusta(-90)); document.getElementById('edP90').addEventListener('click', ()=>ajusta(90)); document.getElementById('edZ').addEventListener('click', ()=>{ sl.value = 0; desenhar(); });
-  { const md = box.querySelector('input[name=trat]:checked'), ce = document.getElementById('edRealceBox'); if(ce) ce.style.display = md && md.value==='recortar' ? '' : 'none'; }
+  { const md = box.querySelector('input[name=trat]:checked'), ce = document.getElementById('edRealceBox'); if(ce) ce.style.display = (o.exp || (md && md.value==='recortar')) ? '' : 'none'; }
   desenhar();
   document.getElementById('qVolta').addEventListener('click', telaProduto);
   document.getElementById('qOk').addEventListener('click', async ()=>{
     const ang = Number(sl.value)||0, quer = document.getElementById('qReg').checked;
     let modo = o.tratar ? box.querySelector('input[name=trat]:checked').value : 'original';
     if(modo==='original' && o.tratar && confirm('Esta foto está marcada SEM tratamento.\n\nQuer ao menos tratar a iluminação (luz e exposição, sem mudar cor nem forma)?')) modo = 'manter';
-    const url = reduzir(im, false, ang, modo==='manter' ? { luz:true } : (modo==='recortar' && acab() ? acab() : null)); let regua = null;
+    const z = (Number(zl.value)||100)/100, exAc = o.exp ? acab() : (modo==='manter' ? { luz:true } : (modo==='recortar' && acab() ? acab() : null));
+    const url = aplicarAcabamento(compor(im, ang, z, ox, oy, 1600), exAc).toDataURL('image/jpeg', 0.92); let regua = null;
     if(quer){ regua = await ferramentaRegua(url, null); }
-    const b = document.getElementById('qOk'); b.disabled = true; b.textContent = modo==='recortar' ? 'Tratando… pode levar alguns segundos' : 'Enviando…';
+    const b = document.getElementById('qOk'); b.disabled = true; b.textContent = (modo==='recortar' || o.exp) ? 'Tratando… pode levar alguns segundos' : 'Enviando…';
     try{
-      if(o.exp){ PROD = (await api('experimentarSet', { id:PROD.produto_id, dataUrl:url, regua })).produto; toast('Foto do Experimentar salva.'); }
+      if(o.exp){ const r = await api('experimentarSet', { id:PROD.produto_id, dataUrl:url, regua, tratar:true }); PROD = r.produto; toast(r.aviso || (regua?'Foto do Experimentar salva, com fundo branco.':'Foto do Experimentar salva. Falta marcar a régua.'), r.aviso?8000:5000); }
       else {
         const capa = document.getElementById('qCapa').checked, exp = document.getElementById('qExp').checked;
         const r = await api('fotoAdd', { id:PROD.produto_id, modo, dataUrl:url, regua }); PROD = r.produto;
@@ -234,9 +316,11 @@ function ferramentaRegua(src, atual){
 }
 window.addEventListener('message', async ev=>{
   const d = ev.data; if(!d || d.type!=='auth') return;
-  __senha = d.user ? d.user.senha : null; carregarLista();
+  __senha = d.user ? d.user.senha : null;
+  if(EMBED_ID){ document.getElementById('cab').style.display = 'none'; document.getElementById('corpoLista').style.display = 'none'; abrirProduto(EMBED_ID); return; }
+  carregarLista();
 });
-window.addEventListener('load', ()=>{ parent.postMessage({ type:'ready', modulo:'appprod' }, '*'); });
+window.addEventListener('load', ()=>{ parent.postMessage({ type:'ready', modulo: EMBED_ID ? 'appprodEmbed' : 'appprod' }, '*'); });
 </script>
 </body>
 </html>

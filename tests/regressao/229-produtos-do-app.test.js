@@ -5,7 +5,7 @@ module.exports = { casos: [
    t.ok(/sessaoValida/.test(api) && /diretoria" \|\| user\.nivel === "gerente"/.test(api), 'sessão e nível diretoria/gerência');
    t.ok(/p\.modo === "recortar" \? "recortada" : p\.modo === "original" \? "original" : "mantida"/.test(api) && /tratarFoto\(original/.test(api), 'recortar (Photoroom, fundo branco) ou manter o fundo');
    t.ok(/Régua inválida/.test(api) && /cm > 200/.test(api) && /muito juntos/.test(api), 'régua validada (pontos, centímetros)');
-   t.ok(/experimentar: \{ url/.test(api) && /guardada como veio/.test(api), 'foto do Experimentar separada e sem tratamento');
+   t.ok(/experimentar: \{ url/.test(api) && /fundo branco e tratada/.test(api), 'foto do Experimentar separada (R-333: recortada, fundo branco e tratada)');
    const sql = ler('sql/app-produtos.sql'); t.ok(/enable row level security/.test(sql) && /revoke all on public\.app_produtos from anon, authenticated/.test(sql), 'tabela fechada');
  } },
  { nome: 'R-314: card no ADM e perguntas na tela', bug: 'card não aparece ou tela não pergunta tratamento/régua', rodar: async ({ t, ler }) => {
