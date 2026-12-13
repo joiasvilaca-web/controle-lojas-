@@ -86,7 +86,7 @@ function montar(row: any, ctx: any, completo = false) {
   else { disponivel = false; sub = "Esgotado"; }
   const pc = disponivel ? parcela(preco, ctx.parcMin) : null;
   const out: any = { id: row.id, slug: s.slug || slugify(p.nome) + "-" + String(row.id).slice(-4), nome: s.nome || nomeBonito(p.nome), preco, precoDe, selo, seloTexto, sub, restam, fim, disponivel,
-    parcela: pc, foto: fotos[0] || null, categoria: cat ? nomeBonito(cat.nome) : "", categoriaSlug: cat ? slugify(cat.nome) : "", ordem: num(s.ordem), destaque: !!s.destaque };
+    parcela: pc, foto: fotos[0] || null, categoria: cat ? nomeBonito(cat.nome) : "", categoriaSlug: cat ? slugify(cat.nome) : "", ordem: num(s.ordem), destaque: !!s.destaque, medida: typeof s.mostrarMedida === "boolean" ? s.mostrarMedida : (cat ? ["anel", "alianca"].includes(slugify(cat.nome)) : false) };
   if (completo) {
     const txt = String(s.descricao || "").replace(/<\/p>|<br\s*\/?>/gi, "\n\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     Object.assign(out, { fotos, descricao: txt, numerosAro: (p.numerosAro || []).length ? p.numerosAro : (s.numerosAro || []), personalizavel: !!s.personalizavel, prazoMinDias: s.entrega === "producao" ? Math.max(10, Math.floor(num(s.prazoMinDias) || 10)) : null });
@@ -94,6 +94,52 @@ function montar(row: any, ctx: any, completo = false) {
   return out;
 }
 
+
+// ---------- R-293: tela inicial do cliente ----------
+const urlOk = (u: any) => { const t = String(u || "").trim(); return /^https:\/\//i.test(t) || /^\/[A-Za-z0-9._\-\/?=&%#]*$/.test(t) ? t : ""; };
+async function homePublico() {
+  const [{ data: h }, { data: lk }, { data: auto }, { data: lv }] = await Promise.all([
+    sb.from("site_config").select("payload").eq("id", "home").maybeSingle(),
+    sb.from("site_config").select("payload").eq("id", "links").maybeSingle(),
+    sb.from("site_config").select("payload").eq("id", "home_live").maybeSingle(),
+    sb.from("lives").select("id,titulo,status,agendada_para,youtube_id,url").in("status", ["ao_vivo", "rascunho"]).order("agendada_para", { ascending: true }).limit(10),
+  ]);
+  const c: any = (h as any)?.payload || null;
+  if (!c) return { ligada: true, vazio: true };
+  if (c.ligada === false) return { ligada: false };
+  const L: any = (lk as any)?.payload || {};
+  const grupos = { texto: String(c.grupos?.texto || ""), lista: (c.grupos?.lista && c.grupos.lista.length ? c.grupos.lista : L.grupos || []).map((g: any) => ({ titulo: String(g.titulo || "").slice(0, 80), url: urlOk(g.url) })).filter((g: any) => g.url) };
+  const lojas = (c.lojas || []).map((l: any) => ({ id: String(l.id), nome: String(l.nome || ""), nomePublico: String(l.nomePublico || l.nome || ""), endereco: String(l.endereco || ""), horario: String(l.horario || ""), telefone: String(l.telefone || ""), maps: urlOk(l.maps), googleUrl: urlOk(l.googleUrl), fotos: (l.fotos || []).map(urlOk).filter(Boolean).slice(0, 6), avaliacoes: (l.avaliacoes || []).slice(0, 5).map((a: any) => ({ autor: String(a.autor || "").slice(0, 60), nota: num(a.nota) || null, texto: String(a.texto || "").slice(0, 500) })), nota: num(l.nota) || null, total: num(l.total) || null, ligada: l.ligada !== false }));
+  // estado da live: manual (config) > automático (YouTube) > cadastro de lives do painel (R-271)
+  const lc: any = c.live || {}, agora = Date.now();
+  let live: any = { estado: "nenhuma", canal: urlOk(lc.canal) || "https://www.youtube.com/@vilacajoias" };
+  const man = lc.manual || {}, au: any = (auto as any)?.payload || {};
+  const ao = (lv || []).find((x: any) => x.status === "ao_vivo");
+  if (man.aoVivo === true && urlOk(man.link)) live = { ...live, estado: "ao_vivo", titulo: String(man.titulo || ""), linkAoVivo: urlOk(man.link) };
+  else if (au.aoVivo && au.aoVivo.videoId) live = { ...live, estado: "ao_vivo", titulo: String(au.aoVivo.titulo || ""), linkAoVivo: "https://www.youtube.com/watch?v=" + encodeURIComponent(au.aoVivo.videoId) };
+  else if (ao) live = { ...live, estado: "ao_vivo", titulo: String(ao.titulo || "") };
+  else {
+    const cand: any[] = [];
+    if (man.quando && Date.parse(man.quando) > agora) cand.push({ quando: man.quando, titulo: String(man.titulo || "") });
+    if (au.proxima && au.proxima.quando && Date.parse(au.proxima.quando) > agora) cand.push({ quando: au.proxima.quando, titulo: String(au.proxima.titulo || "") });
+    for (const x of lv || []) if (x.status === "rascunho" && x.agendada_para && Date.parse(x.agendada_para) > agora) cand.push({ quando: x.agendada_para, titulo: String(x.titulo || "") });
+    cand.sort((a, b) => Date.parse(a.quando) - Date.parse(b.quando));
+    if (cand.length) live = { ...live, estado: "programada", quando: cand[0].quando, titulo: cand[0].titulo };
+  }
+  const txt = (v: any, n = 160) => String(v ?? "").slice(0, n);
+  return {
+    ligada: true,
+    promo: { ligada: c.promo?.ligada === true, selo: txt(c.promo?.selo, 60), titulo: txt(c.promo?.titulo), preco: txt(c.promo?.preco), botao: txt(c.promo?.botao, 30), link: urlOk(c.promo?.link), imagem: urlOk(c.promo?.imagem) },
+    redes: (c.redes || []).map((r: any) => ({ nome: txt(r.nome, 30), tipo: ["whats", "insta", "tiktok", "face", "youtube"].includes(r.tipo) ? r.tipo : "whats", link: urlOk(r.link), ligada: r.ligada !== false })),
+    categorias: (c.categorias || []).map((x: any) => ({ id: slugify(String(x.id || x.nome)), nome: txt(x.nome, 40), imagem: ["aneis", "brincos", "pingentes", "correntaria"].includes(x.imagem) ? x.imagem : "aneis", slugs: (x.slugs || []).map((s: any) => slugify(String(s))), ligada: x.ligada !== false })),
+    botoes: Object.fromEntries(["live", "orcamento", "grupos", "lojas", "reforma"].map((k) => [k, { ligado: c.botoes?.[k]?.ligado !== false, titulo: txt(c.botoes?.[k]?.titulo, 40), descricao: txt(c.botoes?.[k]?.descricao, 80) }])),
+    live, grupos, lojas,
+    reforma: { texto: txt(c.reforma?.texto, 600), instagram: urlOk(c.reforma?.instagram) },
+    rodape: { frase: txt(c.rodape?.frase), atendimento: (c.rodape?.atendimento || []).slice(0, 6).map((a: any) => ({ titulo: txt(a.titulo, 40), url: urlOk(a.url) })) },
+    videoMedida: /^[A-Za-z0-9_-]{6,20}$/.test(String(c.videoMedida || "")) ? c.videoMedida : "BcWYIMpu4-s",
+  };
+}
+// inscrição para o aviso de live (Web Push). Uma linha por aparelho; sem DDL. Limite de 5000 inscritos.
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   let body: any;
@@ -102,6 +148,9 @@ Deno.serve(async (req) => {
     const { data: ch } = await sb.from("site_config").select("payload").eq("id", "online").maybeSingle();
     // R-275: vilaca.app puro abre a loja? Só com a loja ligada E a chave "raiz" ligada; responde só isso (nada mais)
     if (body.op === "raiz") return json({ raiz: (ch as any)?.payload?.ligada === true && (ch as any)?.payload?.raiz === true });
+    // R-293: tela inicial do cliente (site_config 'home'). Só campos públicos; nunca chave. Funciona mesmo com a loja desligada (as categorias mostram "Em breve").
+    if (body.op === "home") return json(await homePublico());
+    if (body.op === "push_chave") { const { data: k } = await sb.from("site_segredos").select("valor").eq("chave", "VAPID_PUBLIC").maybeSingle(); return json({ chave: (k as any)?.valor || null }); }
     if (!ch || (ch as any).payload?.ligada !== true) return json({ ligada: false });
     // R-274: faixa da página de links (/cliente) — só a live (título e data; nunca peças nem preços antes da hora). Leve, sem carregar a loja.
     if (body.op === "faixa") {
@@ -118,6 +167,7 @@ Deno.serve(async (req) => {
       let l = base.map((r: any) => montar(r, ctx));
       const categorias = [...new Map(l.filter((p: any) => p.categoriaSlug).map((p: any) => [p.categoriaSlug, p.categoria])).entries()].map(([slug, nome]) => ({ slug, nome }));
       if (body.categoria) l = l.filter((p: any) => p.categoriaSlug === String(body.categoria));
+      if (Array.isArray(body.categorias) && body.categorias.length) { const cs = new Set(body.categorias.map(String)); l = l.filter((p: any) => cs.has(p.categoriaSlug)); }   // R-293: card da tela inicial = várias categorias
       if (body.soPronta === true) l = l.filter((p: any) => p.selo === "pronta");
       const peso: Record<string, number> = { live: 0, promocao: 1, pronta: 2, producao: 3, "": 4 };
       l.sort((a: any, b: any) => (Number(b.disponivel) - Number(a.disponivel)) || (peso[a.selo] - peso[b.selo]) || (Number(!!b.foto) - Number(!!a.foto)) || (b.ordem - a.ordem) || (Number(b.destaque) - Number(a.destaque)) || (b.preco - a.preco));

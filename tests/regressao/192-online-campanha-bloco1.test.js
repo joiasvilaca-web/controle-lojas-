@@ -5,7 +5,7 @@ module.exports = { casos: [
   t.ok(/payload\.painel === true|p\.painel === true/.test(a) && /painel: p\.painel === true/.test(a), 'chave painel nasce false e só true liga');
   t.ok(/if \(op === "config"\) return json\(\{ ok: true, \.\.\.ch \}\);\s*\n\s*if \(!ch\.painel\) return json\(\{ error: "Vilaça On Line está desligado" \}, 403\)/.test(a), 'com painel=false tudo recusa (menos config)');
   t.ok(/if \(!\(podeSite\(user\) \|\| \(opPainel && podeReforma\(user\)\)\)\) return json\(\{ error: "sem permissão para o módulo Site" \}, 403\)/.test(a) && /sessaoValida/.test(a) && !/opPainel = [^;]*(criar|ativar|encerrar|listar"|live)/.test(a), 'exige sessão e permissão do módulo Site (R-273: o card On Line só alcança config, painel_fila e ped_*)');
-  t.ok(!/from\("promocoes"\)/.test(a) && !/from\("site_config"\)\s*\.(update|upsert|insert|delete)/.test(a), 'não mexe na Promoção em vigor (bloco 7 só LÊ as medidas do pacote)');
+  t.ok(!/from\("promocoes"\)/.test(a) && !/from\("site_config"\)\s*\.(update|upsert|insert|delete)/.test(a.replace(/\/\/ ==== R-294 HOME INÍCIO[\s\S]*?\/\/ ==== R-294 HOME FIM/, '')), 'não mexe na Promoção em vigor (bloco 7 só LÊ as medidas do pacote)');
 } },
 { nome: 'R-266: ativar reserva o estoque da loja e encerrar devolve a sobra', bug: 'campanha vendia peça que não existia ou prendia estoque para sempre', rodar: async ({ t, ler }) => {
   const a = ler('online-api.ts');

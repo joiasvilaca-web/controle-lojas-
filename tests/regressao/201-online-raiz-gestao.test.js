@@ -17,13 +17,13 @@ async function abrirRaiz(browser, { raiz, ls = {}, caminho = '/', url = '', falh
   await page.waitForTimeout(900);
   return page;
 }
-const naLoja = (p) => p.pedidos.some(u => /\/loja$/.test(u));
+const naLoja = (p) => p.pedidos.some(u => /\/(loja|home\.html)$/.test(u));   // R-296: a raiz agora leva à tela inicial do cliente
 module.exports = { casos: [
 { nome: 'R-275: endereços — /gestao abre o sistema antes de /:nome; app instalado abre em /gestao; apelidos reservados; sem Tray', bug: '/gestao virando cartão de vendedora; mexendo na Tray', rodar: async ({ t, ler }) => {
   const v = JSON.parse(ler('vercel.json')).rewrites, ig = v.findIndex(r => r.source === '/gestao'), ic = v.findIndex(r => /^\/:nome/.test(r.source));
   t.ok(ig >= 0 && v[ig].destination === '/index.html' && ig < ic, '/gestao → index.html, antes da regra /:nome');
   const m = JSON.parse(ler('manifest.json')); t.ok(m.start_url === '/gestao' && m.id === '/', 'app instalado abre em /gestao, mantendo a identidade');
-  t.ok(/vilaca-gestao-v8/.test(ler('sw.js')) && /\(loja\|live\|conta\)/.test(ler('sw.js')), 'cache do app novo; /loja, /live e /conta fora do cache');
+  t.ok(/vilaca-gestao-v8/.test(ler('sw.js')) && /\(loja\|live\|conta\|home/.test(ler('sw.js')), 'cache do app novo; /loja, /live e /conta fora do cache');
   const cp = ler('cartao-publico.ts'), ck = ler('online-checkout.ts');
   t.ok(/APELIDOS_RESERVADOS = \["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"\]/.test(cp) && /APELIDOS_RESERVADOS\.includes\(p\.base\)/.test(cp) && /RES = \["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"\]/.test(ck), 'apelidos reservados nos dois lugares (cartão e indicação)');
   const pub = ler('online-public.ts');

@@ -44,7 +44,7 @@ module.exports = { casos: [
   t.ok(/if \(ac\.site\)/.test(fila), 'live só para quem tem o SITE');
   const lista = a.slice(a.indexOf('if (op === "ped_listar")'), a.indexOf('if (SO_GESTAO.includes(op)'));
   t.ok(!/codigoRetirada/.test(lista) && !/codigoRetirada/.test(fila), 'o código de retirada nunca vai para a tela da equipe');
-  const trecho = a.slice(a.indexOf('type Acesso'), a.indexOf('Deno.serve('));
+  const trecho = a.slice(a.indexOf('type Acesso'), a.indexOf('// ==== R-294 HOME INÍCIO'));
   t.ok(!/whatsapp|gmail|send-email|disparo|evolution/i.test(trecho.replace(/chamarCheckout/g, '')), 'painel não manda mensagem');
   t.ok(!/painel_fila|online-api/.test(ler('promo-api.ts')), 'promo-api (produção) intocada');
 } },

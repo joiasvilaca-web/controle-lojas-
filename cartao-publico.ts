@@ -189,6 +189,16 @@ function estourou(chave: string, max: number, janelaMs: number): boolean {
   return arr.length >= max;
 }
 function marcar(chave: string) { const a = tent.get(chave) || []; a.push(Date.now()); tent.set(chave, a); }
+async function pushInscrever(sub: any) {
+  const ep = String(sub?.endpoint || ""), k = sub?.keys || {};
+  if (!/^https:\/\//.test(ep) || ep.length > 600 || !k.p256dh || !k.auth || String(k.p256dh).length > 200 || String(k.auth).length > 100) return { error: "inscrição inválida" };
+  const { count } = await sb.from("site_config").select("id", { count: "exact", head: true }).like("id", "push_%");
+  if ((count || 0) >= 5000) return { error: "limite de inscritos" };
+  const id = "push_" + Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ep)))).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  const { error } = await sb.from("site_config").upsert({ id, payload: { endpoint: ep, keys: { p256dh: String(k.p256dh), auth: String(k.auth) }, em: new Date().toISOString() }, updated_at: new Date().toISOString() });
+  return error ? { error: "não foi possível salvar" } : { ok: true };
+}
+
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 Deno.serve(async (req: Request) => {
@@ -270,6 +280,8 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, envio: "(32) 98830-7617", vias: lista.slice(0, 20) });
     }
 
+    if (op === "push_inscrever") return json(await pushInscrever(params.sub || body.sub));   // R-298: só quem tocou em "Ativar notificações"
+
     if (op === "clique") {
       // Contagem simples de cliques por botão (só chaves que existem na configuração; nunca guarda dado de quem clicou).
       const chave = slugDe(txt(params.chave, 60));
@@ -280,7 +292,7 @@ Deno.serve(async (req: Request) => {
         ...lojasDaConfig(c).flatMap((l: any) => [`${l.id}-maps`, `${l.id}-avaliar`]),
       ]);
       for (const k of CHAVES_FIXAS) validas.add(k);
-      if (!chave || !validas.has(chave)) return json({ ok: true });
+      if (!chave || !(validas.has(chave) || /^home-[a-z0-9-]{1,50}$/.test(chave))) return json({ ok: true });   // R-293: botões da tela nova (home-*)
       try { await registrarEvento(req, ip, "clique", "cliente", chave, params); } catch (e) { console.error("links_eventos", e); }   // R-184
       const { data: row } = await sb.from("site_config").select("payload").eq("id", "links_cliques").maybeSingle();
       const pl = (row && row.payload) || { total: {}, dias: {} };
@@ -319,6 +331,9 @@ Deno.serve(async (req: Request) => {
       for (const b of (L.botoes || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Serviços"; }
       for (const b of (L.grupos || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Grupos de ofertas"; }
       for (const l of lojasDaConfig(c)) { nomes[`${l.id}-maps`] = `${l.nome}: Como chegar`; nomes[`${l.id}-avaliar`] = `${l.nome}: Avaliar`; grupoDe[`${l.id}-maps`] = "Lojas"; grupoDe[`${l.id}-avaliar`] = "Lojas"; }
+      const HOME_NOMES: Record<string, string> = { "home-conta": "Área do cliente", "home-promo": "Promoção em destaque", "home-live": "YouTube Live", "home-orcamento": "Orçamento On Line", "home-grupos": "Grupos de ofertas", "home-lojas": "Nossas lojas", "home-reforma": "Reforma Joias", "home-live-aovivo": "Live: foi direto para a live", "home-live-canal": "Live: ir ao canal", "home-live-notificar": "Live: ativou notificações", "home-medida": "Saiba sua medida (vídeo)" };
+      const nomeHome = (k: string) => HOME_NOMES[k] || (k.startsWith("home-cat-") ? "Compre On Line: " + k.slice(9) : k.startsWith("home-rede-") ? "Rede: " + k.slice(10) : k.startsWith("home-loja-") ? "Loja: " + k.slice(10) : k.startsWith("home-grupo-") ? "Grupo: " + k.slice(11) : k.replace(/^home-/, "Tela inicial: "));
+      for (const e0 of ev) if (typeof e0.chave === "string" && e0.chave.startsWith("home-") && !nomes[e0.chave]) { nomes[e0.chave] = nomeHome(e0.chave); grupoDe[e0.chave] = "Tela inicial"; }
       for (const k of CHAVES_FIXAS) grupoDe[k] = k.includes("reforma") ? "Reforma Joias" : k === "promocao" ? "Promoção" : ["loja-on-line", "minha-conta", "live", "live-agenda"].includes(k) ? "On Line" : "Acompanhar pedido";
       type G = { n: number; d: Set<string> }; const novo = (): G => ({ n: 0, d: new Set() });
       const soma = (m: Map<string, G>, k: string, disp: string) => { let x = m.get(k); if (!x) { x = novo(); m.set(k, x); } x.n++; if (disp) x.d.add(disp); };

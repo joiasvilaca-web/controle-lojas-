@@ -23,7 +23,7 @@ module.exports = { casos: [
 } },
 { nome: 'R-272: envio — etiqueta só com NF-e, pagamento ao vivo e peça pronta; nada de mensagem', bug: 'etiqueta sem nota, antes da peça ficar pronta ou sem conferir a adquirente', rodar: async ({ t, ler }) => {
   const a = ler('online-api.ts');
-  const ped = a.slice(a.indexOf('// R-272 (bloco 7)'), a.indexOf('Deno.serve('));
+  const ped = a.slice(a.indexOf('// R-272 (bloco 7)'), a.indexOf('// ==== R-294 HOME INÍCIO'));
   t.ok(ped.length > 6000, 'bloco de envio existe');
   const et = ped.slice(ped.indexOf('async function gerarEtiquetaPed'), ped.indexOf('async function opPed'));
   t.ok(/if \(!pg\.chaveNFe\) return \{ error: "Sem a nota fiscal anexada/.test(et) && et.indexOf('pg.chaveNFe') < et.indexOf('confAoVivo') && et.indexOf('confAoVivo') < et.indexOf('prepostagens'), 'ordem das travas: nota, adquirente ao vivo, só então Correios');

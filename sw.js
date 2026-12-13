@@ -36,7 +36,7 @@ self.addEventListener('fetch', (event) => {
   }
   if (event.request.method !== 'GET') return;
   // R-275: páginas públicas (loja, live, conta) o navegador trata sozinho: nunca entram no cache do app
-  if (url.origin === self.location.origin && /^\/(loja|live|conta)(\/|$)/.test(url.pathname)) return;
+  if (url.origin === self.location.origin && /^\/(loja|live|conta|home\.html|cliente|links|cli)(\/|$)/.test(url.pathname)) return;
 
   // Bibliotecas externas (CDN, fontes) e imagens do app: servidas do cache na hora
   // e atualizadas em segundo plano (stale-while-revalidate). As bibliotecas não mudam

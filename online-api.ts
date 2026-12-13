@@ -558,6 +558,171 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
   return json({ error: "op desconhecida" }, 400);
 }
 
+
+// ==== R-294 HOME INÍCIO
+// ---------- R-293..R-296: tela inicial do cliente — configuração (só diretoria), avaliações do Google, live e aviso por notificação ----------
+const HOME_CHAVES = ["GOOGLE_PLACES_KEY", "YOUTUBE_API_KEY"];   // nome → onde o Felipe cola; o valor NUNCA volta para a tela
+const HOME_SECOES = ["geral", "promo", "redes", "categorias", "botoes", "live", "grupos", "lojas", "reforma", "rodape", "videoMedida"];
+const hTxt = (v: any, n = 200) => String(v ?? "").replace(/[<>]/g, "").trim().slice(0, n);
+const hUrl = (v: any) => { const t = String(v ?? "").trim(); return /^https:\/\/[^\s<>"']+$/i.test(t) || /^\/[A-Za-z0-9._\-\/?=&%#]*$/.test(t) ? t.slice(0, 600) : ""; };
+function homeLimpar(secao: string, v: any): any {
+  if (secao === "geral") return v === true || v === "true";
+  if (secao === "promo") return { ligada: v?.ligada === true, selo: hTxt(v?.selo, 60), titulo: hTxt(v?.titulo, 120), preco: hTxt(v?.preco, 100), botao: hTxt(v?.botao, 30), link: hUrl(v?.link), imagem: hUrl(v?.imagem) };
+  if (secao === "redes") return (Array.isArray(v) ? v : []).slice(0, 8).map((r: any) => ({ nome: hTxt(r?.nome, 30), tipo: ["whats", "insta", "tiktok", "face", "youtube"].includes(r?.tipo) ? r.tipo : "whats", link: hUrl(r?.link), ligada: r?.ligada !== false }));
+  if (secao === "categorias") return (Array.isArray(v) ? v : []).slice(0, 8).map((x: any) => ({ id: hTxt(x?.id || x?.nome, 30).toLowerCase().replace(/[^a-z0-9]+/g, "-"), nome: hTxt(x?.nome, 40), imagem: ["aneis", "brincos", "pingentes", "correntaria"].includes(x?.imagem) ? x.imagem : "aneis", slugs: (Array.isArray(x?.slugs) ? x.slugs : String(x?.slugs || "").split(",")).map((t: any) => hTxt(t, 40).toLowerCase().replace(/[^a-z0-9]+/g, "-")).filter(Boolean), ligada: x?.ligada !== false }));
+  if (secao === "botoes") return Object.fromEntries(["live", "orcamento", "grupos", "lojas", "reforma"].map((k) => [k, { ligado: v?.[k]?.ligado !== false, titulo: hTxt(v?.[k]?.titulo, 40), descricao: hTxt(v?.[k]?.descricao, 80) }]));
+  if (secao === "live") return { canal: hUrl(v?.canal) || "https://www.youtube.com/@vilacajoias", manual: { aoVivo: v?.manual?.aoVivo === true, link: hUrl(v?.manual?.link), titulo: hTxt(v?.manual?.titulo, 120), quando: v?.manual?.quando && !isNaN(Date.parse(v.manual.quando)) ? new Date(v.manual.quando).toISOString() : "" } };
+  if (secao === "grupos") return { texto: hTxt(v?.texto, 400), lista: (Array.isArray(v?.lista) ? v.lista : []).slice(0, 12).map((g: any) => ({ titulo: hTxt(g?.titulo, 80), url: hUrl(g?.url) })).filter((g: any) => g.url) };
+  if (secao === "lojas") return (Array.isArray(v) ? v : []).slice(0, 8).map((l: any) => ({ id: hTxt(l?.id, 30), nome: hTxt(l?.nome, 60), nomePublico: hTxt(l?.nomePublico, 80), endereco: hTxt(l?.endereco, 160), horario: hTxt(l?.horario, 100), telefone: hTxt(l?.telefone, 20), maps: hUrl(l?.maps), googleUrl: hUrl(l?.googleUrl), placeId: hTxt(l?.placeId, 120), fotos: (Array.isArray(l?.fotos) ? l.fotos : []).map(hUrl).filter(Boolean).slice(0, 6), avaliacoes: (Array.isArray(l?.avaliacoes) ? l.avaliacoes : []).slice(0, 5).map((a: any) => ({ autor: hTxt(a?.autor, 60), nota: num(a?.nota) || null, texto: hTxt(a?.texto, 500) })).filter((a: any) => a.texto), nota: num(l?.nota) || null, total: Math.floor(num(l?.total)) || null, atualizadoEm: l?.atualizadoEm || null, ligada: l?.ligada !== false }));
+  if (secao === "reforma") return { texto: hTxt(v?.texto, 600), instagram: hUrl(v?.instagram) };
+  if (secao === "rodape") return { frase: hTxt(v?.frase, 160), atendimento: (Array.isArray(v?.atendimento) ? v.atendimento : []).slice(0, 6).map((a: any) => ({ titulo: hTxt(a?.titulo, 40), url: hUrl(a?.url) })).filter((a: any) => a.titulo) };
+  if (secao === "videoMedida") { const t = String(v ?? "").trim().replace(/^.*(?:v=|youtu\.be\/|embed\/)/, "").slice(0, 20); return /^[A-Za-z0-9_-]{6,20}$/.test(t) ? t : ""; }
+  return undefined;
+}
+async function homeLer() { const { data } = await sb.from("site_config").select("payload").eq("id", "home").maybeSingle(); return (data as any)?.payload || {}; }
+async function homeChavesStatus() {
+  const { data } = await sb.from("site_segredos").select("chave").in("chave", [...HOME_CHAVES, "VAPID_PUBLIC", "VAPID_PRIVATE"]);
+  const tem = new Set((data || []).map((r: any) => r.chave));
+  const { count } = await sb.from("site_config").select("id", { count: "exact", head: true }).like("id", "push_%");
+  return { GOOGLE_PLACES_KEY: tem.has("GOOGLE_PLACES_KEY"), YOUTUBE_API_KEY: tem.has("YOUTUBE_API_KEY"), avisoLive: tem.has("VAPID_PUBLIC") && tem.has("VAPID_PRIVATE"), inscritos: Math.max(0, (count || 0)) };
+}
+async function opHome(op: string, b: any, quem: string) {
+  if (op === "home_ler") return json({ ok: true, config: await homeLer(), chaves: await homeChavesStatus() });
+  if (op === "home_salvar") {
+    const secao = String(b.secao || ""); if (!HOME_SECOES.includes(secao)) return json({ error: "seção inválida" }, 400);
+    const v = homeLimpar(secao, b.valor); if (v === undefined || (secao === "videoMedida" && !v)) return json({ error: "valor inválido" }, 400);
+    const atual = await homeLer();
+    const { data: bk } = await sb.from("site_config").select("id").eq("id", "bkp_20261212_home").maybeSingle();
+    if (!bk) await sb.from("site_config").upsert({ id: "bkp_20261212_home", payload: atual, updated_at: new Date().toISOString() });   // cópia da 1ª versão antes de qualquer edição
+    const novo: any = { ...atual, alteradoPor: quem, alteradoEm: new Date().toISOString() };
+    if (secao === "geral") novo.ligada = v; else novo[secao] = v;
+    const { error } = await sb.from("site_config").upsert({ id: "home", payload: novo, updated_at: new Date().toISOString() });
+    if (error) throw error;
+    const { data: hi } = await sb.from("site_config").select("payload").eq("id", "home_historico").maybeSingle();
+    const lista = [{ em: new Date().toISOString(), quem, secao }, ...(((hi as any)?.payload?.itens) || [])].slice(0, 60);
+    await sb.from("site_config").upsert({ id: "home_historico", payload: { itens: lista }, updated_at: new Date().toISOString() });
+    return json({ ok: true });
+  }
+  if (op === "home_chave") {
+    const nome = String(b.nome || ""); if (!HOME_CHAVES.includes(nome)) return json({ error: "chave inválida" }, 400);
+    const valor = String(b.valor || "").trim();
+    if (!valor) { await sb.from("site_segredos").delete().eq("chave", nome); return json({ ok: true, cadastrada: false }); }
+    if (valor.length < 20 || valor.length > 200 || /\s/.test(valor)) return json({ error: "essa chave não parece certa (sem espaços, 20 a 200 letras)" }, 400);
+    await sb.from("site_segredos").upsert({ chave: nome, valor, updated_at: new Date().toISOString() });
+    return json({ ok: true, cadastrada: true });   // a chave nunca volta na resposta
+  }
+  if (op === "home_atualizar_agora") return json({ ok: true, ...(await homeCron(true)) });
+  if (op === "home_push_gerar") { const r = await garantirVapid(); return json({ ok: true, avisoLive: r }); }
+  return json({ error: "op desconhecida" }, 400);
+}
+async function garantirVapid(): Promise<boolean> {
+  const { data } = await sb.from("site_segredos").select("chave").in("chave", ["VAPID_PUBLIC", "VAPID_PRIVATE"]);
+  if ((data || []).length === 2) return true;
+  const webpush = (await import("npm:web-push@3.6.7")).default;
+  const k = webpush.generateVAPIDKeys();
+  await sb.from("site_segredos").upsert([{ chave: "VAPID_PUBLIC", valor: k.publicKey, updated_at: new Date().toISOString() }, { chave: "VAPID_PRIVATE", valor: k.privateKey, updated_at: new Date().toISOString() }]);
+  return true;
+}
+// Avaliações do Google (1x/dia por loja, só com chave e placeId) e live automática (só com chave do YouTube). Chamado pelo pg_cron de 30 min (cronRastrear).
+async function homeCron(forcar = false) {
+  const out: any = { places: 0, youtube: false, avisos: 0 };
+  const cfg = await homeLer();
+  const kPlaces = await segredo("GOOGLE_PLACES_KEY"), kYt = await segredo("YOUTUBE_API_KEY");
+  if (kPlaces && Array.isArray(cfg.lojas)) {
+    let mudou = false;
+    for (const l of cfg.lojas) {
+      if (!l.placeId) continue;
+      if (!forcar && l.atualizadoEm && Date.now() - Date.parse(l.atualizadoEm) < 23 * 3600e3) continue;
+      try {
+        const r = await fetch("https://places.googleapis.com/v1/places/" + encodeURIComponent(l.placeId) + "?languageCode=pt-BR", { headers: { "X-Goog-Api-Key": kPlaces, "X-Goog-FieldMask": "rating,userRatingCount,reviews,googleMapsUri" } });
+        if (!r.ok) continue;
+        const d = await r.json();
+        if (typeof d.rating === "number") l.nota = d.rating;
+        if (d.userRatingCount) l.total = d.userRatingCount;
+        if (d.googleMapsUri) l.googleUrl = d.googleMapsUri;
+        const rv = (d.reviews || []).filter((x: any) => x?.text?.text).slice(0, 5).map((x: any) => ({ autor: hTxt(x.authorAttribution?.displayName, 60), nota: x.rating || null, texto: hTxt(x.text.text, 500) }));
+        if (rv.length) l.avaliacoes = rv;
+        l.atualizadoEm = new Date().toISOString(); out.places++; mudou = true;
+      } catch (e) { console.error("places", e); }
+    }
+    if (mudou) await sb.from("site_config").upsert({ id: "home", payload: cfg, updated_at: new Date().toISOString() });
+  }
+  if (kYt) {
+    try {
+      const { data: st } = await sb.from("site_config").select("payload").eq("id", "home_live").maybeSingle();
+      const est: any = (st as any)?.payload || {};
+      if (!est.channelId) {
+        const handle = String((cfg.live?.canal || "https://www.youtube.com/@vilacajoias").split("@")[1] || "vilacajoias").replace(/[^A-Za-z0-9._-]/g, "");
+        const r = await fetch("https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=%40" + handle + "&key=" + encodeURIComponent(kYt));
+        const d = await r.json(); est.channelId = d?.items?.[0]?.id || null;
+      }
+      if (est.channelId) {
+        const busca = async (tipo: string) => { const r = await fetch("https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&eventType=" + tipo + "&channelId=" + est.channelId + "&maxResults=3&key=" + encodeURIComponent(kYt)); return r.ok ? await r.json() : null; };
+        const ao = await busca("live"); if (ao) { const it = ao.items?.[0]; est.aoVivo = it ? { videoId: it.id.videoId, titulo: hTxt(it.snippet?.title, 120) } : null; }
+        if (forcar || !est.proxEm || Date.now() - Date.parse(est.proxEm) > 2 * 3600e3) {
+          const up = await busca("upcoming"); est.proxEm = new Date().toISOString();
+          if (up) {
+            const ids = (up.items || []).map((i: any) => i.id.videoId).join(",");
+            let prox: any = null;
+            if (ids) { const r = await fetch("https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails,snippet&id=" + ids + "&key=" + encodeURIComponent(kYt)); const d = r.ok ? await r.json() : null; const l2 = (d?.items || []).map((v: any) => ({ videoId: v.id, quando: v.liveStreamingDetails?.scheduledStartTime, titulo: hTxt(v.snippet?.title, 120) })).filter((v: any) => v.quando && Date.parse(v.quando) > Date.now()).sort((a: any, b: any) => Date.parse(a.quando) - Date.parse(b.quando)); prox = l2[0] || null; }
+            est.proxima = prox;
+          }
+        }
+        est.em = new Date().toISOString(); out.youtube = true;
+        await sb.from("site_config").upsert({ id: "home_live", payload: est, updated_at: new Date().toISOString() });
+      }
+    } catch (e) { console.error("youtube", e); }
+  }
+  try { out.avisos = await avisarLive(cfg); } catch (e) { console.error("aviso live", e); }
+  return out;
+}
+// R-296: aviso de live por notificação do aparelho — só para quem tocou em "Ativar notificações"; uma para "live marcada" e uma para "entrou no ar", por live. Nunca WhatsApp/e-mail.
+async function avisarLive(cfg: any): Promise<number> {
+  const { data: ks } = await sb.from("site_segredos").select("chave,valor").in("chave", ["VAPID_PUBLIC", "VAPID_PRIVATE"]);
+  const pub = (ks || []).find((k: any) => k.chave === "VAPID_PUBLIC")?.valor, prv = (ks || []).find((k: any) => k.chave === "VAPID_PRIVATE")?.valor;
+  if (!pub || !prv) return 0;
+  const { data: au } = await sb.from("site_config").select("payload").eq("id", "home_live").maybeSingle();
+  const { data: lv } = await sb.from("lives").select("id,titulo,status,agendada_para").in("status", ["ao_vivo", "rascunho"]);
+  const a: any = (au as any)?.payload || {}, man = cfg.live?.manual || {};
+  const agora = Date.now(); let aoVivo: any = null, prox: any = null;
+  if (man.aoVivo === true && man.link) aoVivo = { id: "m:" + man.link, titulo: man.titulo };
+  else if (a.aoVivo?.videoId) aoVivo = { id: "y:" + a.aoVivo.videoId, titulo: a.aoVivo.titulo };
+  else { const x = (lv || []).find((r: any) => r.status === "ao_vivo"); if (x) aoVivo = { id: "l:" + x.id, titulo: x.titulo }; }
+  if (!aoVivo) {
+    const c: any[] = [];
+    if (man.quando && Date.parse(man.quando) > agora) c.push({ id: "m:" + man.quando, quando: man.quando, titulo: man.titulo });
+    if (a.proxima?.quando && Date.parse(a.proxima.quando) > agora) c.push({ id: "y:" + a.proxima.videoId, quando: a.proxima.quando, titulo: a.proxima.titulo });
+    for (const x of lv || []) if (x.status === "rascunho" && x.agendada_para && Date.parse(x.agendada_para) > agora) c.push({ id: "l:" + x.id, quando: x.agendada_para, titulo: x.titulo });
+    c.sort((p, q) => Date.parse(p.quando) - Date.parse(q.quando)); prox = c[0] || null;
+  }
+  const { data: es } = await sb.from("site_config").select("payload").eq("id", "home_push_estado").maybeSingle();
+  const est: any = (es as any)?.payload || { aoVivo: [], marcada: [] };
+  let mensagem: any = null;
+  if (aoVivo && !est.aoVivo.includes(aoVivo.id)) { est.aoVivo = [...est.aoVivo, aoVivo.id].slice(-50); mensagem = { titulo: "Estamos ao vivo!", texto: aoVivo.titulo || "A live da Vilaça Joias começou. Toque para assistir.", url: "/#/live" }; }
+  else if (prox && !est.marcada.includes(prox.id)) {
+    est.marcada = [...est.marcada, prox.id].slice(-50);
+    const d = new Date(prox.quando);
+    const quando = d.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", timeZone: "America/Sao_Paulo" }) + " às " + d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(":", "h");
+    mensagem = { titulo: "Live marcada", texto: (prox.titulo ? prox.titulo + " · " : "") + quando, url: "/#/live" };
+  }
+  if (!mensagem) return 0;
+  await sb.from("site_config").upsert({ id: "home_push_estado", payload: est, updated_at: new Date().toISOString() });   // marca antes de enviar: nunca repete
+  const webpush = (await import("npm:web-push@3.6.7")).default;
+  webpush.setVapidDetails("mailto:joiasvilaca@gmail.com", pub, prv);
+  let enviados = 0;
+  for (let de = 0; ; de += 500) {
+    const { data: subs } = await sb.from("site_config").select("id,payload").like("id", "push_%").range(de, de + 499);
+    for (const s of subs || []) {
+      try { await webpush.sendNotification({ endpoint: s.payload.endpoint, keys: s.payload.keys }, JSON.stringify(mensagem), { TTL: 3600 }); enviados++; }
+      catch (e: any) { if (e?.statusCode === 404 || e?.statusCode === 410) await sb.from("site_config").delete().eq("id", s.id); }
+    }
+    if (!subs || subs.length < 500) break;
+  }
+  return enviados;
+}
+
+// ==== R-294 HOME FIM
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   let body: any;
@@ -568,7 +733,8 @@ Deno.serve(async (req) => {
       const tk = await segredo("online_cron_token"); if (!tk || req.headers.get("x-cron-token") !== tk) return json({ error: "não autorizado" }, 401);
       const { data: ps } = await sb.from("site_pedidos").select("*").eq("origem", "online").in("status", ["separado", "enviado"]).not("envio->>codigoRastreio", "is", null).limit(100);
       let n = 0; for (const p of ps || []) { try { await atualizarRastreioPed(p); n++; } catch (e) { console.error("rastreio", e); } }
-      return json({ ok: true, atualizados: n, checkout: await chamarCheckout("cron", {}) });
+      let home: any = null; try { home = await homeCron(); } catch (e) { console.error("home", e); }   // R-293: avaliações do Google e live (só com as chaves)
+      return json({ ok: true, atualizados: n, checkout: await chamarCheckout("cron", {}), home });
     }
     const { data: cfgRow } = await sb.from("gestao_config").select("payload").eq("id", "config").single();
     const config = cfgRow?.payload || {};
@@ -578,6 +744,7 @@ Deno.serve(async (req) => {
     const opPainel = op === "config" || op === "painel_fila" || (typeof op === "string" && (op.startsWith("ped_") || op.startsWith("postagem_")));
     if (!(podeSite(user) || (opPainel && podeReforma(user)))) return json({ error: "sem permissão para o módulo Site" }, 403);
     const quem = user.apelido || user.nome || "usuário";
+    if (typeof op === "string" && op.startsWith("home_")) { if (user.nivel !== "diretoria") return json({ error: "só a diretoria configura a tela do cliente" }, 403); return await opHome(op, body, quem); }   // R-294: não depende da chave do painel
     const ch = await chave();
     if (op === "config") return json({ ok: true, ...ch });
     if (!ch.painel) return json({ error: "Vilaça On Line está desligado" }, 403);
