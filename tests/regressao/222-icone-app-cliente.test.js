@@ -1,7 +1,8 @@
-/* R-301 (12/12, Felipe): ícone do app do cliente diferente do app da equipe. */
-module.exports = { casos: [ { nome: 'R-301: manifesto do cliente usa ícones próprios; o da equipe não muda', bug: 'dois apps com o mesmo ícone no celular', rodar: async ({ t, ler }) => {
-  const c = JSON.parse(ler('manifest-cliente.json')), e = JSON.parse(ler('manifest.json')), h = ler('home.html');
-  t.ok(c.icons.length >= 4 && c.icons.every(i => /^\/cli\/icones\//.test(i.src)), 'ícones do cliente em cli/icones');
-  t.ok(e.icons.every(i => !/cli\/icones/.test(i.src)), 'app da equipe mantém os ícones dele');
-  t.ok(/cli\/icones\/apple-touch-icon\.png/.test(h), 'iOS usa o ícone do cliente');
+/* R-301 (12/12, Felipe): ícone/nome próprios — cliente APP, equipe GESTÃO, cartão com o nome da vendedora. */
+module.exports = { casos: [ { nome: 'R-301: manifestos e ícones por tipo de app', bug: 'três apps com o mesmo ícone e nome no celular', rodar: async ({ t, ler }) => {
+  const c = JSON.parse(ler('manifest-cliente.json')), e = JSON.parse(ler('manifest.json')), h = ler('home.html'), ct = ler('cartao.html'), js = ler('cli/cartao-app.js');
+  t.ok(c.icons.length >= 4 && c.icons.every(i => /^\/cli\/icones\//.test(i.src)) && /Vilaça App/.test(c.name), 'cliente: ícones próprios e nome "Vilaça App"');
+  t.ok(e.icons.length >= 4 && e.icons.every(i => /^\/icones\/gestao-/.test(i.src)) && /GESTÃO/.test(e.name) && e.start_url === '/gestao', 'equipe: ícones GESTÃO, abre em /gestao');
+  t.ok(/cli\/icones\/apple-touch-icon\.png/.test(h), 'iOS do cliente usa o ícone do cliente');
+  t.ok(/cartao-app\.js/.test(ct) && /CartaoApp\.montar/.test(ct) && /start_url:inicio/.test(js) && /toUpperCase\(\)/.test(js), 'cartão: manifesto e ícone com o nome dela');
 } } ] };
