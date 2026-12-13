@@ -730,3 +730,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Experimentar da loja (13/12, R-320):** botão na peça, foto do Experimentar e medida da régua para a IA.
 
 - 13/12 — R-323: lembretes de pagamento da promoção antiga cancelados (11 pedidos parados, backup bkp_20261213_site_pedidos_promo); promo-api para lembretes quando a promoção/produto é desativado. Teste 235.
+- 13/12 — R-324: variações por loja (cadastro, PDV, loja/app, checkout online, baixa por variação no banco). Teste 236.

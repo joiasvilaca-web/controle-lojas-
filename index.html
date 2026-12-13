@@ -6611,6 +6611,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     custo: base && base.custo!==undefined ? base.custo : null,
     precoVenda: base && base.precoVenda!==undefined ? base.precoVenda : null,
     promocao: base && base.promocao ? JSON.parse(JSON.stringify(base.promocao)) : null,   // 10/12 (R-213): promoção do produto
+    varLoja: base && base.varLoja ? JSON.parse(JSON.stringify(base.varLoja)) : {},   // R-324: variações por loja {lojaId:[{nome,qtd}]}
     appDisp: base && base.appDisp ? JSON.parse(JSON.stringify(base.appDisp)) : null,   // R-316: Disponível no app (valor e nome próprios)
     // Pedra (categoria PEDRA): custo base em US$, multiplicador e se a cravação já está somada no preço.
     pedraCalc: { custoUSD:0, mult:2.2, cravacao:false, ...((base && base.pedraCalc) || {}) },
@@ -7588,11 +7589,16 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
           `).join('')}
         </div>
         <div class="pe-total" id="pe_estoqueTotalHint">Total em todas as lojas <b>${cadNum(totalEstoque)} ${unidadeLabel(d.unidade)}</b></div>
+        <div class="section-label" style="margin-top:14px;">Variações por loja <span style="font-weight:400;opacity:.7;">(opcional)</span></div>
+        <p class="cad-dica" style="margin:-4px 0 8px;">Ex.: tamanho, cor, aro. Cada variação tem texto e quantidade; a soma tem que bater com o estoque da loja. O valor é o mesmo para todas. Na venda e no app a escolha é obrigatória.</p>
+        <div id="pe_varWrap"></div>
       `;
+      renderVarLoja();
       if(!temVariacoes){
         body.querySelectorAll('[data-estloja]').forEach(inp=>{
           inp.addEventListener('input', e=>{
             d.estoquePorLoja[inp.dataset.estloja] = e.target.value;
+            renderVarLoja();
             const total = lojas.reduce((a,l)=>a+(Number(d.estoquePorLoja[l.id])||0),0);
             const hint = document.getElementById('pe_estoqueTotalHint');
             if(hint) hint.innerHTML = `Total em todas as lojas <b>${cadNum(total)} ${unidadeLabel(d.unidade)}</b>`;
@@ -7735,11 +7741,50 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     if(tv==='relogio' || ehCategoriaRelogio(x.categoriaId)) return 'nenhum';
     return '';
   }
+  /* R-324: variações por loja (texto + quantidade); soma = estoque da loja */
+  function varSoma(arr){ return (arr||[]).reduce((a,v)=>a+(Number(v.qtd)||0),0); }
+  function renderVarLoja(){
+    const w = document.getElementById('pe_varWrap'); if(!w) return;
+    if(!d.varLoja) d.varLoja = {};
+    const lojas = config.lojas||[];
+    w.innerHTML = lojas.map(l=>{
+      const arr = d.varLoja[l.id]||[]; const tot = Number(d.estoquePorLoja[l.id])||0; const soma = varSoma(arr);
+      const ok = !arr.length || Math.abs(soma-tot)<1e-9;
+      return `<div class="field" style="margin-bottom:10px;border:1px solid #e5e7eb;border-radius:8px;padding:8px;">
+        <label><span class="loja-sigla" style="background:${escapeHtml(l.cor||'#475569')};min-width:30px;height:20px;font-size:10.5px;">${escapeHtml(l.abreviacao)}</span> ${escapeHtml(l.nome||'')} · estoque <b>${cadNum(tot)}</b>${arr.length?` · variações <b style="color:${ok?'#15803d':'#b91c1c'}">${cadNum(soma)}</b>${ok?' ✓':' (tem que dar '+cadNum(tot)+')'}`:''}</label>
+        ${arr.map((v,i)=>`<div style="display:flex;gap:6px;margin:4px 0;"><input type="text" data-vl="${escapeHtml(l.id)}" data-vi="${i}" data-vk="nome" value="${escapeHtml(v.nome||'')}" placeholder="Variação (ex.: Aro 16)" style="flex:1;"><input type="number" step="1" min="0" data-vl="${escapeHtml(l.id)}" data-vi="${i}" data-vk="qtd" value="${Number(v.qtd)||0}" style="width:80px;"><button type="button" class="btn" data-vdel="${escapeHtml(l.id)}" data-vi="${i}">✕</button></div>`).join('')}
+        <button type="button" class="btn" data-vadd="${escapeHtml(l.id)}" style="margin-top:4px;">+ Variação</button>
+      </div>`;
+    }).join('');
+    w.querySelectorAll('input[data-vl]').forEach(inp=>inp.addEventListener('change',()=>{
+      const arr = d.varLoja[inp.dataset.vl]||[]; const v = arr[Number(inp.dataset.vi)]; if(!v) return;
+      if(inp.dataset.vk==='nome') v.nome = inp.value.trim(); else v.qtd = Math.max(0, parseFloat(inp.value)||0);
+      renderVarLoja();
+    }));
+    w.querySelectorAll('[data-vadd]').forEach(b=>b.addEventListener('click',()=>{ const id=b.dataset.vadd; (d.varLoja[id]=d.varLoja[id]||[]).push({nome:'',qtd:0}); renderVarLoja(); }));
+    w.querySelectorAll('[data-vdel]').forEach(b=>b.addEventListener('click',()=>{ const arr=d.varLoja[b.dataset.vdel]||[]; arr.splice(Number(b.dataset.vi),1); if(!arr.length) delete d.varLoja[b.dataset.vdel]; renderVarLoja(); }));
+  }
+  /** valida e limpa; retorna {erro} ou {varLoja} */
+  function varLojaValidar(){
+    const out = {}; const lojas = config.lojas||[];
+    for(const l of lojas){
+      const arr = ((d.varLoja||{})[l.id]||[]).map(v=>({nome:String(v.nome||'').trim(), qtd:Math.max(0,Number(v.qtd)||0)})).filter(v=>v.nome||v.qtd);
+      if(!arr.length) continue;
+      if(arr.some(v=>!v.nome)) return { erro:'Loja '+(l.nome||l.abreviacao)+': toda variação precisa de um texto.' };
+      const nomes = arr.map(v=>v.nome.toLowerCase()); if(new Set(nomes).size!==nomes.length) return { erro:'Loja '+(l.nome||l.abreviacao)+': há variação repetida.' };
+      if(arr.some(v=>/@@/.test(v.nome))) return { erro:'Variação não pode ter "@@".' };
+      const tot = Number(d.estoquePorLoja[l.id])||0, soma = varSoma(arr);
+      if(Math.abs(soma-tot)>1e-9) return { erro:'Loja '+(l.nome||l.abreviacao)+': a soma das variações ('+soma+') tem que ser igual ao estoque da loja ('+tot+').' };
+      out[l.id] = arr;
+    }
+    return { varLoja: out };
+  }
   async function handleSalvarProdutoEstoque(){
     if(!d.controleMetal){ const a = metalAutoDoCadastro(d); if(a) d.controleMetal = a; }
     const nome = (d.nome||'').trim();
     if(!nome){ showToast('Informe o nome do produto (aba Descrições).'); peTabAtiva='nomenclatura'; renderPeTabBody(); renderPeTabs(); return; }
     if(!d.controleMetal){ showToast('Escolha o Controle de metal: Ouro, Prata ou Não controla metal.'); peTabAtiva='nomenclatura'; renderPeTabBody(); renderPeTabs(); return; }
+    const vv = varLojaValidar(); if(vv.erro){ showToast(vv.erro); peTabAtiva='valores'; renderPeTabBody(); renderPeTabs(); return; }   // R-324
     // Se tem variação cadastrada, o estoque por loja SEMPRE é a soma delas — recalcula
     // aqui de novo (não só quando a aba Estoque é visitada) pra nunca salvar dessincronizado.
     if(variacoes.length > 0){
@@ -7805,6 +7850,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
       composicao: composicaoValida,
       fotos: fotosHolder.fotos,
       promocao: (d.promocao && !d.promocao.encerrada) ? d.promocao : null,   // R-213: null = volta ao padrão do produto
+      varLoja: vv.varLoja,   // R-324: variações por loja (soma = estoque da loja)
       appDisp: (d.appDisp && Number(d.appDisp.valor) > 0) ? d.appDisp : null,   // R-316/R-322: desligado guarda os dados; ativo:false = regra antiga
       pedraCalc: ehCategoriaPedra(d.categoriaId) ? { custoUSD: pedraNum(d.pedraCalc.custoUSD), mult: pedraNum(d.pedraCalc.mult)||2.2, cravacao: !!d.pedraCalc.cravacao && pedraNum(d.pedraCalc.custoUSD)>0 } : undefined,
     };

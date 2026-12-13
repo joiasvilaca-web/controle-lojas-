@@ -142,7 +142,7 @@ async function cancelarCobrancaPendente(pc: any, p: any): Promise<{ ok: boolean;
 }
 
 // ---------- peças da sacola: preço, loja e estoque (sempre do servidor) ----------
-const CAMPOS = ["site", "nome", "estoquePorLoja", "fotos", "precoVenda", "vendavel", "promocao"];
+const CAMPOS = ["site", "nome", "estoquePorLoja", "varLoja", "fotos", "precoVenda", "vendavel", "promocao"];
 async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = false) {
   const erros: string[] = []; const linhas: any[] = []; const problemas: { id: string; erro: string }[] = [];
   const falha = (id: string, msg: string) => { erros.push(msg); problemas.push({ id, erro: msg }); };
@@ -200,8 +200,19 @@ async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = fal
         if (livre >= q) { loja = l; break; }
       }
       if (!loja) { falha(id, "\"" + nome + "\" esgotou."); continue; }
+      // R-324: produto com variações na loja → a escolha é obrigatória e precisa ter saldo
+      const vs: any[] = Array.isArray((r.varLoja || {})[loja]) ? r.varLoja[loja].filter((v: any) => v && v.nome) : [];
+      let variacao = "";
+      if (vs.length) {
+        variacao = txt(i.variacao, 80);
+        const v = vs.find((x: any) => x.nome === variacao);
+        if (!variacao || !v) { falha(id, "Escolha a variação de \"" + nome + "\"."); continue; }
+        const jaVar = usados[id + "|" + loja + "|" + variacao] || 0;
+        if (Math.floor(num(v.qtd)) - jaVar < q) { falha(id, "\"" + nome + "\" (" + variacao + ") esgotou."); continue; }
+        usados[id + "|" + loja + "|" + variacao] = jaVar + q;
+      }
       usados[id + "|" + loja] = (usados[id + "|" + loja] || 0) + q;
-      linha = { produtoId: id, nome, foto, preco: base, precoCheio: cheio, quantidade: q, lojaId: loja, entrega: "estoque" };
+      linha = { produtoId: id, nome, foto, preco: base, precoCheio: cheio, quantidade: q, lojaId: loja, entrega: "estoque", ...(variacao ? { variacao } : {}) };
     }
     if (!(linha.preco > 0)) { falha(id, "\"" + nome + "\" está sem preço."); continue; }
     linhas.push(linha);
@@ -229,7 +240,7 @@ function cpfOk(c: string) {
 async function opSacola(b: any) {
   const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
   const { linhas, erros, problemas } = await montarLinhas(b.itens, pc, habil);
-  const grupos = agrupar(linhas, String(b.misto || "separar")).map((g) => ({ chave: g.chave, lojaId: g.lojaId, lojaNome: lojaNome(cfg, g.lojaId), subtotal: g.subtotal, subtotalCartao: r2(g.linhas.reduce((a: number, l: any) => a + cartaoDe(l.preco) * l.quantidade, 0)), producao: g.producao, retiradaOk: g.retiradaOk, linhas: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, foto: l.foto, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, prazoMinDias: l.prazoMinDias || null, fila: !!l.fila })) }));
+  const grupos = agrupar(linhas, String(b.misto || "separar")).map((g) => ({ chave: g.chave, lojaId: g.lojaId, lojaNome: lojaNome(cfg, g.lojaId), subtotal: g.subtotal, subtotalCartao: r2(g.linhas.reduce((a: number, l: any) => a + cartaoDe(l.preco) * l.quantidade, 0)), producao: g.producao, retiradaOk: g.retiradaOk, linhas: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, foto: l.foto, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, prazoMinDias: l.prazoMinDias || null, fila: !!l.fila, variacao: l.variacao || "" })) }));
   const subtotal = r2(grupos.reduce((a, g) => a + g.subtotal, 0));
   const filaMsg = erroFila(linhas); if (filaMsg) { erros.push(filaMsg); problemas.push({ id: (linhas.find((l: any) => l.fila) || {}).produtoId || "", erro: filaMsg }); }
   return { ok: erros.length === 0, fila: linhas.some((l: any) => l.fila), erros, problemas, grupos, subtotal, parcelasMax: Math.max(1, Math.min(12, Math.floor(num(pc.parcelasMax)) || 12)), misto: grupos.some((g) => g.producao) && grupos.some((g) => !g.producao && g.lojaId === (grupos.find((x) => x.producao) || {} as any).lojaId) };
@@ -297,7 +308,7 @@ async function opReservar(b: any, daFila = false) {
       frete = sv.valor; envio = { tipo: "correios", servico: sv.servico, codigoServico: sv.codigo, prazoDias: sv.prazoDias, endereco: end };
     }
     if (g.producao) envio.producao = true;
-    pedidos.push({ loja_id: g.lojaId, itens: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, campanhaItemId: l.campanhaItemId || null, prazoMinDias: l.prazoMinDias || null })),
+    pedidos.push({ loja_id: g.lojaId, itens: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, campanhaItemId: l.campanhaItemId || null, prazoMinDias: l.prazoMinDias || null, variacao: l.variacao || "" })),
       subtotal: g.subtotal, frete, total: r2(g.subtotal + frete), envio });
   }
   if (naFila) return await entrarNaFila(linhas[0].campanhaItemId, { itens: b.itens, misto, cliente: cli, endereco: end, entregas, metodo: "pix", indicacao: String(b.indicacao || "").slice(0, 60) });
@@ -499,8 +510,8 @@ async function confirmarPago(pedidoId: string, origem: string) {
     const formaId = pg.metodo === "pix" ? "pt_pix" : ((cfg.formasPagamento || []).find((f: any) => /^CART/i.test(f.nome || "")) || {}).id || "pt_ms62v6266b21r";
     const itens: any[] = []; const consumido: Record<string, number> = {}; let primeiro = true;
     for (const it of prontas) for (let k = 0; k < qtdDe(it); k++) {
-      itens.push({ id: "it_" + vendaId.slice(6) + "_" + itens.length, produto: it.nome, produtoEstoqueId: it.produtoId, quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + (primeiro ? num(p.frete) : 0)), avulso: false, observacaoItem: "VILAÇA ON LINE #" + p.numero, estoqueConsumidoItem: { [it.produtoId]: 1 } });
-      consumido[it.produtoId] = (consumido[it.produtoId] || 0) + 1; primeiro = false;
+      itens.push({ id: "it_" + vendaId.slice(6) + "_" + itens.length, produto: it.nome, produtoEstoqueId: it.produtoId, ...(it.variacao ? { variacao: it.variacao } : {}), quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + (primeiro ? num(p.frete) : 0)), avulso: false, observacaoItem: "VILAÇA ON LINE #" + p.numero, estoqueConsumidoItem: { [it.produtoId]: 1 } });
+      { const kc = it.produtoId + (it.variacao ? "@@" + it.variacao : ""); consumido[kc] = (consumido[kc] || 0) + 1; } primeiro = false;
     }
     const cartao = pg.metodo === "cartao"; const totalVenda = cartao ? valorPago : r2(prontas.reduce((a: number, i: any) => a + num(i.preco) * qtdDe(i), 0) + num(p.frete));
     const payload: any = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
@@ -513,7 +524,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
       historico: [{ em: new Date().toISOString(), por: "VILAÇA ON LINE", acao: `Venda criada pela sacola on line (pedido #${p.numero}, ${origem}) — via ${codigoVia}` },
         { em: new Date().toISOString(), por: "YAPAY", acao: `PG — Pagamento confirmado pela adquirente: ${pg.metodo === "cartao" ? "cartão " + (pg.parcelas || 1) + "x" : "Pix"} — R$ ${valorPago.toFixed(2).replace(".", ",")}${pg.yapayId ? " — transação " + pg.yapayId : ""}` }] };
     const { error: ev } = await admin.from("vendas_pdv").insert({ id: vendaId, payload }); if (ev) throw ev;
-    for (const [pid, q] of Object.entries(consumido)) await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "venda", p_quantidade: -q, p_usuario: "VILAÇA ON LINE", p_referencia_id: vendaId, p_observacao: "Sacola on line #" + p.numero });
+    for (const [chave, q] of Object.entries(consumido)) { const [pid, vr] = String(chave).split("@@"); await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "venda", p_quantidade: -q, p_usuario: "VILAÇA ON LINE", p_referencia_id: vendaId, p_observacao: (vr ? "@@VAR:" + vr + "@@" : "") + "Sacola on line #" + p.numero }); }
   }
   await admin.from("estoque_reservas").update({ status: "baixada", updated_at: new Date().toISOString() }).eq("origem_tipo", "online").eq("origem_id", String(p.id)).eq("status", "ativa");
   const hist = [...(p.historico || []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""})` + (codigoVia ? ` — venda ${codigoVia} no PDV` : "") + (fabrica.length ? " — peça(s) de produção aguardam a agenda da fábrica" : "") }];
@@ -599,7 +610,7 @@ async function concluirCancelamento(p: any, por: string, motivo: string, estorno
   if (pg.vendaId) {
     const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle();
     if (v && v.payload.status !== "cancelada") {
-      if (p.status !== "enviado") /* R-287: peça já postada está com os Correios: não volta ao estoque sozinha */ for (const [pid, q] of Object.entries(v.payload.estoqueConsumido || {})) await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "CANCELAMENTO_VENDA", p_quantidade: Number(q), p_usuario: por, p_referencia_id: pg.vendaId, p_observacao: "Cancelamento da sacola on line #" + p.numero });
+      if (p.status !== "enviado") /* R-287: peça já postada está com os Correios: não volta ao estoque sozinha */ for (const [chave, q] of Object.entries(v.payload.estoqueConsumido || {})) { const [pid, vr] = String(chave).split("@@"); await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "CANCELAMENTO_VENDA", p_quantidade: Number(q), p_usuario: por, p_referencia_id: pg.vendaId, p_observacao: (vr ? "@@VAR:" + vr + "@@" : "") + "Cancelamento da sacola on line #" + p.numero }); }
       await admin.from("vendas_pdv").update({ payload: { ...v.payload, status: "cancelada", motivoCancelamento: motivo, canceladoPor: por, canceladoEm: Date.now(), caixaSaidaCancelamento: 0, cancelamentoDestino: { tipo: "estorno_gateway", valor: num(pg.totalCobrado) || num(p.total) }, historico: [...(v.payload.historico || []), { em: agora, por, acao: "Venda cancelada: " + motivo }] } }).eq("id", pg.vendaId);
     }
   }

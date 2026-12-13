@@ -1120,6 +1120,31 @@ function mensagemItensSemCatalogo(problemas){
  * venda (pra não contar duas vezes o mesmo estoque entre itens diferentes).
  * Retorna { ok, faltando:[{produtoId, nome, quantidade}] }.
  */
+/* R-324: variações por loja. A chave de consumo vira "produtoId@@variação" (o banco baixa a variação junto com o estoque da loja). */
+function chaveEstoque(k){ const i=String(k).indexOf('@@'); return i<0 ? { id:String(k), variacao:'' } : { id:String(k).slice(0,i), variacao:String(k).slice(i+2) }; }
+function variacoesDaLoja(p, lojaId){ const a = p && p.varLoja && p.varLoja[lojaId]; return Array.isArray(a) ? a.filter(v=>v && v.nome) : []; }
+function movVariacao(variacao, extra){ return variacao ? ('@@VAR:'+variacao+'@@'+(extra||'')) : (extra||undefined); }
+function variacaoNasChaves(itens, reservas){   // troca a chave dos itens que têm variação escolhida (item e total da venda)
+  (itens||[]).forEach(it=>{
+    if(!it.variacao || !it.produtoEstoqueId || !it.estoqueConsumidoItem) return;
+    const pid = it.produtoEstoqueId, q = it.estoqueConsumidoItem[pid]; if(!(q>0)) return;
+    const k = pid+'@@'+it.variacao;
+    delete it.estoqueConsumidoItem[pid]; it.estoqueConsumidoItem[k] = (it.estoqueConsumidoItem[k]||0)+q;
+    reservas[pid] = (reservas[pid]||0)-q; if(reservas[pid] <= 1e-9) delete reservas[pid];
+    reservas[k] = (reservas[k]||0)+q;
+  });
+}
+function variacaoFaltando(itens, lojaId){   // itens de produto com variações na loja sem escolha (ou com saldo insuficiente)
+  const out=[];
+  (itens||[]).forEach(it=>{
+    if(!it.produtoEstoqueId) return; const p=produtosEstoque.find(x=>x.id===it.produtoEstoqueId); const vs=variacoesDaLoja(p,lojaId); if(!vs.length) return;
+    if(!it.variacao){ out.push(it.produto+': escolha a variação'); return; }
+    const v=vs.find(x=>x.nome===it.variacao); if(!v){ out.push(it.produto+': a variação "'+it.variacao+'" não existe mais nesta loja'); return; }
+    const jaNoCarrinho=(itens||[]).filter(x=>x.produtoEstoqueId===it.produtoEstoqueId&&x.variacao===it.variacao).reduce((a,x)=>a+(Number(x.quantidade)||0),0);
+    if((Number(v.qtd)||0) < jaNoCarrinho) out.push(it.produto+' ('+it.variacao+'): só tem '+(Number(v.qtd)||0)+' dessa variação');
+  });
+  return out;
+}
 function planejarConsumoEstoque(produtoId, quantidadeNecessaria, reservas, lojaId){
   const produto = produtosEstoque.find(p=>p.id===produtoId);
   if(!produto) return { ok:false, faltando:[{ produtoId, nome:'(produto não encontrado)', quantidade:quantidadeNecessaria }] };
@@ -1152,11 +1177,12 @@ function planejarConsumoEstoque(produtoId, quantidadeNecessaria, reservas, lojaI
  * produto/loja pisarem uma na outra, e deixa histórico de quem/quando/por quê). */
 async function aplicarConsumosEstoque(reservas, lojaId, referenciaId){
   const ids = Object.keys(reservas).filter(id=> reservas[id] > 0);
-  for(const id of ids){
+  for(const chave of ids){
+    const { id, variacao } = chaveEstoque(chave);
     const produto = produtosEstoque.find(p=>p.id===id);
     if(!produto) continue;
     const r = await gatewayCall({ op:'registrarMovimentoEstoque', params:{
-      produtoId:id, lojaId, tipoMovimento:'VENDA', quantidade: -reservas[id], referenciaId: referenciaId||null
+      produtoId:id, lojaId, tipoMovimento:'VENDA', quantidade: -reservas[chave], referenciaId: referenciaId||null, observacao: movVariacao(variacao)
     }});
     if(!produto.estoquePorLoja) produto.estoquePorLoja = {};
     if(r && !r.error && typeof r.saldoNovo === 'number'){
@@ -1164,8 +1190,9 @@ async function aplicarConsumosEstoque(reservas, lojaId, referenciaId){
     }else{
       console.error('erro ao registrar movimento de estoque', id, r && r.error);
       // fallback: pelo menos mantém a tela coerente, mesmo se o Kardex falhar
-      produto.estoquePorLoja[lojaId] = (Number(produto.estoquePorLoja[lojaId])||0) - reservas[id];
+      produto.estoquePorLoja[lojaId] = (Number(produto.estoquePorLoja[lojaId])||0) - reservas[chave];
     }
+    if(variacao && produto.varLoja && Array.isArray(produto.varLoja[lojaId])){ const vv=produto.varLoja[lojaId].find(x=>x.nome===variacao); if(vv) vv.qtd = Math.max(0,(Number(vv.qtd)||0)-reservas[chave]); }
   }
 }
 
@@ -2517,7 +2544,7 @@ function recalcularValorAjustado(it){
         const temObs=!!(it.observacaoItem||'').trim();
         const descInfoHtml=ajusteItemHtml(it);
         __html+=`<div class="venda-item-compact" data-idx="${i}">
-          ${(()=>{ const _pp = it.produtoEstoqueId && window.FotoProduto ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null; return _pp && FotoProduto.url(_pp) ? FotoProduto.mini(_pp,34) : ''; })()}<span class="venda-compact-nome" title="${escapeHtml(it.produto||'')}">${escapeHtml(it.produto||'Item')}${it.avulso?' <span class="badge selo-neutro">Avulso</span>':(!it.produtoEstoqueId?' <span class="badge selo-wait" title="Escolha o produto do catálogo">Fora do catálogo</span>':'')}</span>
+          ${(()=>{ const _pp = it.produtoEstoqueId && window.FotoProduto ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null; return _pp && FotoProduto.url(_pp) ? FotoProduto.mini(_pp,34) : ''; })()}<span class="venda-compact-nome" title="${escapeHtml(it.produto||'')}">${escapeHtml(it.produto||'Item')}${it.variacao?` <small style="opacity:.75">· ${escapeHtml(it.variacao)}</small>`:''}${it.avulso?' <span class="badge selo-neutro">Avulso</span>':(!it.produtoEstoqueId?' <span class="badge selo-wait" title="Escolha o produto do catálogo">Fora do catálogo</span>':'')}</span>
           <span class="venda-compact-val">${it.valorUnitario!==''&&it.valorUnitario!=null?fmtMoeda(it.valorUnitario):''}${descInfoHtml}</span>
           <div class="venda-compact-icones">
             ${temObs?`<button type="button" class="btn-icone venda-compact-btn tem-obs" data-itobstoggle="${i}" title="Ver observação: ${escapeHtml(it.observacaoItem)}" aria-label="Ver observação do item">${ic('mensagem')}</button>`:''}
@@ -2544,6 +2571,7 @@ function recalcularValorAjustado(it){
                 ?`<input class="prod-ac-input" placeholder="Descrição do item avulso (obrigatório)" autocomplete="off" spellcheck="false" data-avulsodesc="${i}" value="${escapeHtml(it.produto||'')}">`
                 :`<input class="prod-ac-input" id="pacInp_${i}" placeholder="Busque o produto ou passe o leitor de código" aria-label="Produto" autocomplete="off" spellcheck="false" data-pac="${i}" value="${escapeHtml(it.produto||'')}">
                    <div class="prod-ac-drop" id="pacDrop_${i}" style="display:none;"></div>`}
+              ${(()=>{ const vs=variacoesDaLoja(produtoAtual,lojaAtual); return vs.length ? `<select data-itvar="${i}" class="item-var-sel" style="margin-top:4px;width:100%;${it.variacao?'':'border-color:#b91c1c;'}" aria-label="Variação (obrigatória)"><option value="">Escolha a variação *</option>${vs.map(v=>`<option value="${escapeHtml(v.nome)}" ${it.variacao===v.nome?'selected':''} ${(Number(v.qtd)||0)<=0?'disabled':''}>${escapeHtml(v.nome)} — ${Number(v.qtd)||0} un.</option>`).join('')}</select>` : ''; })()}
             </div>
             <div class="item-row-valor">
               <input type="number" min="0" step="0.01" data-itfield="valorUnitario" placeholder="0,00" aria-label="Valor do item"
@@ -2654,6 +2682,7 @@ function recalcularValorAjustado(it){
         const it=holder.itens[idx];
         if(!it.produtoEstoqueId&&!it.valorUnitario&&!(it.produto||'').trim()&&!it.avulso) return;
         if(!it.produtoEstoqueId&&!it.avulso){ showToast('Escolha o produto na lista de busca.'); return; }
+        { const _pv=it.produtoEstoqueId?produtosEstoque.find(x=>x.id===it.produtoEstoqueId):null; if(variacoesDaLoja(_pv,getLojaId()).length && !it.variacao){ showToast('Escolha a variação do produto.'); return; } }   // R-324
         if(it.avulso&&!(it.produto||'').trim()){ showToast('Descreva o item avulso.'); return; }
         it._modo='ok';
   /* não abre outro item sozinho: para lançar mais um, clicar em “Adicionar item” */
@@ -2675,12 +2704,13 @@ function recalcularValorAjustado(it){
       });
     });
 
+    wrap.querySelectorAll('[data-itvar]').forEach(sel=>sel.addEventListener('change',()=>{ holder.itens[Number(sel.dataset.itvar)].variacao=sel.value; drawRows(); updateTotalHint(); }));   // R-324
     // Botão × limpa produto
     wrap.querySelectorAll('[data-paclear]').forEach(btn=>{
       btn.addEventListener('click',()=>{
         const i=Number(btn.dataset.paclear);
         const it=holder.itens[i];
-        it.produtoEstoqueId=''; it.produto=''; it.precoOriginal=''; it.valorUnitario=''; it.ajusteTipo='nenhum'; it.ajusteQtd='';
+        it.produtoEstoqueId=''; it.produto=''; it.precoOriginal=''; it.valorUnitario=''; it.ajusteTipo='nenhum'; it.ajusteQtd=''; it.variacao='';
         drawRows(); updateTotalHint();
       });
     });
@@ -2776,7 +2806,7 @@ function recalcularValorAjustado(it){
   // Seleciona produto pelo autocomplete
   function selecionarProduto(idx, produto){
     const it=holder.itens[idx];
-    it.produtoEstoqueId=produto.id; it.produto=(window.PromoProduto?PromoProduto.nomeEfetivo(produto):produto.nome);   /* R-316 */ it.avulso=false; it.trocarPeloPadrao=false;   // 07/12 (R-191)
+    it.variacao=''; it.produtoEstoqueId=produto.id; it.produto=(window.PromoProduto?PromoProduto.nomeEfetivo(produto):produto.nome);   /* R-316 */ it.avulso=false; it.trocarPeloPadrao=false;   // 07/12 (R-191)
     it.precoOriginal=produto.precoVenda!=null?produto.precoVenda:'';
     if(it.valorUnitario===''||it.valorUnitario==null) it.valorUnitario=it.precoOriginal||'';
 
@@ -4210,6 +4240,7 @@ function renderNovaVenda(main){
       });
       it.estoqueConsumidoItem = delta;
     });
+    { const _vf = variacaoFaltando(itensValidos, lojaEstoque); if(_vf.length){ showToast('Variação: '+_vf.join('; ')); return; } variacaoNasChaves(itensValidos, reservas); }   // R-324
     if(faltandoGeral.length > 0){
       const lista = faltandoGeral.map(f=> `${f.nome} (faltam ${f.quantidade.toFixed(2)})`).join(', ');
       const prosseguir = confirm(`Estoque insuficiente pra: ${lista}.\n\nLançar a venda mesmo assim? O estoque desses itens vai ficar negativo, sinalizando que precisa repor.`);
@@ -4472,13 +4503,14 @@ async function reverterEfeitosVenda(venda, acao){
   // Vendas antigas (antes do estoque virar por loja) não têm esse campo; nesse caso não
   // dá pra saber com certeza a loja certa, então pula a devolução automática.
   if(venda.estoqueConsumido && venda.estoqueLojaId){
-    for(const [produtoId, qtd] of Object.entries(venda.estoqueConsumido)){
+    for(const [chaveP, qtd] of Object.entries(venda.estoqueConsumido)){
       if(!qtd) continue;
+      const { id: produtoId, variacao: _vr } = chaveEstoque(chaveP);
       const produto = produtosEstoque.find(p=>p.id===produtoId);
       if(!produto) continue;
       if(!produto.estoquePorLoja) produto.estoquePorLoja = {};
       const r = await gatewayCall({ op:'registrarMovimentoEstoque', params:{
-        produtoId, lojaId:venda.estoqueLojaId, tipoMovimento:'CANCELAMENTO_VENDA', quantidade: qtd, referenciaId: venda.id
+        produtoId, lojaId:venda.estoqueLojaId, tipoMovimento:'CANCELAMENTO_VENDA', quantidade: qtd, referenciaId: venda.id, observacao: movVariacao(_vr)
       }});
       if(r && !r.error && typeof r.saldoNovo === 'number'){
         produto.estoquePorLoja[venda.estoqueLojaId] = r.saldoNovo;
@@ -4878,11 +4910,12 @@ function abrirLancarNotaDevolucao(venda, trocaId){
    ============================================================ */
 async function devolverEstoqueDoItem(venda, item, lojaEstoque){
   if(item.estoqueConsumidoItem && Object.keys(item.estoqueConsumidoItem).length>0){
-    for(const [pid, qtd] of Object.entries(item.estoqueConsumidoItem)){
+    for(const [chaveP, qtd] of Object.entries(item.estoqueConsumidoItem)){
+      const { id: pid, variacao: _vr } = chaveEstoque(chaveP);
       const p = produtosEstoque.find(x=>x.id===pid);
       if(!p) continue;
       if(!p.estoquePorLoja) p.estoquePorLoja = {};
-      const r = await gatewayCall({ op:'registrarMovimentoEstoque', params:{ produtoId:pid, lojaId:lojaEstoque, tipoMovimento:'CANCELAMENTO_VENDA', quantidade: qtd, referenciaId: venda.id }});
+      const r = await gatewayCall({ op:'registrarMovimentoEstoque', params:{ produtoId:pid, lojaId:lojaEstoque, tipoMovimento:'CANCELAMENTO_VENDA', quantidade: qtd, referenciaId: venda.id, observacao: movVariacao(_vr) }});
       if(r && !r.error && typeof r.saldoNovo === 'number'){ p.estoquePorLoja[lojaEstoque] = r.saldoNovo; }
       else{ console.error('erro ao devolver estoque (devolução de item)', pid, r && r.error); p.estoquePorLoja[lojaEstoque] = (Number(p.estoquePorLoja[lojaEstoque])||0) + qtd; }
     }
@@ -5125,12 +5158,13 @@ function abrirTrocaVenda(venda){
 
     // Devolve estoque do item antigo (mesma loja)
     if(antigo.estoqueConsumidoItem && Object.keys(antigo.estoqueConsumidoItem).length>0){
-      for(const [pid, qtd] of Object.entries(antigo.estoqueConsumidoItem)){
+      for(const [chaveP, qtd] of Object.entries(antigo.estoqueConsumidoItem)){
+        const { id: pid, variacao: _vr } = chaveEstoque(chaveP);
         const p = produtosEstoque.find(x=>x.id===pid);
         if(!p) continue;
         if(!p.estoquePorLoja) p.estoquePorLoja = {};
         const r = await gatewayCall({ op:'registrarMovimentoEstoque', params:{
-          produtoId:pid, lojaId:lojaEstoqueTroca, tipoMovimento:'CANCELAMENTO_VENDA', quantidade: qtd, referenciaId: venda.id
+          produtoId:pid, lojaId:lojaEstoqueTroca, tipoMovimento:'CANCELAMENTO_VENDA', quantidade: qtd, referenciaId: venda.id, observacao: movVariacao(_vr)
         }});
         if(r && !r.error && typeof r.saldoNovo === 'number'){ p.estoquePorLoja[lojaEstoqueTroca] = r.saldoNovo; }
         else{ console.error('erro ao devolver item antigo (troca)', pid, r && r.error); p.estoquePorLoja[lojaEstoqueTroca] = (Number(p.estoquePorLoja[lojaEstoqueTroca])||0) + qtd; }
@@ -5767,8 +5801,10 @@ function abrirFormularioEdicaoCompleta(v){
     {
       const lojaSim = lojaEstoqueDaVenda(lojaId, pagHolder);
       const somados = [];
+      { const _vf0 = variacaoFaltando(itensValidos, lojaSim); if(_vf0.length){ showToast('Variação: '+_vf0.join('; ')); return; } }   // R-324
       if(v.estoqueConsumido && v.estoqueLojaId){
-        Object.entries(v.estoqueConsumido).forEach(([pid, qtd])=>{
+        Object.entries(v.estoqueConsumido).forEach(([chaveP, qtd])=>{
+          const pid = chaveEstoque(chaveP).id;
           const p = produtosEstoque.find(x=>x.id===pid); if(!p || !qtd) return;
           if(!p.estoquePorLoja) p.estoquePorLoja = {};
           const tinha = Object.prototype.hasOwnProperty.call(p.estoquePorLoja, v.estoqueLojaId);
@@ -5813,14 +5849,15 @@ function abrirFormularioEdicaoCompleta(v){
     // Devolve na mesma loja de onde saiu (vendas antigas sem esse registro não são revertidas
     // automaticamente — o ajuste de estoque, se necessário, precisa ser manual).
     if(v.estoqueConsumido && v.estoqueLojaId){
-      for(const [produtoId, qtd] of Object.entries(v.estoqueConsumido)){
+      for(const [chaveP, qtd] of Object.entries(v.estoqueConsumido)){
         if(!qtd) continue;
+        const { id: produtoId, variacao: _vr } = chaveEstoque(chaveP);
         const p = produtosEstoque.find(x=>x.id===produtoId);
         if(!p) continue;
         if(!p.estoquePorLoja) p.estoquePorLoja = {};
         const r = await gatewayCall({ op:'registrarMovimentoEstoque', params:{
           produtoId, lojaId:v.estoqueLojaId, tipoMovimento:'CANCELAMENTO_VENDA', quantidade: qtd, referenciaId: v.id,
-          observacao:'Desfeito pra reaplicar edição da venda.'
+          observacao: movVariacao(_vr, 'Desfeito pra reaplicar edição da venda.')
         }});
         if(r && !r.error && typeof r.saldoNovo === 'number'){ p.estoquePorLoja[v.estoqueLojaId] = r.saldoNovo; }
         else{ console.error('erro ao desfazer consumo original (edição)', produtoId, r && r.error); p.estoquePorLoja[v.estoqueLojaId] = (Number(p.estoquePorLoja[v.estoqueLojaId])||0) + qtd; }
@@ -5873,6 +5910,7 @@ function abrirFormularioEdicaoCompleta(v){
       Object.keys(reservas).forEach(pid=>{ const d=(reservas[pid]||0)-(antes[pid]||0); if(d>0) delta[pid]=d; });
       it.estoqueConsumidoItem = delta;
     });
+    variacaoNasChaves(itensValidos, reservas);   // R-324 (a escolha já foi exigida no passo 0)
     if(faltandoGeral.length > 0 && !__estoqueConfirmadoEd){   // já perguntado no passo 0 (aqui o passo 1 já rodou: não pode mais parar)
       console.warn('edição de venda: falta de estoque não prevista no passo 0', faltandoGeral);
     }

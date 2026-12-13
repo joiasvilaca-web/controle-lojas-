@@ -16,8 +16,8 @@
   var S = {
     itens: ler,
     qtd: function(){ return ler().reduce(function(a, x){ return a + x.qtd; }, 0); },
-    adicionar: function(id){ var v = ler(), x = v.find(function(i){ return i.id === id; }); if(x) x.qtd = Math.min(5, x.qtd + 1); else if(v.length < 10) v.push({ id:id, qtd:1 }); gravar(v); },
-    remover: function(id){ gravar(ler().filter(function(i){ return i.id !== id; })); },
+    adicionar: function(id, variacao){ variacao = variacao || ''; var v = ler(), x = v.find(function(i){ return i.id === id && (i.v || '') === variacao; }); if(x) x.qtd = Math.min(5, x.qtd + 1); else if(v.length < 10) v.push({ id:id, qtd:1, v:variacao }); gravar(v); },   // R-324: linha = peça + variação
+    remover: function(id, variacao){ gravar(ler().filter(function(i){ return i.id !== id || (variacao !== undefined && (i.v || '') !== (variacao || '')); })); },
     limpar: function(){ gravar([]); }
   };
   var fpFeito = false;
@@ -39,7 +39,7 @@
     function campo(rot, id, attrs){ var i = h('input', Object.assign({ id:id, class:'cp', autocomplete: AUTO[id] || 'off' }, attrs||{})); return h('label', { class:'lb' }, [ rot, i ]); }
     function v(id){ var e = document.getElementById(id); return e ? e.value.trim() : ''; }
     function erro(t){ var e = document.getElementById('sacErro'); if(e){ e.textContent = t || ''; if(t) e.scrollIntoView({ block:'center' }); } }
-    function itensReq(){ return ler().map(function(x){ return { id:x.id, qtd:x.qtd }; }); }
+    function itensReq(){ return ler().map(function(x){ return { id:x.id, qtd:x.qtd, variacao:x.v || '' }; }); }
 
     function desenhar(){
       var itens = ler();
@@ -64,7 +64,7 @@
         g.linhas.forEach(function(l){
           bloco.appendChild(h('div', { class:'lin' }, [ h('div', { class:'lin-f' }, [ l.foto && l.foto.indexOf('https://')===0 ? h('img', { src:l.foto, alt:'' }) : '◆' ]),
             h('div', { class:'lin-i' }, [ h('div', { text:l.nome }), h('div', { class:'parc', text:l.quantidade + ' × ' + brl(l.preco) + (l.entrega==='producao' ? ' · pronta a partir de ' + l.prazoMinDias + ' dias' : '') }) ]),
-            h('button', { type:'button', class:'x', text:'Tirar', onclick:function(){ S.remover(l.produtoId); desenhar(); } }) ]));
+            h('button', { type:'button', class:'x', text:'Tirar', onclick:function(){ S.remover(l.produtoId, l.variacao); desenhar(); } }) ]));
         });
         bloco.appendChild(h('div', { class:'parc', text:'Subtotal ' + brl(g.subtotal) }));
         raiz.appendChild(bloco);

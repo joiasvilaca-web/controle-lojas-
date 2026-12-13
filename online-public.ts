@@ -100,6 +100,10 @@ function montar(row: any, ctx: any, completo = false) {
   if (fotosApp.length) fotos.splice(0, fotos.length, ...fotosApp);
   const out: any = { id: row.id, slug: s.slug || slugify(p.nome) + "-" + String(row.id).slice(-4), nome: ap && ap.nome ? nomeBonito(String(ap.nome)) : (s.nome || nomeBonito(p.nome)), preco, precoDe, selo, seloTexto, sub, restam, fim, disponivel,
     parcela: pc, foto: fotos[0] || null, categoria: cat ? nomeBonito(cat.nome) : "", categoriaSlug: cat ? slugify(cat.nome) : "", ordem: num(s.ordem), destaque: !!s.destaque, medida: typeof s.mostrarMedida === "boolean" ? s.mostrarMedida : (cat ? ["anel", "alianca"].includes(slugify(cat.nome)) : false) };
+  { // R-324: variações da loja que vende (Ecommerce primeiro) — a cliente escolhe uma (obrigatória) e vê o saldo
+    const vl: any = p.varLoja || {}; const lj = Array.isArray(vl[LOJA_EC]) && vl[LOJA_EC].length ? LOJA_EC : (apx ? "" : Object.keys(vl).find((l) => l !== LOJA_REFORMA && Array.isArray(vl[l]) && vl[l].length && num(est[l]) > 0) || "");
+    if (lj) out.variacoes = vl[lj].filter((v: any) => v && v.nome).map((v: any) => ({ nome: String(v.nome), qtd: Math.max(0, Math.floor(num(v.qtd))) }));
+  }
   if (completo) {
     const txt = String(s.descricao || "").replace(/<\/p>|<br\s*\/?>/gi, "\n\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     { const cs = cat ? slugify(cat.nome) : ""; const tp = /anel|alianca/.test(cs) ? "anel" : /brinco/.test(cs) ? "brinco" : /pulseira|bracelete/.test(cs) ? "pulseira" : /relogio/.test(cs) ? "relogio" : /piercing/.test(cs) ? "piercing" : /colar|corrente|cordao|pingente|gargantilha|escapulario/.test(cs) ? "colar" : ""; if (tp) out.tipoProvador = tp; }   // R-320
