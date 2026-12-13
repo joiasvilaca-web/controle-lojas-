@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR" data-ds>
 <head>
+<script src="foto-editorial.js"></script>
 <script src="supabase-config.js"></script>
 <script src="tema.js"></script>
 <meta charset="UTF-8">
@@ -149,7 +150,12 @@ function girarCanvas(im, ang, melhorar, max){
   if(melhorar) x.filter = 'contrast(1.07) saturate(1.06) brightness(1.03)';
   x.translate(c.width/2, c.height/2); x.rotate(rad); x.drawImage(im, -im.width*k/2, -im.height*k/2, im.width*k, im.height*k); return c;
 }
-function reduzir(im, melhorar, ang){ return girarCanvas(im, ang||0, melhorar, 1600).toDataURL('image/jpeg', 0.9); }
+function aplicarAcabamento(c, ex){   // R-326: acabamento editorial (cor/luz) — nunca mexe na forma
+  if(!ex || !window.FotoEditorial) return c; const x = c.getContext('2d'), img = x.getImageData(0, 0, c.width, c.height);
+  if(ex.realce) FotoEditorial.realcar(img, ex.realce); else if(ex.luz) FotoEditorial.luz(img);
+  x.putImageData(img, 0, 0); return c;
+}
+function reduzir(im, melhorar, ang, ex){ return aplicarAcabamento(girarCanvas(im, ang||0, false, 1600), ex || (melhorar ? { luz:true } : null)).toDataURL('image/jpeg', 0.92); }
 document.getElementById('fArq').addEventListener('change', async e=>{
   const file = e.target.files[0]; if(!file) return;
   let im; try{ im = await lerImagem(file); }catch(err){ toast(err.message); return; }
@@ -166,21 +172,28 @@ function editorFoto(im, o){
   <label class="op"><input type="radio" name="trat" value="recortar" ${(o.modo||'recortar')==='recortar'?'checked':''}><div><b>Recortar, fundo branco e tratar</b><div class="muted small">Tira o fundo, centraliza a peça, sombra suave (padrão do site).</div></div></label>
   <label class="op"><input type="radio" name="trat" value="manter" ${o.modo==='manter'?'checked':''}><div><b>Só tratar a imagem, mantendo o fundo</b><div class="muted small">Melhora luz e cor; o fundo fica como foi tirado.</div></div></label>
   <label class="op"><input type="radio" name="trat" value="original" ${o.modo==='original'?'checked':''}><div><b>Sem tratamento (só dimensionar)</b><div class="muted small">Usa a foto como veio; apenas reduz o tamanho para o app.</div></div></label>`:''}
+  ${o.tratar?`<div id="edRealceBox"><label class="op"><input type="checkbox" id="qRealce" checked><div><b>Acabamento editorial (cor e brilho)</b><div class="muted small">Ouro com cor de ouro, prata espelhada, chapas polidas, pedras coloridas vivas e pedras brancas brilhantes. Só cor e luz: a forma da joia não muda.</div></div></label>
+  <div class="acoes" style="margin:0 0 8px 28px"><select id="edMetal" aria-label="Metal"><option value="auto">Metal: automático</option><option value="ouro">Só ouro</option><option value="prata">Só prata</option></select><select id="edForca" aria-label="Força"><option value="0.5">Suave</option><option value="0.8" selected>Padrão</option><option value="1">Forte</option></select></div></div>`:''}
   <label class="op"><input type="checkbox" id="qReg" ${o.refazer&&o.refazer.regua?'checked':''}><div><b>Colocar régua de marcação</b><div class="muted small">Marcar início e fim e dizer quantos centímetros (altura ou largura da peça). Vale a foto já girada.</div></div></label>
   ${o.tratar?`<div class="small" style="font-weight:600;margin:6px 0 2px">Esta foto serve para:</div>
   <label class="op"><input type="checkbox" id="qCapa" ${o.refazer&&o.refazer.capa?'checked':''}><div><b>Capa</b> <span class="muted small">(primeira foto da peça na loja)</span></div></label>
   <label class="op"><input type="checkbox" id="qExp" ${o.refazer&&PROD.experimentar&&PROD.experimentar.fotoId===o.refazer.id?'checked':''}><div><b>Experimentar</b> <span class="muted small">(a que o espelho usa)</span></div></label>`:''}
   <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="qVolta">Cancelar</button><button class="btn btn-accent" id="qOk">ENVIAR FOTO</button></div>`);
   const cv = document.getElementById('edCv'), sl = document.getElementById('edAng'), tx = document.getElementById('edAngTxt');
-  const desenhar = ()=>{ const a = Number(sl.value)||0; tx.textContent = String(a).replace('.',',')+'°'; const c = girarCanvas(im, a, false, 640); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); };
+  const acab = ()=>{ if(!o.tratar) return null; const md = box.querySelector('input[name=trat]:checked'); const modo = md ? md.value : 'original'; if(modo==='original') return null;
+    const rb = document.getElementById('qRealce'); if(modo==='manter') return { luz:true }; if(rb && rb.checked) return { realce:{ metal:document.getElementById('edMetal').value, forca:Number(document.getElementById('edForca').value) } }; return null; };
+  const desenhar = ()=>{ const a = Number(sl.value)||0; tx.textContent = String(a).replace('.',',')+'°'; const c = aplicarAcabamento(girarCanvas(im, a, false, 640), acab()); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); };
+  box.querySelectorAll('input[name=trat],#qRealce,#edMetal,#edForca').forEach(el=>el.addEventListener('change', ()=>{ const md = box.querySelector('input[name=trat]:checked'); const ce = document.getElementById('edRealceBox'); if(ce) ce.style.display = md && md.value==='recortar' ? '' : 'none'; desenhar(); }));
   const ajusta = d=>{ let a = (Number(sl.value)||0)+d; if(a>180) a-=360; if(a<-180) a+=360; sl.value = a; desenhar(); };
   sl.addEventListener('input', desenhar); document.getElementById('edM90').addEventListener('click', ()=>ajusta(-90)); document.getElementById('edP90').addEventListener('click', ()=>ajusta(90)); document.getElementById('edZ').addEventListener('click', ()=>{ sl.value = 0; desenhar(); });
+  { const md = box.querySelector('input[name=trat]:checked'), ce = document.getElementById('edRealceBox'); if(ce) ce.style.display = md && md.value==='recortar' ? '' : 'none'; }
   desenhar();
   document.getElementById('qVolta').addEventListener('click', telaProduto);
   document.getElementById('qOk').addEventListener('click', async ()=>{
     const ang = Number(sl.value)||0, quer = document.getElementById('qReg').checked;
-    const modo = o.tratar ? box.querySelector('input[name=trat]:checked').value : 'original';
-    const url = reduzir(im, modo==='manter', ang); let regua = null;
+    let modo = o.tratar ? box.querySelector('input[name=trat]:checked').value : 'original';
+    if(modo==='original' && o.tratar && confirm('Esta foto está marcada SEM tratamento.\n\nQuer ao menos tratar a iluminação (luz e exposição, sem mudar cor nem forma)?')) modo = 'manter';
+    const url = reduzir(im, false, ang, modo==='manter' ? { luz:true } : (modo==='recortar' && acab() ? acab() : null)); let regua = null;
     if(quer){ regua = await ferramentaRegua(url, null); }
     const b = document.getElementById('qOk'); b.disabled = true; b.textContent = modo==='recortar' ? 'Tratando… pode levar alguns segundos' : 'Enviando…';
     try{

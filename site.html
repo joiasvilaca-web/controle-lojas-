@@ -4,6 +4,7 @@
 <script src="supabase-config.js"></script>
 <script src="tema.js"></script>
 <script src="icones.js"></script>
+<script src="foto-editorial.js"></script>
 <script src="formato.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -143,6 +144,9 @@
 
 <!-- ============ PRODUTOS ============ -->
 <div class="tab-content" id="tab-produtos">
+  <div class="chips" id="subProd" style="margin:0 0 10px"><button class="chip on" data-sub="site">Vitrine do site</button><button class="chip" data-sub="venda">Venda no app</button><button class="chip" data-sub="promocao">Promoção no app</button></div>
+  <div id="subApp" class="hide"></div>
+  <div id="subSite">
   <div class="page-head">
     <div><h1 class="page-title">Produtos no site</h1><p class="page-sub">Mesmo cadastro de CONFIGURAÇÕES › Cadastro › Produto. O que você muda aqui vale só para a vitrine (nome, descrição, fotos, destaque); preço e estoque vêm do cadastro.</p></div>
     <div class="page-actions"><button class="btn btn-ghost" id="btnFiltrosP" aria-controls="filtrosP"><span class="ico-slot" data-ico="filtro"></span>Filtros</button><button class="btn btn-accent" id="btnBuscarP"><span class="ico-slot" data-ico="busca"></span>Buscar produtos</button></div>
@@ -167,6 +171,7 @@
     <button class="btn btn-ghost btn-sm" id="bmOcultar">Tirar do site</button>
     <button class="btn btn-ghost btn-sm" id="bmMarket">Enviar para marketplace</button>
     <button class="btn btn-ghost btn-sm" id="bmLimpar">Limpar seleção</button>
+  </div>
   </div>
 </div>
 
@@ -351,7 +356,13 @@ $('#listaP').addEventListener('click', e=>{ const b=e.target.closest('[data-abri
 function atualizarBarra(){ $('#qtdSel').textContent = `${selecionados.size} selecionado(s)`; $('#barraMassa').classList.toggle('show', selecionados.size>0); }
 $('#bmLimpar').addEventListener('click', ()=>{ selecionados.clear(); $$('[data-sel]').forEach(c=>{ c.checked=false; c.closest('.prod')?.classList.remove('sel'); }); atualizarBarra(); });
 async function publicarMassa(publicado){
-  try{ const r = await api('publicarEmMassa', { ids:[...selecionados], publicado }); toast(`${r.alterados} produto(s) ${publicado?'publicados':'retirados do site'}.`);
+  try{
+    if(publicado){   // R-326: foto sem tratamento → pergunta se quer ao menos tratar a iluminação
+      const sem = estP.lista.filter(p=>selecionados.has(p.id) && (p.fotos||[]).length && !(p.fotos||[]).some(f=>f.tratada));
+      if(sem.length && confirm(sem.length+' produto(s) selecionado(s) têm foto SEM tratamento.\n\nQuer ao menos tratar a iluminação delas antes de publicar? (leva alguns segundos por foto)')){
+        let ok = 0; for(const p of sem){ const f = (p.fotos||[]).find(x=>!x.ocultarSite) || p.fotos[0]; try{ toast('Tratando a iluminação ('+(ok+1)+'/'+sem.length+')…'); const r = await api('luzFoto', { id:p.id, fotoId:f.id }); f.tratada = r.url; ok++; }catch(e){ toast(e.message); break; } }
+      }
+    } const r = await api('publicarEmMassa', { ids:[...selecionados], publicado }); toast(`${r.alterados} produto(s) ${publicado?'publicados':'retirados do site'}.`);
     estP.lista.forEach(p=>{ if(selecionados.has(p.id)) p.site = { ...(p.site||{}), publicado }; }); selecionados.clear(); atualizarBarra(); renderProdutos(); }
   catch(e){ toast(e.message); }
 }
@@ -359,6 +370,32 @@ $('#bmPublicar').addEventListener('click', ()=> publicarMassa(true));
 $('#bmOcultar').addEventListener('click', ()=> publicarMassa(false));
 $('#bmMarket').addEventListener('click', ()=> abrirVincularMarketplace([...selecionados]));
 
+/* R-327: produtos do app (venda / promoção) dentro de Produtos */
+let APPL = { lista:[], sub:'site' };
+async function carregarApp(){
+  const el = $('#subApp'); el.innerHTML = htmlCarregando('Carregando produtos do app…');
+  try{ APPL.lista = (await api('appLista')).lista; renderApp(); }catch(e){ el.innerHTML = htmlErro(e.message); }
+}
+function renderApp(){
+  const el = $('#subApp'), modo = APPL.sub, l = APPL.lista.filter(p=>p.modo===modo);
+  el.innerHTML = `<div class="contagem">${l.length} produto(s) em <b>${modo==='venda'?'Venda':'Promoção'}</b> no app. O valor e o nome valem no app e no balcão; a quantidade do app é só o estoque do Ecommerce. Para marcar outros produtos, use Cadastro › Produtos › editar › Disponível no app.</div>` +
+  (l.length ? l.map(p=>`<div class="prod" data-app="${escapeHtml(p.id)}">
+      ${p.capa ? `<img src="${escapeHtml(p.capa)}" alt="" loading="lazy">` : `<div class="sem">${ic('imagem',22)}</div>`}
+      <div><div class="nm">${escapeHtml(p.nomeApp || p.nome)}</div>
+        <div class="sub"><span>${escapeHtml(p.codigo)}</span><span>·</span><span>estoque do app: <b>${p.estoqueApp}</b></span><span class="badge ${p.ativo?'b-ok':'b-off'}">${p.ativo?'ligado':'desligado'}</span>${p.estoqueApp<=0?'<span class="badge b-wait">sem estoque: volta à regra antiga</span>':''}</div>
+        <div class="grid g3" style="margin-top:6px"><div><label class="f">Valor no app (R$)</label><input class="inp" data-av="${escapeHtml(p.id)}" value="${numBR(p.valor)}" inputmode="decimal"></div><div style="grid-column:span 2"><label class="f">Nome no app (opcional)</label><input class="inp" data-an="${escapeHtml(p.id)}" value="${escapeHtml(p.nomeApp)}" placeholder="${escapeHtml(p.nome)}"></div></div></div>
+      <div class="dir"><div class="dir-acoes" style="flex-wrap:wrap"><button class="btn btn-ok btn-sm" data-asv="${escapeHtml(p.id)}">Salvar</button><button class="btn btn-ghost btn-sm" data-atg="${escapeHtml(p.id)}">${p.ativo?'Desligar':'Ligar'}</button><button class="btn btn-ghost btn-sm" data-amv="${escapeHtml(p.id)}">Mover para ${modo==='venda'?'Promoção':'Venda'}</button></div></div>
+    </div>`).join('') : htmlVazio('joia','Nada aqui ainda','Marque produtos em Cadastro › Produtos › editar › Disponível no app.'));
+}
+async function appSalvar(id, campos, msg){ try{ const r = await api('appSalvar', { id, ...campos }); const p = APPL.lista.find(x=>x.id===id); if(p){ if(r.appDisp.ativo!==undefined) p.ativo = r.appDisp.ativo!==false; p.modo = r.appDisp.modo==='promocao'?'promocao':'venda'; p.valor = Number(r.appDisp.valor); p.nomeApp = r.appDisp.nome||''; } toast(msg||'Salvo.'); renderApp(); }catch(e){ toast(e.message); } }
+$('#subProd').addEventListener('click', e=>{ const b = e.target.closest('[data-sub]'); if(!b) return; APPL.sub = b.dataset.sub; $$('#subProd .chip').forEach(c=>c.classList.toggle('on', c===b));
+  $('#subSite').classList.toggle('hide', APPL.sub!=='site'); $('#subApp').classList.toggle('hide', APPL.sub==='site'); if(APPL.sub!=='site'){ if(APPL.lista.length) renderApp(); else carregarApp(); } });
+$('#subApp').addEventListener('click', e=>{
+  const sv = e.target.closest('[data-asv]'), tg = e.target.closest('[data-atg]'), mv = e.target.closest('[data-amv]');
+  if(sv){ const id = sv.dataset.asv; appSalvar(id, { valor: $(`[data-av="${id}"]`).value, nome: $(`[data-an="${id}"]`).value }, 'Valor e nome salvos.'); }
+  else if(tg){ const p = APPL.lista.find(x=>x.id===tg.dataset.atg); if(p) appSalvar(p.id, { ativo: !p.ativo }, p.ativo?'Desligado (os dados ficam guardados).':'Ligado.'); }
+  else if(mv){ const p = APPL.lista.find(x=>x.id===mv.dataset.amv); if(p) appSalvar(p.id, { modo: p.modo==='venda'?'promocao':'venda' }, 'Movido.'); }
+});
 function abrirProduto(id){
   const p = estP.lista.find(x=>x.id===id); if(!p) return;
   const s = p.site || {};
@@ -433,17 +470,28 @@ function fotoCard(p, f, i){
     <div class="acoes">
       <button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="recortar">${ic('tesoura',14)} Recortar${f.recortada?' de novo':''}</button>
       <button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="tratar">${ic('brilho',14)} ${f.tratada && !f.soRecorte?'Tratar de novo':'Tratar'}</button>
+      ${!f.tratada ? `<button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="luz">${ic('brilho',14)} Só iluminação</button>` : ''}
       ${f.tratada ? `<button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="desfazer">${ic('devolver',14)} Usar original</button>` : ''}
       <button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="ocultar">${ic(f.ocultarSite?'olho':'cancelar',14)} ${f.ocultarSite?'Mostrar no site':'Esconder do site'}</button>
       ${i>0 ? `<button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="capa">${ic('estrela',14)} Usar como capa</button>` : ''}
     </div></div>`;
+}
+function acabamentoEditorial(url){   // carrega a foto tratada, aplica cor/brilho (sem mexer na forma) e devolve JPEG
+  return new Promise((ok, no)=>{ if(!window.FotoEditorial){ ok(null); return; }
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.onerror = ()=>no(new Error('foto indisponível')); im.onload = ()=>{ try{
+      const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(im,0,0);
+      const d = x.getImageData(0,0,c.width,c.height); FotoEditorial.realcar(d, { metal:'auto', forca:0.8 }); x.putImageData(d,0,0); ok(c.toDataURL('image/jpeg', 0.92)); }catch(e){ no(e); } };
+    im.src = url + (url.indexOf('?')<0 ? '?x='+Date.now() : ''); });
 }
 async function acaoFoto(p, fotoId, acao){
   const f = p.fotos.find(x=>x.id===fotoId); if(!f) return;
   const travar = on => $$('#eP_fotos [data-ft]').forEach(b=> b.disabled = on);
   travar(true);
   try{
-    if(acao==='tratar'){ toast('Tratando a foto… leva alguns segundos.'); const r = await api('tratarFoto', { id:p.id, fotoId }); f.tratada = r.url; f.soRecorte = false; toast('Foto tratada.'); }
+    if(acao==='luz'){ toast('Tratando a iluminação… leva alguns segundos.'); const r = await api('luzFoto', { id:p.id, fotoId }); f.tratada = r.url; f.soRecorte = false; toast('Iluminação tratada.'); }
+    else if(acao==='tratar'){ toast('Tratando a foto… leva alguns segundos.'); const r = await api('tratarFoto', { id:p.id, fotoId }); f.tratada = r.url; f.soRecorte = false;
+      try{ const u2 = await acabamentoEditorial(r.url); if(u2){ const r2 = await api('tratadaSet', { id:p.id, fotoId, dataUrl:u2 }); f.tratada = r2.url; } }catch(e){ console.warn('acabamento editorial não aplicado', e); }   // R-326: cor do ouro/prata, pedras e polimento
+      toast('Foto tratada com acabamento editorial.'); }
     else if(acao==='recortar'){
       const rec = await RecorteFoto.abrir({ fonte: f.tratada || f.original, titulo: 'Recortar foto para o site' }); if(!rec) return;
       toast('Salvando o recorte…'); const r = await api('recortarFoto', { id:p.id, fotoId, dataUrl: rec.dataUrl }); f.tratada = r.url; f.recortada = true; f.soRecorte = true; toast('Recorte salvo: o site já usa esta foto quadrada.');

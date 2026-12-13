@@ -15,19 +15,42 @@ const txt = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
 const rid = (p: string) => p + "_" + crypto.randomUUID().replace(/-/g, "").slice(0, 10);
 const num01 = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : NaN; };
 
-async function tratarFoto(url: string, padrao: any) {
+async function chavePhotoroom() {
   let apiKey = Deno.env.get("PHOTOROOM_API_KEY");
   if (!apiKey) { const { data } = await admin.from("site_segredos").select("valor").eq("chave", "PHOTOROOM_API_KEY").maybeSingle(); apiKey = data?.valor || ""; }
   if (!apiKey) throw new Error("Falta a chave da Photoroom (PHOTOROOM_API_KEY).");
+  return apiKey;
+}
+async function baixar(url: string) {
   const img = await fetch(url); if (!img.ok) throw new Error("Não consegui baixar a foto original.");
-  const form = new FormData();
-  form.append("imageFile", new Blob([new Uint8Array(await img.arrayBuffer())], { type: img.headers.get("content-type") || "image/jpeg" }), "foto.jpg");
-  form.append("background.color", padrao?.fundo || "FFFFFF"); form.append("padding", String(padrao?.margem ?? 0.14)); form.append("outputSize", "1600x1600");
-  if ((padrao?.sombra ?? "ai.soft") !== "nenhuma") form.append("shadow.mode", padrao?.sombra || "ai.soft");
-  form.append("export.format", "webp");
-  const r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: form });
+  return { bytes: new Uint8Array(await img.arrayBuffer()), tipo: img.headers.get("content-type") || "image/jpeg" };
+}
+// R-326: recorte + fundo branco + luz que PRESERVA o tom e a saturação (o ouro não vira outra cor) + sombra suave. O acabamento de cor (ouro/prata/pedras) é feito antes, no navegador.
+async function tratarFoto(url: string, padrao: any) {
+  const apiKey = await chavePhotoroom(), { bytes, tipo } = await baixar(url);
+  const montar = (comLuz: boolean) => {
+    const form = new FormData();
+    form.append("imageFile", new Blob([bytes], { type: tipo }), "foto.jpg");
+    form.append("background.color", padrao?.fundo || "FFFFFF"); form.append("padding", String(padrao?.margem ?? 0.14)); form.append("outputSize", "1600x1600");
+    if (comLuz) form.append("lighting.mode", "ai.preserve-hue-and-saturation");
+    if ((padrao?.sombra ?? "ai.soft") !== "nenhuma") form.append("shadow.mode", padrao?.sombra || "ai.soft");
+    form.append("export.format", "webp"); return form;
+  };
+  let r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: montar(true) });
+  if (!r.ok && (r.status === 400 || r.status === 402 || r.status === 403)) r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: montar(false) });   // plano sem relight: segue sem a luz de IA
   if (!r.ok) throw new Error(`Photoroom respondeu ${r.status}: ${(await r.text()).slice(0, 160)}`);
   return new Uint8Array(await r.arrayBuffer());
+}
+// só a iluminação, mantendo o fundo (a correção de níveis já foi feita no navegador); se a IA de luz não estiver disponível, fica a foto como veio
+async function tratarLuz(url: string) {
+  try {
+    const apiKey = await chavePhotoroom(), { bytes, tipo } = await baixar(url);
+    const form = new FormData(); form.append("imageFile", new Blob([bytes], { type: tipo }), "foto.jpg");
+    form.append("removeBackground", "false"); form.append("referenceBox", "originalImage"); form.append("maxWidth", "1600"); form.append("maxHeight", "1600");
+    form.append("lighting.mode", "ai.preserve-hue-and-saturation"); form.append("export.format", "webp");
+    const r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: form });
+    if (!r.ok) return null; return new Uint8Array(await r.arrayBuffer());
+  } catch (_e) { return null; }
 }
 function bytesDe(dataUrl: string) {
   const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ""));
@@ -102,6 +125,7 @@ Deno.serve(async (req: Request) => {
       const fid = rid("f"), base = `app/${id}/${fid}`;
       const original = await subir(`${base}-orig.${ext}`, bytes, tipo);
       let url = original;
+      if (modo === "mantida") { const luz = await tratarLuz(original); if (luz) url = await subir(`${base}-luz.webp`, luz, "image/webp"); }   // R-326
       if (modo === "recortada") {
         const { data: site } = await admin.from("site_config").select("payload").eq("id", "site").maybeSingle();
         const out = await tratarFoto(original, (site && site.payload && site.payload.fotoPadrao) || {});

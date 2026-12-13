@@ -56,16 +56,35 @@ async function tratarFoto(url: string, padrao: any) {
   const img = await fetch(url);
   if (!img.ok) throw new Error("Não consegui baixar a foto original.");
   const bytes = new Uint8Array(await img.arrayBuffer());
-  const form = new FormData();
-  form.append("imageFile", new Blob([bytes], { type: img.headers.get("content-type") || "image/jpeg" }), "foto.jpg");
-  form.append("background.color", padrao?.fundo || "FFFFFF");
-  form.append("padding", String(padrao?.margem ?? 0.14));
-  form.append("outputSize", padrao?.tamanho || "1600x1600");
-  if ((padrao?.sombra ?? "ai.soft") !== "nenhuma") form.append("shadow.mode", padrao?.sombra || "ai.soft");
-  form.append("export.format", "webp");
-  const r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: form });
+  const montar = (comLuz: boolean) => {
+    const form = new FormData();
+    form.append("imageFile", new Blob([bytes], { type: img.headers.get("content-type") || "image/jpeg" }), "foto.jpg");
+    form.append("background.color", padrao?.fundo || "FFFFFF");
+    form.append("padding", String(padrao?.margem ?? 0.14));
+    form.append("outputSize", padrao?.tamanho || "1600x1600");
+    if (comLuz) form.append("lighting.mode", "ai.preserve-hue-and-saturation");   // R-326: luz sem mudar tom/saturação do ouro e da prata
+    if ((padrao?.sombra ?? "ai.soft") !== "nenhuma") form.append("shadow.mode", padrao?.sombra || "ai.soft");
+    form.append("export.format", "webp"); return form;
+  };
+  let r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: montar(true) });
+  if (!r.ok && (r.status === 400 || r.status === 402 || r.status === 403)) r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: montar(false) });
   if (!r.ok) throw new Error(`Photoroom respondeu ${r.status}: ${(await r.text()).slice(0, 200)}`);
   return new Uint8Array(await r.arrayBuffer());
+}
+
+// R-326: só a iluminação (mantém o fundo e as cores); sem a IA de luz da Photoroom, devolve null
+async function tratarLuz(url: string) {
+  try {
+    let apiKey = Deno.env.get("PHOTOROOM_API_KEY");
+    if (!apiKey) { const { data } = await sb.from("site_segredos").select("valor").eq("chave", "PHOTOROOM_API_KEY").maybeSingle(); apiKey = data?.valor || ""; }
+    if (!apiKey) return null;
+    const img = await fetch(url); if (!img.ok) return null;
+    const form = new FormData(); form.append("imageFile", new Blob([new Uint8Array(await img.arrayBuffer())], { type: img.headers.get("content-type") || "image/jpeg" }), "foto.jpg");
+    form.append("removeBackground", "false"); form.append("referenceBox", "originalImage"); form.append("maxWidth", "1600"); form.append("maxHeight", "1600");
+    form.append("lighting.mode", "ai.preserve-hue-and-saturation"); form.append("export.format", "webp");
+    const r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: form });
+    return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+  } catch (_e) { return null; }
 }
 
 Deno.serve(async (req) => {
@@ -190,6 +209,59 @@ Deno.serve(async (req) => {
       if (eUp) throw eUp;
       const url = sb.storage.from("site-produtos").getPublicUrl(path).data.publicUrl;
       const novas = fotos.map((f: any) => (f.id === alvo.id ? { ...f, siteUrl: url, tratadoSiteEm: new Date().toISOString(), tratadoSitePor: quem } : f));
+      await sb.from("produtos_estoque").update({ payload: { ...p, fotos: novas }, updated_at: new Date().toISOString() }).eq("id", body.id);
+      return json({ ok: true, url });
+    }
+
+    if (op === "appLista" || op === "appSalvar") {   // R-327: produtos "Disponível no app" (venda e promoção) dentro de On Line › Produtos
+      if (!(user.nivel === "diretoria" || user.nivel === "gerente")) return json({ error: "Só a diretoria e a gerência mexem nos produtos do app." }, 403);
+      if (op === "appLista") {
+        const { data } = await sb.from("produtos_estoque").select("id,payload").not("payload->appDisp->>valor", "is", null).limit(500);
+        const lista = (data || []).filter((r: any) => Number(r.payload?.appDisp?.valor) > 0).map((r: any) => { const p = r.payload, a = p.appDisp;
+          return { id: r.id, nome: p.nome || "", codigo: p.codigoInterno || "", precoVenda: p.precoVenda ?? null, estoqueApp: Math.max(0, Math.floor(Number((p.estoquePorLoja || {}).loja_ec) || 0)), capa: fotoUrl((p.fotos || [])[0]), ativo: a.ativo !== false, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor), nomeApp: a.nome || "" }; });
+        return json({ ok: true, lista });
+      }
+      const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      if (!row) return json({ error: "produto não encontrado" }, 404);
+      const p = row.payload, a = { ...(p.appDisp || {}) };
+      if (typeof body.ativo === "boolean") a.ativo = body.ativo;
+      if (body.modo === "venda" || body.modo === "promocao") a.modo = body.modo;
+      if (body.valor !== undefined) { const v = Number(String(body.valor).replace(/\./g, "").replace(",", ".")); if (!(v > 0)) return json({ error: "Informe um valor maior que zero." }, 400); a.valor = Math.round(v * 100) / 100; }
+      if (body.nome !== undefined) a.nome = String(body.nome || "").trim().toUpperCase().slice(0, 120);
+      if (!(Number(a.valor) > 0)) return json({ error: "Este produto ainda não tem valor no app." }, 400);
+      await sb.from("produtos_estoque").update({ payload: { ...p, appDisp: a }, updated_at: new Date().toISOString() }).eq("id", body.id);
+      return json({ ok: true, appDisp: a });
+    }
+
+    if (op === "luzFoto") {   // R-326: só tratar a iluminação (foto que não foi marcada para tratamento completo)
+      const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      if (!row) return json({ error: "produto não encontrado" }, 404);
+      const p = row.payload; const fotos = Array.isArray(p.fotos) ? p.fotos : [];
+      const alvo = fotos.find((f: any) => f.id === body.fotoId);
+      if (!alvo) return json({ error: "foto não encontrada" }, 404);
+      const bytes = await tratarLuz(alvo.recorteUrl || alvo.driveUrl || alvo.url);
+      if (!bytes) return json({ error: "A IA de iluminação não está disponível agora. Tente de novo mais tarde." }, 503);
+      const path = `tratadas/${body.id}/${alvo.id}-luz-${Date.now()}.webp`;
+      const { error: eUp } = await sb.storage.from("site-produtos").upload(path, bytes, { contentType: "image/webp", upsert: true }); if (eUp) throw eUp;
+      const url = sb.storage.from("site-produtos").getPublicUrl(path).data.publicUrl;
+      const novas = fotos.map((f: any) => (f.id === alvo.id ? { ...f, siteUrl: url, tratadoSiteEm: new Date().toISOString(), tratadoSitePor: quem, soLuz: true } : f));
+      await sb.from("produtos_estoque").update({ payload: { ...p, fotos: novas }, updated_at: new Date().toISOString() }).eq("id", body.id);
+      return json({ ok: true, url });
+    }
+
+    if (op === "tratadaSet") {   // R-326: troca a foto do site pela versão com o acabamento editorial feito no navegador
+      const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ""));
+      if (!m) return json({ error: "imagem inválida" }, 400);
+      const bin = atob(m[2]); if (bin.length > 6_000_000) return json({ error: "imagem muito grande (máx. 6 MB)" }, 400);
+      const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      if (!row) return json({ error: "produto não encontrado" }, 404);
+      const p = row.payload; const fotos = Array.isArray(p.fotos) ? p.fotos : [];
+      const alvo = fotos.find((f: any) => f.id === body.fotoId);
+      if (!alvo) return json({ error: "foto não encontrada" }, 404);
+      const path = `tratadas/${body.id}/${alvo.id}-editorial-${Date.now()}.${m[1] === "jpeg" ? "jpg" : m[1]}`;
+      const { error: eUp } = await sb.storage.from("site-produtos").upload(path, Uint8Array.from(bin, (c) => c.charCodeAt(0)), { contentType: `image/${m[1]}`, upsert: true }); if (eUp) throw eUp;
+      const url = sb.storage.from("site-produtos").getPublicUrl(path).data.publicUrl;
+      const novas = fotos.map((f: any) => (f.id === alvo.id ? { ...f, siteUrl: url, tratadoSiteEm: new Date().toISOString(), tratadoSitePor: quem, editorial: true } : f));
       await sb.from("produtos_estoque").update({ payload: { ...p, fotos: novas }, updated_at: new Date().toISOString() }).eq("id", body.id);
       return json({ ok: true, url });
     }
