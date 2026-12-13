@@ -708,3 +708,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Logo oficial + Área do cliente + imagem da promoção com IA (12/12, R-303 a R-305):** logo oficial com a frase centralizada em todo o cliente; `conta.html` com a cara da tela nova (`cli/conta.css`); promoção com foto da joia e arte do card por IA (limite 10/dia). Teste 223.
 
 - **Compartilhar produto e promoção (13/12, R-306):** `cli/compartilhar.js` (menu do celular ou WhatsApp) na loja, peça, /promo e card da home. Teste 224.
+
+- **App do cliente (13/12, R-307 a R-310):** ícones planos (sem vidro) e botão verde dos grupos; Vilacinha do cliente em `cli/vilacinha.js` (home, loja, live, conta) com novidades; Live na Configuração do site (`cli/config-live.js`), peça paga some da /live, live do painel vem primeiro; grupos em linhas na configuração. Funções: online-checkout, online-public, vilacinha-cliente. Teste 225.

@@ -3,7 +3,7 @@ async function abrir(browser, ler, resp, sessao) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 900 }, locale: 'pt-BR' });
   const page = await ctx.newPage(); page.chamadas = []; page.errosJs = []; page.on('pageerror', e => page.errosJs.push(e.message));
   const html = ler('conta.html').replace('<script src="/supabase-config.js"></script>', '<script>window.SUPABASE_URL="https://fake.supabase.co";window.SUPABASE_ANON_KEY="k";</script>');
-  await page.route('http://conta.test/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: html }));
+  await page.route('http://conta.test/**', r => { const m = /\/(cli\/[a-z-]+\.(js|css))$/.exec(new URL(r.request().url()).pathname); return m ? r.fulfill({ status: 200, contentType: m[2] === 'js' ? 'application/javascript' : 'text/css', body: ler(m[1]) }) : r.fulfill({ status: 200, contentType: 'text/html', body: html }); });   // 13/12: arquivos de /cli são os reais (Vilacinha, R-308)
   await page.route(/fonts\.g/, r => r.abort());
   await page.route(/functions\/v1\/online-conta/, async r => { const b = JSON.parse(r.request().postData() || '{}'); page.chamadas.push(b); await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(resp(b)) }); });
   if (sessao) await page.addInitScript(s => { try { localStorage.setItem('vilaca_conta_v1', s); } catch (e) {} }, sessao);

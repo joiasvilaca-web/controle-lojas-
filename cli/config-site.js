@@ -12,6 +12,7 @@
   function paraLocal(isoStr){ if(!isoStr) return ''; var d = new Date(new Date(isoStr).getTime() - 3 * 3600e3); return isNaN(d) ? '' : d.toISOString().slice(0, 16); }
   function campo(rot, id, val, ph, tipo){ return '<label class="f">' + e(rot) + '</label><input class="inp" id="' + id + '" type="' + (tipo || 'text') + '" value="' + e(val) + '" placeholder="' + e(ph || '') + '">'; }
   function marca(rot, id, on){ return '<label class="f" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '> ' + e(rot) + '</label>'; }
+  function grLinha(g){ return '<div class="gr-l" style="display:flex;gap:6px;margin:4px 0;flex-wrap:wrap"><input class="inp gr-n" style="flex:1 1 150px" placeholder="Nome (ex.: Grupo 1 · Ofertas)" value="' + e(g.titulo) + '"><input class="inp gr-u" style="flex:2 1 220px" placeholder="https://chat.whatsapp.com/…" value="' + e(g.url) + '"><button type="button" class="btn btn-sm gr-del" aria-label="Tirar este grupo">Tirar</button></div>'; }
   function secao(id, titulo, dica, corpo){
     return '<div class="card" id="cs-' + id + '" style="margin-bottom:12px"><div class="section-label">' + e(titulo) + '</div>' + (dica ? '<p class="dica" style="margin:0 0 8px">' + e(dica) + '</p>' : '') + corpo +
       '<div style="display:flex;gap:8px;align-items:center;margin-top:12px"><button type="button" class="btn btn-accent btn-sm" data-salvar="' + id + '">Salvar esta parte</button><span class="dica" id="ok-' + id + '"></span></div></div>';
@@ -40,9 +41,12 @@
       BOTOES.map(function(b){ var x = (c.botoes || {})[b[0]] || {}; return '<div class="grid g3" style="align-items:end"><div>' + campo(b[1] + ' · título', 'b-t-' + b[0], x.titulo) + '</div><div>' + campo('Descrição', 'b-d-' + b[0], x.descricao) + '</div><div>' + marca('Mostrar', 'b-o-' + b[0], x.ligado !== false) + '</div></div>'; }).join(''));
     h += secao('live', 'YouTube Live', 'Funciona sozinha quando a chave do YouTube estiver cadastrada (abaixo). Enquanto isso, ou para forçar, preencha à mão: "no ar" faz o botão ganhar o aro vermelho e levar direto à live.',
       campo('Canal do YouTube', 'l-canal', lv.canal, 'https://www.youtube.com/@vilacajoias') + marca('Está AO VIVO agora (à mão)', 'l-ao', man.aoVivo) + campo('Link da live no ar', 'l-link', man.link, 'https://www.youtube.com/watch?v=…') + campo('Título da live', 'l-tit', man.titulo) + campo('Próxima live (dia e hora de Brasília)', 'l-quando', paraLocal(man.quando), '', 'datetime-local'));
+    h += '<div class="card" id="cs-livepecas" style="margin-bottom:12px"><div class="section-label">Live: peças para vender</div><p class="dica" style="margin:0 0 8px">Crie a live, cadastre as peças (cadastro rápido ou do estoque) e toque em Disponibilizar na hora de falar de cada uma. A peça aparece abaixo do vídeo em vilaca.app/live, fica reservada 5 minutos para quem está pagando (Pix ou cartão) e some quando o pagamento é confirmado.</p><div id="clBox"></div></div>';
     h += secao('grupos', 'Grupos de ofertas', 'Sem lista aqui, usa os grupos já cadastrados na página de links.',
       '<label class="f">Texto da tela</label><textarea class="inp" id="gr-txt" rows="2">' + e(gr.texto) + '</textarea>' +
-      '<label class="f">Grupos (um por linha: Nome | link)</label><textarea class="inp" id="gr-lista" rows="4" placeholder="Grupo 1 · Ofertas | https://chat.whatsapp.com/…">' + e((gr.lista || []).map(function(g){ return g.titulo + ' | ' + g.url; }).join('\n')) + '</textarea>');
+      '<label class="f">Grupos do WhatsApp (nome que aparece + link de convite)</label><div id="gr-rows">' + ((gr.lista && gr.lista.length ? gr.lista : [{ titulo:'', url:'' }]).map(function(g){ return grLinha(g); }).join('')) + '</div>' +
+      '<button type="button" class="btn btn-sm" id="gr-add" style="margin-top:6px">+ Adicionar grupo</button>' +
+      '<p class="dica" style="margin:6px 0 0">O link é o convite do grupo (WhatsApp › dados do grupo › Convidar via link), começa com https://chat.whatsapp.com/</p>');
     h += secao('lojas', 'Lojas (cartão e página)', 'O cartão mostra só horário e nota do Google. O resto aparece dentro da página da loja. Com a chave do Google e o código do lugar (Place ID), a nota e as 5 avaliações se atualizam sozinhas 1 vez por dia; senão, digite à mão.',
       (c.lojas || []).map(function(l, i){
         var av = (l.avaliacoes || []).map(function(a){ return (a.autor || '') + ' | ' + (a.nota || '') + ' | ' + (a.texto || ''); }).join('\n');
@@ -73,7 +77,7 @@
     if(s === 'categorias') return (c.categorias || []).map(function(x, i){ return { id:v('c-i' + i), nome:v('c-n' + i), imagem:v('c-m' + i), slugs:v('c-s' + i), ligada:ck('c-o' + i) }; });
     if(s === 'botoes'){ var o = {}; BOTOES.forEach(function(b){ o[b[0]] = { ligado:ck('b-o-' + b[0]), titulo:v('b-t-' + b[0]), descricao:v('b-d-' + b[0]) }; }); return o; }
     if(s === 'live') return { canal:v('l-canal'), manual:{ aoVivo:ck('l-ao'), link:v('l-link'), titulo:v('l-tit'), quando:iso(v('l-quando')) } };
-    if(s === 'grupos') return { texto:v('gr-txt'), lista:v('gr-lista').split('\n').map(function(l){ var p = l.split('|'); return { titulo:(p[0] || '').trim(), url:(p[1] || '').trim() }; }).filter(function(g){ return g.url; }) };
+    if(s === 'grupos') return { texto:v('gr-txt'), lista:[].map.call(box.querySelectorAll('#gr-rows .gr-l'), function(l){ return { titulo:l.querySelector('.gr-n').value.trim(), url:l.querySelector('.gr-u').value.trim() }; }).filter(function(g){ return g.url; }) };
     if(s === 'lojas') return (c.lojas || []).map(function(l, i){
       return { id:v('lj-id' + i), nome:v('lj-nm' + i), nomePublico:v('lj-np' + i), horario:v('lj-h' + i), endereco:v('lj-e' + i), telefone:v('lj-t' + i), maps:v('lj-m' + i), googleUrl:v('lj-g' + i), placeId:v('lj-p' + i), nota:String(v('lj-n' + i)).replace(',', '.'), total:v('lj-q' + i), ligada:ck('lj-o' + i), atualizadoEm:l.atualizadoEm || null,
         fotos:v('lj-f' + i).split('\n').map(function(x){ return x.trim(); }).filter(Boolean),
@@ -135,6 +139,8 @@
     box.addEventListener('click', function(ev){
       var t = ev.target.closest('button'); if(!t) return;
       if(t.id === 'cs-ver'){ window.open('/home.html', '_blank'); return; }
+      if(t.id === 'gr-add'){ box.querySelector('#gr-rows').insertAdjacentHTML('beforeend', grLinha({})); return; }
+      if(t.classList.contains('gr-del')){ t.closest('.gr-l').remove(); return; }
       if(t.id === 'pi-env'){ var fi = box.querySelector('#pi-file'); if(fi) fi.click(); return; }
       if(t.id === 'pi-ia'){ piGerar(t); return; }
       if(t.dataset.piusar){ piUsar(t.dataset.piusar === 'ia' ? PI.ia : PI.orig, t); return; }
@@ -156,7 +162,7 @@
       }
     });
   }
-  function recarregar(){ return api('home_ler').then(function(r){ CFG = r.config || {}; CH = r.chaves || {}; desenhar(); }); }
+  function recarregar(){ return api('home_ler').then(function(r){ CFG = r.config || {}; CH = r.chaves || {}; desenhar(); if(window.CfgLive) window.CfgLive.montar(box.querySelector('#clBox')); }); }
   window.CfgSite = { abrir:function(){
     box = document.getElementById('csBox'); if(!box) return;
     if(!aberto){ aberto = true; ligar(); }

@@ -110,14 +110,15 @@ async function homePublico() {
   const L: any = (lk as any)?.payload || {};
   const grupos = { texto: String(c.grupos?.texto || ""), lista: (c.grupos?.lista && c.grupos.lista.length ? c.grupos.lista : L.grupos || []).map((g: any) => ({ titulo: String(g.titulo || "").slice(0, 80), url: urlOk(g.url) })).filter((g: any) => g.url) };
   const lojas = (c.lojas || []).map((l: any) => ({ id: String(l.id), nome: String(l.nome || ""), nomePublico: String(l.nomePublico || l.nome || ""), endereco: String(l.endereco || ""), horario: String(l.horario || ""), telefone: String(l.telefone || ""), maps: urlOk(l.maps), googleUrl: urlOk(l.googleUrl), fotos: (l.fotos || []).map(urlOk).filter(Boolean).slice(0, 6), avaliacoes: (l.avaliacoes || []).slice(0, 5).map((a: any) => ({ autor: String(a.autor || "").slice(0, 60), nota: num(a.nota) || null, texto: String(a.texto || "").slice(0, 500) })), nota: num(l.nota) || null, total: num(l.total) || null, ligada: l.ligada !== false }));
-  // estado da live: manual (config) > automático (YouTube) > cadastro de lives do painel (R-271)
+  // estado da live: live aberta no painel (R-309) > manual (config) > automático (YouTube)
   const lc: any = c.live || {}, agora = Date.now();
   let live: any = { estado: "nenhuma", canal: urlOk(lc.canal) || "https://www.youtube.com/@vilacajoias" };
   const man = lc.manual || {}, au: any = (auto as any)?.payload || {};
   const ao = (lv || []).find((x: any) => x.status === "ao_vivo");
-  if (man.aoVivo === true && urlOk(man.link)) live = { ...live, estado: "ao_vivo", titulo: String(man.titulo || ""), linkAoVivo: urlOk(man.link) };
+  // R-309: live aberta no painel (com peças) vem primeiro: o botão leva a /live, onde as peças aparecem abaixo do vídeo
+  if (ao) live = { ...live, estado: "ao_vivo", titulo: String(ao.titulo || "") };
+  else if (man.aoVivo === true && urlOk(man.link)) live = { ...live, estado: "ao_vivo", titulo: String(man.titulo || ""), linkAoVivo: urlOk(man.link) };
   else if (au.aoVivo && au.aoVivo.videoId) live = { ...live, estado: "ao_vivo", titulo: String(au.aoVivo.titulo || ""), linkAoVivo: "https://www.youtube.com/watch?v=" + encodeURIComponent(au.aoVivo.videoId) };
-  else if (ao) live = { ...live, estado: "ao_vivo", titulo: String(ao.titulo || "") };
   else {
     const cand: any[] = [];
     if (man.quando && Date.parse(man.quando) > agora) cand.push({ quando: man.quando, titulo: String(man.titulo || "") });

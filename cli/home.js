@@ -46,17 +46,26 @@
     youtube:'<rect x="3" y="5.5" width="18" height="13" rx="4.2"/>',
     chR:'<path d="M9.5 6l6 6-6 6"/>', voltar:'<path d="M14.5 6l-6 6 6 6"/>', casa:'<path d="M4 11l8-6.5 8 6.5"/><path d="M6.2 9.8v9.7h11.6V9.8"/>',
     pes:'<circle cx="8.5" cy="9" r="3.3"/><path d="M2.5 19.5c.5-3.4 2.9-5.2 6-5.2s5.5 1.8 6 5.2"/><circle cx="17" cy="8" r="2.7"/><path d="M16.8 13.6c2.6.2 4.3 2 4.7 4.9"/>',
-    pin:'<path d="M12 21s6.5-6 6.5-11a6.5 6.5 0 0 0-13 0c0 5 6.5 11 6.5 11z"/><circle cx="12" cy="10" r="2.4"/>'
+    pin:'<path d="M12 21s6.5-6 6.5-11a6.5 6.5 0 0 0-13 0c0 5 6.5 11 6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+    perfil:'<circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c.7-4 3.6-6 7.2-6s6.5 2 7.2 6"/>',
+    orcamento:'<rect x="5" y="4.5" width="14" height="16" rx="2.5"/><path d="M9.2 4.5V3.2h5.6v1.3"/><path d="M8.5 10h7M8.5 13.5h7M8.5 17h4"/>',
+    lojas:'<path d="M4 9.5l1.5-5h13l1.5 5"/><path d="M4 9.500c0 1.400 1.200 2.400 2.700 2.400s2.600-1 2.600-2.400c0 1.400 1.200 2.400 2.700 2.400s2.700-1 2.700-2.400c0 1.400 1.100 2.400 2.600 2.400s2.700-1 2.700-2.400"/><path d="M5.5 12v8h13v-8"/><path d="M10 20v-4.5h4V20"/>',
+    reforma:'<path d="M7 4.5h10l3.5 4.500L12 20 3.500 9z"/><path d="M3.500 9h17M9.500 4.500L8 9l4 11 4-11-1.500-4.500"/>',
+    provador:'<circle cx="12" cy="14.5" r="5.5"/><path d="M9.500 6.500L12 3.500l2.500 3L12 9z"/>',
+    medida:'<rect x="3" y="8.5" width="18" height="7" rx="1.5"/><path d="M7 8.500v3M10.500 8.500v2M14 8.500v3M17.500 8.500v2"/>',
+    pedido:'<path d="M4 8l8-4 8 4v8.500l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8.500"/>'
   };
   var FILL = { insta:'<circle cx="16.7" cy="7.3" r=".9"/>', youtube:'<path d="M10.2 9.2l5 2.8-5 2.8z"/>' };
+  /* R-307 (13/12): ícones planos — cor chapada, sem brilho nem vidro */
   function ic(n, size, tone, sw){
-    sw = sw || 1.9; var st = tone === 'o' ? 'url(#vjO) #E2B95A' : 'url(#vjR) #5A1633', hl = tone === 'o' ? 'rgba(255,255,255,.6)' : 'rgba(255,255,255,.5)';
-    var f = FILL[n] ? '<g style="fill:' + st + ';stroke:' + st + '" stroke-width="' + (sw * 0.6).toFixed(2) + '">' + FILL[n] + '</g>' : '';
-    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="overflow:visible"><g style="stroke:' + st + '" stroke-width="' + sw + '">' + P[n] + '</g>' + f + '<g transform="translate(-.35 -.45)" stroke="' + hl + '" stroke-width="' + (sw * 0.24).toFixed(2) + '">' + P[n] + '</g></svg>';
+    sw = sw || 1.9; var st = tone === 'o' ? '#D9B45A' : tone === 'w' ? '#FFFFFF' : tone === 'z' ? '#128C4B' : '#5A1633';
+    var f = FILL[n] ? '<g fill="' + st + '" stroke="' + st + '" stroke-width="' + (sw * 0.6).toFixed(2) + '">' + FILL[n] + '</g>' : '';
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke="' + st + '" stroke-width="' + sw + '">' + P[n] + '</g>' + f + '</svg>';
   }
   var CORDAO = '<svg viewBox="0 0 200 200" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid meet" style="overflow:visible;filter:drop-shadow(0 6px 5px rgba(8,0,18,.55))"><g stroke-linecap="round" style="stroke:url(#vjC) #E2B95A" stroke-width="5.5" stroke-dasharray="8 5.5"><path d="M34 -6C40 62 66 112 97 131"/><path d="M166 -6C160 62 134 112 103 131"/></g><circle cx="100" cy="134" r="5.5" style="stroke:url(#vjC) #E2B95A" stroke-width="3.2"/><path d="M100 196C64 171 54 149 66 137c11-10 27-5 34 8 7-13 23-18 34-8 12 12 2 34-34 59z" style="fill:url(#vjH) #E2B95A;stroke:#8F6815" stroke-width="1.6" stroke-linejoin="round"/><path d="M72 147c4-6 12-7 18-2" stroke="rgba(255,255,255,.9)" stroke-width="4" stroke-linecap="round"/></svg>';
   var ESTRELA = '<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z" style="fill:url(#vjO) #D9AE4A;stroke:#8F6815" stroke-width="1"/></svg>';
-  function bo(n){ return h('span', { class:'bo j-' + n }); }
+  function bo(n){ return h('span', { class:'gl bo', html:ic(n === 'pin-mapa' ? 'pin' : n, 26, 'r') }); }
+  function zap(){ return h('span', { class:'gl gb zap', html:ic('whats', 28, 'w') + '<em>' + ic('pes', 13, 'z', 2.4) + '</em>' }); }
   function gl(n, size, extra){ return h('span', { class:'gl' + (extra ? ' ' + extra : ''), html:ic(n, size || 32, 'r') }); }
   function seta(){ return h('span', { class:'seta', html:ic('chR', 16, 'r', 2.3) }); }
   function logo(){ return h('span', { class:'logo', role:'img', 'aria-label':'Vilaça Joias — porque entendemos de joias' }, [h('span', { class:'mk' }), h('em', { text:'Porque entendemos de joias' })]); }
@@ -156,11 +165,12 @@
       if(!B(k).ligado) return;
       var t = B(k).titulo || tit, d = B(k).descricao || sub;
       var a = h('a', { class:'card bt5 tap' + (mini ? ' mini' : '') }, [icone, h('span', { class:'tx' }, [h('b', { text:t }), h('span', { class:'sub', text:d })]), seta()]);
-      grid.appendChild(link(a, dest, k));
+      a.setAttribute('data-k', k); grid.appendChild(link(a, dest, k));
     }
     b5('live', true, h('span', { class:'gl lv' + (aoVivo ? ' on' : ''), html:ic('youtube', 28, 'r') }), 'YouTube Live', 'Lives com peças e ofertas', '#/live');
     b5('orcamento', true, bo('orcamento'), 'Orçamento On Line', 'Conserto e reforma de joias', '/reforma.html');
-    b5('grupos', false, h('span', { class:'gl gb', style:'width:46px;height:46px', html:ic('whats', 28, 'r') + '<em>' + ic('pes', 13, 'o', 2.4) + '</em>' }), 'Grupos de ofertas', 'Receba as ofertas primeiro no WhatsApp', '#/grupos');
+    b5('grupos', false, zap(), 'Grupos de ofertas', 'Receba as ofertas primeiro no WhatsApp', '#/grupos');
+    var bz = grid.querySelector('a[data-k="grupos"]'); if(bz){ bz.classList.add('zp'); var sz = bz.querySelector('.seta'); if(sz){ sz.className = 'seta ent'; sz.textContent = 'Entrar'; } }
     b5('lojas', false, bo('lojas'), 'Nossas lojas', 'Endereços, horários e avaliações', '#/lojas');
     b5('reforma', false, bo('reforma'), 'Reforma Joias', 'Joias reformadas e recuperadas · ouro 18k', '#/reforma');
     nos.push(grid);
@@ -244,7 +254,7 @@
   function grupos(){
     var g = CFG.grupos || {}, nos = [h('p', { class:'txt', text:g.texto || 'Entre no grupo de ofertas e receba as promoções primeiro, direto no seu WhatsApp.' })];
     (g.lista || []).filter(function(x){ return seguro(x.url); }).forEach(function(x){
-      var a = h('a', { class:'card bt5 tap', target:'_blank', rel:'noopener' }, [h('span', { class:'gl gb', style:'width:46px;height:46px', html:ic('whats', 28, 'r') + '<em>' + ic('pes', 13, 'o', 2.4) + '</em>' }), h('span', { class:'tx' }, [h('b', { text:x.titulo || 'Grupo de ofertas' })]), seta()]);
+      var a = h('a', { class:'card bt5 zp tap', target:'_blank', rel:'noopener' }, [zap(), h('span', { class:'tx' }, [h('b', { text:x.titulo || 'Grupo de ofertas' }), h('span', { class:'sub', text:'Grupo no WhatsApp · toque para entrar' })]), h('span', { class:'seta ent', text:'Entrar no grupo' })]);
       nos.push(link(a, x.url, 'grupo-' + (x.titulo || '').toLowerCase().replace(/[^a-z0-9]+/g, '-')));
     });
     if(nos.length === 1) nos.push(msg('Em breve', 'Novos grupos de ofertas chegando.'));

@@ -392,7 +392,9 @@ async function opLive(_b: any) {
   const itens = (its || []).map((i: any) => ({ id: i.id, produtoId: i.produto_id, codigo: i.codigo_curto, nome: i.nome, preco: num(i.preco_venda), precoCheio: num(i.preco_cheio) || null, restam: Math.max(0, num(i.quantidade) - num(i.vendidos)), foto: fotoDe(i),
     pagando: (pagando || []).filter((pp: any) => (pp.itens || []).some((x: any) => x.campanhaItemId === i.id)).length, fila: (fila || []).filter((f: any) => f.item_id === i.id).length }));
   const yt = /^[A-Za-z0-9_-]{6,20}$/.test(String(lv.youtube_id || "")) ? lv.youtube_id : null; const url = String(lv.url || "").startsWith("https://") ? lv.url : null;
-  return { ok: true, live: { id: lv.id, titulo: lv.titulo, plataforma: lv.plataforma, youtubeId: yt, url }, itens };
+  // R-309: peça toda paga (nada livre, ninguém pagando, ninguém na fila) some da lista da live
+  const visiveis = itens.filter((i: any) => i.restam > 0 || i.pagando > 0 || i.fila > 0);
+  return { ok: true, live: { id: lv.id, titulo: lv.titulo, plataforma: lv.plataforma, youtubeId: yt, url }, itens: visiveis };
 }
 async function pedidoPorToken(token: string) { const { data } = await admin.from("site_pedidos").select("*").eq("token", String(token || "")).eq("origem", "online").maybeSingle(); return data; }
 

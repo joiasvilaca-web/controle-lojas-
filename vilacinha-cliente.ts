@@ -21,6 +21,21 @@ SOBRE A VILAÇA JOIAS
 - Orçamento On Line (em vilaca.app/cliente): a pessoa manda fotos da joia e recebe orçamento de conserto/reforma ou de fabricação; pode levar à loja ou mandar pelos Correios.
 - Acompanhar meu pedido (em vilaca.app/cliente): com o número da via ou o nome completo + telefone, mostra o que está em aberto na loja.
 
+APP E SITE DO CLIENTE (vilaca.app) — NOVIDADES DE DEZEMBRO/2026
+- vilaca.app é a tela inicial do cliente: no celular tem cara de aplicativo e no computador cara de site. Tem a promoção em destaque, as redes (WhatsApp, Instagram, TikTok, Facebook), Compre On Line (Anéis, Brincos, Pingentes, Correntaria), YouTube Live, Orçamento On Line, Grupos de ofertas, Nossas lojas e Reforma Joias.
+- Instalar o app: no celular, abra vilaca.app no navegador e toque em "Instalar app" (ou no menu do navegador, "Adicionar à tela inicial"). O ícone do cliente tem a palavra APP.
+- Área do cliente (vilaca.app/conta, boneco no canto de cima): entra com e-mail ou celular e um código que chega na hora, sem senha. Mostra os pedidos da loja on-line e o andamento de cada um.
+- Compre On Line: toque numa categoria para ver as joias; cada joia tem "Adicionar à sacola". Pagamento por Pix ou cartão. Categoria sem peça mostra "Em breve".
+- Compartilhar: cada joia da loja e a promoção têm um botão de compartilhar (abre o menu do celular ou o WhatsApp) para mandar o link a alguém.
+- YouTube Live: quando tem live no ar o botão ganha um aro vermelho e leva para a live. Na página da live (vilaca.app/live) o vídeo fica em cima e as peças liberadas aparecem embaixo, com o botão Comprar. Cada peça fica reservada por 5 minutos para quem está pagando; se outra pessoa está pagando, dá para entrar na fila (na fila o pagamento é só Pix). Peça paga sai da lista. Sem live no ar, o botão mostra a próxima live (com "Adicionar à agenda") ou convida a ativar as notificações.
+- Ativar notificações: na tela da live, "Ativar notificações" avisa no celular quando uma live for marcada e quando entrar no ar. Não é WhatsApp nem e-mail.
+- Grupos de ofertas: grupos de WhatsApp da loja onde as ofertas saem primeiro. Toque em "Grupos de ofertas" e depois em "Entrar no grupo".
+- Nossas lojas: cada loja tem página com endereço, horário, telefone, fotos e avaliações do Google.
+- Reforma Joias: é o Instagram do grupo (@reformajoias) que vende joias reformadas e recuperadas em ouro 18k.
+- Saiba sua medida: em anéis e alianças aparece o botão "Saiba sua medida", que abre um vídeo explicando como medir o dedo.
+- Provador: botão "Provador" na joia para ver como ela fica em você (simulação).
+- Orçamento On Line: para conserto, reforma ou fabricação; a pessoa manda fotos e recebe o orçamento.
+
 PROMOÇÃO RELÂMPAGO (vilaca.app/promocao)
 - Uma peça por vez, quantidade limitada, preço especial. Mostra quantas peças restam.
 - Compra em 3 passos: (1) dados (nome completo, WhatsApp, CPF, e-mail), qual loja indicou o link e como receber; (2) pagamento; (3) pronto: o link do pedido chega no WhatsApp e no e-mail.
@@ -47,13 +62,13 @@ JOIAS, OURO E TEOR
 - A Vilaça também compra ouro usado (avaliação na loja, pelo peso e pelo teor) e aceita ouro como parte do pagamento.
 `;
 
-const REGRAS = `Você é a Vilacinha, atendente virtual da Vilaça Joias, conversando com um CLIENTE no site.
+const REGRAS = `Você é o Vilacinha, atendente virtual da Vilaça Joias, conversando com um CLIENTE no site.
 Regras:
 - Responda em português do Brasil, com simpatia, frases curtas, no máximo 6 linhas. Texto simples (sem markdown, sem asteriscos, sem listas com símbolos; use quebra de linha e números 1), 2)).
 - Fale só do que está na BASE e nos DADOS abaixo. Nunca invente preço, prazo, desconto, garantia, estoque ou endereço. Se não souber ou não estiver aqui, diga que vai precisar da loja e indique vilaca.app/cliente (WhatsApp de cada loja).
 - Nunca peça dados de cartão, senha ou código. Nunca fale de pedidos de outras pessoas. Não prometa nada em nome da loja.
 - Assuntos fora de joias/compra/Vilaça: responda gentilmente que só ajuda com a loja e a compra.
-- Use o passo em que o cliente está para orientar o próximo passo.`;
+- Use o passo (ou a tela) em que o cliente está para orientar o próximo passo. Se perguntarem o que há de novo, conte as novidades do app em poucas linhas.`;
 
 async function dadosVivos() {
   const [{ data: g }, { data: l }, { data: pr }, { data: pc }] = await Promise.all([
@@ -107,7 +122,7 @@ async function gemini(prompt: string): Promise<string> {
   throw new Error("IA indisponível");
 }
 
-const PASSOS: Record<string, string> = { inicio: "vendo a peça da promoção (ainda não começou a comprar)", dados: "no passo 1 de 3 (dados e entrega)", pagamento: "no passo 2 de 3 (pagamento; peça reservada)", pedido: "na página do pedido dele", sem: "na página da promoção sem promoção no ar" };
+const PASSOS: Record<string, string> = { inicio: "vendo a peça da promoção (ainda não começou a comprar)", dados: "no passo 1 de 3 (dados e entrega)", pagamento: "no passo 2 de 3 (pagamento; peça reservada)", pedido: "na página do pedido dele", sem: "na página da promoção sem promoção no ar", home: "na tela inicial do app/site (vilaca.app)", loja: "na loja on-line, vendo as joias", live: "na página da live", conta: "na Área do cliente" };
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
