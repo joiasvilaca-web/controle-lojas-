@@ -716,3 +716,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **O.S. Terceirizada, parte 1 (13/12, R-312):** função `terceirizada-api` (terceirizados, lotes, envio com foto/texto, pendência automática, despachar, receber), tabelas `terceirizados`, `terc_lotes`, `terc_itens`, `terc_pagamentos`, `terc_links` (real e teste), `os-terceirizada.html`, card no ADM, tag na Oficina (`insumos-api` v26).
 
 - **O.S. Terceirizada, partes 2–4 (13/12, R-313):** link público do terceirizado (`terc.html`), pronto com valor, despacho dele (código reverso/em mãos), ver meus dados, valores e pagamento nos Gastos (Ecommerce), etiqueta Correios (mais barata, seguro, declaração de conteúdo) e entrega em mãos; cadastro com apelido e CPF.
+
+- **Produtos do App (13/12, R-314):** card PRODUTOS DO APP (APP VENDA/APP PROMOÇÃO, fotos com tratamento perguntado, foto do Experimentar, régua em cm); tabela `app_produtos`.
