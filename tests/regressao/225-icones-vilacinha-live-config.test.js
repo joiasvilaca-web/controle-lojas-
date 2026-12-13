@@ -6,7 +6,7 @@ module.exports = { casos: [
    t.ok(gl && !/inset|radial-gradient/.test(gl), 'círculo do ícone sem brilho/vidro');
    t.ok(!/\.j-[a-z-]+\{background-image/.test(css) && !/webp\)\}\.j-/.test(css), 'sem as imagens de bolha');
    t.ok(/function bo\(n\)\{ return h\('span', \{ class:'gl bo'/.test(js) && !/translate\(-\.35 -\.45\)/.test(js), 'ícone desenhado, sem reflexo');
-   t.ok(/\.gl\.zap\{background:#25D366/.test(css) && /seta ent/.test(js) && /Entrar no grupo/.test(js), 'grupos: verde do WhatsApp com Entrar');
+   t.ok(!/25D366|128C4B/.test(css) && !/seta ent/.test(js) && /function zap\(\)/.test(js) && /\.card:active,\.card\.press/.test(css), 'grupos: cartão normal; verde só ao tocar, inteiro (13/12)');
  } },
  { nome: 'R-308: Vilacinha do cliente nas telas novas', bug: 'cliente sem ajuda na tela nova', rodar: async ({ t, ler }) => {
    const js = ler('cli/vilacinha.js'), f = ler('vilacinha-cliente.ts');

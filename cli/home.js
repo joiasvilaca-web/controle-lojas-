@@ -65,7 +65,7 @@
   var CORDAO = '<svg viewBox="0 0 200 200" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid meet" style="overflow:visible;filter:drop-shadow(0 6px 5px rgba(8,0,18,.55))"><g stroke-linecap="round" style="stroke:url(#vjC) #E2B95A" stroke-width="5.5" stroke-dasharray="8 5.5"><path d="M34 -6C40 62 66 112 97 131"/><path d="M166 -6C160 62 134 112 103 131"/></g><circle cx="100" cy="134" r="5.5" style="stroke:url(#vjC) #E2B95A" stroke-width="3.2"/><path d="M100 196C64 171 54 149 66 137c11-10 27-5 34 8 7-13 23-18 34-8 12 12 2 34-34 59z" style="fill:url(#vjH) #E2B95A;stroke:#8F6815" stroke-width="1.6" stroke-linejoin="round"/><path d="M72 147c4-6 12-7 18-2" stroke="rgba(255,255,255,.9)" stroke-width="4" stroke-linecap="round"/></svg>';
   var ESTRELA = '<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z" style="fill:url(#vjO) #D9AE4A;stroke:#8F6815" stroke-width="1"/></svg>';
   function bo(n){ return h('span', { class:'gl bo', html:ic(n === 'pin-mapa' ? 'pin' : n, 26, 'r') }); }
-  function zap(){ return h('span', { class:'gl gb zap', html:ic('whats', 28, 'w') + '<em>' + ic('pes', 13, 'z', 2.4) + '</em>' }); }
+  function zap(){ return h('span', { class:'gl gb zap', html:ic('whats', 28, 'r') + '<em>' + ic('pes', 13, 'o', 2.4) + '</em>' }); }
   function gl(n, size, extra){ return h('span', { class:'gl' + (extra ? ' ' + extra : ''), html:ic(n, size || 32, 'r') }); }
   function seta(){ return h('span', { class:'seta', html:ic('chR', 16, 'r', 2.3) }); }
   function logo(){ return h('span', { class:'logo', role:'img', 'aria-label':'Vilaça Joias — porque entendemos de joias' }, [h('span', { class:'mk' }), h('em', { text:'Porque entendemos de joias' })]); }
@@ -170,7 +170,6 @@
     b5('live', true, h('span', { class:'gl lv' + (aoVivo ? ' on' : ''), html:ic('youtube', 28, 'r') }), 'YouTube Live', 'Lives com peças e ofertas', '#/live');
     b5('orcamento', true, bo('orcamento'), 'Orçamento On Line', 'Conserto e reforma de joias', '/reforma.html');
     b5('grupos', false, zap(), 'Grupos de ofertas', 'Receba as ofertas primeiro no WhatsApp', '#/grupos');
-    var bz = grid.querySelector('a[data-k="grupos"]'); if(bz){ bz.classList.add('zp'); var sz = bz.querySelector('.seta'); if(sz){ sz.className = 'seta ent'; sz.textContent = 'Entrar'; } }
     b5('lojas', false, bo('lojas'), 'Nossas lojas', 'Endereços, horários e avaliações', '#/lojas');
     b5('reforma', false, bo('reforma'), 'Reforma Joias', 'Joias reformadas e recuperadas · ouro 18k', '#/reforma');
     nos.push(grid);
@@ -254,7 +253,7 @@
   function grupos(){
     var g = CFG.grupos || {}, nos = [h('p', { class:'txt', text:g.texto || 'Entre no grupo de ofertas e receba as promoções primeiro, direto no seu WhatsApp.' })];
     (g.lista || []).filter(function(x){ return seguro(x.url); }).forEach(function(x){
-      var a = h('a', { class:'card bt5 zp tap', target:'_blank', rel:'noopener' }, [zap(), h('span', { class:'tx' }, [h('b', { text:x.titulo || 'Grupo de ofertas' }), h('span', { class:'sub', text:'Grupo no WhatsApp · toque para entrar' })]), h('span', { class:'seta ent', text:'Entrar no grupo' })]);
+      var a = h('a', { class:'card bt5 zp tap', target:'_blank', rel:'noopener' }, [zap(), h('span', { class:'tx' }, [h('b', { text:x.titulo || 'Grupo de ofertas' }), h('span', { class:'sub', text:'Grupo no WhatsApp · toque para entrar' })]), seta()]);
       nos.push(link(a, x.url, 'grupo-' + (x.titulo || '').toLowerCase().replace(/[^a-z0-9]+/g, '-')));
     });
     if(nos.length === 1) nos.push(msg('Em breve', 'Novos grupos de ofertas chegando.'));
