@@ -166,7 +166,7 @@
     /* rodapé (tablet/site) */
     var lj = (c.lojas || []).filter(function(l){ return l.ligada !== false; });
     var rod = h('footer', { class:'rod' }, [h('div', { class:'rgrid' }, [
-      h('div', { class:'rcol' }, [logo(), h('span', { text:(c.rodape && c.rodape.frase) || 'Joalheria e Ourivesaria · Juiz de Fora - MG' })]),
+      h('div', { class:'rcol' }, [logo()]),
       h('div', { class:'rcol' }, [h('h3', { text:'LOJAS E HORÁRIOS' })].concat(lj.map(function(l){ return h('span', {}, [h('b', { text:l.nome }), ' · ' + (l.horario || '')]); }))),
       h('div', { class:'rcol' }, [h('h3', { text:'ATENDIMENTO' })].concat(((c.rodape && c.rodape.atendimento) || []).filter(function(a){ return a && a.titulo; }).map(function(a){ return seguro(a.url) ? h('a', { href:a.url, text:a.titulo }) : h('span', { text:a.titulo }); })))
     ]), h('div', { class:'fim', text:'© Grupo Vilaça Joias · Juiz de Fora - MG' })]);
