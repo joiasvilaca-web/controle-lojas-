@@ -96,7 +96,7 @@ function montar(row: any, ctx: any, completo = false) {
   } else if (livre > 0) { if (ap && ap.modo === "promocao") { selo = "promocao"; seloTexto = "Promoção"; } else { selo = "pronta"; seloTexto = "Pronta entrega"; } }
   else { disponivel = false; sub = "Esgotado"; }
   const pc = disponivel ? parcela(preco, ctx.parcMin) : null;
-  const af: any = ap ? ctx.appf.get(row.id) : null, fotosApp = af ? (af.fotos || []).map((f: any) => f && f.url).filter(Boolean) : [];   // R-319: fotos tratadas do app vêm primeiro
+  const af: any = ap ? ctx.appf.get(row.id) : null, fotosApp = af ? [...(af.fotos || [])].sort((a: any, b: any) => Number(!!b.capa) - Number(!!a.capa)).map((f: any) => f && f.url).filter(Boolean) : [];   // R-319: fotos tratadas do app vêm primeiro
   if (fotosApp.length) fotos.splice(0, fotos.length, ...fotosApp);
   const out: any = { id: row.id, slug: s.slug || slugify(p.nome) + "-" + String(row.id).slice(-4), nome: ap && ap.nome ? nomeBonito(String(ap.nome)) : (s.nome || nomeBonito(p.nome)), preco, precoDe, selo, seloTexto, sub, restam, fim, disponivel,
     parcela: pc, foto: fotos[0] || null, categoria: cat ? nomeBonito(cat.nome) : "", categoriaSlug: cat ? slugify(cat.nome) : "", ordem: num(s.ordem), destaque: !!s.destaque, medida: typeof s.mostrarMedida === "boolean" ? s.mostrarMedida : (cat ? ["anel", "alianca"].includes(slugify(cat.nome)) : false) };

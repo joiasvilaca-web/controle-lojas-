@@ -1,5 +1,5 @@
 // app-produtos-api — R-314: cadastro dos produtos do aplicativo (APP VENDA / APP PROMOÇÃO), fotos tratadas, foto do Experimentar e régua.
-// Sessão do Gestão (campo "senha"); só diretoria/gerência. Ops: init, buscar, produto, flags, fotoAdd, fotoRemover, fotoRegua, experimentarSet, experimentarRemover
+// Sessão do Gestão (campo "senha"); só diretoria/gerência. Ops: init, buscar, produto, flags, fotoAdd, fotoRemover, fotoUsos, fotoRegua, experimentarSet, experimentarRemover
 import { createClient } from "npm:@supabase/supabase-js@2";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -97,7 +97,7 @@ Deno.serve(async (req: Request) => {
     }
     if (op === "fotoAdd") {
       const id = txt(p.id, 80), ap = await garantir(id);
-      const modo = p.modo === "recortar" ? "recortada" : "mantida";
+      const modo = p.modo === "recortar" ? "recortada" : p.modo === "original" ? "original" : "mantida";   // original = sem tratamento (só dimensionada no aparelho)
       const { bytes, tipo, ext } = bytesDe(p.dataUrl);
       const fid = rid("f"), base = `app/${id}/${fid}`;
       const original = await subir(`${base}-orig.${ext}`, bytes, tipo);
@@ -113,13 +113,28 @@ Deno.serve(async (req: Request) => {
     }
     if (op === "fotoRemover") {
       const id = txt(p.id, 80), ap = await garantir(id);
-      return json({ ok: true, produto: await salvar(id, { fotos: (ap.fotos || []).filter((f: any) => f.id !== p.fotoId) }) });
+      const campos: any = { fotos: (ap.fotos || []).filter((f: any) => f.id !== p.fotoId) };
+      if (ap.experimentar && ap.experimentar.fotoId === p.fotoId) campos.experimentar = null;
+      return json({ ok: true, produto: await salvar(id, campos) });
+    }
+    if (op === "fotoUsos") {   // R-325: qualquer foto pode ser a capa e/ou a foto do Experimentar (a mesma, ou fotos diferentes)
+      const id = txt(p.id, 80), ap = await garantir(id), f = (ap.fotos || []).find((x: any) => x.id === p.fotoId);
+      if (!f) return erro("Foto não encontrada.", 404);
+      const campos: any = {};
+      if (typeof p.capa === "boolean") campos.fotos = (ap.fotos || []).map((x: any) => ({ ...x, capa: x.id === f.id ? p.capa : (p.capa ? false : !!x.capa) }));
+      if (typeof p.experimentar === "boolean") {
+        if (p.experimentar) campos.experimentar = { url: f.url, original: f.original || f.url, regua: f.regua || null, fotoId: f.id, criadoEm: new Date().toISOString() };
+        else if (ap.experimentar && ap.experimentar.fotoId === f.id) campos.experimentar = null;
+      }
+      return json({ ok: true, produto: await salvar(id, campos) });
     }
     if (op === "fotoRegua") {
       const id = txt(p.id, 80), ap = await garantir(id), regua = reguaOk(p.regua);
       if (p.alvo === "experimentar") { if (!ap.experimentar) return erro("Este produto não tem foto do Experimentar.", 404); return json({ ok: true, produto: await salvar(id, { experimentar: { ...ap.experimentar, regua } }) }); }
       if (!(ap.fotos || []).some((f: any) => f.id === p.fotoId)) return erro("Foto não encontrada.", 404);
-      return json({ ok: true, produto: await salvar(id, { fotos: ap.fotos.map((f: any) => f.id === p.fotoId ? { ...f, regua } : f) }) });
+      const cp: any = { fotos: ap.fotos.map((f: any) => f.id === p.fotoId ? { ...f, regua } : f) };
+      if (ap.experimentar && ap.experimentar.fotoId === p.fotoId) cp.experimentar = { ...ap.experimentar, regua };   // a mesma foto: a régua acompanha
+      return json({ ok: true, produto: await salvar(id, cp) });
     }
     if (op === "experimentarSet") {
       const id = txt(p.id, 80), ap = await garantir(id);
