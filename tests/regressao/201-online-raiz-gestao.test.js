@@ -23,7 +23,7 @@ module.exports = { casos: [
   const v = JSON.parse(ler('vercel.json')).rewrites, ig = v.findIndex(r => r.source === '/gestao'), ic = v.findIndex(r => /^\/:nome/.test(r.source));
   t.ok(ig >= 0 && v[ig].destination === '/index.html' && ig < ic, '/gestao → index.html, antes da regra /:nome');
   const m = JSON.parse(ler('manifest.json')); t.ok(m.start_url === '/gestao' && m.id === '/', 'app instalado abre em /gestao, mantendo a identidade');
-  t.ok(/vilaca-gestao-v8/.test(ler('sw.js')) && /\(loja\|live\|conta\|home/.test(ler('sw.js')), 'cache do app novo; /loja, /live e /conta fora do cache');
+  t.ok(/vilaca-gestao-v9/.test(ler('sw.js')) && /\(loja\|live\|conta\|home/.test(ler('sw.js')), 'cache do app novo; /loja, /live e /conta fora do cache');
   const cp = ler('cartao-publico.ts'), ck = ler('online-checkout.ts');
   t.ok(/APELIDOS_RESERVADOS = \["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"\]/.test(cp) && /APELIDOS_RESERVADOS\.includes\(p\.base\)/.test(cp) && /RES = \["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"\]/.test(ck), 'apelidos reservados nos dois lugares (cartão e indicação)');
   const pub = ler('online-public.ts');
