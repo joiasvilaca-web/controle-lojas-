@@ -125,6 +125,7 @@
         pr.preco ? h('div', { class:'preco', text:pr.preco }) : null,
         h('span', { class:'cta tap', text:pr.botao || 'Comprar agora' })
       ]), h('div', { class:'pill' }, [seguro(pr.imagem) ? h('img', { src:pr.imagem, alt:'' }) : h('span', { html:CORDAO })])]);
+      if(window.Compartilhar) pin.appendChild(window.Compartilhar.redondo({ titulo:pr.titulo || 'Promoção', texto:'Promoção da Vilaça Joias: ' + (pr.titulo || '') + (pr.preco ? ' · ' + pr.preco : ''), url:seguro(pr.link) || '/promo' }));
       var pa = h('a', { class:'promo tap', 'aria-label':pr.titulo || 'Promoção' }, [pin]);
       nos.push(link(pa, seguro(pr.link) || '/promo', 'promo'));
     }

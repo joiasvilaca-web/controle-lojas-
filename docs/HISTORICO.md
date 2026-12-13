@@ -706,3 +706,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Tela inicial do cliente (12/12, R-293 a R-299):** vilaca.app/`/cliente`/`/links` abrem `/home.html` (app, tablet e site); configuração na aba Configuração do site (só diretoria, `site_config` `home`); chaves Google/YouTube em `site_segredos`; Saiba sua medida; live com aviso opcional (automático nº 11); app instalado do cliente abre a loja (R-275). Volta rápida: `home.ligada`=false.
 
 - **Logo oficial + Área do cliente + imagem da promoção com IA (12/12, R-303 a R-305):** logo oficial com a frase centralizada em todo o cliente; `conta.html` com a cara da tela nova (`cli/conta.css`); promoção com foto da joia e arte do card por IA (limite 10/dia). Teste 223.
+
+- **Compartilhar produto e promoção (13/12, R-306):** `cli/compartilhar.js` (menu do celular ou WhatsApp) na loja, peça, /promo e card da home. Teste 224.
