@@ -737,3 +737,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 13/12 R-328: botões Tirar do ar e Arquivar nos produtos do app (só on line; PDV intacto) + aba Arquivados.
 - 13/12 R-329: botão Adicionar produto (busca produto do PDV, valor, apelido, qtd Ecommerce, variações) em On Line › Produtos.
 - 13/12 R-330 (varredura): checkout aceita peça só do app com valor/nome do app e baixa só do Ecommerce; sacola tira a linha certa; lembretes não param por erro passageiro.
+- 13/12 R-331: variações acompanham pedido/O.S., transferências e ajustes (banco cria/zera/marca pendência).

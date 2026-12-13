@@ -1908,7 +1908,8 @@ function ajudaPonto(texto){
       const resp = await gatewayCall({ op:"registrarMovimentoEstoque", params:{
         produtoId: item.produtoEstoqueId, lojaId,
         tipoMovimento: tipoMovimento==="baixa" ? "TRANSF_SAIDA" : "TRANSF_ENTRADA",
-        quantidade: sinal*qtd, referenciaId: r.id
+        quantidade: sinal*qtd, referenciaId: r.id,
+        ...(item.variacao ? { observacao: "@@VAR:" + item.variacao + "@@Transferência" } : {})   // R-331: sai e entra na mesma variação
       }});
       if(resp && !resp.error && typeof resp.saldoNovo === "number"){
         produto.estoquePorLoja[lojaId] = resp.saldoNovo;
@@ -1948,7 +1949,7 @@ function ajudaPonto(texto){
     return !!(it && (it.produto || it.produtoEstoqueId || it.avulso || String(it.quantidade||"").trim() !== ""));
   }
   function chaveConteudoItem(it){
-    return JSON.stringify([it.produto||"", it.metal||"", String(it.quantidade||""), String(it.fator||""), it.produtoEstoqueId||"", !!it.avulso, it.descricaoAvulso||""]);
+    return JSON.stringify([it.produto||"", it.metal||"", String(it.quantidade||""), String(it.fator||""), it.produtoEstoqueId||"", !!it.avulso, it.descricaoAvulso||"", it.variacao||""]);
   }
   function nomeProdutoCatalogo(id){
     const p = (produtosEstoqueCache||[]).find(x=>x.id===id);
@@ -1978,11 +1979,19 @@ function ajudaPonto(texto){
       return true;
     });
   }
+  // R-331: variações do produto na loja de origem (a escolha é obrigatória na SAÍDA; a entrada vai para a mesma variação no destino)
+  function variacoesOrigemTransf(r, pid){
+    const lj = r.lojaOrigemId || lojaIdPorAbreviacao(r.lojaOrigem); const p = (produtosEstoqueCache||[]).find(x=>x.id===pid);
+    const a = p && p.varLoja && lj && p.varLoja[lj]; return Array.isArray(a) ? a.filter(v=>v && v.nome) : [];
+  }
   function pendenciasCatalogoTransf(r, antes){
     const faltando = [];
     ARRS_ITENS_CATALOGO.forEach(arrKey=>{
       itensNovosOuAlterados(r, antes, arrKey).forEach(({it, idx})=>{
-        if(it.produtoEstoqueId && !it.avulso) return;
+        if(it.produtoEstoqueId && !it.avulso){
+          if(arrKey === "transferItens" && r.tipoTransf === "SAÍDA" && !it.variacao && variacoesOrigemTransf(r, it.produtoEstoqueId).length) faltando.push("• " + descricaoItemCurta(it, idx+1) + ": escolha a variação");   // R-331
+          return;
+        }
         if(it.avulso && String(it.descricaoAvulso||"").trim()) return;
         const prefixo = arrKey === "retornoItens" ? "Retorno — " : "";
         faltando.push("• " + prefixo + descricaoItemCurta(it, idx+1) + (it.avulso ? ": falta a descrição do item avulso" : ": escolha o produto do catálogo ou marque \"Item avulso (sem estoque)\""));
@@ -2089,12 +2098,13 @@ function ajudaPonto(texto){
     return true;
   }
   function itensReservaveisTransf(r){
-    const porProduto = {};
+    const porProduto = {};   // R-331: chave produto + variação
     (r.transferItens||[]).forEach(it=>{
       const q = Number(it.quantidade)||0;
-      if(it.produtoEstoqueId && !it.avulso && q > 0) porProduto[it.produtoEstoqueId] = (porProduto[it.produtoEstoqueId]||0) + q;
+      const k = it.produtoEstoqueId + (it.variacao ? "@@" + it.variacao : "");
+      if(it.produtoEstoqueId && !it.avulso && q > 0) porProduto[k] = (porProduto[k]||0) + q;
     });
-    return Object.keys(porProduto).map(produtoId=>({ produtoId, quantidade: porProduto[produtoId] }));
+    return Object.keys(porProduto).map(k=>{ const [produtoId, variacao] = k.split("@@"); return { produtoId, quantidade: porProduto[k], ...(variacao ? { variacao } : {}) }; });
   }
   // SAÍDA final ainda sem baixa na origem → reserva (idempotente, substitui a anterior).
   // Qualquer outro caso com reserva ativa → libera.
@@ -3104,6 +3114,7 @@ function ajudaPonto(texto){
               ${it.avulso
                 ? `<input type="text" placeholder="Descrição do item avulso (obrigatório)" data-arr="${arrKey}" data-item-idx="${idx}" data-item-f="descricaoAvulso" value="${escapeHtml(it.descricaoAvulso||"")}">`
                 : estoqueInfoItemHtml(r, arrKey, it)}
+              ${(()=>{ if(it.avulso || arrKey !== "transferItens" || !it.produtoEstoqueId) return ""; const vs = variacoesOrigemTransf(r, it.produtoEstoqueId); return vs.length ? `<select data-arr="${arrKey}" data-item-idx="${idx}" data-item-f="variacao" style="${it.variacao?'':'border-color:#b91c1c;'}" aria-label="Variação"><option value="">Escolha a variação *</option>${vs.map(v=>`<option value="${escapeHtml(v.nome)}" ${it.variacao===v.nome?"selected":""}>${escapeHtml(v.nome)} — ${Number(v.qtd)||0} un.</option>`).join("")}</select>` : ""; })()}
             </div>`;
             if(it.avulso) return "";
             return `<select data-arr="${arrKey}" data-item-idx="${idx}" data-item-f="${fc.f}" title="Vincular a um produto do catálogo movimenta o estoque de verdade quando a baixa/entrada for confirmada">${produtoEstoqueOptionsHtml(it[fc.f])}</select>`;
@@ -3127,7 +3138,7 @@ function ajudaPonto(texto){
       if(it.fator) partes.push("Fator: " + escapeHtml(String(it.fator)));
       if(ARRS_ITENS_CATALOGO.includes(arrKey)){
         if(it.avulso) partes.push("Avulso" + (it.descricaoAvulso ? ": " + escapeHtml(it.descricaoAvulso) : ""));
-        else if(it.produtoEstoqueId) partes.push(ico("pacote",13) + " " + escapeHtml(nomeProdutoCatalogo(it.produtoEstoqueId)));
+        else if(it.produtoEstoqueId) partes.push(ico("pacote",13) + " " + escapeHtml(nomeProdutoCatalogo(it.produtoEstoqueId)) + (it.variacao ? " · " + escapeHtml(it.variacao) : ""));
         else partes.push(`<span class="item-sem-catalogo">${ico("alerta",13)} Sem vínculo com o catálogo</span>`);
       }
       const foto = it.fotoUrl ? `<a href="${escapeHtml(it.fotoUrl)}" target="_blank" rel="noopener"><img src="${escapeHtml(it.fotoUrl)}" alt="Foto do item" class="item-espelho-foto"></a>` : "";
@@ -3674,7 +3685,7 @@ function ajudaPonto(texto){
       const precisaRebuild = arr === "transferItens" || arr === "retornoItens";
       el.addEventListener(isSelect ? "change" : "input", ()=>{
         r[arr][idx][f] = el.value;
-        if(f === "produtoEstoqueId" && el.value) r[arr][idx].avulso = false;
+        if(f === "produtoEstoqueId"){ r[arr][idx].variacao = ""; if(el.value) r[arr][idx].avulso = false; }   // R-331: trocou o produto, escolhe a variação de novo
         if(!precisaRebuild) patchCard(r);
       });
       if(precisaRebuild){

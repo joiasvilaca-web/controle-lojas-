@@ -4626,9 +4626,18 @@ function validarValorItensOs(holder, itensApi){
   showToast('Valor zerado em: ' + nomes.join(', ') + '. ' + MSG_VALOR_ZERADO);
   return false;
 }
-function validarCatalogoItensOs(holder, itensApi){
+function validarCatalogoItensOs(holder, itensApi, lojaId){
   const itens = itensOsParaSalvar(holder);
   const ruins = itensOsInvalidos(itens);
+  if(!ruins.length && lojaId){   // R-331: produto com variações na loja → escolher a variação
+    const semVar = itens.filter(it=> it.produtoEstoqueId && !it.avulso && !it.devolvido && !it.variacao && variacoesDaLojaPO((produtosEstoque||[]).find(p=>p.id===it.produtoEstoqueId), lojaId).length);
+    if(semVar.length){
+      (holder.itens||[]).forEach(it=>{ if(semVar.some(r=>r.id===it.id)) it._modo = 'editar'; });
+      if(itensApi && typeof itensApi.refreshEstoque==='function'){ try{ itensApi.refreshEstoque(); }catch(e){} }
+      showToast('Escolha a variação de: ' + semVar.map(r=>r.produto).join(', ') + '.');
+      return false;
+    }
+  }
   if(!ruins.length) return true;
   const nomes = ruins.map(r=> nomeItemOs(r, itens.indexOf(r)));
   (holder.itens||[]).forEach(it=>{ if(ruins.some(r=>r.id===it.id)) it._modo = 'editar'; });
@@ -4640,17 +4649,19 @@ function validarCatalogoItensOs(holder, itensApi){
 function itensCatalogoDaOrdem(o){ return (o && o.itens ? o.itens : []).filter(it=> it && it.produtoEstoqueId && !it.avulso && !it.devolvido); }
 /** Planeja o consumo (com composição/BOM) dos itens de catálogo. Se faltar estoque
  * para um item, reserva o próprio produto na quantidade cheia (permite vender sem saldo). */
+function variacoesDaLojaPO(p, lojaId){ const a = p && p.varLoja && p.varLoja[lojaId]; return Array.isArray(a) ? a.filter(v=>v && v.nome) : []; }   // R-331
 function planoConsumoDaOrdem(o){
   const lojaId = estoqueLojaIdDaOrdem(o);
   const reservas = {};
   itensCatalogoDaOrdem(o).forEach(it=>{
     const qtd = Number(it.quantidade) || 1;
+    if(it.variacao){ const k = it.produtoEstoqueId+'@@'+it.variacao; reservas[k] = (reservas[k]||0) + qtd; return; }   // R-331: peça com variação reserva e baixa a variação
     const tentativa = { ...reservas };
     const r = planejarConsumoEstoque(it.produtoEstoqueId, qtd, tentativa, lojaId);
     if(r.ok){ Object.assign(reservas, tentativa); }
     else { reservas[it.produtoEstoqueId] = (reservas[it.produtoEstoqueId]||0) + qtd; }
   });
-  const itens = Object.keys(reservas).filter(id=> reservas[id] > 0).map(id=>({ produtoId:id, quantidade: Math.round(reservas[id]*1000)/1000 }));
+  const itens = Object.keys(reservas).filter(id=> reservas[id] > 0).map(id=>{ const [pid, vr] = id.split('@@'); return { produtoId:pid, quantidade: Math.round(reservas[id]*1000)/1000, ...(vr ? { variacao: vr } : {}) }; });
   return { lojaId, itens };
 }
 /** Reservado (por produto) na loja, excluindo opcionalmente este pedido. null se falhar. */
@@ -4779,6 +4790,7 @@ function consumoDoItemOrdem(it, lojaId){
   const reservas = {};
   if(!it || !it.produtoEstoqueId || it.avulso) return reservas;
   const qtd = Number(it.quantidade) || 1;
+  if(it.variacao){ reservas[it.produtoEstoqueId] = qtd; return reservas; }   // R-331: igual ao plano (a peça com variação sai inteira)
   const r = planejarConsumoEstoque(it.produtoEstoqueId, qtd, reservas, lojaId);
   if(!r || !r.ok) reservas[it.produtoEstoqueId] = (reservas[it.produtoEstoqueId]||0) + qtd;
   return reservas;
@@ -4846,7 +4858,7 @@ async function abrirDevolverItemOrdem(order){
         const consumo = consumoDoItemOrdem(item, lojaEstoque);
         for(const [pid, q] of Object.entries(consumo)){
           if(!q) continue;
-          const g = await estoqueApi('devolver', { origemTipo:'os', origemId: order.id, produtoId:pid, lojaId:lojaEstoque, quantidade:q });   // 24/11: pela estoque-api (o db-gateway recusava CANCELAMENTO_PEDIDO)
+          const g = await estoqueApi('devolver', { origemTipo:'os', origemId: order.id, produtoId:pid, lojaId:lojaEstoque, quantidade:q, variacao: (pid===item.produtoEstoqueId && item.variacao) ? item.variacao : '' });   // R-331: volta na mesma variação. 24/11: pela estoque-api (o db-gateway recusava CANCELAMENTO_PEDIDO)
           const p = produtosEstoque.find(x=>x.id===pid);
           if(p){
             if(!p.estoquePorLoja) p.estoquePorLoja = {};
@@ -5313,6 +5325,7 @@ function recalcularValorAjustado(it){
           ${produtoAtual?`
           <div class="item-row-estoque">
             <span class="muted" data-estinfo="${escapeHtml(produtoAtual.id)}">${estoqueInfoHtml(produtoAtual, lojaAtual)}</span>
+            ${(()=>{ const vs=variacoesDaLojaPO(produtoAtual,lojaAtual); return vs.length ? `<select data-itvar="${i}" style="margin:4px 0;width:100%;${it.variacao?'':'border-color:#b91c1c;'}" aria-label="Variação"><option value="">Escolha a variação *</option>${vs.map(v=>`<option value="${escapeHtml(v.nome)}" ${it.variacao===v.nome?'selected':''}>${escapeHtml(v.nome)} — ${Number(v.qtd)||0} un.</option>`).join('')}</select>` : ''; })()}
             ${outras.length>0?`<span class="muted">· também tem em: ${outras.join(', ')}</span>`:`<span class="muted">· sem estoque em outras lojas</span>`}
           </div>
           ${estoqueAqui<=0&&outras.length>0?`
@@ -5476,11 +5489,12 @@ function recalcularValorAjustado(it){
       });
     });
     // Botão × limpa produto
+    wrap.querySelectorAll('[data-itvar]').forEach(sel=>sel.addEventListener('change',()=>{ holder.itens[Number(sel.dataset.itvar)].variacao = sel.value; drawRows(); updateTotalHint(); }));   // R-331
     wrap.querySelectorAll('[data-paclear]').forEach(btn=>{
       btn.addEventListener('click',()=>{
         const i=Number(btn.dataset.paclear);
         const it=holder.itens[i];
-        it.produtoEstoqueId=''; it.produto=''; it.precoOriginal=''; it.valorUnitario=''; it.ajusteTipo='nenhum'; it.ajusteQtd='';
+        it.variacao=''; it.produtoEstoqueId=''; it.produto=''; it.precoOriginal=''; it.valorUnitario=''; it.ajusteTipo='nenhum'; it.ajusteQtd='';
         drawRows(); updateTotalHint();
       });
     });
@@ -5627,7 +5641,7 @@ function recalcularValorAjustado(it){
   // Seleciona produto pelo autocomplete
   function selecionarProduto(idx, produto){
     const it=holder.itens[idx];
-    it.produtoEstoqueId=produto.id; it.produto=produto.nome; it.avulso=false; it.trocarPeloPadrao=false;   // 07/12 (R-191)
+    it.variacao=""; it.produtoEstoqueId=produto.id; it.produto=produto.nome; it.avulso=false; it.trocarPeloPadrao=false;   // 07/12 (R-191)
     it.precoOriginal=produto.precoVenda!=null?produto.precoVenda:'';
     if(it.valorUnitario===''||it.valorUnitario==null) it.valorUnitario=it.precoOriginal||'';
     it.pesoMetal = pesoMetalDoItem(it) || ''; it.semMetal = semMetalDoItem(it);
@@ -6143,7 +6157,7 @@ function renderNovaOrdem(main){
       return;
     }
     // Catálogo obrigatório: cada item ligado a um produto ou marcado como avulso
-    if(!validarCatalogoItensOs(tempItensHolder, itensApiNova)) return;
+    if(!validarCatalogoItensOs(tempItensHolder, itensApiNova, loja)) return;
     if(!validarValorItensOs(tempItensHolder, itensApiNova)) return;   // R-170
     if(!validarPesoEntradaOs(tempItensHolder, itensApiNova)) return;   // R-175
     if(tempPagHolder && tempPagHolder._excede > 0){ showToast('Os pagamentos passam do total da via em ' + fmtMoeda(tempPagHolder._excede) + '. Corrija os valores antes de salvar.'); return; }   // R-172
@@ -6527,7 +6541,7 @@ function openEditModalCompleto(order, opts){
   mountFotos(document.getElementById('fotoContainerEdit'), order, true, somenteLeitura);
   mountObservacoes(document.getElementById('obsContainerEdit'), order, !somenteLeitura);
   // ── ITENS EDITÁVEIS (igual Nova Ordem) ──
-  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, semMetal:it.semMetal, pesoLoja:it.pesoLoja, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
+  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', variacao:it.variacao||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, semMetal:it.semMetal, pesoLoja:it.pesoLoja, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
   if(!editItensHolder.itens.length) editItensHolder.itens.push({ id:uid('it'), produto:'', metal:'', quantidade:1, valorUnitario:'', produtoEstoqueId:'', precoOriginal:'', ajusteTipo:'nenhum', ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'', observacaoItem:'', _modo:'editar' });
   (order.itens||[]).forEach((src, i)=>{ const h = editItensHolder.itens[i]; if(h && src && src.trocarPeloPadrao && !src.produtoEstoqueId){ h.trocarPeloPadrao = true; h.nomeCliente = src.nomeCliente || src.produto || ''; h.produto = ''; h.avulso = false; h._modo = 'editar'; } });   // 07/12 (R-191)
   window.__itensHolder = editItensHolder;
@@ -6823,7 +6837,7 @@ function openEditModalCompleto(order, opts){
     // Catálogo obrigatório + conferência de estoque (rascunho/cancelado não são validados)
     let planoEdit = null;
     if(status !== 'rascunho' && status !== 'cancelado'){
-      if(!validarCatalogoItensOs(editItensHolder, itensApiEdit)) return;
+      if(!validarCatalogoItensOs(editItensHolder, itensApiEdit, estoqueLojaIdDaOrdem(order))) return;
       if(!validarValorItensOs(editItensHolder, itensApiEdit)) return;   // R-170
       if(order.pesoObrigatorio && !validarPesoEntradaOs(editItensHolder, itensApiEdit)) return;   // R-175
       { const trP = status!==order.status ? bloqueioPesoStatus(Object.assign({}, order, { itens: itensOsParaSalvar(editItensHolder) }), status) : ''; if(trP){ showToast(trP + DICA_MUDAR_STATUS); return; } }   // R-175
