@@ -181,6 +181,13 @@ async function rotuloPdf(codigo: string): Promise<string> {
   throw Object.assign(new Error("Os Correios ainda estão preparando o PDF. Tente de novo em alguns segundos."), { status: 202 });
 }
 
+/** R-317: data em que a oficina deve entregar a via (dia antes da data do cliente; OP: data prevista) */
+async function entregaAteDe(osId: string, tipoVia: string): Promise<string> {
+  if (tipoVia === "op") { const { data } = await admin.from("ordens_producao").select("payload").eq("id", osId).maybeSingle(); return String((data && (data as any).payload && (data as any).payload.dataPrevista) || "").slice(0, 10); }
+  const { data } = await admin.from("ordens_servico").select("payload").eq("id", osId).maybeSingle();
+  return diaAntes(String((data && (data as any).payload && (data as any).payload.data) || ""));
+}
+
 /** acha via por código/id (ex. MC12P) ou ordem de produção (OP-001, op_…) */
 async function acharVia(termo: string) {
   const cod = texto(termo, 60).toUpperCase().replace(/[^A-Z0-9_-]/g, "");
@@ -234,7 +241,7 @@ Deno.serve(async (req: Request) => {
         const itens = [];
         for (const it of its) {
           const via = await viaDe(it.os_id, it.tipo_via);
-          itens.push({ id: it.id, codigo: it.codigo, retorno: !!it.retorno, status: it.status, valor: it.valor, infoTerc: it.info_terc || "", textoNosso: it.texto, fotosNossas: fotosDe(it.fotos), via });
+          itens.push({ entregaAte: (via && (via as any).entregaAte) || await entregaAteDe(it.os_id, it.tipo_via), id: it.id, codigo: it.codigo, retorno: !!it.retorno, status: it.status, valor: it.valor, infoTerc: it.info_terc || "", textoNosso: it.texto, fotosNossas: fotosDe(it.fotos), via });
         }
         const rev = l.terc_reverso || null;
         return json({ ok: true, terceirizado: nomeT, lote: { codigo: l.codigo, status: l.status, tercStatus: l.terc_status, tercEntrega: l.terc_entrega, reverso: rev ? { codigo: rev.codigo } : null }, itens });
@@ -279,6 +286,9 @@ Deno.serve(async (req: Request) => {
         if (!ativos.length) return erro("Nada a despachar.", 409);
         const faltam = ativos.filter((x) => x.status !== "pronto");
         if (faltam.length) return erro("Dê baixa em todas as peças (pronto + valor) antes de despachar. Faltam: " + faltam.map((x) => x.codigo).join(", ") + ".", 409);
+        const conf = Array.isArray(pp.conferidos) ? pp.conferidos.map((x: any) => String(x)) : [];
+        const naoConf = ativos.filter((x) => !conf.includes(x.id));
+        if (naoConf.length) return erro("Confira todas as peças do lote antes de devolver. Faltam: " + naoConf.map((x) => x.codigo).join(", ") + ".", 409);
         const entrega = String(pp.entrega) === "maos" ? "maos" : "correios";
         let reverso: any = null;
         if (entrega === "correios") {
@@ -386,6 +396,14 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, lotes });
     }
 
+    if (op === "lotePrint") {
+      const lote = await carregarLote(texto(p.loteId, 80));
+      if (!lote) return erro("Lote não encontrado.", 404);
+      const itens = [];
+      for (const i of lote.itens) itens.push({ codigo: i.codigo, retorno: !!i.retorno, texto: i.texto || "", entregaAte: await entregaAteDe(i.os_id, i.tipo_via) });
+      return json({ ok: true, lote: { codigo: lote.codigo, terceirizado: lote.terceirizado, status: lote.status, despachadoEm: lote.despachado_em || null }, itens });
+    }
+
     if (op === "loteAberto") {
       const { data } = await admin.from("terc_lotes").select("id").eq("terceirizado_id", texto(p.terceirizadoId, 80)).eq("status", "aberto").order("criado_em", { ascending: false }).limit(1);
       return json({ ok: true, lote: data && data[0] ? await carregarLote(data[0].id) : null });
@@ -444,7 +462,10 @@ Deno.serve(async (req: Request) => {
       const { data: it } = await admin.from("terc_itens").select("*").eq("id", texto(p.itemId, 80)).maybeSingle();
       if (!it) return erro("Item não encontrado.", 404);
       const lote = await carregarLote(it.lote_id);
-      if (!lote || lote.status !== "aberto") return erro("Este lote já foi despachado: não dá mais para editar.", 409);
+      if (!lote) return erro("Lote não encontrado.", 404);
+      // R-317: depois de despachado a oficina ainda pode ajustar só o TEXTO (observação interna) enquanto o terceirizado não devolveu o lote
+      const soTexto = op === "loteItemEditar" && p.fotos === undefined && p.retorno === undefined;
+      if (lote.status !== "aberto" && !(soTexto && lote.terc_status !== "despachado" && it.status !== "recebido")) return erro("Este lote já foi despachado: não dá mais para editar" + (lote.terc_status === "despachado" ? " (o terceirizado já devolveu)." : "."), 409);
       let row: any = null;
       if (it.tipo_via === "via") { const { data } = await admin.from("ordens_servico").select("id,payload").eq("id", it.os_id).maybeSingle(); row = data; }
       const o = row && row.payload;

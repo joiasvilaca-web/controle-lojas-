@@ -68,38 +68,62 @@ input,textarea{font:inherit;width:100%;padding:10px;border:1.5px solid #D9C79F;b
     if((v.observacoes || []).length) h += '<h2 style="margin-top:10px">Observações</h2>' + v.observacoes.slice().reverse().map(function(o){ return '<div class="it"><div class="mut">' + e(hora(o.criadoEm)) + (o.nome ? ' · ' + e(o.nome) : '') + '</div><div class="txt">' + e(o.descricao) + '</div>' + fotos(o.fotos) + '</div>'; }).join('');
     return h;
   }
-  function desenhar(){
-    var l = D.lote, trava = l.tercStatus === 'despachado', h = '<div class="topo"><small>VILAÇA JOIAS · LOTE ' + e(l.codigo) + '</small><b>Olá, ' + e(D.terceirizado) + '</b></div>';
-    if(trava){
-      h += '<div class="cx"><h2>Lote despachado</h2>' + (l.tercEntrega === 'maos' ? 'Entrega em mãos combinada. A Vilaça vai retirar.' : 'Envio pelos Correios.' + (l.reverso ? '<div style="margin-top:8px">Código de postagem reversa:<div style="font-size:26px;font-weight:800;letter-spacing:.06em">' + e(l.reverso.codigo) + '</div><div class="mut">Informe este código no balcão dos Correios.</div></div>' : '')) + '</div>';
-    }
-    D.itens.forEach(function(it){
-      var pronto = it.status === 'pronto' || it.status === 'recebido';
-      h += '<div class="cx" data-id="' + e(it.id) + '"><div class="lin" style="margin:0 0 6px"><b style="font-size:20px">' + e(it.codigo) + '</b>' + (it.retorno ? '<span class="tag ret">RETORNO</span>' : '') + (pronto ? '<span class="tag ok">PRONTO' + (it.valor != null ? ' · ' + e(brl(it.valor)) : '') + '</span>' : '') + '</div>';
-      h += '<h2>Pedido da Vilaça</h2><div class="txt">' + e(it.textoNosso) + '</div>' + fotos(it.fotosNossas);
-      if(it.infoTerc) h += '<h2 style="margin-top:10px">Sua informação</h2><div class="txt">' + e(it.infoTerc) + '</div>';
-      var fv = ((it.via && it.via.fotos) || []).concat(((it.via && it.via.itens) || []).reduce(function(a, i){ return a.concat(i.fotos || []); }, []));
-      if(fv.length) h += '<h2 style="margin-top:10px">Fotos da via</h2>' + fotos(fv);
-      h += '<details style="margin-top:10px"><summary><b>Ver a via completa</b></summary>' + viaHtml(it.via) + '</details>';
-      if(!trava){
-        h += '<div style="margin-top:12px"><textarea rows="2" id="inf_' + e(it.id) + '" placeholder="Informação sua sobre a peça (opcional)"></textarea><div class="lin"><button class="sec" data-info="' + e(it.id) + '">Enviar informação</button></div></div>';
-        h += '<div class="lin"><input id="val_' + e(it.id) + '" inputmode="decimal" placeholder="Valor do serviço (R$) — pode ser 0" value="' + (it.valor != null ? e(String(it.valor).replace('.', ',')) : '') + '" style="max-width:240px"><button data-pronto="' + e(it.id) + '">' + (pronto ? 'ATUALIZAR VALOR' : 'PRONTO') + '</button></div>';
-      }
-      h += '</div>';
-    });
+  var VIEW = 'home', SEL = null;
+  function pronto(it){ return it.status === 'pronto' || it.status === 'recebido'; }
+  function entregaTxt(it){ var d = it.entregaAte || (it.via && it.via.entregaAte) || ''; return d ? '<div class="mut">Entrega até <b>' + e(dia(d)) + '</b></div>' : ''; }
+  function topo(l){ return '<div class="topo"><small>VILAÇA JOIAS · LOTE ' + e(l.codigo) + '</small><b>Olá, ' + e(D.terceirizado) + '</b></div>'; }
+  function cardItem(it, trava){
+    var h = '<div class="cx" data-id="' + e(it.id) + '"><div class="lin" style="margin:0 0 6px"><b style="font-size:20px">' + e(it.codigo) + '</b>' + (it.retorno ? '<span class="tag ret">RETORNO</span>' : '') + (pronto(it) ? '<span class="tag ok">PRONTO' + (it.valor != null ? ' · ' + e(brl(it.valor)) : '') + '</span>' : '') + '</div>' + entregaTxt(it);
+    h += '<h2>Pedido da Vilaça</h2><div class="txt">' + e(it.textoNosso) + '</div>' + fotos(it.fotosNossas);
+    if(it.infoTerc) h += '<h2 style="margin-top:10px">Sua informação</h2><div class="txt">' + e(it.infoTerc) + '</div>';
+    var fv = ((it.via && it.via.fotos) || []).concat(((it.via && it.via.itens) || []).reduce(function(a, i){ return a.concat(i.fotos || []); }, []));
+    if(fv.length) h += '<h2 style="margin-top:10px">Fotos da via</h2>' + fotos(fv);
+    h += '<div style="margin-top:10px">' + viaHtml(it.via) + '</div>';
     if(!trava){
-      var todos = D.itens.length && D.itens.every(function(i){ return i.status === 'pronto' || i.status === 'recebido'; });
-      h += '<div class="cx"><h2>Despachar o lote</h2><div class="mut">Quando todas as peças estiverem PRONTO, despache. Depois disso o lote trava.</div><div class="lin"><button id="bEtq" ' + (todos ? '' : 'disabled') + '>GERAR CÓDIGO DE POSTAGEM</button><button class="sec" id="bMaos" ' + (todos ? '' : 'disabled') + '>ENTREGAR EM MÃOS</button></div></div>';
+      h += '<div style="margin-top:12px"><textarea rows="2" id="inf_' + e(it.id) + '" placeholder="Informação sua sobre a peça (opcional)"></textarea><div class="lin"><button class="sec" data-info="' + e(it.id) + '">Enviar informação</button></div></div>';
+      h += '<div class="lin"><input id="val_' + e(it.id) + '" inputmode="decimal" placeholder="Valor do serviço (R$) — pode ser 0" value="' + (it.valor != null ? e(String(it.valor).replace('.', ',')) : '') + '" style="max-width:240px"><button data-pronto="' + e(it.id) + '">' + (pronto(it) ? 'ATUALIZAR VALOR' : 'PRONTO') + '</button></div>';
     }
-    h += '<div class="cx"><h2>Meus dados</h2><div id="meus"><button class="sec" id="bMeus">Ver meus dados</button></div></div>';
+    return h + '</div>';
+  }
+  function desenhar(){
+    var l = D.lote, trava = l.tercStatus === 'despachado', h = topo(l), ativos = D.itens.filter(function(i){ return i.status !== 'recebido'; });
+    if(VIEW === 'item'){
+      var it = D.itens.filter(function(x){ return x.id === SEL; })[0];
+      if(!it){ VIEW = 'lista'; return desenhar(); }
+      h += '<div class="lin"><button class="sec" data-voltar="lista">← Voltar ao lote</button></div>' + cardItem(it, trava);
+    } else if(VIEW === 'devolver'){
+      h += '<div class="lin"><button class="sec" data-voltar="home">← Voltar</button></div><div class="cx"><h2>Devolver o lote — conferência</h2><div class="mut">Marque cada peça que está indo na caixa. Só depois de conferir todas você libera a devolução.</div>'
+        + ativos.map(function(i){ return '<label class="it" style="display:block"><input type="checkbox" data-conf="' + e(i.id) + '"> <b>' + e(i.codigo) + '</b>' + (i.retorno ? ' <span class="tag ret">RETORNO</span>' : '') + (i.valor != null ? ' <span class="mut">· ' + e(brl(i.valor)) + '</span>' : '') + entregaTxt(i) + '</label>'; }).join('')
+        + '<div class="lin"><button id="bEtq" disabled>GERAR CÓDIGO DE POSTAGEM</button><button class="sec" id="bMaos" disabled>ENTREGAR EM MÃOS</button></div></div>';
+    } else {
+      if(trava){
+        h += '<div class="cx"><h2>Lote devolvido</h2>' + (l.tercEntrega === 'maos' ? 'Entrega em mãos combinada. A Vilaça vai retirar.' : 'Envio pelos Correios.' + (l.reverso ? '<div style="margin-top:8px">Código de postagem reversa:<div style="font-size:26px;font-weight:800;letter-spacing:.06em">' + e(l.reverso.codigo) + '</div><div class="mut">Informe este código no balcão dos Correios.</div></div>' : '')) + '</div>';
+      }
+      var np = ativos.filter(pronto).length;
+      h += '<div class="cx"><h2>Lote ' + e(l.codigo) + '</h2><div class="mut">' + ativos.length + ' via(s) · ' + np + ' pronta(s)</div><div class="lin"><button data-abrir="1">' + (VIEW === 'lista' ? 'FECHAR LISTA' : 'ABRIR LOTE') + '</button></div></div>';
+      if(VIEW === 'lista'){
+        h += D.itens.map(function(i){ return '<div class="cx" data-via="' + e(i.id) + '" style="cursor:pointer"><div class="lin" style="margin:0"><b style="font-size:20px">' + e(i.codigo) + '</b>' + (i.retorno ? '<span class="tag ret">RETORNO</span>' : '') + (pronto(i) ? '<span class="tag ok">PRONTO</span>' : '<span class="tag">PENDENTE</span>') + '</div>' + entregaTxt(i) + '<div class="mut">Toque para abrir esta via</div></div>'; }).join('');
+      }
+      if(!trava){
+        var todos = ativos.length && ativos.every(pronto);
+        h += '<div class="cx"><h2>Devolver o lote</h2><div class="mut">Quando todas as peças estiverem PRONTO, confira os itens e devolva. Depois disso o lote trava.</div><div class="lin"><button id="bDev" ' + (todos ? '' : 'disabled') + '>DEVOLVER LOTE</button></div></div>';
+      }
+      h += '<div class="cx"><h2>Meus dados</h2><div id="meus"><button class="sec" id="bMeus">Ver meus dados</button></div></div>';
+    }
     document.getElementById('app').innerHTML = h;
+    window.scrollTo(0, 0);
   }
   function carregar(){ return api('tPublica').then(function(j){ D = j; desenhar(); }).catch(function(x){ erro(x.message); }); }
   document.addEventListener('click', function(ev){
     var a = ev.target.closest('a[data-foto]'), z = document.getElementById('zoom');
     if(a){ ev.preventDefault(); document.getElementById('zoomImg').src = a.href; z.style.display = 'flex'; return; }
     if(ev.target === z || ev.target.id === 'zoomX'){ z.style.display = 'none'; return; }
+    var cv = ev.target.closest('[data-via]');
+    if(cv && !ev.target.closest('button')){ SEL = cv.dataset.via; VIEW = 'item'; desenhar(); return; }
     var b = ev.target.closest('button'); if(!b) return;
+    if(b.dataset.abrir){ VIEW = VIEW === 'lista' ? 'home' : 'lista'; desenhar(); return; }
+    if(b.dataset.voltar){ VIEW = b.dataset.voltar; desenhar(); return; }
+    if(b.id === 'bDev'){ VIEW = 'devolver'; desenhar(); return; }
     if(b.dataset.pronto){
       var v = document.getElementById('val_' + b.dataset.pronto).value;
       if(!String(v).trim()){ toast('Digite o valor do serviço (pode ser 0).'); return; }
@@ -110,12 +134,17 @@ input,textarea{font:inherit;width:100%;padding:10px;border:1.5px solid #D9C79F;b
     } else if(b.id === 'bEtq' || b.id === 'bMaos'){
       var maos = b.id === 'bMaos';
       if(!confirm(maos ? 'Entregar em mãos? O lote será travado.' : 'Gerar o código de postagem e despachar? O lote será travado.')) return;
-      b.disabled = true; api('tDespachar', { entrega: maos ? 'maos' : 'correios' }).then(function(){ toast('Lote despachado.'); return carregar(); }).catch(function(x){ toast(x.message); b.disabled = false; });
+      b.disabled = true; api('tDespachar', { entrega: maos ? 'maos' : 'correios', conferidos: Array.prototype.map.call(document.querySelectorAll('[data-conf]:checked'), function(c){ return c.dataset.conf; }) }).then(function(){ toast('Lote devolvido.'); VIEW = 'home'; return carregar(); }).catch(function(x){ toast(x.message); b.disabled = false; });
     } else if(b.id === 'bMeus'){
       document.getElementById('meus').innerHTML = '<div class="mut">Digite os 4 últimos números do seu telefone:</div><div class="lin"><input id="u4" inputmode="numeric" maxlength="4" style="max-width:120px"><button id="bU4">Ver</button></div>';
     } else if(b.id === 'bU4'){
       api('tDados', { ultimos4:document.getElementById('u4').value }).then(function(j){ VER = j; meus(); }).catch(function(x){ toast(x.message); });
     }
+  });
+  document.addEventListener('change', function(ev){
+    if(!ev.target.matches('[data-conf]')) return;
+    var todos = Array.prototype.every.call(document.querySelectorAll('[data-conf]'), function(c){ return c.checked; });
+    ['bEtq', 'bMaos'].forEach(function(id){ var b = document.getElementById(id); if(b) b.disabled = !todos; });
   });
   function meus(filtro){
     var j = VER, ls = j.linhas.filter(function(x){ return !filtro || (filtro === 'abertos' ? !x.pago : x.pago); });

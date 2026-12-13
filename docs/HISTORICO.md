@@ -722,3 +722,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Terceirizado, fotos e link direto (13/12, R-315):** fotos da via visíveis na página dele; envio do link pela Meta (modelo de Utilidade `terc_link`).
 
 - **Disponível no app (13/12, R-316):** botões em vendas/promoção no cadastro do produto; valor e nome próprios no app e no balcão até acabar o estoque ou desligar.
+
+- **Terceirizado (13/12, R-317):** abrir lote via a via, conferência ao devolver, obs interna editável após despacho, imprimir lote com data prevista.

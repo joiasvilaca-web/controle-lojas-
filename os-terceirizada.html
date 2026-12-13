@@ -176,7 +176,7 @@ function telaLote(){
   <div class="muted small">${aberto?'Aberto: dá para incluir, editar e retirar vias. Ao DESPACHAR (já foi para o correio) o lote trava.':'Despachado: não dá mais para editar.'}</div>
   ${aberto?campoBusca('Código da via (leitor, câmera ou digitado) + Enter')+'<div id="viaForm"></div>':''}
   <div id="itensLote">${itensLote()}</div>
-  <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="fecharModal()">Fechar</button>${aberto?'<button class="btn btn-accent" id="btnDesp">DESPACHAR LOTE</button>':''}</div>`);
+  <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="fecharModal()">Fechar</button><button class="btn" id="btnImprimirLote">IMPRIMIR LOTE</button>${aberto?'<button class="btn btn-accent" id="btnDesp">DESPACHAR LOTE</button>':''}</div>`);
   if(aberto){
     ligarBusca(buscarParaEnviar);
     document.getElementById('btnDesp').addEventListener('click', ()=>{
@@ -189,6 +189,18 @@ function telaLote(){
     x.innerHTML = '<button class="btn btn-sm" id="lkLote">Link do terceirizado</button>';
     box.appendChild(x); document.getElementById('lkLote').addEventListener('click', async ()=>{ try{ await mostrarLink(await api('linkLote', { loteId:LOTE.id })); }catch(e){ toast(e.message, 4500); } });
   }
+}
+/** R-317: imprime o lote — uma via resumida por item (número da via, observação interna da oficina e data prevista de entrega) */
+async function imprimirLote(){
+  try{
+    const r = await api('lotePrint', { loteId:LOTE.id });
+    if(!r.itens.length){ toast('O lote está vazio.'); return; }
+    const dia = iso=>{ const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso||''); return m ? m[3]+'/'+m[2]+'/'+m[1] : '—'; };
+    const w = window.open('', '_blank'); if(!w){ toast('Permita pop-ups para imprimir.', 4500); return; }
+    w.document.write('<!doctype html><meta charset="utf-8"><title>Lote '+esc(r.lote.codigo)+'</title><style>body{font-family:Arial,sans-serif;margin:0}.v{page-break-after:always;padding:18px;border-bottom:2px dashed #999}.v:last-child{page-break-after:auto}h1{font-size:34px;margin:0}h2{font-size:14px;margin:12px 0 2px;color:#555;text-transform:uppercase}.t{font-size:18px;white-space:pre-wrap}.d{font-size:24px;font-weight:700}.s{font-size:13px;color:#555}</style>'
+      + r.itens.map((i,k)=>'<div class="v"><div class="s">LOTE '+esc(r.lote.codigo)+' · '+esc(r.lote.terceirizado)+' · via '+(k+1)+' de '+r.itens.length+'</div><h1>'+esc(i.codigo)+(i.retorno?' <small>(RETORNO)</small>':'')+'</h1><h2>Observação da oficina</h2><div class="t">'+esc(i.texto)+'</div><h2>Data prevista de entrega</h2><div class="d">'+esc(dia(i.entregaAte))+'</div></div>').join(''));
+    w.document.close(); setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 400);
+  }catch(e){ toast(e.message, 5000); }
 }
 function telaDespacho(){
   const c = (id, lab, val)=>`<div class="field"><label for="${id}">${lab}</label><input id="${id}" value="${val}" inputmode="decimal"></div>`;
@@ -218,10 +230,20 @@ function telaDespacho(){
 function itensLote(){
   const l = LOTE; if(!l.itens.length) return '<div class="empty">Nenhuma via no lote ainda.</div>';
   return l.itens.map(i=>`<div class="item"><div class="txt"><b>${esc(i.codigo||'')}</b>${i.retorno?' <span class="st tag-ret">RETORNO</span>':''}<br>${esc(i.texto||'')}<div class="fotos">${(i.fotos||[]).map(f=>`<img src="${esc(f.driveUrl||'')}" alt="foto">`).join('')}</div></div>
-  ${l.status==='aberto'?`<div class="acoes"><button class="btn btn-sm" data-ed="${esc(i.id)}">Editar</button><button class="btn btn-sm btn-danger" data-rm="${esc(i.id)}">Tirar</button></div>`:''}</div>`).join('');
+  ${l.status==='aberto'?`<div class="acoes"><button class="btn btn-sm" data-ed="${esc(i.id)}">Editar</button><button class="btn btn-sm btn-danger" data-rm="${esc(i.id)}">Tirar</button></div>`:(l.terc_status!=='despachado'&&i.status!=='recebido'?`<div class="acoes"><button class="btn btn-sm" data-edtxt="${esc(i.id)}">Editar observação interna</button></div>`:'')}</div>`).join('');
 }
 box.addEventListener('click', async e=>{
   const ed = e.target.closest('[data-ed]'), rm = e.target.closest('[data-rm]');
+  const edt = e.target.closest('[data-edtxt]');
+  if(edt){
+    const it = LOTE.itens.find(x=>x.id===edt.dataset.edtxt); if(!it) return;
+    const t = prompt('Observação interna (o que o terceirizado vê como "Pedido da Vilaça"):', it.texto||''); if(t===null) return;
+    if(String(t).trim().length<3){ toast('Escreva a observação.'); return; }
+    try{ LOTE = (await api('loteItemEditar', { itemId:it.id, texto:t })).lote; toast('Observação atualizada. O terceirizado já vê a nova.', 4500); telaLote(); }catch(err){ toast(err.message, 5000); }
+    return;
+  }
+  const pr = e.target.closest('#btnImprimirLote');
+  if(pr){ imprimirLote(); return; }
   if(rm){
     if(!confirm('Tirar esta via do lote? Ela volta para o status em que estava.')) return;
     try{ LOTE = (await api('loteItemRemover', { itemId:rm.dataset.rm })).lote; telaLote(); }catch(err){ toast(err.message, 4500); }
