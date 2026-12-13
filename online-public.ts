@@ -12,7 +12,7 @@ const CORS = {
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const num = (v: any) => { const n = Number(v); return isFinite(n) ? n : 0; };
 const LOJA_REFORMA = "loja_rj";
-const CAMPOS = ["site", "nome", "categoriaId", "subcategoriaId", "estoquePorLoja", "fotos", "precoVenda", "numerosAro", "codigoInterno", "vendavel", "promocao"];
+const CAMPOS = ["site", "nome", "categoriaId", "subcategoriaId", "estoquePorLoja", "fotos", "precoVenda", "numerosAro", "codigoInterno", "vendavel", "promocao", "appDisp"];
 const SELECT = "id,updated_at," + CAMPOS.map((c) => `${c}:payload->${c}`).join(",");
 const slugify = (s: string) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 function nomeBonito(s: string) {
@@ -27,7 +27,7 @@ async function produtos() {
   if (cache && Date.now() - cache.t < 60_000) return cache;
   const todos: any[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb.from("produtos_estoque").select(SELECT).eq("payload->site->>publicado", "true").range(from, from + 999);
+    const { data, error } = await sb.from("produtos_estoque").select(SELECT).or("payload->site->>publicado.eq.true,payload->appDisp->>ativo.eq.true").range(from, from + 999);
     if (error) throw error;
     for (const r of data || []) { const payload: any = {}; for (const c of CAMPOS) if (r[c] !== null && r[c] !== undefined) payload[c] = r[c]; todos.push({ id: r.id, updated_at: r.updated_at, payload }); }
     if (!data || data.length < 1000) break;
@@ -36,9 +36,16 @@ async function produtos() {
   cache = { t: Date.now(), produtos: todos, cats: (cfg as any)?.categorias || [] };
   return cache;
 }
+// R-319: "Disponível no app" (R-316) valendo = ativo, valor > 0 e estoque > 0 (fora da Reforma); acabou o estoque ou desligou → volta à regra antiga
+function appValido(p: any) {
+  const a = p.appDisp; if (!a || a.ativo !== true || !(num(a.valor) > 0)) return null;
+  const est = p.estoquePorLoja || {};
+  return Object.keys(est).filter((l) => l !== LOJA_REFORMA).reduce((x, l) => x + num(est[l]), 0) > 0 ? a : null;
+}
 // Vilaça: qualquer peça publicada e vendável que não seja só da Reforma Joias (R-267: Reforma fica fora).
 function visivel(p: any) {
   const s = p.site || {};
+  if (appValido(p) && p.vendavel !== false) return true;   // R-319: marcada no app aparece mesmo sem estar publicada no site
   if (!(s.publicado === true && p.vendavel !== false)) return false;
   const est = p.estoquePorLoja || {};
   const marcadas: string[] = s.lojasAuto ? Object.keys(est).filter((l) => num(est[l]) > 0) : Array.isArray(s.lojaIds) && s.lojaIds.length ? s.lojaIds : s.lojaId ? [s.lojaId] : [];
@@ -47,16 +54,17 @@ function visivel(p: any) {
 const parcela = (preco: number, min: number) => { const total = preco * 1.2; let n = 12; if (min > 0) n = Math.min(12, Math.floor(total / min)); return n >= 2 ? { n, valor: Math.round((total / n) * 100) / 100 } : null; };
 
 async function carregar() {
-  const [{ cats, produtos: lista }, { data: res }, { data: camps }, { data: site }] = await Promise.all([
+  const [{ cats, produtos: lista }, { data: res }, { data: camps }, { data: site }, { data: appf }] = await Promise.all([
     produtos().then((c) => ({ cats: c.cats, produtos: c.produtos })),
     sb.from("estoque_reservas").select("produto_id,loja_id,quantidade").eq("status", "ativa"),
     sb.from("campanhas").select("*").eq("ativa", true),
     sb.from("site_config").select("payload").eq("id", "site").maybeSingle(),
+    sb.from("app_produtos").select("produto_id,fotos,experimentar"),
   ]);
   const agora = Date.now();
   const vivas = (camps || []).filter((c: any) => !c.fim || new Date(c.fim).getTime() + num(c.tolerancia_min) * 60e3 > agora);
   const { data: its } = vivas.length ? await sb.from("campanha_itens").select("*").in("campanha_id", vivas.map((c: any) => c.id)) : { data: [] };
-  return { cats, lista, res: res || [], vivas, its: its || [], parcMin: num((site as any)?.payload?.parcelaMinima) };
+  return { cats, lista, appf: new Map(((appf as any[]) || []).map((x: any) => [x.produto_id, x])), res: res || [], vivas, its: its || [], parcMin: num((site as any)?.payload?.parcelaMinima) };
 }
 
 function montar(row: any, ctx: any, completo = false) {
@@ -67,9 +75,10 @@ function montar(row: any, ctx: any, completo = false) {
   const estoque = Object.keys(est).filter((l) => l !== LOJA_REFORMA).reduce((a, l) => a + Math.floor(num(est[l])), 0);
   const livre = estoque - reservado;
   const fotos = (s.fotos && s.fotos.length ? s.fotos : p.fotos || []).filter((f: any) => typeof f === "string" || (f.tipo !== "video" && !f.ocultarSite)).map((f: any) => (typeof f === "string" ? f : f.siteUrl || f.driveUrl || f.url)).filter(Boolean);
-  let base = num(s.preco ?? p.precoVenda), precoDeB: any = s.precoDe;   // precoDeB: cópia local (não mexe no cache)
+  const ap = appValido(p);   // R-319
+  let base = ap ? num(ap.valor) : num(s.preco ?? p.precoVenda), precoDeB: any = ap ? (ap.modo === "promocao" && num(p.precoVenda) > num(ap.valor) ? num(p.precoVenda) : null) : s.precoDe;   // precoDeB: cópia local (não mexe no cache)
   const pr = p.promocao, t = Date.now();   // mesma conta do site atual (R-213): promoção do produto dentro da janela
-  if (pr && !pr.encerrada && !(Date.parse(pr.inicio) > t) && !(Date.parse(pr.fim) <= t) && base > 0) {
+  if (!ap && pr && !pr.encerrada && !(Date.parse(pr.inicio) > t) && !(Date.parse(pr.fim) <= t) && base > 0) {
     const pp = pr.modo === "valor" && num(pr.valorVenda) > 0 ? Math.round(num(pr.valorVenda)) : Math.round(base * (1 - Math.min(100, Math.max(0, num(pr.desconto))) / 100));
     if (pp > 0 && pp < base) { precoDeB = base; base = pp; }
   }
@@ -82,13 +91,16 @@ function montar(row: any, ctx: any, completo = false) {
     restam = num(camp.quantidade) - num(camp.vendidos); fim = c.fim || null; sub = `restam ${restam}`;
   } else if (s.entrega === "producao") {
     selo = "producao"; seloTexto = "Feita para você"; sub = `a partir de ${Math.max(10, Math.floor(num(s.prazoMinDias) || 10))} dias`;
-  } else if (livre > 0) { selo = "pronta"; seloTexto = "Pronta entrega"; }
+  } else if (livre > 0) { if (ap && ap.modo === "promocao") { selo = "promocao"; seloTexto = "Promoção"; } else { selo = "pronta"; seloTexto = "Pronta entrega"; } }
   else { disponivel = false; sub = "Esgotado"; }
   const pc = disponivel ? parcela(preco, ctx.parcMin) : null;
-  const out: any = { id: row.id, slug: s.slug || slugify(p.nome) + "-" + String(row.id).slice(-4), nome: s.nome || nomeBonito(p.nome), preco, precoDe, selo, seloTexto, sub, restam, fim, disponivel,
+  const af: any = ap ? ctx.appf.get(row.id) : null, fotosApp = af ? (af.fotos || []).map((f: any) => f && f.url).filter(Boolean) : [];   // R-319: fotos tratadas do app vêm primeiro
+  if (fotosApp.length) fotos.splice(0, fotos.length, ...fotosApp);
+  const out: any = { id: row.id, slug: s.slug || slugify(p.nome) + "-" + String(row.id).slice(-4), nome: ap && ap.nome ? nomeBonito(String(ap.nome)) : (s.nome || nomeBonito(p.nome)), preco, precoDe, selo, seloTexto, sub, restam, fim, disponivel,
     parcela: pc, foto: fotos[0] || null, categoria: cat ? nomeBonito(cat.nome) : "", categoriaSlug: cat ? slugify(cat.nome) : "", ordem: num(s.ordem), destaque: !!s.destaque, medida: typeof s.mostrarMedida === "boolean" ? s.mostrarMedida : (cat ? ["anel", "alianca"].includes(slugify(cat.nome)) : false) };
   if (completo) {
     const txt = String(s.descricao || "").replace(/<\/p>|<br\s*\/?>/gi, "\n\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    if (af && af.experimentar && af.experimentar.url) out.experimentar = { url: af.experimentar.url, regua: af.experimentar.regua || null };   // R-319: foto do Experimentar + régua (cm)
     Object.assign(out, { fotos, descricao: txt, numerosAro: (p.numerosAro || []).length ? p.numerosAro : (s.numerosAro || []), personalizavel: !!s.personalizavel, prazoMinDias: s.entrega === "producao" ? Math.max(10, Math.floor(num(s.prazoMinDias) || 10)) : null });
   }
   return out;
