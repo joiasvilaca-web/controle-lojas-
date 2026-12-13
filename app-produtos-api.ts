@@ -74,7 +74,7 @@ Deno.serve(async (req: Request) => {
     const salvar = async (id: string, campos: any) => { const { error } = await admin.from("app_produtos").update({ ...campos, atualizado_em: new Date().toISOString(), atualizado_por: quem }).eq("produto_id", id); if (error) throw error; return await carregar(id); };
 
     if (op === "init") {
-      const { data: l } = await admin.from("app_produtos").select("produto_id,nome,app_venda,app_promocao,preco_promocao,fotos,experimentar").or("app_venda.eq.true,app_promocao.eq.true").order("nome").limit(300);
+      const { data: l } = await admin.from("app_produtos").select("produto_id,nome,app_venda,app_promocao,preco_promocao,fotos,experimentar").order("atualizado_em", { ascending: false }).limit(300);
       return json({ ok: true, lista: (l || []).map((x: any) => ({ ...x, qtdFotos: (x.fotos || []).length, temExperimentar: !!x.experimentar })) });
     }
     if (op === "buscar") {

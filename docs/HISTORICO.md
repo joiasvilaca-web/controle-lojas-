@@ -720,3 +720,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Produtos do App (13/12, R-314):** card PRODUTOS DO APP (APP VENDA/APP PROMOÇÃO, fotos com tratamento perguntado, foto do Experimentar, régua em cm); tabela `app_produtos`.
 
 - **Terceirizado, fotos e link direto (13/12, R-315):** fotos da via visíveis na página dele; envio do link pela Meta (modelo de Utilidade `terc_link`).
+
+- **Disponível no app (13/12, R-316):** botões em vendas/promoção no cadastro do produto; valor e nome próprios no app e no balcão até acabar o estoque ou desligar.

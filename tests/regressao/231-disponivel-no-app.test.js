@@ -1,0 +1,23 @@
+/* R-316 (13/12, Felipe): botão "Disponível no app" (vendas / promoção) no cadastro do produto — valor e nome próprios, no app e no balcão, até acabar o estoque ou desligar. */
+module.exports = { casos: [
+ { nome: 'R-316: conta central — valor próprio vence, some sem estoque ou desligado', bug: 'valor do app persiste sem estoque ou ao desligar', rodar: async ({ t, ler }) => {
+   const src = ler('promo-produto.js'); const g = {}; new Function('window', 'globalThis', src)(g, g); const P = g.PromoProduto;
+   const base = { nome: 'ANEL A', precoVenda: 1000, estoquePorLoja: { loja_mc: 2, loja_jb: 0 } };
+   t.ok(!P.app(base) && P.calcular(base, 1000, 10).valorVenda === 900, 'sem marcação: regra antiga');
+   const on = { ...base, appDisp: { ativo: true, modo: 'venda', valor: 1500, nome: 'ANEL NOVO' } };
+   const c = P.calcular(on, 1000, 10);
+   t.ok(c.app && c.valorVenda === 1500 && c.desconto === 0, 'valor acima da tabela vale sem vínculo');
+   t.ok(P.nomeEfetivo(on) === 'ANEL NOVO', 'nome do app vale também no balcão');
+   const promo = { ...base, appDisp: { ativo: true, modo: 'promocao', valor: 700 } };
+   t.ok(P.calcular(promo, 1000, 10).valorVenda === 700 && P.calcular(promo, 1000, 10).desconto === 30, 'promoção com valor livre');
+   t.ok(!P.app({ ...on, estoquePorLoja: { loja_mc: 0 } }) && P.nomeEfetivo({ ...on, estoquePorLoja: { loja_mc: 0 } }) === 'ANEL A', 'acabou o estoque: volta ao normal');
+   t.ok(!P.app({ ...on, appDisp: { ...on.appDisp, ativo: false } }), 'desabilitado: regra antiga');
+ } },
+ { nome: 'R-316: cadastro, PDV, orçamento, consulta e etiqueta usam a conta', bug: 'tela ignora o valor do app', rodar: async ({ t, ler }) => {
+   const idx = ler('index.html');
+   t.ok(/Disponível no app — em vendas/.test(idx) && /Disponível no app — em promoção/.test(idx) && /pe_appOff/.test(idx) && /Novo nome do produto/.test(idx), 'botões, desabilitar e novo nome no cadastro');
+   t.ok(/appDisp: \(d\.appDisp && d\.appDisp\.ativo\)/.test(idx) && /nomeEfetivo\(produto\)/.test(idx), 'salva null ao desligar; etiqueta com o nome do app');
+   for (const f of ['vendas.html', 'orcamentos.html']) { const s = ler(f); t.ok(/nomeEfetivo\(produto\)/.test(s) && /_cp\.app && _cp\.valorVenda > _b/.test(s), f + ': nome e valor do app'); }
+   t.ok(/c\.app && c\.modoApp/.test(ler('consulta-preco.html')), 'consulta de preço');
+ } },
+] };

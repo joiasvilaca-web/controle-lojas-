@@ -12,6 +12,6 @@ module.exports = { casos: [
    const idx = ler('index.html'), ui = ler('produtos-app.html');
    t.ok(/appprod:\{ label:'Produtos do App'/.test(idx) && /out\.push\('appprod'\)/.test(idx) && /caixa_appprod/.test(idx), 'card registrado só para diretoria/gerência');
    t.ok(/Recortar, fundo branco e tratar a foto/.test(ui) && /Só tratar a imagem, mantendo o fundo/.test(ui) && /Colocar régua de marcação/.test(ui), 'pergunta de tratamento e de régua');
-   t.ok(/APP VENDA/.test(ui) && /APP PROMOÇÃO/.test(ui) && /Quantos centímetros/.test(ui) && /Foto do Experimentar/.test(ui), 'marcações, régua em cm e foto do Experimentar');
+   t.ok(/Quantos centímetros/.test(ui) && /Foto do Experimentar/.test(ui), 'marcações, régua em cm e foto do Experimentar');
  } },
 ] };

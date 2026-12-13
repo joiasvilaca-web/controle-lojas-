@@ -6575,6 +6575,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     custo: base && base.custo!==undefined ? base.custo : null,
     precoVenda: base && base.precoVenda!==undefined ? base.precoVenda : null,
     promocao: base && base.promocao ? JSON.parse(JSON.stringify(base.promocao)) : null,   // 10/12 (R-213): promoção do produto
+    appDisp: base && base.appDisp ? JSON.parse(JSON.stringify(base.appDisp)) : null,   // R-316: Disponível no app (valor e nome próprios)
     // Pedra (categoria PEDRA): custo base em US$, multiplicador e se a cravação já está somada no preço.
     pedraCalc: { custoUSD:0, mult:2.2, cravacao:false, ...((base && base.pedraCalc) || {}) },
   };
@@ -6767,6 +6768,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     document.getElementById('pe_descontoAtual').value = String(calcP.desconto).replace('.',',') + '%' + (calcP.promo ? ' · PROMOÇÃO' : '');
     document.getElementById('pe_valorDeVenda').value = valorDeVenda!=null ? cadBrl(valorDeVenda) : '—';
     renderPromoProduto();
+    renderAppProduto();
   }
   /** 10/12 (R-213): botão "Em promoção" do produto — pede início e fim; dentro da janela vale o desconto/valor da promoção, fora volta ao padrão. Só gerente/diretoria. */
   function renderPromoProduto(){
@@ -6784,6 +6786,35 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
     box.innerHTML = st + (pode ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px;"><button type="button" class="btn btn-ghost" id="pe_btnPromo">'+(pr?'Editar promoção':'Em promoção')+'</button>'+(pr?'<button type="button" class="btn btn-danger" id="pe_btnPromoFim">Finalizar promoção</button>':'')+'</div>' : '');
     const bp = document.getElementById('pe_btnPromo'); if(bp) bp.addEventListener('click', abrirPromoProduto);
     const bf = document.getElementById('pe_btnPromoFim'); if(bf) bf.addEventListener('click', ()=>{ d.promocao = null; renderPromoProduto(); recalcularTipoVenda(); showToast('Promoção finalizada — o produto volta ao padrão. Clique em Salvar alterações.'); });
+  }
+  /** R-316: botões "Disponível no app — em vendas / em promoção": valor e nome próprios, sem regra de vínculo; valem no app e no balcão até acabar o estoque ou desligar (volta à regra antiga). */
+  function renderAppProduto(){
+    const box = document.getElementById('pe_appWrap'); if(!box) return;
+    const a = d.appDisp && d.appDisp.ativo ? d.appDisp : null, pode = currentUser && (currentUser.nivel==='diretoria' || currentUser.nivel==='gerente');
+    const est = PromoProduto.estoqueTotal(d), valendo = !!PromoProduto.app(d);
+    const st = a ? '<p class="cad-dica" style="margin:0 0 8px;"><b>DISPONÍVEL NO APP — '+(a.modo==='promocao'?'EM PROMOÇÃO':'EM VENDAS')+'</b> · valor '+cadBrl(a.valor)+(a.nome?' · nome "'+escapeHtml(a.nome)+'"':'')+(valendo?'':' · <b>sem estoque: já voltou à regra antiga</b>')+'. Vale no app e no balcão até acabar o estoque ou desligar. Clique em <b>Salvar alterações</b> para valer.</p>' : '';
+    box.innerHTML = st + (pode ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px;"><button type="button" class="btn btn-ghost" data-appm="venda">'+(a&&a.modo==='venda'?'Editar: disponível no app em vendas':'Disponível no app — em vendas')+'</button><button type="button" class="btn btn-ghost" data-appm="promocao">'+(a&&a.modo==='promocao'?'Editar: disponível no app em promoção':'Disponível no app — em promoção')+'</button>'+(a?'<button type="button" class="btn btn-danger" id="pe_appOff">Desabilitar</button>':'')+'</div>' : '');
+    box.querySelectorAll('[data-appm]').forEach(b=>b.addEventListener('click', ()=>abrirAppProduto(b.dataset.appm)));
+    const off = document.getElementById('pe_appOff'); if(off) off.addEventListener('click', ()=>{ d.appDisp = null; renderAppProduto(); recalcularTipoVenda(); showToast('Desabilitado — o produto volta à regra antiga. Clique em Salvar alterações.'); });
+  }
+  function abrirAppProduto(modo){
+    const a = d.appDisp || {};
+    const ov = document.createElement('div'); ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.innerHTML = `<div style="background:#fff;border-radius:12px;max-width:420px;width:100%;padding:18px;max-height:92vh;overflow:auto;">
+      <h3 style="margin:0 0 4px;">Disponível no app — ${modo==='promocao'?'em promoção':'em vendas'}</h3>
+      <p class="cad-dica" style="margin:0 0 12px;">O que você colocar aqui vale no app e no balcão (PDV, orçamento, etiqueta e consulta de preço), sem regra de vínculo, até acabar o estoque ou você desabilitar. Depois volta ao normal.</p>
+      <div class="field"><label>Valor de venda (R$)</label><input type="text" inputmode="decimal" id="ap_val" value="${a.valor?String(a.valor).replace('.',','):''}"></div>
+      <div class="field"><label>Novo nome do produto (opcional — vale no app e no balcão)</label><input type="text" id="ap_nome" value="${escapeHtml(a.nome||'')}"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button type="button" class="btn btn-ghost" id="ap_cancela">Cancelar</button><button type="button" class="btn btn-primary" id="ap_ok">Aplicar</button></div></div>`;
+    document.body.appendChild(ov);
+    const $a = id=>document.getElementById(id);
+    $a('ap_cancela').addEventListener('click', ()=>ov.remove());
+    $a('ap_ok').addEventListener('click', ()=>{
+      const v = parseFloat(String($a('ap_val').value).replace(/\./g,'').replace(',','.'));
+      if(!(v>0)){ showToast('Informe o valor de venda.'); return; }
+      d.appDisp = { ativo:true, modo, valor:Math.round(v*100)/100, nome:String($a('ap_nome').value||'').trim().toUpperCase(), desde:new Date().toISOString() };
+      ov.remove(); renderAppProduto(); recalcularTipoVenda(); showToast('Disponível no app. Clique em Salvar alterações para valer.');
+    });
   }
   function abrirPromoProduto(){
     const tabela = (()=>{ const n = parseFloat(String(d.precoVenda==null?'':d.precoVenda).replace(',','.')); return isNaN(n)?0:n; })();
@@ -7044,6 +7075,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
         <p class="cad-dica" style="margin:-6px 0 10px;">O tipo liga o produto aos valores de Fator › Venda: ao escolher, aparecem o valor de tabela e o de venda.</p>
         <div id="pe_tipoVendaCamposWrap"></div>
         <div id="pe_promoWrap" style="margin-top:8px;"></div>
+        <div id="pe_appWrap" style="margin-top:8px;"></div>
         <div class="grid-2">
           <div class="field"><label>Controle de metal *</label>
             <select id="pe_controleMetal"><option value="">Escolha…</option><option value="ouro" ${d.controleMetal==='ouro'?'selected':''}>Ouro</option><option value="prata" ${d.controleMetal==='prata'?'selected':''}>Prata</option><option value="nenhum" ${d.controleMetal==='nenhum'?'selected':''}>Não controla metal</option></select>
@@ -7737,6 +7769,7 @@ function abrirProdutoEstoqueModal(produto, clonarDe){
       composicao: composicaoValida,
       fotos: fotosHolder.fotos,
       promocao: (d.promocao && !d.promocao.encerrada) ? d.promocao : null,   // R-213: null = volta ao padrão do produto
+      appDisp: (d.appDisp && d.appDisp.ativo) ? d.appDisp : null,   // R-316: null = volta à regra antiga
       pedraCalc: ehCategoriaPedra(d.categoriaId) ? { custoUSD: pedraNum(d.pedraCalc.custoUSD), mult: pedraNum(d.pedraCalc.mult)||2.2, cravacao: !!d.pedraCalc.cravacao && pedraNum(d.pedraCalc.custoUSD)>0 } : undefined,
     };
     if(siteOrig || online.publicado || online.marketplaces.length || online.lojasAuto){
@@ -8960,7 +8993,7 @@ function etiquetaLabelDobravelHtml(produto, cfg, opts){
   const sub = (config.produtosOtica.subcategorias||[]).find(s=>s.id===produto.subcategoriaId);
   const codigoBarras = String(produto.codigoInterno || produto.gtin || '').trim();
   const linhas = [];
-  if(campos.nome !== false) linhas.push(`<div class="etq-nome">${escapeHtml(produto.nome)}</div>`);
+  if(campos.nome !== false) linhas.push(`<div class="etq-nome">${escapeHtml(PromoProduto.nomeEfetivo(produto))}</div>`);
   if(campos.fator && produto.fator!=null && produto.fator!=='') linhas.push(`<div class="etq-fator">${conteudoCampoEtiqueta(produto,'fator')}</div>`);
   if(campos.categoria && cat) linhas.push(`<div>${escapeHtml(cat.nome)}</div>`);
   if(campos.subcategoria && sub) linhas.push(`<div>${escapeHtml(sub.nome)}</div>`);
