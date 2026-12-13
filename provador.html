@@ -371,7 +371,7 @@
   };
   $('btProvar').onclick = function(){
     aviso(''); $('btProvar').disabled = true; $('carregando').style.display='block'; $('resultado').style.display='none';
-    joiaParaIA().then(function(jj){ return chamar('provar', { joia:{ base64:jj.base64, mime:jj.mime }, pessoa:{ base64:st.pessoa.base64, mime:st.pessoa.mime }, tipo:st.tipo }); }).then(function(r){
+    joiaParaIA().then(function(jj){ return chamar('provar', { joia:{ base64:jj.base64, mime:jj.mime }, pessoa:{ base64:st.pessoa.base64, mime:st.pessoa.mime }, tipo:st.tipo, medidaCm:st.medidaCm || 0 }); }).then(function(r){
       $('carregando').style.display='none'; pronto();
       if (!r.ok) { aviso(r.error || 'Não conseguimos gerar a prova agora.'); return; }
       st.res = r.foto; $('imgRes').src = 'data:'+r.foto.mime+';base64,'+r.foto.base64;
@@ -413,6 +413,19 @@
         var fs = (d.promo.midias || []).filter(function(m){ return m.tipo !== 'video' && /^https:\/\//.test(m.url); }); var f = fs.filter(function(m){ return m.tipo === 'provador' || m.provador === true; })[0] || fs[0]; if (!f) return;   // R-229: foto própria do Experimentar (só a peça, sem arte/texto) tem prioridade
         return fetch(f.url).then(function(r){ return r.blob(); }).then(function(bl){ return new Promise(function(ok){ var fr = new FileReader(); fr.onload = function(){ ok(fr.result); }; fr.readAsDataURL(bl); }); })
           .then(function(du){ return reduzirSrc(du); }).then(function(foto){ novaFotoJoia(foto, d.promo.titulo || '', ''); setTimeout(function(){ marcarTipo(d.promo.tipo); }, 400); });
+      }).catch(function(){});
+  })();
+  /* R-320: veio da LOJA (/provador?peca=slug) — usa a foto específica do Experimentar (só a peça) e a medida em cm da régua */
+  (function(){
+    var sl = new URLSearchParams(location.search).get('peca'); if (!sl) return;
+    fetch(window.SUPABASE_URL + '/functions/v1/online-public', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:'peca', slug:sl }) })
+      .then(function(r){ return r.json(); }).then(function(d){
+        var p = d && d.peca; if (!p) return;
+        var url = (p.experimentar && p.experimentar.url) || (p.fotos || [])[0] || ''; if (!/^https:\/\//.test(url)) return;
+        if (p.experimentar && p.experimentar.regua && Number(p.experimentar.regua.cm) > 0) st.medidaCm = Number(p.experimentar.regua.cm);
+        st.pecaLoja = p.slug;
+        return fetch(url).then(function(r){ return r.blob(); }).then(function(bl){ return new Promise(function(ok){ var fr = new FileReader(); fr.onload = function(){ ok(fr.result); }; fr.readAsDataURL(bl); }); })
+          .then(function(du){ return reduzirSrc(du); }).then(function(foto){ novaFotoJoia(foto, p.nome || '', ''); setTimeout(function(){ marcarTipo(p.tipoProvador); }, 400); });
       }).catch(function(){});
   })();
   function cota(rest, lim, esgotado){
