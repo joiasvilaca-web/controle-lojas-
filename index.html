@@ -5978,6 +5978,7 @@ async function renderProdutoUnificadoTab(main, opts){
         <span id="peEtqBarra" style="display:none; align-items:center; gap:10px;">
           <span id="peEtqContagem" class="muted" style="font-size:12.5px;"></span>
           <button type="button" class="btn btn-accent btn-sm" id="btnImprimirEtiquetasLote">${cadIco('etiqueta')} Imprimir etiquetas selecionadas</button>
+          ${currentUser && (currentUser.nivel==='diretoria' || currentUser.nivel==='gerente') ? '<button type="button" class="btn btn-sm" id="btnAppLote">Disponível no app (selecionados)</button>' : ''}
         </span>
       </div>
       <table class="cad-tab cartoes"><thead><tr><th style="width:30px;"><input type="checkbox" id="peEtqSelAll" title="Selecionar todos"></th><th>Produto</th><th>Categoria</th><th class="r">Estoque</th><th class="r">Preço de venda</th><th>Situação</th><th class="acoes"></th></tr></thead><tbody>
@@ -6030,6 +6031,41 @@ async function renderProdutoUnificadoTab(main, opts){
         return { produto, quantidade: Math.max(1, Number(qtdInp&&qtdInp.value)||1) };
       }).filter(it=>it.produto);
       imprimirEtiquetasEmLote(itens);
+    });
+    // R-318: marcação em lote de "Disponível no app" (vendas / promoção) para os produtos selecionados
+    const btnAppLote = document.getElementById('btnAppLote');
+    if(btnAppLote) btnAppLote.addEventListener('click', ()=>{
+      const sel = Array.from(wrap.querySelectorAll('.pe-etq-sel:checked')).map(cb=>produtosEstoque.find(x=>x.id===cb.dataset.pesel)).filter(Boolean);
+      if(!sel.length) return;
+      const ov = document.createElement('div'); ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+      ov.innerHTML = `<div style="background:#fff;border-radius:12px;max-width:440px;width:100%;padding:18px;max-height:92vh;overflow:auto;">
+        <h3 style="margin:0 0 4px;">Disponível no app — ${sel.length} produto(s)</h3>
+        <p class="cad-dica" style="margin:0 0 12px;">Vale no app e no balcão até acabar o estoque de cada produto ou até desabilitar. O nome de cada um não muda.</p>
+        <div class="field"><label>Onde entra</label><select id="al_modo"><option value="venda">Em vendas</option><option value="promocao">Em promoção</option></select></div>
+        <div class="field"><label>Valor</label><select id="al_tipo"><option value="atual">Manter o preço atual de cada produto</option><option value="desc">Desconto sobre o preço atual (%)</option><option value="fixo">Mesmo valor fixo para todos (R$)</option></select></div>
+        <div class="field" id="al_vwrap" style="display:none;"><label id="al_vlab">Valor</label><input type="text" inputmode="decimal" id="al_val"></div>
+        <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:12px;"><button type="button" class="btn btn-danger" id="al_off">Desabilitar selecionados</button><span style="display:flex;gap:8px;"><button type="button" class="btn btn-ghost" id="al_x">Cancelar</button><button type="button" class="btn btn-primary" id="al_ok">Aplicar</button></span></div></div>`;
+      document.body.appendChild(ov);
+      const $a = id=>document.getElementById(id);
+      $a('al_tipo').addEventListener('change', ()=>{ const t=$a('al_tipo').value; $a('al_vwrap').style.display = t==='atual'?'none':'block'; $a('al_vlab').textContent = t==='desc'?'Desconto (%)':'Valor (R$)'; });
+      $a('al_x').addEventListener('click', ()=>ov.remove());
+      const gravar = async fn=>{
+        $a('al_ok').disabled = true; $a('al_off').disabled = true; let ok=0, pulou=0;
+        for(const p of sel){ const novo = fn(p); if(novo===undefined){ pulou++; continue; } p.appDisp = novo; if(await produtoEstoqueSalvar(p)) ok++; else pulou++; }
+        ov.remove(); renderRows(); showToast(ok+' produto(s) atualizado(s)'+(pulou?' · '+pulou+' ignorado(s) (sem preço ou falha)':'')+'.');
+      };
+      $a('al_off').addEventListener('click', ()=>{ if(confirm('Desabilitar "Disponível no app" dos '+sel.length+' selecionados? Eles voltam à regra antiga.')) gravar(p=> (p.appDisp && p.appDisp.ativo) ? null : undefined); });
+      $a('al_ok').addEventListener('click', ()=>{
+        const modo = $a('al_modo').value, tipo = $a('al_tipo').value, v = parseFloat(String($a('al_val').value).replace(/\./g,'').replace(',','.'));
+        if(tipo!=='atual' && !(v>0)){ showToast('Informe o valor.'); return; }
+        if(tipo==='desc' && v>=100){ showToast('Desconto inválido.'); return; }
+        gravar(p=>{
+          const base = Number(p.precoVenda)||0;
+          const valor = tipo==='fixo' ? v : tipo==='desc' ? Math.round(base*(1-v/100)) : base;
+          if(!(valor>0)) return undefined;
+          return { ativo:true, modo, valor:Math.round(valor*100)/100, nome:(p.appDisp&&p.appDisp.nome)||'', desde:new Date().toISOString() };
+        });
+      });
     });
     wrap.querySelectorAll('[data-pedit]').forEach(b=>b.addEventListener('click',()=>abrirProdutoEstoqueModal(produtosEstoque.find(p=>p.id===b.dataset.pedit))));
     wrap.querySelectorAll('[data-pclone]').forEach(b=>b.addEventListener('click',()=>{

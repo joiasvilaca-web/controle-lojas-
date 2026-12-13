@@ -20,4 +20,9 @@ module.exports = { casos: [
    for (const f of ['vendas.html', 'orcamentos.html']) { const s = ler(f); t.ok(/nomeEfetivo\(produto\)/.test(s) && /_cp\.app && _cp\.valorVenda > _b/.test(s), f + ': nome e valor do app'); }
    t.ok(/c\.app && c\.modoApp/.test(ler('consulta-preco.html')), 'consulta de preço');
  } },
+  { nome: 'R-318: marcação em lote no cadastro de produtos', bug: 'sem como marcar vários produtos de uma vez', rodar: async ({ t, ler }) => {
+   const idx = ler('index.html');
+   t.ok(/btnAppLote/.test(idx) && /Disponível no app \(selecionados\)/.test(idx) && /Desabilitar selecionados/.test(idx), 'botão em lote e desabilitar');
+   t.ok(/Manter o preço atual de cada produto/.test(idx) && /Mesmo valor fixo para todos/.test(idx), 'preço atual, desconto ou valor fixo');
+ } },
 ] };
