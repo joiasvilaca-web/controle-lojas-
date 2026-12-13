@@ -4,6 +4,7 @@ module.exports = { casos: [
    const h = ler('terc.html');
    t.ok(/data-abrir/.test(h) && /ABRIR LOTE/.test(h) && /data-via=/.test(h), 'ABRIR LOTE lista as vias e cada uma abre ao tocar');
    t.ok(!/<details/.test(h) && /viaHtml\(it\.via\)/.test(h), 'observações da via sempre visíveis (sem esconder)');
+   t.ok(/class="av"/.test(h) && /vialin/.test(h), 'lista destacada com mini foto (avatar)');
    t.ok(/DEVOLVER LOTE/.test(h) && /data-conf=/.test(h) && /conferidos:/.test(h), 'conferência dos itens antes de devolver');
    t.ok(/entregaTxt/.test(h) && /Entrega até/.test(h), 'data prevista de entrega visível');
    const api = ler('terceirizada-api.ts');
