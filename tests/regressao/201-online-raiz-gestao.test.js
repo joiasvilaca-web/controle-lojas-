@@ -41,9 +41,9 @@ module.exports = { casos: [
   let p = await abrirRaiz(browser, { raiz: true });
   t.ok(naLoja(p), 'visitante sem marca → /loja'); await p.context().close();
   p = await abrirRaiz(browser, { raiz: true, ls: { vilaca_sessao_v2: '{"senha":"x","expiraEm":9999999999999}' } });
-  t.ok(!naLoja(p) && !p.chamadas.includes('raiz'), 'sessão salva → sistema, sem nem perguntar'); await p.context().close();
+  t.ok(naLoja(p), 'R-300: sessão salva no endereço puro → tela do cliente (equipe entra por /gestao)'); await p.context().close();
   p = await abrirRaiz(browser, { raiz: true, ls: { vilaca_equipe: '1' } });
-  t.ok(!naLoja(p) && !p.chamadas.includes('raiz'), 'marca de equipe (mesmo deslogado) → sistema'); await p.context().close();
+  t.ok(naLoja(p), 'R-300: marca de equipe no endereço puro → tela do cliente'); await p.context().close();
   p = await abrirRaiz(browser, { raiz: true, standalone: true });
   t.ok(!naLoja(p), 'app instalado → sistema'); await p.context().close();
   p = await abrirRaiz(browser, { raiz: true, url: '?gestao' });
