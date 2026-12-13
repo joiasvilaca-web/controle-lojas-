@@ -45,3 +45,13 @@ Comando base: `npx skills add <repo> --skill '*' -y -a claude-code` (escopo do *
 ## P) Não são skills (só anotação)
 - **React Bits** (`DavidHDev/react-bits`): componentes React animados; instalar um a um pelo shadcn CLI, ex.: `npx shadcn@latest add @react-bits/<Componente>-<variante>` (ver https://reactbits.dev). Exige projeto React/Tailwind — o Vilaça App é vanilla, então só como referência visual.
 - **Playwright CLI** (`microsoft/playwright-cli`): instalar na máquina local com `npm install -g @playwright/cli@latest`. Não instalado na sessão.
+
+## Adendo aprovado pelo Felipe (itens Q–T)
+| Item | Origem | Skills / arquivo | Status |
+|---|---|---|---|
+| Q Skills oficiais Anthropic | anthropics/skills | 20 skills: `frontend-design` (mantida), `algorithmic-art`, `brand-guidelines`, `canvas-design`, `doc-coauthoring`, `internal-comms`, `mcp-builder`, `skill-creator`, `slack-gif-creator`, `theme-factory`, `web-artifacts-builder`, `webapp-testing`, `docx`, `pdf`, `pptx`, `xlsx`, `claude-api`, `academy-guide`, `discernment-nudge`, `template-skill` | OK (nenhuma removida) |
+| R Supabase | supabase/agent-skills | `supabase`, `supabase-postgres-best-practices` | OK |
+| S Agent Browser | vercel-labs/agent-browser | `agent-browser` | OK (alternativa não foi necessária) |
+| T Context7 | — | `.mcp.json`, servidor `context7` -> `https://mcp.context7.com/mcp` (junto do `apify`, sem apagar nada) | Configurado, **sem autenticação**. A ativação completa pede login/chave de API do Felipe depois (não criada) |
+
+Notas: `template-skill` é só modelo vazio (pode apagar). `frontend-design` (Anthropic) é mais uma opção de direção de design: não usar junto com Impeccable/Taste/Hallmark no mesmo pedido. As skills `supabase*` valem para o banco; no Vilaça App o banco real só muda com as regras do AGENTS.md (backup antes, teste primeiro).
