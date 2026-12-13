@@ -59,7 +59,7 @@
   function bo(n){ return h('span', { class:'bo j-' + n }); }
   function gl(n, size, extra){ return h('span', { class:'gl' + (extra ? ' ' + extra : ''), html:ic(n, size || 32, 'r') }); }
   function seta(){ return h('span', { class:'seta', html:ic('chR', 16, 'r', 2.3) }); }
-  function logo(){ return h('span', { class:'logo', role:'img', 'aria-label':'Vilaça Joias' }, [h('b', { text:'VILAÇA' }), h('i', { text:'JOIAS' })]); }
+  function logo(){ return h('span', { class:'logo', role:'img', 'aria-label':'Vilaça Joias — porque entendemos de joias' }, [h('span', { class:'mk' }), h('em', { text:'Porque entendemos de joias' })]); }
 
   /* ---------- dados ---------- */
   function salvaLocal(c){ try{ localStorage.setItem(LS, JSON.stringify({ t:Date.now(), c:c })); }catch(e){} }

@@ -603,6 +603,39 @@ async function opHome(op: string, b: any, quem: string) {
     await sb.from("site_config").upsert({ id: "home_historico", payload: { itens: lista }, updated_at: new Date().toISOString() });
     return json({ ok: true });
   }
+  // R-305: imagem do card da promoção. Gerar NÃO grava nada (só devolve a prévia); "usar" guarda no bucket público site-produtos/home/.
+  if (op === "home_imagem_gerar") {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.foto || ""));
+    if (!m || m[2].length > 5_500_000) return json({ error: "foto inválida ou grande demais (até 4 MB)" }, 400);
+    const key = Deno.env.get("GEMINI_API_KEY"); if (!key) return json({ error: "chave do Gemini não configurada" }, 400);
+    const dia = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);   // dia de Brasília
+    const { data: us } = await sb.from("site_config").select("payload").eq("id", "home_ia_uso").maybeSingle();
+    const n = (us as any)?.payload?.dia === dia ? Number((us as any).payload.n || 0) : 0;
+    if (n >= 10) return json({ error: "limite de 10 imagens por dia atingido; tente amanhã ou use a foto original" }, 429);
+    await sb.from("site_config").upsert({ id: "home_ia_uso", payload: { dia, n: n + 1 }, updated_at: new Date().toISOString() });   // conta antes (cada tentativa custa)
+    const modelo = Deno.env.get("GEMINI_IMAGE_MODEL") || "gemini-2.5-flash-image";
+    const prompt = "Premium jewelry e-commerce hero image. The attached photo shows ONE jewelry piece. Recreate exactly that same piece (same design, metal color, stones, chain and proportions; do not invent or change anything). " +
+      "Show it large and centered, vertical 3:4 composition with generous empty margin around it, on a smooth deep burgundy wine background (about #4A1230) with a soft vignette, a gentle warm golden glow behind the piece, subtle realistic reflections and a soft shadow. " +
+      "Luxury catalog look, sharp focus, photorealistic. No text, no logos, no watermark, no hands, no people, no other objects.";
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: m[1], data: m[2] } }] }], generationConfig: { responseModalities: ["IMAGE"] } }),
+    });
+    const j: any = await r.json().catch(() => ({}));
+    const parte = (j?.candidates?.[0]?.content?.parts || []).find((x: any) => x?.inlineData?.data || x?.inline_data?.data);
+    const dado = parte?.inlineData || parte?.inline_data;
+    if (!r.ok || !dado?.data) return json({ error: "a IA não conseguiu criar a imagem agora; tente outra foto ou use a original" }, 502);
+    return json({ ok: true, imagem: `data:${dado.mimeType || dado.mime_type || "image/png"};base64,${dado.data}`, restantes: 9 - n });
+  }
+  if (op === "home_imagem_usar") {
+    const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.imagem || ""));
+    if (!m || m[2].length > 8_000_000) return json({ error: "imagem inválida" }, 400);
+    const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+    const path = `home/promo-${Date.now()}.${m[1] === "jpeg" ? "jpg" : m[1]}`;
+    const { error: eUp } = await sb.storage.from("site-produtos").upload(path, bytes, { contentType: `image/${m[1]}`, upsert: true });
+    if (eUp) return json({ error: "não foi possível guardar a imagem" }, 500);
+    return json({ ok: true, url: sb.storage.from("site-produtos").getPublicUrl(path).data.publicUrl });
+  }
   if (op === "home_chave") {
     const nome = String(b.nome || ""); if (!HOME_CHAVES.includes(nome)) return json({ error: "chave inválida" }, 400);
     const valor = String(b.valor || "").trim();

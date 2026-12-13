@@ -24,7 +24,14 @@
     var h = '<div class="card" style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" class="btn btn-accent btn-sm" id="cs-ver">Ver como ficou</button><span class="dica">Abre a tela do cliente em outra aba. Cada parte abaixo salva sozinha.</span></div>';
     h += secao('geral', 'Tela nova do cliente', 'Desligada, o cliente volta a ver a loja antiga. Use só se algo der errado.', marca('Tela nova ligada para todos', 'g-ligada', c.ligada !== false));
     h += secao('promo', 'Promoção em destaque', 'Faixa grande no alto. O botão leva para o link abaixo (ex.: /promo).',
-      marca('Mostrar a promoção', 'p-lig', p.ligada) + campo('Selo (ex.: NATAL · ATÉ 40% OFF À VISTA)', 'p-selo', p.selo) + campo('Título', 'p-tit', p.titulo) + campo('Preço', 'p-preco', p.preco) + campo('Texto do botão', 'p-bot', p.botao) + campo('Link do botão', 'p-link', p.link, '/promo') + campo('Imagem (link https; vazio = cordão desenhado)', 'p-img', p.imagem));
+      marca('Mostrar a promoção', 'p-lig', p.ligada) + campo('Selo (ex.: NATAL · ATÉ 40% OFF À VISTA)', 'p-selo', p.selo) + campo('Título', 'p-tit', p.titulo) + campo('Preço', 'p-preco', p.preco) + campo('Texto do botão', 'p-bot', p.botao) + campo('Link do botão', 'p-link', p.link, '/promo') + campo('Imagem (link https; vazio = cordão desenhado)', 'p-img', p.imagem) +
+      '<div id="pi-box" style="margin-top:10px;padding:10px;border:1px dashed #c9b48a;border-radius:12px">' +
+      '<div style="font-weight:600;margin-bottom:6px">Foto da joia do card</div>' +
+      '<input type="file" id="pi-file" accept="image/*" style="display:none">' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-sm" id="pi-env">Enviar foto da joia</button>' +
+      '<button type="button" class="btn btn-accent btn-sm" id="pi-ia" style="display:none">Criar imagem do card com IA</button></div>' +
+      '<div id="pi-prev" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px"></div>' +
+      '<div id="pi-msg" class="dica" style="margin-top:6px">Sem imagem, o card mostra o cordão desenhado. A IA faz a arte sem texto (título, preço e botão vêm dos campos). Limite: 10 imagens por dia.</div></div>');
     var redes = (c.redes && c.redes.length ? c.redes : REDES_PAD.map(function(r){ return { nome:r[0], tipo:r[1], link:'', ligada:true }; }));
     h += secao('redes', 'Redes sociais', 'Bolas logo abaixo da promoção.', redes.map(function(r, i){ return '<div class="grid g3" style="align-items:end"><div>' + campo('Nome', 'r-n' + i, r.nome) + '</div><div>' + campo('Link', 'r-l' + i, r.link, 'https://…') + '</div><div>' + marca('Mostrar', 'r-o' + i, r.ligada !== false) + '<input type="hidden" id="r-t' + i + '" value="' + e(r.tipo) + '"></div></div>'; }).join(''));
     h += secao('categorias', 'Compre On Line (os 4 cartões)', 'Os nomes das categorias do cadastro (separados por vírgula, sem acento) que entram em cada cartão. Sem peças = o cartão abre com "Em breve".',
@@ -77,10 +84,60 @@
     if(s === 'videoMedida') return v('vm');
     return null;
   }
+  /* R-305: foto da joia → (opcional) arte do card com IA → guarda e preenche p-img */
+  var PI = { orig:'', ia:'' };
+  function piMsg(t){ var m = box.querySelector('#pi-msg'); if(m) m.textContent = t; }
+  function piPrev(){
+    var d = box.querySelector('#pi-prev'); if(!d) return; d.innerHTML = '';
+    [['orig', 'Foto original'], ['ia', 'Arte com IA']].forEach(function(x){
+      if(!PI[x[0]]) return;
+      var w = document.createElement('div'); w.style.cssText = 'width:150px;text-align:center';
+      var im = document.createElement('img'); im.src = PI[x[0]]; im.alt = x[1]; im.style.cssText = 'width:150px;height:200px;object-fit:contain;background:#3A0E21;border-radius:10px';
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm'; b.dataset.piusar = x[0]; b.textContent = x[0] === 'ia' ? 'Usar esta' : 'Usar a foto original'; b.style.marginTop = '4px';
+      var c = document.createElement('div'); c.className = 'dica'; c.textContent = x[1];
+      w.appendChild(im); w.appendChild(c); w.appendChild(b); d.appendChild(w);
+    });
+  }
+  function piLer(file){
+    return new Promise(function(ok, er){
+      var fr = new FileReader();
+      fr.onerror = function(){ er(new Error('não consegui ler a foto')); };
+      fr.onload = function(){
+        var im = new Image();
+        im.onerror = function(){ er(new Error('foto inválida')); };
+        im.onload = function(){
+          var m = 1200, k = Math.min(1, m / Math.max(im.width, im.height)), cv = document.createElement('canvas');
+          cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
+          cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+          ok(cv.toDataURL('image/jpeg', 0.88));
+        };
+        im.src = fr.result;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+  function piGerar(btn){
+    if(!PI.orig) return; btn.disabled = true; piMsg('Criando a arte com IA… (até 30 segundos)');
+    api('home_imagem_gerar', { foto:PI.orig }).then(function(r){ PI.ia = r.imagem; piPrev(); piMsg('Pronto. Restam ' + r.restantes + ' imagens hoje. Escolha "Usar esta" ou gere outra.'); })
+      .catch(function(er){ piMsg(er.message); }).then(function(){ btn.disabled = false; });
+  }
+  function piUsar(img, btn){
+    if(!img) return; btn.disabled = true; piMsg('Guardando…');
+    api('home_imagem_usar', { imagem:img }).then(function(r){ var c = box.querySelector('#p-img'); if(c) c.value = r.url; piMsg('Imagem escolhida. Clique em "Salvar esta parte" para publicar.'); })
+      .catch(function(er){ piMsg(er.message); }).then(function(){ btn.disabled = false; });
+  }
   function ligar(){
+    box.addEventListener('change', function(ev){
+      if(ev.target.id !== 'pi-file' || !ev.target.files[0]) return;
+      piMsg('Lendo a foto…');
+      piLer(ev.target.files[0]).then(function(d){ PI.orig = d; PI.ia = ''; piPrev(); var b = box.querySelector('#pi-ia'); if(b) b.style.display = ''; piMsg('Foto pronta. Use a original ou crie a arte do card com IA.'); }).catch(function(er){ piMsg(er.message); });
+    });
     box.addEventListener('click', function(ev){
       var t = ev.target.closest('button'); if(!t) return;
       if(t.id === 'cs-ver'){ window.open('/home.html', '_blank'); return; }
+      if(t.id === 'pi-env'){ var fi = box.querySelector('#pi-file'); if(fi) fi.click(); return; }
+      if(t.id === 'pi-ia'){ piGerar(t); return; }
+      if(t.dataset.piusar){ piUsar(t.dataset.piusar === 'ia' ? PI.ia : PI.orig, t); return; }
       if(t.dataset.salvar){
         var s = t.dataset.salvar; t.disabled = true;
         api('home_salvar', { secao:s, valor:coletar(s) }).then(function(){ var o = box.querySelector('#ok-' + s); if(o) o.textContent = 'Salvo ✓ ' + new Date().toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' }); msg('Salvo'); return api('home_ler').then(function(r){ CFG = r.config || {}; }); })

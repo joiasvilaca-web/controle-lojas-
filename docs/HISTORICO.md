@@ -704,3 +704,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Ver termo de ouro (27/11):** botão **Ver termo de ouro** na via (detalhe da venda e edição do pedido) e **Ver termo e assinatura** no painel das peças. Mostra o log: enviado por/em, aceite do cliente (data, hora, IP, aparelho), código mostrado e conferido por quem/quando, NF-e de entrada, impressão digital SHA-256, peças; abre o PDF e a foto do aceite (pela função nova `termo-ouro-ver`, sem precisar de acesso ao Drive).
 
 - **Tela inicial do cliente (12/12, R-293 a R-299):** vilaca.app/`/cliente`/`/links` abrem `/home.html` (app, tablet e site); configuração na aba Configuração do site (só diretoria, `site_config` `home`); chaves Google/YouTube em `site_segredos`; Saiba sua medida; live com aviso opcional (automático nº 11); app instalado do cliente abre a loja (R-275). Volta rápida: `home.ligada`=false.
+
+- **Logo oficial + Área do cliente + imagem da promoção com IA (12/12, R-303 a R-305):** logo oficial com a frase centralizada em todo o cliente; `conta.html` com a cara da tela nova (`cli/conta.css`); promoção com foto da joia e arte do card por IA (limite 10/dia). Teste 223.
