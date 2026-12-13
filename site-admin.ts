@@ -213,6 +213,41 @@ Deno.serve(async (req) => {
       return json({ ok: true, url });
     }
 
+    if (op === "appBuscar" || op === "appAdicionar") {   // R-329: vincular um produto que já existe no PDV ao app (venda/promoção) por On Line › Produtos
+      if (!(user.nivel === "diretoria" || user.nivel === "gerente")) return json({ error: "Só a diretoria e a gerência mexem nos produtos do app." }, 403);
+      if (op === "appBuscar") {
+        const q = String(body.q || "").replace(/[%,()*\\]/g, " ").trim().slice(0, 60);
+        if (q.length < 2) return json({ ok: true, lista: [] });
+        const { data } = await sb.from("produtos_estoque").select("id,payload").or(`payload->>nome.ilike.%${q}%,payload->>codigoInterno.ilike.%${q}%`).limit(15);
+        const lista = (data || []).map((r: any) => { const p = r.payload || {}, a = p.appDisp || {};
+          return { id: r.id, nome: p.nome || "", codigo: p.codigoInterno || "", precoVenda: p.precoVenda ?? null, estoqueApp: Math.max(0, Math.floor(Number((p.estoquePorLoja || {}).loja_ec) || 0)), noApp: Number(a.valor) > 0, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor) || null, nomeApp: a.nome || "", variacoes: Array.isArray((p.varLoja || {}).loja_ec) ? p.varLoja.loja_ec : [] }; });
+        return json({ ok: true, lista });
+      }
+      const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      if (!row) return json({ error: "produto não encontrado" }, 404);
+      const v = Number(String(body.valor ?? "").replace(/\./g, "").replace(",", "."));
+      if (!(v > 0)) return json({ error: "Informe o valor no app (maior que zero)." }, 400);
+      const qtd = Math.floor(Number(body.qtd));
+      if (!(qtd >= 0) || qtd > 100000) return json({ error: "Informe a quantidade do Ecommerce." }, 400);
+      const vars = (Array.isArray(body.variacoes) ? body.variacoes : []).map((x: any) => ({ nome: String(x.nome || "").trim().slice(0, 60), qtd: Math.max(0, Math.floor(Number(x.qtd) || 0)) })).filter((x: any) => x.nome || x.qtd);
+      if (vars.length) {
+        if (vars.some((x: any) => !x.nome || x.nome.includes("@@"))) return json({ error: "Toda variação precisa de um nome (sem @@)." }, 400);
+        if (new Set(vars.map((x: any) => x.nome.toLowerCase())).size !== vars.length) return json({ error: "Há variações com nome repetido." }, 400);
+        if (vars.reduce((s: number, x: any) => s + x.qtd, 0) !== qtd) return json({ error: "A soma das variações precisa ser igual à quantidade do Ecommerce." }, 400);
+      }
+      const antes = Math.floor(Number((row.payload.estoquePorLoja || {}).loja_ec) || 0), delta = qtd - antes;
+      if (delta !== 0) {   // ajuste direto no Ecommerce, registrado no histórico de estoque
+        const { error: er } = await sb.rpc("registrar_movimento_estoque", { p_produto_id: body.id, p_loja_id: "loja_ec", p_tipo_movimento: "AJUSTE_INVENTARIO", p_quantidade: delta, p_usuario: user.nome || "", p_referencia_id: body.id, p_observacao: "Ajuste do estoque do app (On Line › Produtos)" });
+        if (er) return json({ error: "Não consegui ajustar o estoque: " + er.message }, 400);
+      }
+      const { data: row2 } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      const p = (row2 || row).payload;
+      const a = { ...(p.appDisp || {}), ativo: true, noAr: false, arquivado: false, modo: body.modo === "promocao" ? "promocao" : "venda", valor: Math.round(v * 100) / 100, nome: String(body.nome || "").trim().toUpperCase().slice(0, 120), desde: (p.appDisp && p.appDisp.desde) || new Date().toISOString() };
+      const varLoja = { ...(p.varLoja || {}) }; if (vars.length) varLoja.loja_ec = vars; else delete varLoja.loja_ec;
+      await sb.from("produtos_estoque").update({ payload: { ...p, appDisp: a, varLoja }, updated_at: new Date().toISOString() }).eq("id", body.id);
+      return json({ ok: true, appDisp: a });
+    }
+
     if (op === "appLista" || op === "appSalvar") {   // R-327: produtos "Disponível no app" (venda e promoção) dentro de On Line › Produtos
       if (!(user.nivel === "diretoria" || user.nivel === "gerente")) return json({ error: "Só a diretoria e a gerência mexem nos produtos do app." }, 403);
       if (op === "appLista") {

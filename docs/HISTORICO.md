@@ -735,3 +735,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 13/12 — R-326/R-327: tratamento editorial (ouro/prata/pedras), pergunta de iluminação, produtos do app em On Line › Produtos (abas Venda/Promoção). Teste 238.
 
 - 13/12 R-328: botões Tirar do ar e Arquivar nos produtos do app (só on line; PDV intacto) + aba Arquivados.
+- 13/12 R-329: botão Adicionar produto (busca produto do PDV, valor, apelido, qtd Ecommerce, variações) em On Line › Produtos.

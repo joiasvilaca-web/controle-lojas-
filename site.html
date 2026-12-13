@@ -371,14 +371,14 @@ $('#bmOcultar').addEventListener('click', ()=> publicarMassa(false));
 $('#bmMarket').addEventListener('click', ()=> abrirVincularMarketplace([...selecionados]));
 
 /* R-327: produtos do app (venda / promoção) dentro de Produtos */
-let APPL = { lista:[], sub:'site' };
+let APPL = { lista:[], sub:'site', add:null };
 async function carregarApp(){
   const el = $('#subApp'); el.innerHTML = htmlCarregando('Carregando produtos do app…');
   try{ APPL.lista = (await api('appLista')).lista; renderApp(); }catch(e){ el.innerHTML = htmlErro(e.message); }
 }
 function renderApp(){
   const el = $('#subApp'), modo = APPL.sub, arq = modo==='arq', l = APPL.lista.filter(p=>arq ? p.arquivado : (!p.arquivado && p.modo===modo));
-  el.innerHTML = `<div class="contagem">${l.length} produto(s) ${arq?'<b>arquivados</b>':'em <b>'+(modo==='venda'?'Venda':'Promoção')+'</b> no app'}. Tirar do ar e arquivar só param a venda on line e no app — o PDV continua igual. O valor e o nome valem no app e no balcão; a quantidade do app é só o estoque do Ecommerce. Para marcar outros produtos, use Cadastro › Produtos › editar › Disponível no app.</div>` +
+  el.innerHTML = `<div style="margin:0 0 8px"><button class="btn btn-ok btn-sm" data-aadd="1">+ Adicionar produto</button></div><div id="appAdd"></div><div class="contagem">${l.length} produto(s) ${arq?'<b>arquivados</b>':'em <b>'+(modo==='venda'?'Venda':'Promoção')+'</b> no app'}. Tirar do ar e arquivar só param a venda on line e no app — o PDV continua igual. O valor e o nome valem no app e no balcão; a quantidade do app é só o estoque do Ecommerce. Para marcar outros produtos, use Cadastro › Produtos › editar › Disponível no app.</div>` +
   (l.length ? l.map(p=>`<div class="prod" data-app="${escapeHtml(p.id)}">
       ${p.capa ? `<img src="${escapeHtml(p.capa)}" alt="" loading="lazy">` : `<div class="sem">${ic('imagem',22)}</div>`}
       <div><div class="nm">${escapeHtml(p.nomeApp || p.nome)}</div>
@@ -386,11 +386,41 @@ function renderApp(){
         <div class="grid g3" style="margin-top:6px"><div><label class="f">Valor no app (R$)</label><input class="inp" data-av="${escapeHtml(p.id)}" value="${numBR(p.valor)}" inputmode="decimal"></div><div style="grid-column:span 2"><label class="f">Nome no app (opcional)</label><input class="inp" data-an="${escapeHtml(p.id)}" value="${escapeHtml(p.nomeApp)}" placeholder="${escapeHtml(p.nome)}"></div></div></div>
       <div class="dir"><div class="dir-acoes" style="flex-wrap:wrap"><button class="btn btn-ok btn-sm" data-asv="${escapeHtml(p.id)}">Salvar</button>${arq?'':`<button class="btn btn-ghost btn-sm" data-anoar="${escapeHtml(p.id)}">${p.noAr?'Voltar ao ar':'Tirar do ar'}</button><button class="btn btn-ghost btn-sm" data-amv="${escapeHtml(p.id)}">Mover para ${modo==='venda'?'Promoção':'Venda'}</button>`}<button class="btn btn-ghost btn-sm" data-aarq="${escapeHtml(p.id)}">${p.arquivado?'Desarquivar':'Arquivar'}</button></div></div>
     </div>`).join('') : htmlVazio('joia','Nada aqui ainda','Marque produtos em Cadastro › Produtos › editar › Disponível no app.'));
+  renderAdd();
 }
+function varLinha(n,q){ return `<div class="grid g3" data-vrow style="margin-top:4px"><input class="inp" data-vn placeholder="Variação (ex.: Aro 16)" value="${escapeHtml(n||'')}" style="grid-column:span 2"><div style="display:flex;gap:4px"><input class="inp" data-vq inputmode="numeric" placeholder="Qtd" value="${q??''}"><button class="btn btn-ghost btn-sm" data-avdel="1" type="button">×</button></div></div>`; }
+function renderAdd(){
+  const box = $('#appAdd'); if(!box) return; const A = APPL.add; if(!A){ box.innerHTML=''; return; }
+  const s = A.sel;
+  box.innerHTML = `<div class="prod" style="display:block"><div style="display:flex;gap:6px"><input class="inp" id="appQ" placeholder="Buscar produto do PDV por nome ou código" value="${escapeHtml(A.q||'')}"><button class="btn btn-ghost btn-sm" data-aclose="1">Fechar</button></div>`
+  + (!s ? `<div style="margin-top:6px">${(A.res||[]).map(r=>`<div class="sub" style="padding:6px 0;border-top:1px solid var(--line,#ddd)"><b>${escapeHtml(r.nome)}</b> <span>${escapeHtml(r.codigo)}</span> <span>· PDV R$ ${numBR(r.precoVenda||0)}</span> <span>· Ecommerce: ${r.estoqueApp}</span>${r.noApp?'<span class="badge b-ok">já no app</span>':''} <button class="btn btn-ok btn-sm" data-apick="${escapeHtml(r.id)}">Escolher</button></div>`).join('') || (A.q&&A.q.length>=2&&!A.busy?'<div class="sub">Nenhum produto encontrado.</div>':'')}</div>`
+  : `<div style="margin-top:8px"><div class="nm">${escapeHtml(s.nome)} <span class="sub">${escapeHtml(s.codigo)} · PDV R$ ${numBR(s.precoVenda||0)}</span></div>
+      <div class="grid g3" style="margin-top:6px"><div><label class="f">Onde fica</label><select class="inp" id="aaModo"><option value="venda"${s.modo==='venda'?' selected':''}>Venda no app</option><option value="promocao"${s.modo==='promocao'?' selected':''}>Promoção no app</option></select></div><div><label class="f">Valor no app (R$)</label><input class="inp" id="aaValor" inputmode="decimal" value="${s.valor?numBR(s.valor):''}"></div><div><label class="f">Qtd no Ecommerce</label><input class="inp" id="aaQtd" inputmode="numeric" value="${s.estoqueApp}"></div></div>
+      <label class="f" style="margin-top:6px">Apelido no app (opcional — também acha na busca do PDV)</label><input class="inp" id="aaNome" value="${escapeHtml(s.nomeApp||'')}" placeholder="${escapeHtml(s.nome)}">
+      <label class="f" style="margin-top:6px">Variações (opcional — a soma tem que bater com a quantidade)</label><div id="aaVars">${(s.variacoes||[]).map(v=>varLinha(v.nome,v.qtd)).join('')}</div><button class="btn btn-ghost btn-sm" data-avadd="1" type="button" style="margin-top:4px">+ Variação</button>
+      <div class="dir-acoes" style="margin-top:8px"><button class="btn btn-ok btn-sm" data-asalvaradd="1">Salvar e colocar no ar</button><button class="btn btn-ghost btn-sm" data-avoltar="1">Voltar</button></div>
+      <div class="sub" style="margin-top:4px">Ajusta o estoque do Ecommerce direto (fica no histórico). O produto, o NCM e o CFOP do PDV não mudam.</div></div>`) + `</div>`;
+  const q = $('#appQ'); if(q && !s){ q.focus(); const v=q.value; q.value=''; q.value=v; }
+}
+let appQT = null;
+async function appBuscar(q){ APPL.add.q = q; if(q.trim().length<2){ APPL.add.res=[]; renderAdd(); return; } try{ const r = await api('appBuscar',{ q }); if(APPL.add && APPL.add.q===q){ APPL.add.res = r.lista; renderAdd(); } }catch(e){ toast(e.message); } }
+async function appSalvarAdd(){
+  const s = APPL.add.sel; const vars = $$('#aaVars [data-vrow]').map(r=>({ nome: r.querySelector('[data-vn]').value, qtd: r.querySelector('[data-vq]').value }));
+  try{ await api('appAdicionar', { id: s.id, modo: $('#aaModo').value, valor: $('#aaValor').value, qtd: $('#aaQtd').value, nome: $('#aaNome').value, variacoes: vars });
+    toast('No ar. O estoque do Ecommerce foi ajustado.'); APPL.add = null; await carregarApp(); }catch(e){ toast(e.message); } }
+$('#subApp').addEventListener('input', e=>{ if(e.target.id==='appQ'){ clearTimeout(appQT); const v = e.target.value; appQT = setTimeout(()=>appBuscar(v), 350); } });
 async function appSalvar(id, campos, msg){ try{ const r = await api('appSalvar', { id, ...campos }); const p = APPL.lista.find(x=>x.id===id); if(p){ if(r.appDisp.ativo!==undefined) p.ativo = r.appDisp.ativo!==false; p.modo = r.appDisp.modo==='promocao'?'promocao':'venda'; p.valor = Number(r.appDisp.valor); p.nomeApp = r.appDisp.nome||''; p.noAr = !!r.appDisp.noAr; p.arquivado = !!r.appDisp.arquivado; } toast(msg||'Salvo.'); renderApp(); }catch(e){ toast(e.message); } }
 $('#subProd').addEventListener('click', e=>{ const b = e.target.closest('[data-sub]'); if(!b) return; APPL.sub = b.dataset.sub; $$('#subProd .chip').forEach(c=>c.classList.toggle('on', c===b));
   $('#subSite').classList.toggle('hide', APPL.sub!=='site'); $('#subApp').classList.toggle('hide', APPL.sub==='site'); if(APPL.sub!=='site'){ if(APPL.lista.length) renderApp(); else carregarApp(); } });
 $('#subApp').addEventListener('click', e=>{
+  const t = e.target;
+  if(t.closest('[data-aadd]')){ APPL.add = { q:'', res:[], sel:null }; renderAdd(); return; }
+  if(t.closest('[data-aclose]')){ APPL.add = null; renderAdd(); return; }
+  const pk = t.closest('[data-apick]'); if(pk){ APPL.add.sel = APPL.add.res.find(x=>x.id===pk.dataset.apick); if(APPL.add.sel && !APPL.add.sel.noApp) APPL.add.sel.modo = APPL.sub==='promocao'?'promocao':'venda'; renderAdd(); return; }
+  if(t.closest('[data-avoltar]')){ APPL.add.sel = null; renderAdd(); return; }
+  if(t.closest('[data-avadd]')){ $('#aaVars').insertAdjacentHTML('beforeend', varLinha('','')); return; }
+  const vd = t.closest('[data-avdel]'); if(vd){ vd.closest('[data-vrow]').remove(); return; }
+  if(t.closest('[data-asalvaradd]')){ appSalvarAdd(); return; }
   const sv = e.target.closest('[data-asv]'), na = e.target.closest('[data-anoar]'), ar = e.target.closest('[data-aarq]'), mv = e.target.closest('[data-amv]');
   if(sv){ const id = sv.dataset.asv; appSalvar(id, { valor: $(`[data-av="${id}"]`).value, nome: $(`[data-an="${id}"]`).value }, 'Valor e nome salvos.'); }
   else if(na){ const p = APPL.lista.find(x=>x.id===na.dataset.anoar); if(p) appSalvar(p.id, { noAr: !p.noAr }, p.noAr?'De volta ao ar.':'Fora do ar (o PDV não muda).'); }
