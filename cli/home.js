@@ -304,7 +304,7 @@
       if(!k || !k.chave) throw new Error('indisponivel');
       return Notification.requestPermission().then(function(p){
         if(p !== 'granted') throw new Error('negado');
-        return navigator.serviceWorker.register('/sw-cliente.js').then(function(){ return navigator.serviceWorker.ready; }).then(function(reg){
+        return navigator.serviceWorker.register('/sw.js').then(function(){ return navigator.serviceWorker.ready; }).then(function(reg){
           var b64 = k.chave.replace(/-/g, '+').replace(/_/g, '/'), raw = atob(b64 + '==='.slice((b64.length + 3) % 4)), u8 = new Uint8Array(raw.length);
           for(var i = 0; i < raw.length; i++) u8[i] = raw.charCodeAt(i);
           return reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:u8 });
@@ -351,4 +351,5 @@
   carregar().then(function(c){ if(c){ CFG = c; rota(); } });
   window.addEventListener('hashchange', rota);
   window.__home = { rota:rota, cfg:function(){ return CFG; } };
+  try{ if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function(){}); }catch(e){}   /* R-302: instalável como app */
 })();

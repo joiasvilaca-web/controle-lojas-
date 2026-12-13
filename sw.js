@@ -1,7 +1,7 @@
 // Service Worker — Vilaça Joias Gestão e Controle
 // Versão mínima: registra o app como PWA instalável.
 // NÃO faz cache de dados (o app busca dados frescos do Supabase a cada uso).
-const CACHE_NAME = 'vilaca-gestao-v8';
+const CACHE_NAME = 'vilaca-gestao-v9';
 
 self.addEventListener('install', (event) => {
   // Ativa imediatamente, sem esperar o fechamento de outras abas
@@ -70,4 +70,16 @@ self.addEventListener('fetch', (event) => {
       return resp;
     }).catch(() => caches.match(event.request))
   );
+});
+
+// R-302: o mesmo service worker serve o app do cliente e o do cartão (precisa existir e ter "fetch" para o Chrome oferecer "Instalar app").
+// Aviso de live (R-298): só mostra a notificação e abre a tela do cliente.
+self.addEventListener('push', (e) => {
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch (x) {}
+  e.waitUntil(self.registration.showNotification(d.titulo || 'Vilaça Joias', { body: d.texto || '', icon: '/cli/icones/icon-192.png?v=2', badge: '/cli/icones/icon-192.png?v=2', data: { url: d.url || '/#/live' } }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/#/live';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((l) => { for (const c of l) { if ('focus' in c) { c.navigate(url); return c.focus(); } } return self.clients.openWindow(url); }));
 });

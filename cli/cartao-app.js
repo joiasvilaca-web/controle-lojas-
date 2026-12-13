@@ -19,6 +19,7 @@
     });
   }
   function montar(o){
+    try{ if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function(){}); }catch(e){}   /* R-302: instalável como app */
     try{
       var nome = String(o.nome || '').trim(), slug = String(o.slug || '').trim(); if(!nome || !slug) return;
       var curto = nome.split(/\s+/)[0].toUpperCase();
