@@ -64,8 +64,11 @@ async function viaPublica(b: any): Promise<Response> {
   if (!row) return json({ error: "Via não encontrada." }, 404);
   const o: any = row.payload || {};
   const itens = (Array.isArray(o.itens) ? o.itens : []).map((i: any) => ({ descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1, metal: String(i.metal || ""),
-    obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, fotos: fotosDe(i.fotos) }));
-  const obs = (Array.isArray(o.observacoes) ? o.observacoes : []).map((x: any) => ({ descricao: String(x.descricao || ""), criadoEm: x.criadoEm || null })).filter((x: any) => x.descricao).slice(-20);
+    obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, fotos: fotosDe(i.fotos),
+    gravacao: i.gravacao && typeof i.gravacao === "object" && (i.gravacao.nome || i.gravacao.observacoes) ? { texto: String(i.gravacao.nome || ""), tipo: String(i.gravacao.tipo || ""), orientacao: String(i.gravacao.orientacao || ""), obs: String(i.gravacao.observacoes || "") } : null }));
+  // 13/12 (Felipe): TODAS as observações da via, inclusive as internas (da loja, da fábrica e do sistema), com quem escreveu e as fotos de cada uma
+  const obs = (Array.isArray(o.observacoes) ? o.observacoes : []).map((x: any) => ({ descricao: String(x.descricao || x.recado || ""), nome: String(x.nome || ""), origem: String(x.origem || ""), criadoEm: x.criadoEm || null, fotos: fotosDe(x.fotos) }))
+    .filter((x: any) => x.descricao || x.fotos.length).slice(-200);
   const tipo = String(o.serviceTypeName || "");
   const cravacao = /CRAVA/i.test([tipo, o.descricao, ...itens.map((i: any) => i.descricao + " " + i.obs)].join(" "));
   // só o que a fábrica precisa para fazer a peça — nada de valores, pagamento, cliente, telefone, CPF ou vendedora

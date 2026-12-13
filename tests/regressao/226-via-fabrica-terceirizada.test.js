@@ -7,6 +7,7 @@ module.exports = { casos: [
    t.ok(a > 0 && b > a, 'viaPublica existe');
    t.ok(/\^\[a-f0-9\]\{40\}\$/.test(pub) && /revogado/.test(pub) && /expira_em/.test(pub), 'exige token válido, não revogado e dentro do prazo');
    t.ok(!/o\.cliente|o\.telefone|cpf|o\.vendedora|valor|pagament|total|preco|desconto|sinal/i.test(pub.replace(/\/\/[^\n]*/g, '')), 'não lê valores, pagamento, cliente, telefone, CPF nem vendedora');
+   t.ok(/slice\(-200\)/.test(pub) && /fotosDe\(x\.fotos\)/.test(pub) && /x\.nome/.test(pub) && !/slice\(-20\)/.test(pub), 'todas as observações, inclusive internas, com autor e fotos (13/12)');
    t.ok(/fotosDe\(o\.fotos\)/.test(pub) && /diaAntes\(o\.data/.test(pub), 'manda fotos e a entrega 1 dia antes');
    t.ok(api.indexOf('b.op === "viaPublica"') < api.indexOf('if (!user) return json({ error: "não autorizado" }'), 'é o único ponto antes da sessão');
    const lk = api.slice(api.indexOf('if (op === "viaLink"'), api.indexOf('if (op === "via") {'));
