@@ -39,13 +39,14 @@ async function produtos() {
 }
 // R-319: "Disponível no app" (R-316) valendo = ativo, valor > 0 e estoque > 0 (fora da Reforma); acabou o estoque ou desligou → volta à regra antiga
 function appValido(p: any) {
-  const a = p.appDisp; if (!a || a.ativo !== true || !(num(a.valor) > 0)) return null;
+  const a = p.appDisp; if (!a || a.ativo !== true || a.noAr || a.arquivado || !(num(a.valor) > 0)) return null;   // R-328: tirado do ar/arquivado sai do app e da loja
   const est = p.estoquePorLoja || {};
   return Math.floor(num(est[LOJA_EC])) > 0 ? a : null;
 }
 // Vilaça: qualquer peça publicada e vendável que não seja só da Reforma Joias (R-267: Reforma fica fora).
 function visivel(p: any) {
   const s = p.site || {};
+  if (p.appDisp && (p.appDisp.noAr || p.appDisp.arquivado)) return false;   // R-328: some da loja on line (o PDV não muda)
   if (appValido(p) && p.vendavel !== false) return true;   // R-319: marcada no app aparece mesmo sem estar publicada no site
   if (!(s.publicado === true && p.vendavel !== false)) return false;
   const est = p.estoquePorLoja || {};

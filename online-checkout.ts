@@ -142,7 +142,7 @@ async function cancelarCobrancaPendente(pc: any, p: any): Promise<{ ok: boolean;
 }
 
 // ---------- peças da sacola: preço, loja e estoque (sempre do servidor) ----------
-const CAMPOS = ["site", "nome", "estoquePorLoja", "varLoja", "fotos", "precoVenda", "vendavel", "promocao"];
+const CAMPOS = ["site", "nome", "estoquePorLoja", "varLoja", "fotos", "precoVenda", "vendavel", "promocao", "appDisp"];
 async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = false) {
   const erros: string[] = []; const linhas: any[] = []; const problemas: { id: string; erro: string }[] = [];
   const falha = (id: string, msg: string) => { erros.push(msg); problemas.push({ id, erro: msg }); };
@@ -166,6 +166,7 @@ async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = fal
     if (q < 1 || q > MAX_QTD) { falha(id, "Quantidade inválida (de 1 a " + MAX_QTD + ")."); continue; }
     const r: any = (prods || []).find((x: any) => x.id === id); const s = (r && r.site) || {};
     const ciLive = (cits || []).find((x: any) => x.produto_id === id && x.liberado !== false && (campDe(x) || {}).tipo === "live");
+    if (r && r.appDisp && (r.appDisp.noAr || r.appDisp.arquivado)) { falha(id, "Uma das peças não está mais à venda."); continue; }   // R-328
     if (!r || r.vendavel === false || !(s.publicado === true || ciLive)) { falha(id, "Uma das peças não está mais à venda."); continue; }
     const nome = String(s.nome || r.nome || "Peça"); const est = r.estoquePorLoja || {};
     let base = num(s.preco ?? r.precoVenda); let cheio = num(s.precoDe) > base ? num(s.precoDe) : 0;

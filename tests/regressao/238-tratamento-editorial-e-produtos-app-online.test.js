@@ -17,7 +17,7 @@ module.exports = { casos: [
  } },
  { nome: 'R-327: Produtos do app (Venda e Promoção) em abas dentro de On Line › Produtos', bug: 'produto do app só editável no cadastro', rodar: async ({ t, ler }) => {
    const s = ler('site.html'); t.ok(/data-sub="venda"/.test(s) && /data-sub="promocao"/.test(s) && /Venda no app/.test(s), 'abas Venda e Promoção');
-   t.ok(/data-asv=/.test(s) && /data-atg=/.test(s) && /data-amv=/.test(s), 'editar valor/nome, ligar-desligar e mover');
+   t.ok(/data-asv=/.test(s) && /data-anoar=/.test(s) && /data-amv=/.test(s), 'editar valor/nome, tirar do ar e mover');
    t.ok(/op === "appLista" \|\| op === "appSalvar"/.test(ler('site-admin.ts')), 'ops no servidor (diretoria/gerência)');
  } },
 ] };

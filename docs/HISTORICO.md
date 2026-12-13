@@ -733,3 +733,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 13/12 — R-324: variações por loja (cadastro, PDV, loja/app, checkout online, baixa por variação no banco). Teste 236.
 - 13/12 — R-325: fotos do app com giro livre, 3 tratamentos, régua visível, capa e Experimentar por foto. Teste 237.
 - 13/12 — R-326/R-327: tratamento editorial (ouro/prata/pedras), pergunta de iluminação, produtos do app em On Line › Produtos (abas Venda/Promoção). Teste 238.
+
+- 13/12 R-328: botões Tirar do ar e Arquivar nos produtos do app (só on line; PDV intacto) + aba Arquivados.

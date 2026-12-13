@@ -144,7 +144,7 @@
 
 <!-- ============ PRODUTOS ============ -->
 <div class="tab-content" id="tab-produtos">
-  <div class="chips" id="subProd" style="margin:0 0 10px"><button class="chip on" data-sub="site">Vitrine do site</button><button class="chip" data-sub="venda">Venda no app</button><button class="chip" data-sub="promocao">Promoção no app</button></div>
+  <div class="chips" id="subProd" style="margin:0 0 10px"><button class="chip on" data-sub="site">Vitrine do site</button><button class="chip" data-sub="venda">Venda no app</button><button class="chip" data-sub="promocao">Promoção no app</button><button class="chip" data-sub="arq">Arquivados</button></div>
   <div id="subApp" class="hide"></div>
   <div id="subSite">
   <div class="page-head">
@@ -377,23 +377,24 @@ async function carregarApp(){
   try{ APPL.lista = (await api('appLista')).lista; renderApp(); }catch(e){ el.innerHTML = htmlErro(e.message); }
 }
 function renderApp(){
-  const el = $('#subApp'), modo = APPL.sub, l = APPL.lista.filter(p=>p.modo===modo);
-  el.innerHTML = `<div class="contagem">${l.length} produto(s) em <b>${modo==='venda'?'Venda':'Promoção'}</b> no app. O valor e o nome valem no app e no balcão; a quantidade do app é só o estoque do Ecommerce. Para marcar outros produtos, use Cadastro › Produtos › editar › Disponível no app.</div>` +
+  const el = $('#subApp'), modo = APPL.sub, arq = modo==='arq', l = APPL.lista.filter(p=>arq ? p.arquivado : (!p.arquivado && p.modo===modo));
+  el.innerHTML = `<div class="contagem">${l.length} produto(s) ${arq?'<b>arquivados</b>':'em <b>'+(modo==='venda'?'Venda':'Promoção')+'</b> no app'}. Tirar do ar e arquivar só param a venda on line e no app — o PDV continua igual. O valor e o nome valem no app e no balcão; a quantidade do app é só o estoque do Ecommerce. Para marcar outros produtos, use Cadastro › Produtos › editar › Disponível no app.</div>` +
   (l.length ? l.map(p=>`<div class="prod" data-app="${escapeHtml(p.id)}">
       ${p.capa ? `<img src="${escapeHtml(p.capa)}" alt="" loading="lazy">` : `<div class="sem">${ic('imagem',22)}</div>`}
       <div><div class="nm">${escapeHtml(p.nomeApp || p.nome)}</div>
-        <div class="sub"><span>${escapeHtml(p.codigo)}</span><span>·</span><span>estoque do app: <b>${p.estoqueApp}</b></span><span class="badge ${p.ativo?'b-ok':'b-off'}">${p.ativo?'ligado':'desligado'}</span>${p.estoqueApp<=0?'<span class="badge b-wait">sem estoque: volta à regra antiga</span>':''}</div>
+        <div class="sub"><span>${escapeHtml(p.codigo)}</span><span>·</span><span>estoque do app: <b>${p.estoqueApp}</b></span><span class="badge ${p.ativo?'b-ok':'b-off'}">${p.ativo?'ligado':'desligado'}</span>${p.noAr&&!p.arquivado?'<span class="badge b-wait">fora do ar</span>':''}${p.arquivado?'<span class="badge b-off">arquivado</span>':''}${p.estoqueApp<=0?'<span class="badge b-wait">sem estoque: volta à regra antiga</span>':''}</div>
         <div class="grid g3" style="margin-top:6px"><div><label class="f">Valor no app (R$)</label><input class="inp" data-av="${escapeHtml(p.id)}" value="${numBR(p.valor)}" inputmode="decimal"></div><div style="grid-column:span 2"><label class="f">Nome no app (opcional)</label><input class="inp" data-an="${escapeHtml(p.id)}" value="${escapeHtml(p.nomeApp)}" placeholder="${escapeHtml(p.nome)}"></div></div></div>
-      <div class="dir"><div class="dir-acoes" style="flex-wrap:wrap"><button class="btn btn-ok btn-sm" data-asv="${escapeHtml(p.id)}">Salvar</button><button class="btn btn-ghost btn-sm" data-atg="${escapeHtml(p.id)}">${p.ativo?'Desligar':'Ligar'}</button><button class="btn btn-ghost btn-sm" data-amv="${escapeHtml(p.id)}">Mover para ${modo==='venda'?'Promoção':'Venda'}</button></div></div>
+      <div class="dir"><div class="dir-acoes" style="flex-wrap:wrap"><button class="btn btn-ok btn-sm" data-asv="${escapeHtml(p.id)}">Salvar</button>${arq?'':`<button class="btn btn-ghost btn-sm" data-anoar="${escapeHtml(p.id)}">${p.noAr?'Voltar ao ar':'Tirar do ar'}</button><button class="btn btn-ghost btn-sm" data-amv="${escapeHtml(p.id)}">Mover para ${modo==='venda'?'Promoção':'Venda'}</button>`}<button class="btn btn-ghost btn-sm" data-aarq="${escapeHtml(p.id)}">${p.arquivado?'Desarquivar':'Arquivar'}</button></div></div>
     </div>`).join('') : htmlVazio('joia','Nada aqui ainda','Marque produtos em Cadastro › Produtos › editar › Disponível no app.'));
 }
-async function appSalvar(id, campos, msg){ try{ const r = await api('appSalvar', { id, ...campos }); const p = APPL.lista.find(x=>x.id===id); if(p){ if(r.appDisp.ativo!==undefined) p.ativo = r.appDisp.ativo!==false; p.modo = r.appDisp.modo==='promocao'?'promocao':'venda'; p.valor = Number(r.appDisp.valor); p.nomeApp = r.appDisp.nome||''; } toast(msg||'Salvo.'); renderApp(); }catch(e){ toast(e.message); } }
+async function appSalvar(id, campos, msg){ try{ const r = await api('appSalvar', { id, ...campos }); const p = APPL.lista.find(x=>x.id===id); if(p){ if(r.appDisp.ativo!==undefined) p.ativo = r.appDisp.ativo!==false; p.modo = r.appDisp.modo==='promocao'?'promocao':'venda'; p.valor = Number(r.appDisp.valor); p.nomeApp = r.appDisp.nome||''; p.noAr = !!r.appDisp.noAr; p.arquivado = !!r.appDisp.arquivado; } toast(msg||'Salvo.'); renderApp(); }catch(e){ toast(e.message); } }
 $('#subProd').addEventListener('click', e=>{ const b = e.target.closest('[data-sub]'); if(!b) return; APPL.sub = b.dataset.sub; $$('#subProd .chip').forEach(c=>c.classList.toggle('on', c===b));
   $('#subSite').classList.toggle('hide', APPL.sub!=='site'); $('#subApp').classList.toggle('hide', APPL.sub==='site'); if(APPL.sub!=='site'){ if(APPL.lista.length) renderApp(); else carregarApp(); } });
 $('#subApp').addEventListener('click', e=>{
-  const sv = e.target.closest('[data-asv]'), tg = e.target.closest('[data-atg]'), mv = e.target.closest('[data-amv]');
+  const sv = e.target.closest('[data-asv]'), na = e.target.closest('[data-anoar]'), ar = e.target.closest('[data-aarq]'), mv = e.target.closest('[data-amv]');
   if(sv){ const id = sv.dataset.asv; appSalvar(id, { valor: $(`[data-av="${id}"]`).value, nome: $(`[data-an="${id}"]`).value }, 'Valor e nome salvos.'); }
-  else if(tg){ const p = APPL.lista.find(x=>x.id===tg.dataset.atg); if(p) appSalvar(p.id, { ativo: !p.ativo }, p.ativo?'Desligado (os dados ficam guardados).':'Ligado.'); }
+  else if(na){ const p = APPL.lista.find(x=>x.id===na.dataset.anoar); if(p) appSalvar(p.id, { noAr: !p.noAr }, p.noAr?'De volta ao ar.':'Fora do ar (o PDV não muda).'); }
+  else if(ar){ const p = APPL.lista.find(x=>x.id===ar.dataset.aarq); if(p) appSalvar(p.id, p.arquivado ? { arquivado:false, noAr:false } : { arquivado:true }, p.arquivado?'Desarquivado.':'Arquivado (o PDV não muda).'); }
   else if(mv){ const p = APPL.lista.find(x=>x.id===mv.dataset.amv); if(p) appSalvar(p.id, { modo: p.modo==='venda'?'promocao':'venda' }, 'Movido.'); }
 });
 function abrirProduto(id){

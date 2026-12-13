@@ -218,13 +218,15 @@ Deno.serve(async (req) => {
       if (op === "appLista") {
         const { data } = await sb.from("produtos_estoque").select("id,payload").not("payload->appDisp->>valor", "is", null).limit(500);
         const lista = (data || []).filter((r: any) => Number(r.payload?.appDisp?.valor) > 0).map((r: any) => { const p = r.payload, a = p.appDisp;
-          return { id: r.id, nome: p.nome || "", codigo: p.codigoInterno || "", precoVenda: p.precoVenda ?? null, estoqueApp: Math.max(0, Math.floor(Number((p.estoquePorLoja || {}).loja_ec) || 0)), capa: fotoUrl((p.fotos || [])[0]), ativo: a.ativo !== false, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor), nomeApp: a.nome || "" }; });
+          return { id: r.id, nome: p.nome || "", codigo: p.codigoInterno || "", precoVenda: p.precoVenda ?? null, estoqueApp: Math.max(0, Math.floor(Number((p.estoquePorLoja || {}).loja_ec) || 0)), capa: fotoUrl((p.fotos || [])[0]), ativo: a.ativo !== false, noAr: !!a.noAr, arquivado: !!a.arquivado, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor), nomeApp: a.nome || "" }; });
         return json({ ok: true, lista });
       }
       const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
       if (!row) return json({ error: "produto não encontrado" }, 404);
       const p = row.payload, a = { ...(p.appDisp || {}) };
       if (typeof body.ativo === "boolean") a.ativo = body.ativo;
+      if (typeof body.noAr === "boolean") a.noAr = body.noAr;   // R-328: só e-commerce/app; o PDV não muda
+      if (typeof body.arquivado === "boolean") { a.arquivado = body.arquivado; if (body.arquivado) a.noAr = true; }
       if (body.modo === "venda" || body.modo === "promocao") a.modo = body.modo;
       if (body.valor !== undefined) { const v = Number(String(body.valor).replace(/\./g, "").replace(",", ".")); if (!(v > 0)) return json({ error: "Informe um valor maior que zero." }, 400); a.valor = Math.round(v * 100) / 100; }
       if (body.nome !== undefined) a.nome = String(body.nome || "").trim().toUpperCase().slice(0, 120);
