@@ -609,6 +609,7 @@ async function processarLembretes(forca = false) {
   const nomeLojaDe = (p: any) => { const it = (p.itens || [])[0] || {}; const id = LOJAS_INDICACAO.includes(it.indicacao) ? it.indicacao : p.loja_id; const l = (cfg.lojas || []).find((x: any) => x.id === id) || {}; return String(l.nomePublico || l.nomeFantasia || l.nome || "Vilaça Joias").replace(/[.]/g, ""); };
   for (const p of lista || []) {
     const pg = p.pagamento || {}; if (pg.refeito) continue;
+    if ((pg.lembretes || {}).parados) continue;   // R-323: lembretes parados (promoção/produto desativado) nunca voltam
     const idade = (Date.now() - new Date(p.created_at).getTime()) / 60000;
     const lem = pg.lembretes || { enviados: {}, pulados: [] };
     const vivo = pg.expiraEm && new Date(pg.expiraEm).getTime() > Date.now() && ["reservado", "aguardando_pagamento"].includes(p.status);   // R-244: pedido retomado com reserva valendo não é cancelado
@@ -641,6 +642,8 @@ async function processarLembretes(forca = false) {
     const passo = Math.max(...vencidos);
     if (!carregou) { carregou = true; promo = await promoAtiva(); if (promo) { const s = await saldos(promo, await lojasHabilitadas(pc)); restam = s.restam; } }
     const it = (p.itens || [])[0] || {};
+    // R-323: promoção desativada, encerrada ou outra no lugar (produto desativado por qualquer motivo) → PARA os lembretes de pagamento deste pedido, para sempre
+    if (!promo || it.promoId !== promo.id) { await admin.from("site_pedidos").update({ pagamento: { ...pg, lembretes: { ...lem, parados: new Date().toISOString() } } }).eq("id", p.id); continue; }
     const semPeca = !promo || it.promoId !== promo.id || restam <= 0;
     const ainda = pg.expiraEm && new Date(pg.expiraEm).getTime() > Date.now() && ["reservado", "aguardando_pagamento"].includes(p.status);
     // reserva ainda valendo: lembra de pagar; reserva vencida: só vale lembrar se ainda há peça (continuar o mesmo pedido)
