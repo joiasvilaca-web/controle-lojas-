@@ -12,6 +12,7 @@ const CORS = {
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const num = (v: any) => { const n = Number(v); return isFinite(n) ? n : 0; };
 const LOJA_REFORMA = "loja_rj";
+const LOJA_EC = "loja_ec";   // R-322: a quantidade do app é o estoque do Ecommerce
 const CAMPOS = ["site", "nome", "categoriaId", "subcategoriaId", "estoquePorLoja", "fotos", "precoVenda", "numerosAro", "codigoInterno", "vendavel", "promocao", "appDisp"];
 const SELECT = "id,updated_at," + CAMPOS.map((c) => `${c}:payload->${c}`).join(",");
 const slugify = (s: string) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -40,7 +41,7 @@ async function produtos() {
 function appValido(p: any) {
   const a = p.appDisp; if (!a || a.ativo !== true || !(num(a.valor) > 0)) return null;
   const est = p.estoquePorLoja || {};
-  return Object.keys(est).filter((l) => l !== LOJA_REFORMA).reduce((x, l) => x + num(est[l]), 0) > 0 ? a : null;
+  return Math.floor(num(est[LOJA_EC])) > 0 ? a : null;
 }
 // Vilaça: qualquer peça publicada e vendável que não seja só da Reforma Joias (R-267: Reforma fica fora).
 function visivel(p: any) {
@@ -71,8 +72,9 @@ function montar(row: any, ctx: any, completo = false) {
   const p = row.payload, s = p.site || {};
   const cat = ctx.cats.find((c: any) => c.id === p.categoriaId);
   const est = p.estoquePorLoja || {};
-  const reservado = (ctx.res as any[]).filter((r) => r.produto_id === row.id && r.loja_id !== LOJA_REFORMA).reduce((a, r) => a + num(r.quantidade), 0);
-  const estoque = Object.keys(est).filter((l) => l !== LOJA_REFORMA).reduce((a, l) => a + Math.floor(num(est[l])), 0);
+  const apx = appValido(p);   // R-322: marcada no app → só conta o estoque do Ecommerce
+  const reservado = (ctx.res as any[]).filter((r) => r.produto_id === row.id && (apx ? r.loja_id === LOJA_EC : r.loja_id !== LOJA_REFORMA)).reduce((a, r) => a + num(r.quantidade), 0);
+  const estoque = apx ? Math.floor(num(est[LOJA_EC])) : Object.keys(est).filter((l) => l !== LOJA_REFORMA).reduce((a, l) => a + Math.floor(num(est[l])), 0);
   const livre = estoque - reservado;
   const fotos = (s.fotos && s.fotos.length ? s.fotos : p.fotos || []).filter((f: any) => typeof f === "string" || (f.tipo !== "video" && !f.ocultarSite)).map((f: any) => (typeof f === "string" ? f : f.siteUrl || f.driveUrl || f.url)).filter(Boolean);
   const ap = appValido(p);   // R-319
