@@ -22,7 +22,8 @@ async function percorrer(c, nivel) {
       if (sub === 'outraloja') continue;   // abre uma janelinha (não uma tela); coberto no teste 08
       await abrirModulo(p, rot);
       const antes = p.errosJs.length;
-      const f = await abrirSub(p, sub, /./);
+      const t0 = Date.now(); const f = await abrirSub(p, sub, /./); const ms = Date.now() - t0;
+      c.t.aviso('TEMPO ' + nivel + ' ' + rot + ' > ' + sub + ': ' + ms + ' ms');
       const txt = f ? await f.evaluate(() => document.body ? document.body.innerText.trim().length : 0).catch(() => 0) : 0;
       c.t.ok(!!f && txt > 20, nivel + ' › ' + rot + ' › ' + sub + ': abre' + (f ? ' (' + f.url().replace(/^https:\/\/[^/]+\//, '').slice(0, 40) + ')' : ' — NÃO ABRIU'));
       c.t.ok(p.errosJs.length === antes, nivel + ' › ' + rot + ' › ' + sub + ': sem erro de JavaScript' + (p.errosJs.length > antes ? ': ' + p.errosJs.slice(antes).join(' / ').slice(0, 160) : ''));
