@@ -741,3 +741,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 13/12 R-332: ícones desenhados (SVG) nos cards de categoria da página do cliente.
 - 13/12 R-333: editor único do produto no app (venda/promo, valor, apelido, Ecommerce, variações, fotos, capa, Experimentar tratado, enquadrar, arquivar), aberto do Cadastro, On Line e Produtos do App; idioma no rastreio dos Correios.
 - 13/12 R-334: cadastro recarrega o que o editor do app mudou ao fechar (evita regravar estoque/valor antigos).
+- 13/12 R-335: 5 funções SECURITY DEFINER fechadas ao público (só service_role) + RLS no backup de promo (produção e teste). Fase 1 da "tapa geral": testes ponta a ponta em `tests/e2e/` (branch `fase1-testes`).
