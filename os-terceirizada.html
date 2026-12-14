@@ -95,12 +95,23 @@ async function carregarLotes(){
     const r = await api('lotes', { status:'abertos' });
     if(!r.lotes.length){ el.innerHTML = '<div class="empty"><b>Nenhum lote em andamento.</b><br>Toque em ENVIAR para abrir um lote.</div>'; return; }
     el.innerHTML = r.lotes.map(cartaoLote).join('');
+    carregarRastros(r.lotes);
   }catch(e){ el.innerHTML = '<div class="empty">Não foi possível carregar: '+esc(e.message)+'</div>'; }
+}
+/** R-345: status dos Correios (ida e reversa) nos lotes que já têm etiqueta — "Etiqueta emitida" não é postado */
+function linhaRastro(rotulo, x){ if(!x) return ''; const d = x.em ? ' · '+dataBR(x.em) : ''; return '<div class="small"><b>'+rotulo+' '+esc(x.codigo)+':</b> <span class="st '+(x.entregue?'st-recebido':(x.postado?'st-despachado':''))+'">'+esc(x.status)+'</span>'+esc(d)+(x.local?' · '+esc(x.local):'')+'</div>'; }
+async function carregarRastros(lotes){
+  for(const l of lotes){
+    if(!((l.etiqueta&&l.etiqueta.codigo)||(l.terc_reverso&&l.terc_reverso.codigo))) continue;
+    const el = document.querySelector('[data-rastro="'+l.id+'"]'); if(!el) continue;
+    try{ const r = await api('loteRastreio', { loteId:l.id }); el.innerHTML = linhaRastro('Ida', r.ida) + linhaRastro('Volta', r.reversa); }catch(e){ el.innerHTML = '<div class="muted small">Status dos Correios indisponível agora.</div>'; }
+  }
 }
 function cartaoLote(l){
   const pend = l.itens.filter(i=>i.status!=='recebido').length;
   return `<div class="card"><div class="lote-cab"><div><b>${esc(l.codigo||'')}</b> · ${esc(l.terceirizado||'')} <span class="st st-${esc(l.status)}">${NOME_LOTE[l.status]||esc(l.status)}</span><div class="muted small">Aberto em ${dataBR(l.criado_em)} por ${esc(l.criado_por||'')} · ${l.itens.length} via(s), ${pend} com o terceirizado</div></div>
   <div class="acoes">${l.status==='aberto'?`<button class="btn btn-sm" data-abrir="${esc(l.id)}">Abrir lote</button>`:''}<button class="btn btn-sm" data-link="${esc(l.id)}">Link do terceirizado</button>${l.etiqueta&&l.etiqueta.codigo?`<button class="btn btn-sm" data-etq="${esc(l.id)}" data-lado="nossa">Etiqueta ${esc(l.etiqueta.codigo)}</button>`:''}${l.terc_reverso&&l.terc_reverso.codigo?`<button class="btn btn-sm" data-etq="${esc(l.id)}" data-lado="reverso">Código reverso ${esc(l.terc_reverso.codigo)}</button>`:''}</div></div>
+  ${(l.etiqueta&&l.etiqueta.codigo)||(l.terc_reverso&&l.terc_reverso.codigo)?`<div data-rastro="${esc(l.id)}" style="margin:6px 0"><span class="muted small">Consultando os Correios…</span></div>`:''}
   ${l.entrega==='maos'&&l.status!=='aberto'?'<div class="muted small"><b>Entrega em mãos</b> — disponível para retirada.</div>':''}${l.terc_status==='despachado'?`<div class="muted small"><b>Terceirizado despachou</b> (${l.terc_entrega==='maos'?'entregar em mãos / disponível para retirada':'pelos Correios'}).</div>`:''}
   ${l.itens.map(i=>`<div class="item"><div class="txt"><b>${esc(i.codigo||'')}</b>${i.retorno?' <span class="st tag-ret">RETORNO</span>':''}${i.status==='recebido'?' <span class="st st-recebido">RECEBIDA</span>':(i.status==='pronto'?' <span class="st st-despachado">PRONTO RETORNANDO FÁBRICA</span>':'')}${i.valor!=null&&INIT.podeValores?' <span class="st">'+brl(i.valor)+'</span>':''}${i.info_terc?'<div class="small"><b>Fábrica:</b> '+esc(i.info_terc)+'</div>':''}<br>${esc(i.texto||'')}</div></div>`).join('')}</div>`;
 }
@@ -190,26 +201,30 @@ function telaLote(){
     box.appendChild(x); document.getElementById('lkLote').addEventListener('click', async ()=>{ try{ await mostrarLink(await api('linkLote', { loteId:LOTE.id })); }catch(e){ toast(e.message, 4500); } });
   }
 }
-/** R-317: imprime o lote — uma via resumida por item (número da via, observação interna da oficina e data prevista de entrega) */
+/** R-345: imprime o lote em CUPOM térmico (80 mm): todas as vias do lote de uma vez, cada uma com o código, a observação da oficina e a data prevista de entrega */
 async function imprimirLote(){
   try{
     const r = await api('lotePrint', { loteId:LOTE.id });
     if(!r.itens.length){ toast('O lote está vazio.'); return; }
     const dia = iso=>{ const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso||''); return m ? m[3]+'/'+m[2]+'/'+m[1] : '—'; };
     const w = window.open('', '_blank'); if(!w){ toast('Permita pop-ups para imprimir.', 4500); return; }
-    w.document.write('<!doctype html><meta charset="utf-8"><title>Lote '+esc(r.lote.codigo)+'</title><style>body{font-family:Arial,sans-serif;margin:0}.v{page-break-after:always;padding:18px;border-bottom:2px dashed #999}.v:last-child{page-break-after:auto}h1{font-size:34px;margin:0}h2{font-size:14px;margin:12px 0 2px;color:#555;text-transform:uppercase}.t{font-size:18px;white-space:pre-wrap}.d{font-size:24px;font-weight:700}.s{font-size:13px;color:#555}</style>'
-      + r.itens.map((i,k)=>'<div class="v"><div class="s">LOTE '+esc(r.lote.codigo)+' · '+esc(r.lote.terceirizado)+' · via '+(k+1)+' de '+r.itens.length+'</div><h1>'+esc(i.codigo)+(i.retorno?' <small>(RETORNO)</small>':'')+'</h1><h2>Observação da oficina</h2><div class="t">'+esc(i.texto)+'</div><h2>Data prevista de entrega</h2><div class="d">'+esc(dia(i.entregaAte))+'</div></div>').join(''));
+    const css = '@page{size:80mm auto;margin:0}html{background:#fff}body{margin:0;width:72mm;padding:2mm 4mm;font-family:Arial,Helvetica,sans-serif;color:#000}.v{padding:3mm 0 4mm;border-bottom:1.5px dashed #000;page-break-inside:avoid}.v:last-child{border-bottom:0}.c{font-size:30px;font-weight:800;letter-spacing:.02em;line-height:1.05}.s{font-size:11px;margin-bottom:2mm}.h{font-size:11px;font-weight:700;text-transform:uppercase;margin:3mm 0 .5mm}.t{font-size:14px;white-space:pre-wrap;word-break:break-word}.d{font-size:20px;font-weight:800}.cab{text-align:center;font-size:13px;font-weight:700;padding-bottom:2mm;border-bottom:1.5px solid #000;margin-bottom:1mm}';
+    w.document.write('<!doctype html><meta charset="utf-8"><title>Lote '+esc(r.lote.codigo)+'</title><style>'+css+'</style><div class="cab">LOTE '+esc(r.lote.codigo)+'<br>'+esc(r.lote.terceirizado)+' · '+r.itens.length+' via(s)</div>'
+      + r.itens.map((i,k)=>'<div class="v"><div class="s">via '+(k+1)+' de '+r.itens.length+'</div><div class="c">'+esc(i.codigo)+(i.retorno?' (RETORNO)':'')+'</div><div class="h">Observação da oficina</div><div class="t">'+esc(i.texto||'—')+'</div><div class="h">Data prevista de entrega</div><div class="d">'+esc(dia(i.entregaAte))+'</div></div>').join(''));
     w.document.close(); setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 400);
   }catch(e){ toast(e.message, 5000); }
 }
 function telaDespacho(){
+  const tc = (INIT.terceirizados||[]).find(x=>x.id===LOTE.terceirizado_id) || {}; const cidTerc = tc.cidade || '';
+  const padraoMaos = String(cidTerc).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase() === 'juiz de fora';   // R-345
   const c = (id, lab, val)=>`<div class="field"><label for="${id}">${lab}</label><input id="${id}" value="${val}" inputmode="decimal"></div>`;
   abrirModal(`<h2>DESPACHAR LOTE ${esc(LOTE.codigo||'')}</h2>
   <div class="muted small">Depois de despachar o lote trava. Escolha como ele segue para ${esc(LOTE.terceirizado||'')}.</div>
   <div class="field"><label for="dPeso">Peso das peças (g) — usado no seguro (metade do peso × ouro 18k Balcão do dia)</label><input id="dPeso" inputmode="decimal" placeholder="ex.: 12,5"></div>
   <div class="grid">${c('dCxPeso','Caixa: peso (g)','300')}${c('dCxAlt','Altura (cm)','6')}${c('dCxLar','Largura (cm)','11')}${c('dCxCom','Comprimento (cm)','16')}</div>
   <div class="muted small">Etiqueta: remetente Vilaça Ecommerce, serviço mais barato dos Correios, declaração de conteúdo "serviço / reparos de peças".</div>
-  <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="dVolta">Voltar</button><button class="btn" id="dMaos">ENTREGAR EM MÃOS</button><button class="btn btn-accent" id="dEtq">GERAR ETIQUETA</button></div>`);
+  <div class="muted small" style="margin-top:6px"><b>${padraoMaos?'Terceirizado de Juiz de Fora: o padrão é ENTREGAR EM MÃOS.':'Terceirizado de fora de Juiz de Fora ('+esc(cidTerc||'cidade não informada')+'): o padrão é enviar pelos CORREIOS.'}</b></div>
+  <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="dVolta">Voltar</button><button class="btn ${padraoMaos?'btn-accent':''}" id="dMaos">ENTREGAR EM MÃOS</button><button class="btn ${padraoMaos?'':'btn-accent'}" id="dEtq">GERAR ETIQUETA</button></div>`);
   const g = id=>document.getElementById(id).value;
   document.getElementById('dVolta').addEventListener('click', telaLote);
   document.getElementById('dMaos').addEventListener('click', async ()=>{
@@ -350,13 +365,27 @@ document.getElementById('btnTerc').addEventListener('click', ()=> telaTerc());
 async function telaTerc(){
   const ts = INIT.terceirizados||[]; let R = { devendo:{}, pagamentos:[] };
   try{ R = await api('resumoTerceirizados'); }catch(e){}
-  abrirModal(`<h2>TERCEIRIZADOS</h2><div class="acoes" style="margin:8px 0"><button class="btn btn-accent" id="tNovo">+ Criar</button></div>
+  abrirModal(`<h2>TERCEIRIZADOS</h2><div class="acoes" style="margin:8px 0"><button class="btn btn-accent" id="tNovo">+ Criar</button><button class="btn" id="tLinkCad">Link de cadastro</button></div>
   ${ts.length?ts.map(t=>{ const d = R.devendo[t.id]; return `<div class="item"><div class="txt"><b>${esc(t.nome)}</b>${t.apelido?' ('+esc(t.apelido)+')':''} ${t.ativo?'':'<span class="st st-recebido">INATIVO</span>'}<br><span class="muted small">${esc(t.telefone||'')} · ${esc([t.rua,t.numero,t.bairro,t.cidade,t.uf].filter(Boolean).join(', '))}${t.pix?' · Pix: '+esc(t.pix):''}</span>
   ${d?`<div style="margin-top:6px"><b>A pagar: ${brl(d.total)}</b> <span class="muted small">(${d.itens.length} serviço(s))</span>${d.itens.map(i=>`<div class="small">${esc(i.codigo)}${i.retorno?' · RETORNO':''} · ${esc(i.lote)} · <b>${brl(i.valor)}</b> <button class="btn btn-sm" data-iv="${esc(i.id)}" data-vv="${i.valor}">Editar valor</button></div>`).join('')}</div>`:'<div class="muted small">Nada a pagar.</div>'}</div>
   <div class="acoes">${d&&INIT.podePagar?`<button class="btn btn-sm btn-accent" data-pg="${esc(t.id)}" data-pt="${d.total}" data-pn="${esc(t.nome)}">PAGAR</button>`:''}<button class="btn btn-sm" data-te="${esc(t.id)}">Editar</button></div></div>`; }).join(''):'<div class="empty">Nenhum terceirizado cadastrado.</div>'}
   ${R.pagamentos.length?`<h3 style="margin-top:14px">Pagamentos feitos</h3>${R.pagamentos.slice(0,30).map(p=>`<div class="small">${dataBR(p.pago_em)} · ${esc((ts.find(x=>x.id===p.terceirizado_id)||{}).nome||'')} · <b>${brl(p.valor)}</b> · ${(p.itens||[]).length} serviço(s)</div>`).join('')}`:''}
   <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="fecharModal()">Fechar</button></div>`);
   document.getElementById('tNovo').addEventListener('click', ()=>formTerc(null));
+  document.getElementById('tLinkCad').addEventListener('click', async ev=>{   // R-345: o terceirizado preenche o próprio cadastro (link de uso único, 7 dias)
+    const b = ev.target; b.disabled = true;
+    try{
+      const r = await api('cadastroLinkCriar'); const msg = 'Olá! Para cadastrar seus dados na Vilaça Joias, preencha por este link (vale 7 dias e só pode ser usado uma vez): ' + r.url;
+      try{ await navigator.clipboard.writeText(r.url); }catch(e){}
+      const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex';
+      o.innerHTML = '<div class="modal-box"><h2>Link de cadastro</h2><div class="muted small">Envie ao terceirizado. Depois de salvar, o link deixa de funcionar e ele não acessa mais o cadastro.</div><div class="field"><input readonly value="'+esc(r.url)+'" onclick="this.select()"></div><div class="acoes" style="justify-content:flex-end"><button class="btn" id="lcCopia">Copiar</button><button class="btn btn-accent" id="lcZap">Compartilhar</button><button class="btn" id="lcFecha">Fechar</button></div></div>';
+      document.body.appendChild(o);
+      o.querySelector('#lcCopia').addEventListener('click', async ()=>{ try{ await navigator.clipboard.writeText(r.url); toast('Link copiado.'); }catch(e){ toast('Selecione e copie o link.'); } });
+      o.querySelector('#lcZap').addEventListener('click', async ()=>{ if(navigator.share){ try{ await navigator.share({ text: msg }); return; }catch(e){ if(e&&e.name==='AbortError') return; } } window.open('https://wa.me/?text='+encodeURIComponent(msg), '_blank', 'noopener'); });
+      o.querySelector('#lcFecha').addEventListener('click', ()=>o.remove());
+    }catch(e){ toast(e.message, 5000); }
+    b.disabled = false;
+  });
   box.querySelectorAll('[data-te]').forEach(b=>b.addEventListener('click', ()=>formTerc(ts.find(x=>x.id===b.dataset.te))));
   box.querySelectorAll('[data-iv]').forEach(b=>b.addEventListener('click', async ()=>{
     const v = prompt('Novo valor (R$):', String(b.dataset.vv).replace('.',',')); if(v===null) return;

@@ -58,6 +58,9 @@ const hojeBR = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America
 const pesoNum = (v: unknown) => { const n = dinheiro(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 10000) / 10000 : 0; };
 const fotosDe = (arr: any) => (Array.isArray(arr) ? arr : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter((u: any) => typeof u === "string" && /^(https:\/\/|data:image\/)/.test(u)).slice(0, 8);
 const diaAntes = (iso: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); if (!m) return ""; return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]) - 86400e3).toISOString().slice(0, 10); };
+const ERRO_CADASTRO = "Este link de cadastro não vale mais. Peça um novo à Vilaça.";
+const sha256hex = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).map((x) => x.toString(16).padStart(2, "0")).join("");
+function cpfValido(c: string) { if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false; for (const n of [9, 10]) { let s = 0; for (let i = 0; i < n; i++) s += Number(c[i]) * (n + 1 - i); if (((s * 10) % 11) % 10 !== Number(c[n])) return false; } return true; }
 const novoToken = () => Array.from(crypto.getRandomValues(new Uint8Array(20))).map((x) => x.toString(16).padStart(2, "0")).join("");
 
 /** cartão da via para quem é de fora (igual ao link da fábrica, R-311): nada de valores, pagamento, cliente, telefone, CPF ou vendedora */
@@ -76,7 +79,7 @@ async function acessoLink(token: string) {
   if (!/^[a-f0-9]{40}$/.test(token)) return null;
   const { data: link } = await admin.from("terc_links").select("*").eq("token", token).maybeSingle();
   if (!link || link.revogado) return null;
-  const { data: terc } = await admin.from("terceirizados").select("id,nome,apelido,telefone,ativo").eq("id", link.terceirizado_id).maybeSingle();
+  const { data: terc } = await admin.from("terceirizados").select("id,nome,apelido,telefone,ativo,cidade").eq("id", link.terceirizado_id).maybeSingle();
   return terc ? { link, terc } : null;
 }
 const ERRO_LINK = "Link inválido ou desativado. Peça um novo à Vilaça Joias.";
@@ -152,6 +155,12 @@ const lojaEcommerce = (config: any) => {
   return ls.find((x: any) => x.id === "loja_ec") || ls.find((x: any) => /ECOMMERCE/i.test(String(x.nome || ""))) || {};
 };
 const parteLoja = (l: any) => { const tel = so(l.telefone); return { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } }; };
+/** R-345: Juiz de Fora (sem acento/caixa) = entrega em mãos; qualquer outra cidade = Correios */
+const ehJuizDeFora = (cidade: unknown) => String(cidade ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase() === "juiz de fora";
+const padraoEntregaDe = (cidade: unknown) => (ehJuizDeFora(cidade) ? "maos" : "correios");
+/** R-345: a devolução (reversa) SEMPRE chega ao Ecommerce: Rua Halfeld, 640 – 1º andar, Centro, Juiz de Fora/MG, CEP 36010-002 (a loja mudou em 14/12/2026) */
+const DESTINO_REVERSA = { endereco: "RUA HALFELD", numero: "640", complemento: "1º ANDAR", bairro: "CENTRO", cidade: "Juiz de Fora", estado: "MG", cep: "36010002" };
+const lojaReversa = (loja: any) => ({ ...loja, ...DESTINO_REVERSA });
 const parteTerc = (t: any) => { const tel = so(t.telefone); return { nome: t.nome, cpfCnpj: so(t.cpf), dddCelular: tel.slice(0, 2), celular: tel.slice(2), endereco: { cep: so(t.cep), logradouro: t.rua, numero: t.numero, complemento: t.complemento || "", bairro: t.bairro, cidade: t.cidade, uf: t.uf } }; };
 /** pré-postagem com DECLARAÇÃO DE CONTEÚDO (sem nota): sempre "SERVIÇO / REPAROS DE PEÇAS", com valor declarado (seguro) */
 async function criarPrePostagem(remetente: any, destinatario: any, servico: any, caixa: any, seguro: number, qtd: number) {
@@ -213,6 +222,33 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return erro("method not allowed", 405);
   let b: any; try { b = await req.json(); } catch { return erro("json inválido"); }
   try {
+    // ===== R-345: cadastro do terceirizado POR LINK (uso único, 7 dias). Só CRIA cadastro novo; nunca lê nem altera cadastro existente. =====
+    if (b.op === "cadastroVer" || b.op === "cadastroSalvar") {
+      const tok = String(b.token || ""); if (!/^[a-f0-9]{40}$/.test(tok)) return erro(ERRO_CADASTRO, 404);
+      const th = await sha256hex("cad|" + tok);
+      const { data: lk } = await admin.from("terc_cadastro_links").select("*").eq("token_hash", th).maybeSingle();
+      if (!lk || lk.usado || new Date(lk.expira_em).getTime() < Date.now() || (lk.tentativas || 0) >= 10) return erro(ERRO_CADASTRO, 404);
+      if (b.op === "cadastroVer") return json({ ok: true, valido: true });
+      const pc = b.params || {};
+      await admin.from("terc_cadastro_links").update({ tentativas: (lk.tentativas || 0) + 1 }).eq("token_hash", th);
+      const nome = texto(pc.nome, 120).toUpperCase(); if (nome.split(/\s+/).filter(Boolean).length < 2) return erro("Informe o nome completo.");
+      const cpf = digitos(pc.cpf, 11); if (!cpfValido(cpf)) return erro("CPF inválido. Confira os 11 números.");
+      const tel = digitos(pc.telefone, 11); if (tel.length !== 11 || tel[2] !== "9") return erro("Celular inválido: DDD + 9 + 8 números (11 no total).");
+      const cep = digitos(pc.cep, 8); if (cep.length !== 8) return erro("Informe o CEP completo (8 números).");
+      const rua = texto(pc.rua, 160).toUpperCase(), numero = texto(pc.numero, 20).toUpperCase(), bairro = texto(pc.bairro, 80).toUpperCase(), cidade = texto(pc.cidade, 80).toUpperCase(), uf = texto(pc.uf, 2).toUpperCase();
+      if (!rua || !numero || !bairro || !cidade || uf.length !== 2) return erro("Informe o endereço completo: rua, número, bairro, cidade e UF.");
+      const { data: igual } = await admin.from("terceirizados").select("id").or("cpf.eq." + cpf + ",telefone.eq." + tel).limit(1);
+      if (igual && igual.length) return erro("Já existe um cadastro com este CPF ou celular. Fale com a Vilaça.");
+      // usa o link ANTES de gravar (atômico): duas abas não criam dois cadastros
+      const { data: usou } = await admin.from("terc_cadastro_links").update({ usado: true, usado_em: new Date().toISOString() }).eq("token_hash", th).eq("usado", false).select("token_hash");
+      if (!usou || !usou.length) return erro(ERRO_CADASTRO, 404);
+      const novo = rid("terc");
+      const { error: ei } = await admin.from("terceirizados").insert({ id: novo, criado_por: "LINK DE CADASTRO", nome, telefone: tel, cep, rua, numero, complemento: texto(pc.complemento, 80).toUpperCase(), bairro, cidade, uf, apelido: "", cpf, pix: texto(pc.pix, 140), ativo: true, origem: "link" });
+      if (ei) { await admin.from("terc_cadastro_links").update({ usado: false, usado_em: null }).eq("token_hash", th); console.error("cadastro terceirizado", String(ei.message || ei).slice(0, 80)); return erro("Não foi possível salvar agora. Tente de novo em instantes.", 500); }
+      await admin.from("terc_cadastro_links").update({ terceirizado_id: novo }).eq("token_hash", th);
+      return json({ ok: true });
+    }
+
     // ===== R-313: ops PÚBLICAS do terceirizado (link com token de 40 hex; nunca valores da via, cliente, CPF ou Pix) =====
     if (String(b.op || "").startsWith("t") && b.token) {
       const ac = await acessoLink(String(b.token));
@@ -256,7 +292,7 @@ Deno.serve(async (req: Request) => {
           itens.push({ entregaAte: (via && (via as any).entregaAte) || await entregaAteDe(it.os_id, it.tipo_via), id: it.id, codigo: it.codigo, retorno: !!it.retorno, status: it.status, valor: it.valor, infoTerc: it.info_terc || "", textoNosso: it.texto, fotosNossas: fotosDe(it.fotos), via });
         }
         const rev = l.terc_reverso || null;
-        return json({ ok: true, terceirizado: nomeT, lote: { codigo: l.codigo, status: l.status, tercStatus: pend.length ? "" : "despachado", tercEntrega: l.terc_entrega, reverso: rev ? { codigo: rev.codigo } : null }, itens });
+        return json({ ok: true, terceirizado: nomeT, padraoEntrega: padraoEntregaDe(terc.cidade), lote: { codigo: l.codigo, status: l.status, tercStatus: pend.length ? "" : "despachado", tercEntrega: l.terc_entrega, reverso: rev ? { codigo: rev.codigo } : null }, itens });
       }
       const { l, its, pend } = await carregarLoteT();
       if (!l) return erro(ERRO_LINK, 404);
@@ -306,7 +342,7 @@ Deno.serve(async (req: Request) => {
         let reverso: any = null;
         if (entrega === "correios") {
           const config = (await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle()).data?.payload || {};
-          const loja = lojaEcommerce(config);
+          const loja = lojaReversa(lojaEcommerce(config));   // R-345: destino fixo da reversa
           const caixa = await caixaDe({});
           const peso = pend.reduce((x: number, y: any) => x + (Number(y.peso_g) || 0), 0);
           const seguro = pend.reduce((x: number, y: any) => x + (Number(y.seguro) || 0), 0) || calcSeguro(peso || 10, await ouro18kDoDia(config));
@@ -367,6 +403,35 @@ Deno.serve(async (req: Request) => {
       const { data: ts } = await admin.from("terceirizados").select("*").order("nome", { ascending: true });
       const terceirizados = (ts || []).map((t: any) => podeValores ? t : { id: t.id, nome: t.nome, ativo: t.ativo });
       return json({ ok: true, nivel, podeValores, podePagar, quem, terceirizados });
+    }
+
+    if (op === "cadastroLinkCriar") {
+      if (!podeValores) return erro("Só a diretoria e a oficina geram o link de cadastro.", 403);
+      const tok = novoToken(); const agora = Date.now();
+      const { error } = await admin.from("terc_cadastro_links").insert({ token_hash: await sha256hex("cad|" + tok), criado_por: quem, expira_em: new Date(agora + 7 * 86400e3).toISOString() });
+      if (error) throw error;
+      const base = String(Deno.env.get("SUPABASE_URL") || "").includes("mpgkvstzigeaimuynpxc") ? "https://teste.vilaca.app" : "https://vilaca.app";
+      return json({ ok: true, url: base + "/terc-cadastro.html?t=" + tok, validoAte: new Date(agora + 7 * 86400e3).toISOString() });
+    }
+
+    if (op === "loteRastreio") {   // R-345: status dos Correios das etiquetas (ida e reversa) do lote — "Etiqueta emitida" NÃO é postado (R-343)
+      const lote = await carregarLote(texto(p.loteId, 80));
+      if (!lote) return erro("Lote não encontrado.", 404);
+      const ver = async (codigo: string) => {
+        if (!codigo) return null;
+        try {
+          const tk = await correiosToken();
+          const r = await fetch("https://api.correios.com.br/srorastro/v1/objetos/" + encodeURIComponent(codigo) + "?resultado=T", { headers: { Authorization: "Bearer " + tk, Accept: "application/json", "Accept-Language": "pt-BR" }, signal: AbortSignal.timeout(15000) });
+          const j: any = await r.json().catch(() => ({})); if (!r.ok) throw new Error("Correios " + r.status);
+          const ev = (((j.objetos || [])[0] || {}).eventos || []).map((e: any) => ({ em: e.dtHrCriado, descricao: String(e.descricao || ""), local: e.unidade && e.unidade.endereco ? (e.unidade.endereco.cidade + "/" + e.unidade.endereco.uf) : "" }));
+          const reais = ev.filter((e: any) => !/etiqueta emitida|pr[ée]-?postagem|aguardando postagem/i.test(e.descricao));
+          const u = reais[0] || null;   // a API devolve do mais novo para o mais antigo
+          return { codigo, status: u ? u.descricao : "Etiqueta emitida — aguardando postagem", em: u ? u.em : null, local: u ? u.local : "", postado: reais.length > 0, entregue: reais.some((e: any) => /entregue ao destinat/i.test(e.descricao)) };
+        } catch (e) { return { codigo, status: "Não consegui consultar agora", em: null, local: "", postado: false, entregue: false, erro: true }; }
+      };
+      const ida = lote.etiqueta && lote.etiqueta.codigo ? await ver(String(lote.etiqueta.codigo)) : null;
+      const reversa = lote.terc_reverso && lote.terc_reverso.codigo ? await ver(String(lote.terc_reverso.codigo)) : null;
+      return json({ ok: true, ida, reversa });
     }
 
     if (op === "terceirizadoSalvar") {

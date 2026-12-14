@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#3A0E21">
+<title>Cadastro · Vilaça Joias</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+/* R-345: cadastro do terceirizado por link (uso único). Só cria; não mostra nem edita nada existente. */
+*{box-sizing:border-box}
+body{margin:0;background:#F1E8D8;color:#2B1A22;font:400 16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:14px 14px 40px}
+.topo{background:linear-gradient(180deg,#7A2147,#3A0E21);color:#FFF6E6;border-radius:18px;padding:14px 16px}
+.topo small{display:block;color:#F2D588;letter-spacing:.14em;font-size:11px;font-weight:700}
+.topo b{font-size:22px}
+.cx{background:#FFFDF8;border:1px solid #E3D5BC;border-radius:18px;padding:14px 16px;margin-top:12px}
+label{display:block;font-size:13px;font-weight:700;color:#5A1633;margin:10px 0 4px}
+input{font:inherit;width:100%;padding:11px;border:1.5px solid #D9C79F;border-radius:10px;background:#fff}
+.l2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 16px;background:#5A1633;color:#FFF6E6;cursor:pointer;width:100%;margin-top:16px}
+button:disabled{opacity:.5}
+.msg{text-align:center;padding:50px 20px;color:#6A5560}.msg b{display:block;font-size:20px;color:#5A1633;margin-bottom:6px}
+.err{background:#FBE3E3;border:1px solid #D99;color:#7A1C1C;border-radius:10px;padding:10px;margin-top:12px;display:none}
+.mut{color:#6A5560;font-size:14px}
+</style>
+<script src="/supabase-config.js"></script>
+</head>
+<body>
+<div class="wrap">
+<div class="topo"><small>VILAÇA JOIAS</small><b>Seu cadastro</b></div>
+<div id="app"><div class="msg">Carregando…</div></div>
+</div>
+<script>
+(function(){
+  var T = new URLSearchParams(location.search).get('t') || '';
+  var app = document.getElementById('app');
+  function api(op, params){
+    return fetch(window.SUPABASE_URL + '/functions/v1/terceirizada-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer ' + window.SUPABASE_ANON_KEY }, body:JSON.stringify({ op:op, token:T, params:params || {} }) })
+      .then(function(r){ return r.json().then(function(j){ if(!r.ok || (j && j.error)) throw new Error((j && j.error) || 'Erro'); return j; }); });
+  }
+  function so(s){ return String(s || '').replace(/\D/g, ''); }
+  function morto(t){ app.innerHTML = '<div class="msg"><b>' + (t || 'Link indisponível') + '</b>Peça um novo link para a Vilaça.</div>'; }
+  function form(){
+    app.innerHTML = '<div class="cx"><p class="mut" style="margin:0">Preencha seus dados uma única vez. Depois de enviar, este link deixa de funcionar.</p>' +
+      '<label for="nome">Nome completo</label><input id="nome" autocomplete="name" maxlength="120">' +
+      '<div class="l2"><div><label for="cpf">CPF</label><input id="cpf" inputmode="numeric" maxlength="14" autocomplete="off"></div>' +
+      '<div><label for="tel">Celular (com DDD)</label><input id="tel" inputmode="tel" maxlength="15" autocomplete="tel"></div></div>' +
+      '<label for="cep">CEP</label><input id="cep" inputmode="numeric" maxlength="9" autocomplete="postal-code">' +
+      '<label for="rua">Rua</label><input id="rua" maxlength="160">' +
+      '<div class="l2"><div><label for="num">Número</label><input id="num" maxlength="20"></div><div><label for="comp">Complemento</label><input id="comp" maxlength="80"></div></div>' +
+      '<label for="bai">Bairro</label><input id="bai" maxlength="80">' +
+      '<div class="l2"><div><label for="cid">Cidade</label><input id="cid" maxlength="80"></div><div><label for="uf">UF</label><input id="uf" maxlength="2"></div></div>' +
+      '<div class="err" id="err"></div><button id="env" type="button">ENVIAR CADASTRO</button></div>';
+    var g = function(i){ return document.getElementById(i); };
+    g('cep').addEventListener('blur', function(){
+      var c = so(g('cep').value); if (c.length !== 8) return;
+      fetch('https://viacep.com.br/ws/' + c + '/json/').then(function(r){ return r.json(); }).then(function(j){
+        if (!j || j.erro) return;
+        if (!g('rua').value) g('rua').value = j.logradouro || '';
+        if (!g('bai').value) g('bai').value = j.bairro || '';
+        if (!g('cid').value) g('cid').value = j.localidade || '';
+        if (!g('uf').value) g('uf').value = j.uf || '';
+      }).catch(function(){});
+    });
+    g('env').addEventListener('click', function(){
+      var b = g('env'), er = g('err'); er.style.display = 'none'; b.disabled = true;
+      api('cadastroSalvar', { nome:g('nome').value, cpf:so(g('cpf').value), telefone:so(g('tel').value), cep:so(g('cep').value), rua:g('rua').value, numero:g('num').value, complemento:g('comp').value, bairro:g('bai').value, cidade:g('cid').value, uf:g('uf').value })
+        .then(function(){ app.innerHTML = '<div class="msg"><b>Cadastro enviado ✓</b>Obrigado! Pode fechar esta página.</div>'; })
+        .catch(function(x){ b.disabled = false; er.textContent = x.message; er.style.display = 'block'; });
+    });
+  }
+  if (!/^[a-f0-9]{40}$/.test(T)) return morto();
+  api('cadastroVer').then(form).catch(function(){ morto(); });
+})();
+</script>
+</body>
+</html>

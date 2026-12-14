@@ -750,3 +750,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 14/12 R-341: card da Promoção na tela inicial só aparece com a promoção no ar (chave geral + promoção ativa na janela).
 - 14/12 R-342: Serviço On Line reorganizado em 4 abas (Painel · Pedidos · Cadastrar · Configurações), com balão de pedidos novos, Métricas/Estimativas no Painel e Vigentes/Arquivadas em Cadastrar.
 - 14/12 R-343: rastreio ignora "Etiqueta emitida" (pré-postagem); só evento real vira enviado/e-mail de postado.
+- 14/12 R-345: O.S. Terceirizada na Fábrica, cadastro do terceirizado por link (uso único), padrão de entrega pela cidade, reversa fixa Halfeld 640, status dos Correios no lote e cupom 80 mm.
