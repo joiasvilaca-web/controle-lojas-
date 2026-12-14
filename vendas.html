@@ -20,6 +20,7 @@
 <script src="vilaca-extras.js"></script>
 <script src="marketing-off.js"></script><!-- 24/11 (varredura): a Venda chamava window.MarketingOff sem nunca carregar o arquivo; o aviso de MARKETING OFF não aparecia aqui -->
 <script src="acompanhamento-ui.js"></script>
+<script src="/cache-tabela.js"></script>
 <script>
 /* ===== WhatsApp automático (05/11): o ícone do WhatsApp dispara a via/mensagem direto pelo número da loja (função enviar-via).
    Sempre pelo número de atendimento cadastrado; se estiver desconectado, avisa e NÃO abre o WhatsApp comum (regra 09/11). ===== */
@@ -791,7 +792,7 @@ async function gatewayLogin(senhaTentativa){
  * truncadas — a busca de cliente simplesmente não encontrava quem estava fora dessas
  * primeiras mil linhas. Tabela pequena continua custando uma requisição só.
  */
-async function gatewaySelectTudo(table){
+async function gatewaySelectTudoRede(table){
   const linhas = [];
   const _pg = {}; const _ped = pagina => _pg[pagina] || (_pg[pagina] = gatewayCall({ op:'selectPage', table, params:{ from: pagina * 1000, tamanho: 1000 } }).catch(e => ({ error: String(e && e.message || e) })));   /* R-338: depois da 1ª página cheia, pede as 3 seguintes juntas (mesma ordem e mesmo resultado, só mais rápido) */
   for(let pagina=0; pagina<500; pagina++){
@@ -803,6 +804,14 @@ async function gatewaySelectTudo(table){
     if(r.fim || lote.length === 0) break;
   }
   return { data: linhas, error: null };
+}
+/** R-339: tabelas grandes reaproveitam a cópia do aparelho quando o servidor diz que nada mudou. */
+async function gatewaySelectTudo(table){
+  if(window.VilacaCacheTabela && VilacaCacheTabela.cobre(table)){
+    const r = await VilacaCacheTabela.ler(table, (typeof __gatewaySenha !== 'undefined' ? __gatewaySenha : ''), gatewayCall, async()=>{ const x = await gatewaySelectTudoRede(table); return { linhas: x.data, erro: x.error }; });
+    return { data: r.linhas, error: r.erro || null };
+  }
+  return gatewaySelectTudoRede(table);
 }
 const supabaseClient = {
   from(table){

@@ -1,3 +1,4 @@
+// db-gateway v71 (14/12/2026, R-339): op versaoTabela (produtos_estoque/clientes_cadastro) — nº de linhas + última alteração, para o app reaproveitar a cópia local da lista.
 // db-gateway v70 (11/12/2026, R-257): REGISTRO DE ACESSO — login/logout/senha errada gravam IP, aparelho (nome curto) e aparelhoId;
 //      1º login de um aparelhoId em cada usuário gera "login_aparelho_novo" (Log > Acessos). op acessosResumo (diretoria): aparelhos novos nos últimos dias.
 // db-gateway v64
@@ -696,6 +697,15 @@ Deno.serve(async (req: Request) => {
         if (filtrarPorLojaDoUsuario([data],table,user).length===0) return json({data:null});
       }
       return json({data});
+    }
+    if (op==="versaoTabela") {
+      // R-339: versão leve da tabela (nº de linhas + última alteração) — o app compara com a cópia guardada no aparelho
+      if (table!=="produtos_estoque"&&table!=="clientes_cadastro") return json({error:"tabela sem versão"},400);
+      const{count,error:e1}=await admin.from(table).select("id",{count:"exact",head:true});
+      if (e1) throw e1;
+      const{data:ult,error:e2}=await admin.from(table).select("updated_at").order("updated_at",{ascending:false}).limit(1);
+      if (e2) throw e2;
+      return json({n:count,mx:ult&&ult[0]?ult[0].updated_at:null});
     }
     if (op==="selectAll") {
       const TAM_PAGINA=1000;
