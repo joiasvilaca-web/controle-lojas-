@@ -31,7 +31,7 @@ Leitura: as páginas do cliente já são rápidas (< 0,3 s para ficar utilizáve
 | S6 | 280 tabelas com RLS ligado sem política | informativo | é o padrão correto (acesso só pelo servidor); nenhuma ação |
 | S7 | CSP está só em modo "relatório" | média | passar a "bloqueio" exige varredura das telas (usam `unsafe-inline`/`unsafe-eval`) — fase própria |
 | S8 | Backups com dados de senhas (`gestao_config_backup_senhas_*`) | média | apagar na limpeza (lista em `docs/BACKUPS-ANTIGOS-LISTA.md`) |
-| S9 | Repositórios: `controle-lojas-` e `Vila-a-Studio` são PÚBLICOS | média | conferir que nenhum segredo/chave está versionado (varredura de chaves antes de qualquer outra coisa) |
+| S9 | Repositórios: `controle-lojas-` e `Vila-a-Studio` são PÚBLICOS | média | **varredura feita em `controle-lojas-`: nenhuma chave secreta** (só as chaves `anon`, públicas por desenho); `Vila-a-Studio` ainda não varrido |
 | S10 | No ambiente de teste: usuários com nome real, tabela de backup sem RLS | baixa | só teste; limpar |
 
 ## 3. Velocidade (plano de ganho, ordenado por custo/benefício)
