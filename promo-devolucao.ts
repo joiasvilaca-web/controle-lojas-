@@ -73,8 +73,9 @@ async function atualizarRastreio(p: any) {
   try {
     const j = await correiosGet("/srorastro/v1/objetos/" + d.codigoReverso + "?resultado=T");
     const ev = (((j.objetos || [])[0] || {}).eventos || []).map((e: any) => ({ em: e.dtHrCriado, descricao: e.descricao, local: e.unidade && e.unidade.endereco ? (e.unidade.endereco.cidade + "/" + e.unidade.endereco.uf) : "" }));
+    const evReais = ev.filter((e: any) => !/etiqueta emitida|pr[ée]-?postagem|aguardando postagem/i.test(e.descricao || ""));
     const chegou = ev.some((e: any) => /entregue ao destinat/i.test(e.descricao || ""));
-    const nova = { ...d, eventos: ev, rastreadoEm: agoraISO(), status: chegou ? "recebida" : (ev.length ? "postada" : d.status), ...(chegou ? { recebidaEm: agoraISO() } : {}) };
+    const nova = { ...d, eventos: ev, rastreadoEm: agoraISO(), status: chegou ? "recebida" : (evReais.length ? "postada" : d.status), ...(chegou ? { recebidaEm: agoraISO() } : {}) };
     await admin.from("site_pedidos").update({ devolucao: nova }).eq("id", p.id);
     return { ...p, devolucao: nova };
   } catch (_e) { return p; }

@@ -14,7 +14,7 @@ module.exports = { casos: [
 { nome: 'R-281: postado vem do rastreio; e-mail único, só e-mail, na Loja On Line e na Promoção', bug: 'aviso de postado duplicado, por WhatsApp ou sem vir do Correios', rodar: async ({ t, ler }) => {
   for (const [arq, fn] of [['online-api.ts', 'async function atualizarRastreioPed'], ['promo-api.ts', 'async function atualizarRastreio(']]) {
     const s = ler(arq); const c = s.slice(s.indexOf(fn), s.indexOf(fn) + 1800);
-    t.ok(/emailPostadoEm/.test(c) && /ev\.length > 0/.test(c) && /!p\.envio\.emailPostadoEm/.test(c), arq + ': 1 e-mail, só quando o Correios mostra evento');
+    t.ok(/emailPostadoEm/.test(c) && /evReais\.length > 0/.test(c) && /!p\.envio\.emailPostadoEm/.test(c), arq + ': 1 e-mail, só quando o Correios mostra evento real (R-343)');
     t.ok(/async function avisoPostado/.test(s) && !/whatsapp|graph\.facebook/i.test(s.slice(s.indexOf('async function avisoPostado'), s.indexOf('async function avisoPostado') + 1800)), arq + ': aviso só por e-mail');
   }
   const ag = ler('AGENTS.md'); t.ok(/\(9\) Aviso de pedido postado/.test(ag) && /REGRA FIXA DO DISPARO/.test(ag), 'AGENTS.md lista o disparo 9');

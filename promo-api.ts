@@ -263,9 +263,10 @@ async function atualizarRastreio(p: any) {
   const j = await correiosGet("/srorastro/v1/objetos/" + p.envio.codigoRastreio + "?resultado=T");
   const ev = (((j.objetos || [])[0] || {}).eventos || []).map((e: any) => ({ em: e.dtHrCriado, descricao: e.descricao, local: e.unidade && e.unidade.endereco ? (e.unidade.endereco.cidade + "/" + e.unidade.endereco.uf) : "" }));
   const entregue = ev.some((e: any) => /entregue ao destinat/i.test(e.descricao || ""));
-  const novoStatus = entregue ? "entregue" : (ev.length ? "enviado" : p.status);
+  const evReais = ev.filter((e: any) => !/etiqueta emitida|pr[ée]-?postagem|aguardando postagem/i.test(e.descricao || ""));   // R-343: "etiqueta emitida" NÃO é postagem
+  const novoStatus = entregue ? "entregue" : (evReais.length ? "enviado" : p.status);
   // R-281: "postado" vem do rastreio dos Correios; no 1º evento sai UM e-mail à cliente (só e-mail, sem WhatsApp)
-  const avisar = !p.envio.emailPostadoEm && ev.length > 0 && ["pago", "conferido", "separado"].includes(p.status);
+  const avisar = !p.envio.emailPostadoEm && evReais.length > 0 && ["pago", "conferido", "separado"].includes(p.status);
   let emailPostadoEm: string | null = null;
   if (avisar) emailPostadoEm = await avisoPostado(p, "https://vilaca.app/promo?pedido=" + encodeURIComponent(p.token));
   await admin.from("site_pedidos").update({ envio: { ...p.envio, eventos: ev, ...(emailPostadoEm ? { emailPostadoEm } : {}) }, status: novoStatus, updated_at: new Date().toISOString() }).eq("id", p.id);

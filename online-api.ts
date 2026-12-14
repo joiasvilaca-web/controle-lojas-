@@ -324,10 +324,11 @@ async function atualizarRastreioPed(p: any) {
   const j = await correiosGet("/srorastro/v1/objetos/" + p.envio.codigoRastreio + "?resultado=T");
   const ev = (((j.objetos || [])[0] || {}).eventos || []).map((e: any) => ({ em: e.dtHrCriado, descricao: e.descricao, local: e.unidade && e.unidade.endereco ? (e.unidade.endereco.cidade + "/" + e.unidade.endereco.uf) : "" }));
   const entregue = ev.some((e: any) => /entregue ao destinat/i.test(e.descricao || ""));
-  const novo = entregue ? "entregue" : (ev.length ? "enviado" : p.status);
+  const evReais = ev.filter((e: any) => !/etiqueta emitida|pr[ée]-?postagem|aguardando postagem/i.test(e.descricao || ""));   // R-343: "etiqueta emitida" NÃO é postagem
+  const novo = entregue ? "entregue" : (evReais.length ? "enviado" : p.status);
   const mudou = novo !== p.status; const ag = new Date().toISOString();
   // R-281: "postado" vem do rastreio dos Correios; no 1º evento sai UM e-mail à cliente (só e-mail, sem WhatsApp)
-  const emailPostadoEm = !p.envio.emailPostadoEm && ev.length > 0 && ["pago", "conferido", "separado"].includes(p.status) ? await avisoPostado(p) : null;
+  const emailPostadoEm = !p.envio.emailPostadoEm && evReais.length > 0 && ["pago", "conferido", "separado"].includes(p.status) ? await avisoPostado(p) : null;
   await sb.from("site_pedidos").update({ envio: { ...p.envio, eventos: ev, ...(emailPostadoEm ? { emailPostadoEm } : {}) }, status: novo, ...(mudou ? { historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: novo === "entregue" ? "Entregue pelos Correios" : "Postado nos Correios (objeto em trânsito)" }] } : {}), updated_at: ag }).eq("id", p.id);
   if (novo === "entregue" && mudou) await marcarViaEntregue(p, "SISTEMA", "Correios");
   return { eventos: ev, entregue };
