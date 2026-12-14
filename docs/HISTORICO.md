@@ -743,3 +743,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 13/12 R-334: cadastro recarrega o que o editor do app mudou ao fechar (evita regravar estoque/valor antigos).
 - 14/12 R-336: Fase 3 (limpeza) — botões antigos do app saem do Cadastro; 58 backups antigos arquivados em `arquivo_backups` (não apagados).
 - 14/12 R-337: Fase 4 — 4 problemas de acessibilidade das telas do cliente corrigidos (axe sem violações).
+- 14/12 R-338: Fase 5 — leitura de tabelas grandes em páginas paralelas (PDV: 9 pedidos em fila → ~3 rodadas).
