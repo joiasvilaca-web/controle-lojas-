@@ -742,3 +742,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 13/12 R-333: editor único do produto no app (venda/promo, valor, apelido, Ecommerce, variações, fotos, capa, Experimentar tratado, enquadrar, arquivar), aberto do Cadastro, On Line e Produtos do App; idioma no rastreio dos Correios.
 - 13/12 R-334: cadastro recarrega o que o editor do app mudou ao fechar (evita regravar estoque/valor antigos).
 - 14/12 R-336: Fase 3 (limpeza) — botões antigos do app saem do Cadastro; 58 backups antigos arquivados em `arquivo_backups` (não apagados).
+- 14/12 R-337: Fase 4 — 4 problemas de acessibilidade das telas do cliente corrigidos (axe sem violações).
