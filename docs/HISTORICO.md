@@ -746,3 +746,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 14/12 R-337: Fase 4 — 4 problemas de acessibilidade das telas do cliente corrigidos (axe sem violações).
 - 14/12 R-338: Fase 5 — leitura de tabelas grandes em páginas paralelas (PDV: 9 pedidos em fila → ~3 rodadas).
 - 14/12 R-339: Fase 6 — cópia local (IndexedDB) das listas de estoque/clientes com checagem de versão no servidor; produção (SQL + gateway v71) só após 22h.
+- 14/12 R-340: via "Pagar depois" deixa de aparecer no aviso "Sem pagamento lançado e com valor zerado".
