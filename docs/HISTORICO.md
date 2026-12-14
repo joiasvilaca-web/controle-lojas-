@@ -748,3 +748,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 14/12 R-339: Fase 6 — cópia local (IndexedDB) das listas de estoque/clientes com checagem de versão no servidor; produção (SQL + gateway v71) só após 22h.
 - 14/12 R-340: aviso "Sem pagamento lançado e com valor zerado" passa a olhar o valor dos itens (pagar depois com valor não avisa; valor zerado avisa, pagar depois ou na hora).
 - 14/12 R-341: card da Promoção na tela inicial só aparece com a promoção no ar (chave geral + promoção ativa na janela).
+- 14/12 R-342: Serviço On Line reorganizado em 4 abas (Painel · Pedidos · Cadastrar · Configurações), com balão de pedidos novos, Métricas/Estimativas no Painel e Vigentes/Arquivadas em Cadastrar.

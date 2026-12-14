@@ -25,8 +25,8 @@ module.exports = { casos: [
   { nome: 'tela interna: aba no Serviço On Line (não no Marketing), só Diretoria/Gerente, chamando cartao-publico', rodar: async ({ t }) => {
     const m = ler('reforma-admin.html');
     t.ok(!/tab-links|estatisticas/.test(ler('marketing.html')), 'não fica no Marketing');
-    t.ok(/id="tab-links"/.test(m) && /Links \(estatística\)/.test(m), 'aba existe');
-    t.ok(/INIT\.gestao\) tabs\.push\(\{ id:'links'/.test(m), 'aba só aparece para quem tem gestão (Diretoria/Gerente)');
+    t.ok(/id="tab-links"/.test(m) && /Links \(estatística\)/.test(m), 'tela existe');   // R-342: vive em Painel › Métricas
+    t.ok(/class="[^"]*hide" id="painelMetricas"/.test(m) && /INIT\.gestao\) bm\.classList\.remove\('hide'\)/.test(m), 'botão Métricas (Links) só aparece para quem tem gestão (Diretoria/Gerente) — R-342');
     t.ok(/op:'estatisticas'/.test(m) && /functions\/v1\/cartao-publico/.test(m), 'usa a op interna');
     ['visitas à página', 'aparelhos únicos', 'cliques no total', 'Cada botão', 'De onde vieram', 'Hora do dia'].forEach(k => t.ok(m.includes(k), 'mostra ' + k));
   } },
