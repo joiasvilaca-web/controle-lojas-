@@ -87,6 +87,12 @@
   .mini.ouro{border-color:var(--ouro);color:var(--vinho);background:var(--ouro-claro);} .mini.ouro:hover,.mini.ouro:active{background:var(--esmeralda);color:#fff;border-color:var(--esmeralda);}
   .rodape{text-align:center;margin-top:36px;font-size:14px;letter-spacing:.04em;color:var(--suave);}
   .carregando{text-align:center;color:var(--suave);padding:48px 0;}
+  /* R-274: faixa do Vilaça On Line (só aparece com a chave ligada) */
+  .livebox{margin:0 0 10px;padding:10px 14px 14px;background:#fff;border:1px solid var(--linha);border-radius:14px;box-shadow:0 1px 0 rgba(90,22,51,.04),0 6px 16px -10px rgba(90,22,51,.35);}
+  .livebox .cab{display:flex;align-items:center;gap:14px;min-height:50px;} .livebox .ic{flex:0 0 42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:var(--vinho);color:var(--ouro);}
+  .livebox .tx{flex:1;min-width:0;line-height:1.2;font-size:17px;font-weight:600;} .livebox small{display:block;margin-top:3px;font-weight:400;font-size:14px;color:var(--suave);}
+  .livebox .linha2{margin-top:10px;} .livebox button.mini{cursor:pointer;}
+  .btn.apagado{opacity:.75;cursor:default;pointer-events:none;}
 </style>
 </head>
 <body>
@@ -201,7 +207,52 @@
         a.innerHTML = '<span class="ic">'+ic('gift')+'</span><span class="tx">Promoção relâmpago<small>'+esc(pr.promo.titulo || '')+(pr.esgotado ? ' · esgotado' : ' · restam '+esc(pr.restam))+'</small></span>';
         c.insertBefore(a, c.firstChild);
       }).catch(function(){});
-    
+
+    /* R-274 (12/12): Vilaça On Line no topo — só com a chave ligada; desligada ou com erro, a página fica exatamente como era */
+    fetch(window.SUPABASE_URL + '/functions/v1/online-public', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:'faixa' }) })
+      .then(function(r){ return r.json(); }).then(function(v){
+        if (!v || v.ligada !== true || !v.live) return;
+        var DIAS = ['dom','seg','ter','qua','qui','sex','sáb'];
+        function p2(n){ return String(n).padStart(2,'0'); }
+        function brt(iso){ var d = new Date(Date.parse(iso) - 3*3600e3); return isNaN(d) ? null : d; }   // Brasília = UTC-3, sem horário de verão
+        function quandoTxt(iso){ var d = brt(iso); if(!d) return ''; var h = d.getUTCHours(), m = d.getUTCMinutes(); return DIAS[d.getUTCDay()]+', '+p2(d.getUTCDate())+'/'+p2(d.getUTCMonth()+1)+' às '+h+(m ? 'h'+p2(m) : 'h'); }
+        function utc(ms){ return new Date(ms).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,''); }
+        function icsTxt(t){ return String(t||'').replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n'); }
+        var live = v.live, nos = [];
+        var loja = document.createElement('a'); loja.className = 'btn vinho'; loja.href = '/loja?de=cliente'; loja.setAttribute('data-chave','loja-on-line');
+        loja.innerHTML = '<span class="ic">'+ic('gem')+'</span><span class="tx">Loja On Line<small>Joias prontas e feitas para você</small></span>'+ic('chev').replace('class="ico"','class="ico seta"');
+        nos.push(loja);
+        var nome = esc(String(live.titulo||'').slice(0,120));
+        if (live.estado === 'ao_vivo') {
+          var a = document.createElement('a'); a.className = 'btn vinho'; a.href = '/live?de=cliente'; a.setAttribute('data-chave','live');
+          a.innerHTML = '<span class="ic">'+ic('eye')+'</span><span class="tx">Ao vivo agora<small>Toque para assistir e comprar'+(nome ? ' · '+nome : '')+'</small></span>'+ic('chev').replace('class="ico"','class="ico seta"');
+          nos.push(a);
+        } else if (live.estado === 'programada' && brt(live.quando)) {
+          var ini = Date.parse(live.quando), fim = ini + 3600e3, titulo = String(live.titulo||'Live Vilaça Joias').slice(0,120);
+          var link = 'https://vilaca.app/live';
+          var g = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent('Live Vilaça Joias — '+titulo)+'&dates='+utc(ini)+'/'+utc(fim)+'&details='+encodeURIComponent('Assista e compre ao vivo: '+link)+'&location='+encodeURIComponent(link);
+          var box = document.createElement('div'); box.className = 'livebox';
+          box.innerHTML = '<div class="cab"><span class="ic">'+ic('clock')+'</span><span class="tx">Próxima live: '+esc(quandoTxt(live.quando))+'<small>'+nome+'</small></span></div>'
+            +'<div class="linha2"><button type="button" class="mini cheio" id="agIcs" data-chave="live-agenda">'+ic('clock')+'Adicionar à agenda</button>'
+            +'<a class="mini ouro" target="_blank" rel="noopener" href="'+esc(g)+'" data-chave="live-agenda">'+ic('link')+'Google Agenda</a></div>';
+          nos.push(box);
+          box.querySelector('#agIcs').addEventListener('click', function(){
+            var txt = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Vilaca Joias//Live//PT','CALSCALE:GREGORIAN','BEGIN:VEVENT','UID:live-'+ini+'@vilaca.app','DTSTAMP:'+utc(Date.now()),'DTSTART:'+utc(ini),'DTEND:'+utc(fim),
+              'SUMMARY:'+icsTxt('Live Vilaça Joias — '+titulo),'DESCRIPTION:'+icsTxt('Assista e compre ao vivo: '+link),'URL:'+link,'LOCATION:'+link,
+              'BEGIN:VALARM','TRIGGER:-PT10M','ACTION:DISPLAY','DESCRIPTION:'+icsTxt('A live da Vilaça Joias começa em 10 minutos'),'END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n')+'\r\n';
+            var el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([txt], { type:'text/calendar;charset=utf-8' })); el.download = 'live-vilaca.ics'; document.body.appendChild(el); el.click(); el.remove();
+          });
+        } else {
+          var n = document.createElement('div'); n.className = 'btn apagado';
+          n.innerHTML = '<span class="ic">'+ic('clock')+'</span><span class="tx">Live<small>Nenhuma live programada</small></span>';
+          nos.push(n);
+        }
+        var conta = document.createElement('a'); conta.className = 'btn'; conta.href = '/conta'; conta.setAttribute('data-chave','minha-conta');
+        conta.innerHTML = '<span class="ic">'+ic('user')+'</span><span class="tx">Minha conta<small>Seus pedidos e acompanhamento</small></span>'+ic('chev').replace('class="ico"','class="ico seta"');
+        nos.push(conta);
+        var ref = c.firstChild; if (ref && ref.getAttribute && ref.getAttribute('data-chave') === 'promocao') ref = ref.nextSibling;   // o card da Promoção continua acima de tudo
+        nos.forEach(function(no){ c.insertBefore(no, ref); });
+      }).catch(function(){});
 
     c.addEventListener('click', function(e){ var a = e.target.closest('[data-chave]'); if(a && a.getAttribute('aria-expanded')!=='false') contar(a.getAttribute('data-chave'));   /* card que abre/fecha: conta só ao abrir */ });
     document.getElementById('abrirReforma').addEventListener('click', function(){ var p = document.getElementById('painelReforma'); p.classList.toggle('aberto'); this.setAttribute('aria-expanded', p.classList.contains('aberto')); });

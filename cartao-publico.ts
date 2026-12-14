@@ -22,6 +22,8 @@ const json = (b: unknown, status = 200) =>
 
 const LOJAS_PUBLICAS_PADRAO = ["loja_mc", "loja_jb", "loja_jn"];
 const NIVEIS_CARTAO = ["vendedora", "gerente"];
+// R-275: endereços do sistema que um cartão não pode ocupar
+const APELIDOS_RESERVADOS = ["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"];
 const STATUS_FORA = ["desligado", "inativo"];
 
 const semAcento = (s: string) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -69,8 +71,8 @@ async function registrarEvento(req: Request, ip: string, tipo: "visita" | "cliqu
   await sb.from("links_eventos").insert({ dia: agora.toISOString().slice(0, 10), hora: agora.getUTCHours(), tipo, pagina, chave,
     disp: await codigoAparelho(ip, ua), origem: origemDe(ua, txt(params.ref, 300), txt(params.utm, 60)), aparelho: aparelhoDe(ua) });
 }
-const CHAVES_FIXAS = ["acompanhar-meu-pedido", "acompanhar-busca", "abrir-reforma-joias", "reforma-joias", "promocao"];
-const NOMES_FIXOS: Record<string, string> = { "acompanhar-meu-pedido": "Acompanhar meu pedido (abrir)", "acompanhar-busca": "Acompanhar meu pedido (buscou)", "abrir-reforma-joias": "Reforma Joias (abrir o card)", "reforma-joias": "Reforma Joias (Instagram)", "promocao": "Promoção relâmpago (card em /cliente)" };
+const CHAVES_FIXAS = ["acompanhar-meu-pedido", "acompanhar-busca", "abrir-reforma-joias", "reforma-joias", "promocao", "loja-on-line", "minha-conta", "live", "live-agenda"];
+const NOMES_FIXOS: Record<string, string> = { "acompanhar-meu-pedido": "Acompanhar meu pedido (abrir)", "acompanhar-busca": "Acompanhar meu pedido (buscou)", "abrir-reforma-joias": "Reforma Joias (abrir o card)", "reforma-joias": "Reforma Joias (Instagram)", "promocao": "Promoção relâmpago (card em /cliente)", "loja-on-line": "Loja On Line (botão)", "minha-conta": "Minha conta (botão)", "live": "Live (ao vivo agora)", "live-agenda": "Live (adicionar à agenda)" };
 function sessaoOk(u: any, s: string): boolean {
   if (!u || !s || typeof s !== "string" || !s.startsWith("sess_") || u.bloqueado) return false;
   const agora = Date.now();
@@ -134,7 +136,7 @@ function pessoasComCartao(c: any) {
   }
   const cont: Record<string, number> = {};
   for (const p of lista) cont[p.base] = (cont[p.base] || 0) + 1;
-  for (const p of lista) p.slug = cont[p.base] > 1 && p.abrev ? `${p.base}-${p.abrev}` : p.base;
+  for (const p of lista) p.slug = (cont[p.base] > 1 || APELIDOS_RESERVADOS.includes(p.base)) && p.abrev ? `${p.base}-${p.abrev}` : p.base;   // R-275: apelido igual a endereço do sistema ganha a sigla da loja
   return lista;
 }
 
@@ -187,6 +189,16 @@ function estourou(chave: string, max: number, janelaMs: number): boolean {
   return arr.length >= max;
 }
 function marcar(chave: string) { const a = tent.get(chave) || []; a.push(Date.now()); tent.set(chave, a); }
+async function pushInscrever(sub: any) {
+  const ep = String(sub?.endpoint || ""), k = sub?.keys || {};
+  if (!/^https:\/\//.test(ep) || ep.length > 600 || !k.p256dh || !k.auth || String(k.p256dh).length > 200 || String(k.auth).length > 100) return { error: "inscrição inválida" };
+  const { count } = await sb.from("site_config").select("id", { count: "exact", head: true }).like("id", "push_%");
+  if ((count || 0) >= 5000) return { error: "limite de inscritos" };
+  const id = "push_" + Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ep)))).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+  const { error } = await sb.from("site_config").upsert({ id, payload: { endpoint: ep, keys: { p256dh: String(k.p256dh), auth: String(k.auth) }, em: new Date().toISOString() }, updated_at: new Date().toISOString() });
+  return error ? { error: "não foi possível salvar" } : { ok: true };
+}
+
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 Deno.serve(async (req: Request) => {
@@ -268,6 +280,8 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, envio: "(32) 98830-7617", vias: lista.slice(0, 20) });
     }
 
+    if (op === "push_inscrever") return json(await pushInscrever(params.sub || body.sub));   // R-298: só quem tocou em "Ativar notificações"
+
     if (op === "clique") {
       // Contagem simples de cliques por botão (só chaves que existem na configuração; nunca guarda dado de quem clicou).
       const chave = slugDe(txt(params.chave, 60));
@@ -278,7 +292,7 @@ Deno.serve(async (req: Request) => {
         ...lojasDaConfig(c).flatMap((l: any) => [`${l.id}-maps`, `${l.id}-avaliar`]),
       ]);
       for (const k of CHAVES_FIXAS) validas.add(k);
-      if (!chave || !validas.has(chave)) return json({ ok: true });
+      if (!chave || !(validas.has(chave) || /^home-[a-z0-9-]{1,50}$/.test(chave))) return json({ ok: true });   // R-293: botões da tela nova (home-*)
       try { await registrarEvento(req, ip, "clique", "cliente", chave, params); } catch (e) { console.error("links_eventos", e); }   // R-184
       const { data: row } = await sb.from("site_config").select("payload").eq("id", "links_cliques").maybeSingle();
       const pl = (row && row.payload) || { total: {}, dias: {} };
@@ -317,7 +331,10 @@ Deno.serve(async (req: Request) => {
       for (const b of (L.botoes || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Serviços"; }
       for (const b of (L.grupos || [])) { nomes[slugDe(b.titulo)] = txt(b.titulo, 60); grupoDe[slugDe(b.titulo)] = "Grupos de ofertas"; }
       for (const l of lojasDaConfig(c)) { nomes[`${l.id}-maps`] = `${l.nome}: Como chegar`; nomes[`${l.id}-avaliar`] = `${l.nome}: Avaliar`; grupoDe[`${l.id}-maps`] = "Lojas"; grupoDe[`${l.id}-avaliar`] = "Lojas"; }
-      for (const k of CHAVES_FIXAS) grupoDe[k] = k.includes("reforma") ? "Reforma Joias" : k === "promocao" ? "Promoção" : "Acompanhar pedido";
+      const HOME_NOMES: Record<string, string> = { "home-conta": "Área do cliente", "home-promo": "Promoção em destaque", "home-live": "YouTube Live", "home-orcamento": "Orçamento On Line", "home-grupos": "Grupos de ofertas", "home-lojas": "Nossas lojas", "home-reforma": "Reforma Joias", "home-live-aovivo": "Live: foi direto para a live", "home-live-canal": "Live: ir ao canal", "home-live-notificar": "Live: ativou notificações", "home-medida": "Saiba sua medida (vídeo)" };
+      const nomeHome = (k: string) => HOME_NOMES[k] || (k.startsWith("home-cat-") ? "Compre On Line: " + k.slice(9) : k.startsWith("home-rede-") ? "Rede: " + k.slice(10) : k.startsWith("home-loja-") ? "Loja: " + k.slice(10) : k.startsWith("home-grupo-") ? "Grupo: " + k.slice(11) : k.replace(/^home-/, "Tela inicial: "));
+      for (const e0 of ev) if (typeof e0.chave === "string" && e0.chave.startsWith("home-") && !nomes[e0.chave]) { nomes[e0.chave] = nomeHome(e0.chave); grupoDe[e0.chave] = "Tela inicial"; }
+      for (const k of CHAVES_FIXAS) grupoDe[k] = k.includes("reforma") ? "Reforma Joias" : k === "promocao" ? "Promoção" : ["loja-on-line", "minha-conta", "live", "live-agenda"].includes(k) ? "On Line" : "Acompanhar pedido";
       type G = { n: number; d: Set<string> }; const novo = (): G => ({ n: 0, d: new Set() });
       const soma = (m: Map<string, G>, k: string, disp: string) => { let x = m.get(k); if (!x) { x = novo(); m.set(k, x); } x.n++; if (disp) x.d.add(disp); };
       const vis = novo(), cli = novo(), promoV = novo(); const botao = new Map<string, G>(), aba = new Map<string, G>(), cart = new Map<string, G>();
@@ -342,11 +359,16 @@ Deno.serve(async (req: Request) => {
       const clicaramQueVisitaram = Array.from(cli.d).filter((d) => vis.d.has(d)).length;
       const { data: antigo } = await sb.from("site_config").select("payload").eq("id", "links_cliques").maybeSingle();
       const { count: orcs } = await sb.from("reforma_pedidos").select("id", { count: "exact", head: true }).eq("payload->>origem", "cliente").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
-      const { data: pedPromo } = await sb.from("site_pedidos").select("status").eq("origem", "promo").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
+      const { data: pedPromo } = await sb.from("site_pedidos").select("status,itens").eq("origem", "promo").gte("created_at", de + "T00:00:00-03:00").lte("created_at", ate + "T23:59:59-03:00");
       const pagosPromo = (pedPromo || []).filter((p: any) => ["pago", "conferido", "separado", "enviado", "entregue"].includes(String(p.status))).length;
+      // R-239: "quem indicou o link" (só métrica): pedidos/pagos por loja ou Instagram
+      const NOMES_IND: Record<string, string> = { loja_mc: "Marechal Center", loja_jb: "João Beraldo", loja_jn: "Jardim Norte", instagram: "Vi no Instagram" };
+      const indic: Record<string, { pedidos: number; pagos: number; pecas: number }> = {};
+      for (const p of pedPromo || []) { const it = ((p as any).itens || [])[0] || {}; const k = String(it.indicacao || "sem"); const o = (indic[k] = indic[k] || { pedidos: 0, pagos: 0, pecas: 0 }); const q = Math.max(1, Math.floor(Number(it.quantidade)) || 1); if (!["expirado", "cancelado"].includes(String((p as any).status))) o.pedidos++; if (["pago", "conferido", "separado", "enviado", "entregue"].includes(String((p as any).status))) { o.pagos++; o.pecas += q; } }
+      const indicacoes = Object.keys(indic).map((k) => ({ id: k, nome: NOMES_IND[k] || (k === "sem" ? "Sem resposta (pedido antigo)" : k), ...indic[k] })).sort((a, b) => b.pedidos - a.pedidos);
       const out = {
         ok: true, de, ate,
-        promocao: { visitas: promoV.n, visitantes: promoV.d.size, cliquesCard: botao.get("promocao")?.n || 0, pedidos: (pedPromo || []).length, pagos: pagosPromo },
+        promocao: { visitas: promoV.n, visitantes: promoV.d.size, cliquesCard: botao.get("promocao")?.n || 0, pedidos: (pedPromo || []).length, pagos: pagosPromo, indicacoes },
         resumo: { visitas: vis.n, visitantes: vis.d.size, cliques: cli.n, clicaram: cli.d.size, taxaClique: pct(clicaramQueVisitaram || cli.d.size, vis.d.size), cliquesPorVisitante: vis.d.size ? Math.round((cli.n / vis.d.size) * 100) / 100 : 0,
           semClique: Math.max(0, vis.d.size - clicaramQueVisitaram), voltaram, visitasPorVisitante: vis.d.size ? Math.round((vis.n / vis.d.size) * 100) / 100 : 0, orcamentosPedidos: orcs || 0 },
         porBotao: lista(botao, (k) => nomes[k] || k).map((x) => ({ ...x, aba: grupoDe[x.chave] || "Outros" })),

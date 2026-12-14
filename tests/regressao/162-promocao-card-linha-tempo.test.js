@@ -4,6 +4,6 @@ module.exports = { casos: [
   const h = ler('promo.html'), a = ler('promo-marcos.ts'), r = ler('reforma-admin.html');
   t.ok(/class="linha"/.test(h) && /Pagamento confirmado/.test(h) && /Nota fiscal emitida/.test(h) && /Etiqueta gerada/.test(h) && /Pedido postado nos Correios/.test(h) && /'Entregue'/.test(h), 'passos da linha do tempo');
   t.ok(/marcos/.test(a) && /promo-marcos/.test(h) && !/user\.nome|\.por\b/.test(a), 'função promo-marcos devolve só datas');
-  t.ok(/Ver card do cliente/.test(r) && /\/promo\?pedido=/.test(r), 'botão no painel');
+  t.ok(/Ver card do cliente/.test(r) && /\/promo(cao)?\?pedido=/.test(r), 'botão no painel');
 } },
 ] };

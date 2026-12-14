@@ -702,3 +702,47 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - **Ouro (27/11):** os campos de declaração (Peças do ouro e termo) só abrem depois que o valor em ouro é adicionado (✓ Adicionar na linha de pagamento), em Venda, Pedido e Serviço.
 - **Termo de ouro (27/11):** a mensagem do disparo (erro ou sucesso) fica guardada na via; antes o painel era redesenhado e apagava o aviso (ex.: cadastro incompleto), parecendo que nada acontecia. Erros também aparecem em aviso na tela.
 - **Ver termo de ouro (27/11):** botão **Ver termo de ouro** na via (detalhe da venda e edição do pedido) e **Ver termo e assinatura** no painel das peças. Mostra o log: enviado por/em, aceite do cliente (data, hora, IP, aparelho), código mostrado e conferido por quem/quando, NF-e de entrada, impressão digital SHA-256, peças; abre o PDF e a foto do aceite (pela função nova `termo-ouro-ver`, sem precisar de acesso ao Drive).
+
+- **Tela inicial do cliente (12/12, R-293 a R-299):** vilaca.app/`/cliente`/`/links` abrem `/home.html` (app, tablet e site); configuração na aba Configuração do site (só diretoria, `site_config` `home`); chaves Google/YouTube em `site_segredos`; Saiba sua medida; live com aviso opcional (automático nº 11); app instalado do cliente abre a loja (R-275). Volta rápida: `home.ligada`=false.
+
+- **Logo oficial + Área do cliente + imagem da promoção com IA (12/12, R-303 a R-305):** logo oficial com a frase centralizada em todo o cliente; `conta.html` com a cara da tela nova (`cli/conta.css`); promoção com foto da joia e arte do card por IA (limite 10/dia). Teste 223.
+
+- **Compartilhar produto e promoção (13/12, R-306):** `cli/compartilhar.js` (menu do celular ou WhatsApp) na loja, peça, /promo e card da home. Teste 224.
+
+- **App do cliente (13/12, R-307 a R-310):** ícones planos (sem vidro) e botão verde dos grupos; Vilacinha do cliente em `cli/vilacinha.js` (home, loja, live, conta) com novidades; Live na Configuração do site (`cli/config-live.js`), peça paga some da /live, live do painel vem primeiro; grupos em linhas na configuração. Funções: online-checkout, online-public, vilacinha-cliente. Teste 225.
+
+- **Via para fábrica terceirizada (13/12, R-311):** insumos-api v21 (`viaLink`/`viaLinkRevogar`/`viaPublica`), tabela `via_links` (real e teste), `via-fabrica.html`, botão na via do card FÁBRICA. Sem valores e sem dados do cliente. Teste 226.
+
+- **O.S. Terceirizada, parte 1 (13/12, R-312):** função `terceirizada-api` (terceirizados, lotes, envio com foto/texto, pendência automática, despachar, receber), tabelas `terceirizados`, `terc_lotes`, `terc_itens`, `terc_pagamentos`, `terc_links` (real e teste), `os-terceirizada.html`, card no ADM, tag na Oficina (`insumos-api` v26).
+
+- **O.S. Terceirizada, partes 2–4 (13/12, R-313):** link público do terceirizado (`terc.html`), pronto com valor, despacho dele (código reverso/em mãos), ver meus dados, valores e pagamento nos Gastos (Ecommerce), etiqueta Correios (mais barata, seguro, declaração de conteúdo) e entrega em mãos; cadastro com apelido e CPF.
+
+- **Produtos do App (13/12, R-314):** card PRODUTOS DO APP (APP VENDA/APP PROMOÇÃO, fotos com tratamento perguntado, foto do Experimentar, régua em cm); tabela `app_produtos`.
+
+- **Terceirizado, fotos e link direto (13/12, R-315):** fotos da via visíveis na página dele; envio do link pela Meta (modelo de Utilidade `terc_link`).
+
+- **Disponível no app (13/12, R-316):** botões em vendas/promoção no cadastro do produto; valor e nome próprios no app e no balcão até acabar o estoque ou desligar.
+
+- **Terceirizado (13/12, R-317):** abrir lote via a via, conferência ao devolver, obs interna editável após despacho, imprimir lote com data prevista.
+
+- **Vitrine do app (13/12, R-319):** loja lê Disponível no app (valor, nome, promoção, fotos tratadas, some sem estoque).
+
+- **Experimentar da loja (13/12, R-320):** botão na peça, foto do Experimentar e medida da régua para a IA.
+
+- 13/12 — R-323: lembretes de pagamento da promoção antiga cancelados (11 pedidos parados, backup bkp_20261213_site_pedidos_promo); promo-api para lembretes quando a promoção/produto é desativado. Teste 235.
+- 13/12 — R-324: variações por loja (cadastro, PDV, loja/app, checkout online, baixa por variação no banco). Teste 236.
+- 13/12 — R-325: fotos do app com giro livre, 3 tratamentos, régua visível, capa e Experimentar por foto. Teste 237.
+- 13/12 — R-326/R-327: tratamento editorial (ouro/prata/pedras), pergunta de iluminação, produtos do app em On Line › Produtos (abas Venda/Promoção). Teste 238.
+
+- 13/12 R-328: botões Tirar do ar e Arquivar nos produtos do app (só on line; PDV intacto) + aba Arquivados.
+- 13/12 R-329: botão Adicionar produto (busca produto do PDV, valor, apelido, qtd Ecommerce, variações) em On Line › Produtos.
+- 13/12 R-330 (varredura): checkout aceita peça só do app com valor/nome do app e baixa só do Ecommerce; sacola tira a linha certa; lembretes não param por erro passageiro.
+- 13/12 R-331: variações acompanham pedido/O.S., transferências e ajustes (banco cria/zera/marca pendência).
+- 13/12 R-332: ícones desenhados (SVG) nos cards de categoria da página do cliente.
+- 13/12 R-333: editor único do produto no app (venda/promo, valor, apelido, Ecommerce, variações, fotos, capa, Experimentar tratado, enquadrar, arquivar), aberto do Cadastro, On Line e Produtos do App; idioma no rastreio dos Correios.
+- 13/12 R-334: cadastro recarrega o que o editor do app mudou ao fechar (evita regravar estoque/valor antigos).
+- 13/12 R-335: 5 funções SECURITY DEFINER fechadas ao público (só service_role) + RLS no backup de promo (produção e teste). Fase 1 da "tapa geral": testes ponta a ponta em `tests/e2e/` (branch `fase1-testes`).
+- 14/12 R-336: Fase 3 (limpeza) — botões antigos do app saem do Cadastro; 58 backups antigos arquivados em `arquivo_backups` (não apagados).
+- 14/12 R-337: Fase 4 — 4 problemas de acessibilidade das telas do cliente corrigidos (axe sem violações).
+- 14/12 R-338: Fase 5 — leitura de tabelas grandes em páginas paralelas (PDV: 9 pedidos em fila → ~3 rodadas).
+- 14/12 R-339: Fase 6 — cópia local (IndexedDB) das listas de estoque/clientes com checagem de versão no servidor; produção (SQL + gateway v71) só após 22h.

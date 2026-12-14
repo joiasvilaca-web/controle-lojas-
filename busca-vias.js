@@ -29,10 +29,12 @@
   }
   async function lerTudo(tabela){
     var linhas = [];
+    var _pg = {}, _ped = function (pg) { return _pg[pg] || (_pg[pg] = gatewayCall({ op: 'selectPage', table: tabela, params: { from: pg * 1000, tamanho: 1000 } }).catch(function (e) { return { error: String(e && e.message || e) }; })); };   /* R-338 */
     for (var pg = 0; pg < 200; pg++) {
-      var r = await gatewayCall({ op: 'selectPage', table: tabela, params: { from: linhas.length, tamanho: 1000 } });
+      var r = await _ped(pg);
       if (!r || r.error) break;
       var lote = r.data || [];
+      if (!r.fim && lote.length >= 1000) for (var k = 1; k <= 3; k++) _ped(pg + k);
       linhas.push.apply(linhas, lote);
       if (r.fim || !lote.length) break;
     }

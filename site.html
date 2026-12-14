@@ -4,6 +4,7 @@
 <script src="supabase-config.js"></script>
 <script src="tema.js"></script>
 <script src="icones.js"></script>
+<script src="foto-editorial.js"></script>
 <script src="formato.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -143,6 +144,9 @@
 
 <!-- ============ PRODUTOS ============ -->
 <div class="tab-content" id="tab-produtos">
+  <div class="chips" id="subProd" style="margin:0 0 10px"><button class="chip on" data-sub="site">Vitrine do site</button><button class="chip" data-sub="venda">Venda no app</button><button class="chip" data-sub="promocao">Promoção no app</button><button class="chip" data-sub="arq">Arquivados</button></div>
+  <div id="subApp" class="hide"></div>
+  <div id="subSite">
   <div class="page-head">
     <div><h1 class="page-title">Produtos no site</h1><p class="page-sub">Mesmo cadastro de CONFIGURAÇÕES › Cadastro › Produto. O que você muda aqui vale só para a vitrine (nome, descrição, fotos, destaque); preço e estoque vêm do cadastro.</p></div>
     <div class="page-actions"><button class="btn btn-ghost" id="btnFiltrosP" aria-controls="filtrosP"><span class="ico-slot" data-ico="filtro"></span>Filtros</button><button class="btn btn-accent" id="btnBuscarP"><span class="ico-slot" data-ico="busca"></span>Buscar produtos</button></div>
@@ -163,10 +167,11 @@
   <div style="display:flex;justify-content:center;margin-top:12px;"><button class="btn btn-ghost hide" id="btnMaisP">Mostrar mais</button></div>
   <div class="barra-massa" id="barraMassa" role="region" aria-label="Ações nos produtos selecionados">
     <b id="qtdSel">0 selecionados</b>
-    <button class="btn btn-ok btn-sm" id="bmPublicar">Publicar no site</button>
+    <button class="btn btn-accent btn-sm" id="bmPublicar">Publicar no site</button>
     <button class="btn btn-ghost btn-sm" id="bmOcultar">Tirar do site</button>
     <button class="btn btn-ghost btn-sm" id="bmMarket">Enviar para marketplace</button>
     <button class="btn btn-ghost btn-sm" id="bmLimpar">Limpar seleção</button>
+  </div>
   </div>
 </div>
 
@@ -196,6 +201,15 @@
   <div id="mkBox"><div class="empty"><span class="ico-slot" data-ico="carrinho" data-tam="28"></span><b>Contas por loja</b>Aperte “Carregar marketplaces” para ver e editar as contas de cada loja.</div></div>
 </div>
 
+<!-- ============ LIVES (Vilaça On Line, R-271) ============ -->
+<div class="tab-content" id="tab-lives">
+  <div class="page-head">
+    <div><h1 class="page-title">Lives</h1><p class="page-sub">Crie a live, cadastre as peças (do estoque ou na hora), libere cada peça quando falar dela e acompanhe quem está pagando e a fila. A cliente assiste e compra em vilaca.app/live.</p></div>
+    <div class="page-actions"><button class="btn btn-accent" id="btnNovaLive">Nova live</button></div>
+  </div>
+  <div id="livesBox"><div class="empty"><b>Lives</b>Carregando…</div></div>
+</div>
+
 <!-- ============ CONFIGURAÇÕES ============ -->
 <div class="tab-content" id="tab-config">
   <div class="page-head">
@@ -215,6 +229,14 @@ const SUPABASE_URL = window.SUPABASE_URL;        // vem de supabase-config.js
 const SUPABASE_ANON_KEY = window.SUPABASE_ANON_KEY;  // vem de supabase-config.js
 const API_URL = SUPABASE_URL + "/functions/v1/site-admin";
 let currentUser = null, __senha = null, INIT = null, currentTab = 'resumo';
+let ONLINE = { painel:false };  // Vilaça On Line (R-266): a seção só aparece quando site_config 'online'.painel = true
+const ONLINE_URL = SUPABASE_URL + "/functions/v1/online-api";
+async function apiOnline(op, dados={}){
+  const r = await fetch(ONLINE_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, senha: __senha, ...dados }) });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok || j.error) throw new Error(j.error || 'Não foi possível falar com o servidor.');
+  return j;
+}
 const $ = (s, el=document) => el.querySelector(s);
 const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -334,7 +356,13 @@ $('#listaP').addEventListener('click', e=>{ const b=e.target.closest('[data-abri
 function atualizarBarra(){ $('#qtdSel').textContent = `${selecionados.size} selecionado(s)`; $('#barraMassa').classList.toggle('show', selecionados.size>0); }
 $('#bmLimpar').addEventListener('click', ()=>{ selecionados.clear(); $$('[data-sel]').forEach(c=>{ c.checked=false; c.closest('.prod')?.classList.remove('sel'); }); atualizarBarra(); });
 async function publicarMassa(publicado){
-  try{ const r = await api('publicarEmMassa', { ids:[...selecionados], publicado }); toast(`${r.alterados} produto(s) ${publicado?'publicados':'retirados do site'}.`);
+  try{
+    if(publicado){   // R-326: foto sem tratamento → pergunta se quer ao menos tratar a iluminação
+      const sem = estP.lista.filter(p=>selecionados.has(p.id) && (p.fotos||[]).length && !(p.fotos||[]).some(f=>f.tratada));
+      if(sem.length && confirm(sem.length+' produto(s) selecionado(s) têm foto SEM tratamento.\n\nQuer ao menos tratar a iluminação delas antes de publicar? (leva alguns segundos por foto)')){
+        let ok = 0; for(const p of sem){ const f = (p.fotos||[]).find(x=>!x.ocultarSite) || p.fotos[0]; try{ toast('Tratando a iluminação ('+(ok+1)+'/'+sem.length+')…'); const r = await api('luzFoto', { id:p.id, fotoId:f.id }); f.tratada = r.url; ok++; }catch(e){ toast(e.message); break; } }
+      }
+    } const r = await api('publicarEmMassa', { ids:[...selecionados], publicado }); toast(`${r.alterados} produto(s) ${publicado?'publicados':'retirados do site'}.`);
     estP.lista.forEach(p=>{ if(selecionados.has(p.id)) p.site = { ...(p.site||{}), publicado }; }); selecionados.clear(); atualizarBarra(); renderProdutos(); }
   catch(e){ toast(e.message); }
 }
@@ -342,6 +370,65 @@ $('#bmPublicar').addEventListener('click', ()=> publicarMassa(true));
 $('#bmOcultar').addEventListener('click', ()=> publicarMassa(false));
 $('#bmMarket').addEventListener('click', ()=> abrirVincularMarketplace([...selecionados]));
 
+/* R-327: produtos do app (venda / promoção) dentro de Produtos */
+let APPL = { lista:[], sub:'site', add:null };
+async function carregarApp(){
+  const el = $('#subApp'); el.innerHTML = htmlCarregando('Carregando produtos do app…');
+  try{ APPL.lista = (await api('appLista')).lista; renderApp(); }catch(e){ el.innerHTML = htmlErro(e.message); }
+}
+function renderApp(){
+  const el = $('#subApp'), modo = APPL.sub, arq = modo==='arq', l = APPL.lista.filter(p=>arq ? p.arquivado : (!p.arquivado && p.modo===modo));
+  el.innerHTML = `<div style="margin:0 0 8px"><button class="btn btn-accent btn-sm" data-aadd="1">+ Adicionar produto</button></div><div id="appAdd"></div><div class="contagem">${l.length} produto(s) ${arq?'<b>arquivados</b>':'em <b>'+(modo==='venda'?'Venda':'Promoção')+'</b> no app'}. Tirar do ar e arquivar só param a venda on line e no app — o PDV continua igual. O valor e o nome valem no app e no balcão; a quantidade do app é só o estoque do Ecommerce. Para marcar outros produtos, use Cadastro › Produtos › editar › Disponível no app.</div>` +
+  (l.length ? l.map(p=>`<div class="prod" data-app="${escapeHtml(p.id)}">
+      ${p.capa ? `<img src="${escapeHtml(p.capa)}" alt="" loading="lazy">` : `<div class="sem">${ic('imagem',22)}</div>`}
+      <div><div class="nm">${escapeHtml(p.nomeApp || p.nome)}</div>
+        <div class="sub"><span>${escapeHtml(p.codigo)}</span><span>·</span><span>estoque do app: <b>${p.estoqueApp}</b></span><span class="badge ${p.ativo?'b-ok':'b-off'}">${p.ativo?'ligado':'desligado'}</span>${p.noAr&&!p.arquivado?'<span class="badge b-wait">fora do ar</span>':''}${p.arquivado?'<span class="badge b-off">arquivado</span>':''}${p.estoqueApp<=0?'<span class="badge b-wait">sem estoque: volta à regra antiga</span>':''}</div>
+        <div class="grid g3" style="margin-top:6px"><div><label class="f">Valor no app (R$)</label><input class="inp" data-av="${escapeHtml(p.id)}" value="${numBR(p.valor)}" inputmode="decimal"></div><div style="grid-column:span 2"><label class="f">Nome no app (opcional)</label><input class="inp" data-an="${escapeHtml(p.id)}" value="${escapeHtml(p.nomeApp)}" placeholder="${escapeHtml(p.nome)}"></div></div></div>
+      <div class="dir"><div class="dir-acoes" style="flex-wrap:wrap"><button class="btn btn-accent btn-sm" data-asv="${escapeHtml(p.id)}">Salvar</button><button class="btn btn-accent btn-sm" data-aedit="${escapeHtml(p.id)}">Editar (fotos, capa, Experimentar)</button>${arq?'':`<button class="btn btn-ghost btn-sm" data-anoar="${escapeHtml(p.id)}">${p.noAr?'Voltar ao ar':'Tirar do ar'}</button><button class="btn btn-ghost btn-sm" data-amv="${escapeHtml(p.id)}">Mover para ${modo==='venda'?'Promoção':'Venda'}</button>`}<button class="btn btn-ghost btn-sm" data-aarq="${escapeHtml(p.id)}">${p.arquivado?'Desarquivar':'Arquivar'}</button></div></div>
+    </div>`).join('') : htmlVazio('joia','Nada aqui ainda','Marque produtos em Cadastro › Produtos › editar › Disponível no app.'));
+  renderAdd();
+}
+function varLinha(n,q){ return `<div class="grid g3" data-vrow style="margin-top:4px"><input class="inp" data-vn placeholder="Variação (ex.: Aro 16)" value="${escapeHtml(n||'')}" style="grid-column:span 2"><div style="display:flex;gap:4px"><input class="inp" data-vq inputmode="numeric" placeholder="Qtd" value="${q??''}"><button class="btn btn-ghost btn-sm" data-avdel="1" type="button">×</button></div></div>`; }
+function renderAdd(){
+  const box = $('#appAdd'); if(!box) return; const A = APPL.add; if(!A){ box.innerHTML=''; return; }
+  const s = A.sel;
+  box.innerHTML = `<div class="prod" style="display:block"><div style="display:flex;gap:6px"><input class="inp" id="appQ" placeholder="Buscar produto do PDV por nome ou código" value="${escapeHtml(A.q||'')}"><button class="btn btn-ghost btn-sm" data-aclose="1">Fechar</button></div>`
+  + (!s ? `<div style="margin-top:6px">${(A.res||[]).map(r=>`<div class="sub" style="padding:6px 0;border-top:1px solid var(--line,#ddd)"><b>${escapeHtml(r.nome)}</b> <span>${escapeHtml(r.codigo)}</span> <span>· PDV R$ ${numBR(r.precoVenda||0)}</span> <span>· Ecommerce: ${r.estoqueApp}</span>${r.noApp?'<span class="badge b-ok">já no app</span>':''} <button class="btn btn-accent btn-sm" data-apick="${escapeHtml(r.id)}">Escolher</button></div>`).join('') || (A.q&&A.q.length>=2&&!A.busy?'<div class="sub">Nenhum produto encontrado.</div>':'')}</div>`
+  : `<div style="margin-top:8px"><div class="nm">${escapeHtml(s.nome)} <span class="sub">${escapeHtml(s.codigo)} · PDV R$ ${numBR(s.precoVenda||0)}</span></div>
+      <div class="grid g3" style="margin-top:6px"><div><label class="f">Onde fica</label><select class="inp" id="aaModo"><option value="venda"${s.modo==='venda'?' selected':''}>Venda no app</option><option value="promocao"${s.modo==='promocao'?' selected':''}>Promoção no app</option></select></div><div><label class="f">Valor no app (R$)</label><input class="inp" id="aaValor" inputmode="decimal" value="${s.valor?numBR(s.valor):''}"></div><div><label class="f">Qtd no Ecommerce</label><input class="inp" id="aaQtd" inputmode="numeric" value="${s.estoqueApp}"></div></div>
+      <label class="f" style="margin-top:6px">Apelido no app (opcional — também acha na busca do PDV)</label><input class="inp" id="aaNome" value="${escapeHtml(s.nomeApp||'')}" placeholder="${escapeHtml(s.nome)}">
+      <label class="f" style="margin-top:6px">Variações (opcional — a soma tem que bater com a quantidade)</label><div id="aaVars">${(s.variacoes||[]).map(v=>varLinha(v.nome,v.qtd)).join('')}</div><button class="btn btn-ghost btn-sm" data-avadd="1" type="button" style="margin-top:4px">+ Variação</button>
+      <div class="dir-acoes" style="margin-top:8px"><button class="btn btn-accent btn-sm" data-asalvaradd="1">Salvar e colocar no ar</button><button class="btn btn-ghost btn-sm" data-avoltar="1">Voltar</button></div>
+      <div class="sub" style="margin-top:4px">Ajusta o estoque do Ecommerce direto (fica no histórico). O produto, o NCM e o CFOP do PDV não mudam.</div></div>`) + `</div>`;
+  const q = $('#appQ'); if(q && !s){ q.focus(); const v=q.value; q.value=''; q.value=v; }
+}
+let appQT = null;
+async function appBuscar(q){ if(!APPL.add) return; APPL.add.q = q; if(q.trim().length<2){ APPL.add.res=[]; renderAdd(); return; } try{ const r = await api('appBuscar',{ q }); if(APPL.add && APPL.add.q===q){ APPL.add.res = r.lista; renderAdd(); } }catch(e){ toast(e.message); } }
+async function appSalvarAdd(){
+  const s = APPL.add.sel; const vars = $$('#aaVars [data-vrow]').map(r=>({ nome: r.querySelector('[data-vn]').value, qtd: r.querySelector('[data-vq]').value }));
+  try{ await api('appAdicionar', { id: s.id, modo: $('#aaModo').value, valor: $('#aaValor').value, qtd: $('#aaQtd').value, nome: $('#aaNome').value, variacoes: vars });
+    toast('No ar. O estoque do Ecommerce foi ajustado.'); APPL.add = null; await carregarApp(); }catch(e){ toast(e.message); } }
+$('#subApp').addEventListener('input', e=>{ if(e.target.id==='appQ'){ clearTimeout(appQT); const v = e.target.value; appQT = setTimeout(()=>appBuscar(v), 350); } });
+async function appSalvar(id, campos, msg){ try{ const r = await api('appSalvar', { id, ...campos }); const p = APPL.lista.find(x=>x.id===id); if(p){ if(r.appDisp.ativo!==undefined) p.ativo = r.appDisp.ativo!==false; p.modo = r.appDisp.modo==='promocao'?'promocao':'venda'; p.valor = Number(r.appDisp.valor); p.nomeApp = r.appDisp.nome||''; p.noAr = !!r.appDisp.noAr; p.arquivado = !!r.appDisp.arquivado; } toast(msg||'Salvo.'); renderApp(); }catch(e){ toast(e.message); } }
+$('#subProd').addEventListener('click', e=>{ const b = e.target.closest('[data-sub]'); if(!b) return; APPL.sub = b.dataset.sub; $$('#subProd .chip').forEach(c=>c.classList.toggle('on', c===b));
+  $('#subSite').classList.toggle('hide', APPL.sub!=='site'); $('#subApp').classList.toggle('hide', APPL.sub==='site'); if(APPL.sub!=='site'){ if(APPL.lista.length) renderApp(); else carregarApp(); } });
+$('#subApp').addEventListener('click', e=>{
+  const t = e.target;
+  const ed = t.closest('[data-aedit]'); if(ed){ abrirAppEmbutido(ed.dataset.aedit); return; }
+  if(t.closest('[data-aadd]')){ APPL.add = { q:'', res:[], sel:null }; renderAdd(); return; }
+  if(t.closest('[data-aclose]')){ APPL.add = null; renderAdd(); return; }
+  const pk0 = t.closest('[data-apick]'); if(pk0){ APPL.add = null; renderAdd(); abrirAppEmbutido(pk0.dataset.apick); return; }   // R-333: escolher abre o editor completo
+  const pk = t.closest('[data-apick]'); if(pk){ APPL.add.sel = APPL.add.res.find(x=>x.id===pk.dataset.apick); if(APPL.add.sel && !APPL.add.sel.noApp) APPL.add.sel.modo = APPL.sub==='promocao'?'promocao':'venda'; renderAdd(); return; }
+  if(t.closest('[data-avoltar]')){ APPL.add.sel = null; renderAdd(); return; }
+  if(t.closest('[data-avadd]')){ $('#aaVars').insertAdjacentHTML('beforeend', varLinha('','')); return; }
+  const vd = t.closest('[data-avdel]'); if(vd){ vd.closest('[data-vrow]').remove(); return; }
+  if(t.closest('[data-asalvaradd]')){ appSalvarAdd(); return; }
+  const sv = e.target.closest('[data-asv]'), na = e.target.closest('[data-anoar]'), ar = e.target.closest('[data-aarq]'), mv = e.target.closest('[data-amv]');
+  if(sv){ const id = sv.dataset.asv; appSalvar(id, { valor: $(`[data-av="${id}"]`).value, nome: $(`[data-an="${id}"]`).value }, 'Valor e nome salvos.'); }
+  else if(na){ const p = APPL.lista.find(x=>x.id===na.dataset.anoar); if(p) appSalvar(p.id, { noAr: !p.noAr }, p.noAr?'De volta ao ar.':'Fora do ar (o PDV não muda).'); }
+  else if(ar){ const p = APPL.lista.find(x=>x.id===ar.dataset.aarq); if(p) appSalvar(p.id, p.arquivado ? { arquivado:false, noAr:false } : { arquivado:true }, p.arquivado?'Desarquivado.':'Arquivado (o PDV não muda).'); }
+  else if(mv){ const p = APPL.lista.find(x=>x.id===mv.dataset.amv); if(p) appSalvar(p.id, { modo: p.modo==='venda'?'promocao':'venda' }, 'Movido.'); }
+});
 function abrirProduto(id){
   const p = estP.lista.find(x=>x.id===id); if(!p) return;
   const s = p.site || {};
@@ -360,6 +447,7 @@ function abrirProduto(id){
       <label class="chkl"><input type="checkbox" id="eP_lanc" ${s.lancamento?'checked':''}> Novidade</label>
       <label class="chkl"><input type="checkbox" id="eP_enc" ${s.sobEncomenda?'checked':''}> Sob encomenda</label>
       <label class="chkl"><input type="checkbox" id="eP_pers" ${s.personalizavel?'checked':''}> Aceita nome/letra</label>
+      <label class="chkl"><input type="checkbox" id="eP_medida" ${(typeof s.mostrarMedida==='boolean' ? s.mostrarMedida : /^(an[eé]is?|alian[cç]as?)$/i.test((cats.find(c=>c.id===p.categoriaId)?.nome||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim()))?'checked':''}> Saiba sua medida</label>
     </div></div>
     <div class="bloco"><div class="section-label">Lojas que vendem e emitem a nota</div>
         <label class="chkl" style="margin-top:0;"><input type="checkbox" id="eP_lojasAuto" ${s.lojasAuto?'checked':''}> Automático: as lojas que tiverem estoque</label>
@@ -373,6 +461,7 @@ function abrirProduto(id){
       <div><label class="f" for="eP_aros">Números de aro oferecidos (separe por vírgula)</label><input class="inp" id="eP_aros" value="${escapeHtml((s.numerosAro&&s.numerosAro.length?s.numerosAro:p.numerosAro||[]).join(', '))}" placeholder="Ex.: 12, 13, 14, 15, 16"></div>
       <div><label class="f" for="eP_prazo">Prazo de produção (sob encomenda)</label><input class="inp" id="eP_prazo" value="${escapeHtml(s.prazoEncomenda||'')}" placeholder="Ex.: 10 dias úteis"></div>
     </div></div>
+    <div class="bloco" id="eP_onl" style="display:none;"></div>
     <div class="bloco"><div class="section-label">Peça de segunda mão</div>
     <p class="dica" style="margin-top:-4px;">Só aparece no site Reforma Joias, quando a loja que vende for a Reforma.</p>
     <div class="grid g3">
@@ -399,6 +488,7 @@ function abrirProduto(id){
       <button class="btn btn-accent" id="eP_salvar">${ic('check',14)} Salvar produto</button>
     </div>`);
   $('#eP_salvar').addEventListener('click', ()=> salvarProduto(p));
+  if(ONLINE.painel) montarOnline(p);
   $('#eP_lojasAuto').addEventListener('change', e=>{ const b=$('#eP_lojas'); b.style.opacity=e.target.checked?'.5':''; b.style.pointerEvents=e.target.checked?'none':''; });
   $('#eP_market').addEventListener('click', ()=> abrirVincularMarketplace([p.id]));
   $$('#eP_fotos [data-ft]').forEach(b=> b.addEventListener('click', ()=> acaoFoto(p, b.dataset.ft, b.dataset.acao)));
@@ -413,17 +503,28 @@ function fotoCard(p, f, i){
     <div class="acoes">
       <button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="recortar">${ic('tesoura',14)} Recortar${f.recortada?' de novo':''}</button>
       <button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="tratar">${ic('brilho',14)} ${f.tratada && !f.soRecorte?'Tratar de novo':'Tratar'}</button>
+      ${!f.tratada ? `<button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="luz">${ic('brilho',14)} Só iluminação</button>` : ''}
       ${f.tratada ? `<button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="desfazer">${ic('devolver',14)} Usar original</button>` : ''}
       <button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="ocultar">${ic(f.ocultarSite?'olho':'cancelar',14)} ${f.ocultarSite?'Mostrar no site':'Esconder do site'}</button>
       ${i>0 ? `<button class="btn btn-ghost btn-sm" data-ft="${f.id}" data-acao="capa">${ic('estrela',14)} Usar como capa</button>` : ''}
     </div></div>`;
+}
+function acabamentoEditorial(url){   // carrega a foto tratada, aplica cor/brilho (sem mexer na forma) e devolve JPEG
+  return new Promise((ok, no)=>{ if(!window.FotoEditorial){ ok(null); return; }
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.onerror = ()=>no(new Error('foto indisponível')); im.onload = ()=>{ try{
+      const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(im,0,0);
+      const d = x.getImageData(0,0,c.width,c.height); FotoEditorial.realcar(d, { metal:'auto', forca:0.8 }); x.putImageData(d,0,0); ok(c.toDataURL('image/jpeg', 0.92)); }catch(e){ no(e); } };
+    im.src = url + (url.indexOf('?')<0 ? '?x='+Date.now() : ''); });
 }
 async function acaoFoto(p, fotoId, acao){
   const f = p.fotos.find(x=>x.id===fotoId); if(!f) return;
   const travar = on => $$('#eP_fotos [data-ft]').forEach(b=> b.disabled = on);
   travar(true);
   try{
-    if(acao==='tratar'){ toast('Tratando a foto… leva alguns segundos.'); const r = await api('tratarFoto', { id:p.id, fotoId }); f.tratada = r.url; f.soRecorte = false; toast('Foto tratada.'); }
+    if(acao==='luz'){ toast('Tratando a iluminação… leva alguns segundos.'); const r = await api('luzFoto', { id:p.id, fotoId }); f.tratada = r.url; f.soRecorte = false; toast('Iluminação tratada.'); }
+    else if(acao==='tratar'){ toast('Tratando a foto… leva alguns segundos.'); const r = await api('tratarFoto', { id:p.id, fotoId }); f.tratada = r.url; f.soRecorte = false;
+      try{ const u2 = await acabamentoEditorial(r.url); if(u2){ const r2 = await api('tratadaSet', { id:p.id, fotoId, dataUrl:u2 }); f.tratada = r2.url; } }catch(e){ console.warn('acabamento editorial não aplicado', e); }   // R-326: cor do ouro/prata, pedras e polimento
+      toast('Foto tratada com acabamento editorial.'); }
     else if(acao==='recortar'){
       const rec = await RecorteFoto.abrir({ fonte: f.tratada || f.original, titulo: 'Recortar foto para o site' }); if(!rec) return;
       toast('Salvando o recorte…'); const r = await api('recortarFoto', { id:p.id, fotoId, dataUrl: rec.dataUrl }); f.tratada = r.url; f.recortada = true; f.soRecorte = true; toast('Recorte salvo: o site já usa esta foto quadrada.');
@@ -439,6 +540,199 @@ async function acaoFoto(p, fotoId, acao){
 }
 function htmlParaTexto(h){ return String(h).replace(/<br\s*\/?>/gi,'\n').replace(/<\/p>\s*<p>/gi,'\n\n').replace(/<\/?p>/gi,'').replace(/<strong>(.*?)<\/strong>/gi,'**$1**').replace(/<b>(.*?)<\/b>/gi,'**$1**').replace(/<[^>]+>/g,'').trim(); }
 function textoParaHtml(t){ return t.trim().split(/\n{2,}/).map(par=>'<p>'+escapeHtml(par).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')+'</p>').join('\n'); }
+// ---- Vilaça On Line (R-266): Venda (padrão) / Promoção / Live no cadastro da peça. O cadastro do produto não muda; a campanha fica por cima. ----
+const s_ent = p => (p.site && p.site.entrega) || 'estoque';
+const fmtBr = iso => iso ? new Date(iso).toLocaleString('pt-BR',{ timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
+async function montarOnline(p){
+  const box = $('#eP_onl'); if(!box) return;
+  box.style.display = '';
+  const lj = lojasVenda().filter(l=>Number((p.estoquePorLoja||{})[l.id]||0)>0);
+  box.innerHTML = `<div class="section-label">Vilaça On Line · onde a peça aparece</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 22px;">
+      <label class="chkl"><input type="radio" name="eO_t" value="venda" checked> Venda (padrão)</label>
+      <label class="chkl"><input type="radio" name="eO_t" value="promocao"> Promoção</label>
+      <label class="chkl"><input type="radio" name="eO_t" value="live"> Live</label>
+    </div>
+    <p class="dica" id="eO_dica">Venda usa o preço normal do cadastro. Promoção e Live têm preço digitado à mão, quantidade, loja de origem e tempo ativo; a quantidade sai do estoque da loja e a sobra volta sozinha no fim.</p>
+    <div id="eO_campos" style="display:none;">
+      <div class="grid g3">
+        <div><label class="f" for="eO_preco">Preço da campanha (R$)</label><input class="inp" id="eO_preco" inputmode="decimal" placeholder="${escapeHtml(numBR(p.precoVenda))}"></div>
+        <div><label class="f" for="eO_qtd">Quantidade</label><input class="inp" id="eO_qtd" inputmode="numeric" value="1"></div>
+        <div><label class="f" for="eO_loja">Loja de origem</label><select class="inp" id="eO_loja">${lj.length ? lj.map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)} (${Number(p.estoquePorLoja[l.id])} em estoque)</option>`).join('') : '<option value="">Nenhuma loja com estoque</option>'}</select></div>
+      </div>
+      <div class="grid g3">
+        <div><label class="f" for="eO_tempo" id="eO_tempoL">Tempo ativo</label><input class="inp" id="eO_tempo" inputmode="numeric" value="60"></div>
+        <div><label class="f" for="eO_un">Unidade</label><select class="inp" id="eO_un"><option value="1">minutos</option><option value="60" selected>horas</option><option value="1440">dias</option></select></div>
+      </div>
+      <div class="acoes-row"><div class="esq"></div><div>
+        <button class="btn btn-ghost" id="eO_criar" type="button">Só criar (ativar depois)</button>
+        <button class="btn btn-accent" id="eO_ativar" type="button">Criar e ativar agora</button></div></div>
+    </div>
+    <div id="eO_lista"></div>
+    <div class="section-label" style="margin-top:14px;">Como a peça é entregue</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 22px;">
+      <label class="chkl"><input type="radio" name="eO_e" value="estoque" ${s_ent(p)==='producao'?'':'checked'}> Em estoque (pronta entrega)</label>
+      <label class="chkl"><input type="radio" name="eO_e" value="producao" ${s_ent(p)==='producao'?'checked':''}> Produção (feita para você)</label>
+    </div>
+    <div id="eO_prod" style="${s_ent(p)==='producao'?'':'display:none;'}">
+      <div class="grid g3"><div><label class="f" for="eO_prazo">Prazo mínimo (dias, a partir do pagamento)</label><input class="inp" id="eO_prazo" inputmode="numeric" value="${(p.site&&p.site.prazoMinDias)||10}"></div></div>
+      <p class="dica">Só peça Vilaça (Reforma Joias fica fora). A cliente paga tudo antes; o pedido entra na agenda da fábrica (1 por dia) e a data de entrega é calculada na hora. Mínimo de 10 dias.</p>
+    </div>
+    <div class="acoes-row"><div class="esq"></div><div><button class="btn btn-ghost" id="eO_salvarEnt" type="button">Salvar entrega</button></div></div>`;
+  $$('input[name=eO_e]').forEach(r=> r.addEventListener('change', ()=>{ $('#eO_prod').style.display = document.querySelector('input[name=eO_e]:checked').value==='producao' ? '' : 'none'; }));
+  $('#eO_salvarEnt').addEventListener('click', async ()=>{
+    const ent = document.querySelector('input[name=eO_e]:checked').value;
+    try{
+      const r = await api('salvarProduto', { id:p.id, site:{ entrega:ent, prazoMinDias: ent==='producao' ? (parseInt($('#eO_prazo').value)||10) : null } });
+      p.site = r.site; $('#eP_enc').checked = !!r.site.sobEncomenda; $('#eP_prazo').value = r.site.prazoEncomenda || '';   // mantém o formulário principal coerente
+      if(ent==='producao') $('#eO_prazo').value = r.site.prazoMinDias;
+      toast(ent==='producao' ? 'Entrega: produção, mínimo de '+r.site.prazoMinDias+' dias.' : 'Entrega: em estoque (pronta entrega).'); renderProdutos();
+    }catch(e){ toast(e.message); }
+  });
+  $$('input[name=eO_t]').forEach(r=> r.addEventListener('change', ()=>{
+    const t = document.querySelector('input[name=eO_t]:checked').value;
+    $('#eO_campos').style.display = t==='venda' ? 'none' : '';
+    $('#eO_tempoL').textContent = t==='live' ? 'Tempo ativo (vazio = até eu encerrar)' : 'Tempo ativo';
+  }));
+  const criar = async (ativar)=>{
+    const t = document.querySelector('input[name=eO_t]:checked').value; if(t==='venda') return;
+    const tempo = $('#eO_tempo').value.trim();
+    try{
+      const r = await apiOnline('criar', { tipo:t, produto_id:p.id, preco_venda:num($('#eO_preco').value), quantidade:parseInt($('#eO_qtd').value)||0, loja_id:$('#eO_loja').value,
+        duracao_min: tempo==='' ? null : Math.round(Number(tempo.replace(',','.'))*Number($('#eO_un').value)), ativar });
+      toast(ativar ? 'Campanha ativa. A quantidade saiu do estoque da loja.' : 'Campanha criada (ainda não ativa).'); listaOnline(p);
+    }catch(e){ toast(e.message); }
+  };
+  $('#eO_criar').addEventListener('click', ()=>criar(false));
+  $('#eO_ativar').addEventListener('click', ()=>criar(true));
+  listaOnline(p);
+}
+async function listaOnline(p){
+  const el = $('#eO_lista'); if(!el) return;
+  try{
+    const r = await apiOnline('listar');
+    const meus = (r.campanhas||[]).filter(c=> (c.ativa || !c.encerrada_em) && (c.itens||[]).some(i=>i.produto_id===p.id));
+    el.innerHTML = meus.length ? `<div class="section-label" style="margin-top:12px;">Campanhas desta peça</div>` + meus.map(c=>{ const i = c.itens.find(x=>x.produto_id===p.id);
+      return `<div class="kv" style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin:4px 0;"><span><b>${c.tipo==='live'?'Live':'Promoção'}</b> · R$ ${escapeHtml(numBR(i.preco_venda))} · ${i.quantidade} peça(s) · ${c.ativa ? 'ativa'+(c.fim?' até '+fmtBr(c.fim):' até encerrar') : 'criada, não ativa'}</span>
+        <span>${c.ativa ? '' : `<button class="btn btn-ghost" data-eo="ativar" data-id="${escapeHtml(c.id)}" type="button">Ativar</button> `}<button class="btn btn-ghost" data-eo="encerrar" data-id="${escapeHtml(c.id)}" type="button">${c.ativa?'Encerrar agora':'Descartar'}</button></span></div>`; }).join('') : '';
+    $$('#eO_lista [data-eo]').forEach(b=> b.addEventListener('click', async ()=>{
+      try{ await apiOnline(b.dataset.eo, { id:b.dataset.id }); toast(b.dataset.eo==='ativar' ? 'Campanha ativa.' : 'Campanha encerrada; a sobra voltou ao estoque da loja.'); listaOnline(p); }
+      catch(e){ toast(e.message); }
+    }));
+  }catch(e){ el.innerHTML = `<p class="dica">${escapeHtml(e.message)}</p>`; }
+}
+
+
+/* ============================================================ LIVES (R-271) ============================================================ */
+const ST_LIVE = { rascunho:['Rascunho','b-info'], ao_vivo:['Ao vivo','b-danger'], encerrada:['Encerrada','b-info'] };
+let livesDados = [], liveAberta = null, livesTimer = null;
+function pararLives(){ clearTimeout(livesTimer); livesTimer = null; }
+async function renderLives(){
+  pararLives();
+  try{ const r = await apiOnline('lives_listar'); livesDados = r.lives || []; }
+  catch(e){ $('#livesBox').innerHTML = htmlErro(e.message); return; }
+  if(!liveAberta || !livesDados.some(l=>l.id===liveAberta)) liveAberta = (livesDados.find(l=>l.status==='ao_vivo') || livesDados[0] || {}).id || null;
+  desenharLives();
+  if(currentTab==='lives' && livesDados.some(l=>l.status==='ao_vivo')) livesTimer = setTimeout(renderLives, 8000);   // fila e "pagando" atualizam sozinhos
+}
+function desenharLives(){
+  const box = $('#livesBox');
+  if(!livesDados.length){ box.innerHTML = `<div class="empty"><b>Nenhuma live ainda</b>Aperte “Nova live” para começar.</div>`; return; }
+  const abertaL = livesDados.find(l=>l.id===liveAberta);
+  box.innerHTML = `<div class="chips" style="margin:6px 0 12px;">${livesDados.map(l=>`<button class="chip ${l.id===liveAberta?'on':''}" data-lv="${escapeHtml(l.id)}">${escapeHtml(l.titulo)} · ${ST_LIVE[l.status][0]}</button>`).join('')}</div>` + (abertaL ? htmlLive(abertaL) : '');
+  $$('#livesBox [data-lv]').forEach(b=> b.addEventListener('click', ()=>{ liveAberta = b.dataset.lv; desenharLives(); }));
+  $$('#livesBox [data-la]').forEach(b=> b.addEventListener('click', ()=> acaoLive(b.dataset.la, b.dataset.id, b.dataset.item)));
+}
+function htmlLive(l){
+  const st = ST_LIVE[l.status];
+  const acoes = l.status==='rascunho' ? `<button class="btn btn-accent" data-la="ao_vivo" data-id="${escapeHtml(l.id)}">Entrar ao vivo</button>`
+    : l.status==='ao_vivo' ? `<button class="btn btn-ghost" data-la="encerrada" data-id="${escapeHtml(l.id)}">Encerrar a live</button>` : '';
+  const itens = (l.itens||[]).map(i=>`<div class="kv" style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin:6px 0;flex-wrap:wrap;">
+      <span><b>Peça ${escapeHtml(i.codigo_curto||'')}</b> · ${escapeHtml(i.nome)} · ${brl(i.preco_venda)} · ${nomeLoja(i.loja_id)}<br><span class="dica">${i.restam} livre(s) de ${i.quantidade}${i.pagando?` · ${i.pagando} pagando`:''}${i.fila?` · ${i.fila} na fila`:''} · ${i.liberado?'<b>liberada</b>':'escondida'}</span></span>
+      <span>${l.status!=='encerrada' ? `<button class="btn ${i.liberado?'btn-ghost':'btn-accent'}" data-la="${i.liberado?'esconder':'liberar'}" data-item="${escapeHtml(i.id)}">${i.liberado?'Esconder':'Liberar agora'}</button> <button class="btn btn-ghost" data-la="remover" data-item="${escapeHtml(i.id)}">Tirar</button>` : ''}</span></div>`).join('');
+  return `<div class="card" style="padding:14px;margin-bottom:12px;">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;"><span><b>${escapeHtml(l.titulo)}</b> <span class="badge ${st[1]}">${st[0]}</span><br><span class="dica">${escapeHtml(l.plataforma)}${l.url?' · '+escapeHtml(l.url):''}${l.status==='rascunho'&&l.agendada_para?' · programada para '+escapeHtml(liveDataBR(l.agendada_para)):''}</span></span><span>${acoes} <button class="btn btn-ghost" data-la="editar" data-id="${escapeHtml(l.id)}">Editar</button></span></div></div>
+    <div class="section-label">Peças da live</div>${itens || '<p class="dica">Nenhuma peça ainda. As peças criadas antes ficam escondidas até você liberar.</p>'}
+    ${l.status!=='encerrada' ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent" data-la="peca-rapida" data-id="${escapeHtml(l.id)}">Peça rápida (foto + preço)</button><button class="btn btn-ghost" data-la="peca-estoque" data-id="${escapeHtml(l.id)}">Peça do estoque</button></div>` : ''}`;
+}
+async function acaoLive(a, id, item){
+  try{
+    if(a==='ao_vivo'||a==='encerrada'){ if(a==='encerrada' && !confirm('Encerrar a live? As peças que sobraram voltam ao estoque da loja.')) return; await apiOnline('live_status', { id, status:a }); toast(a==='ao_vivo'?'Live no ar. A quantidade saiu do estoque das lojas.':'Live encerrada.'); return renderLives(); }
+    if(a==='liberar'||a==='esconder'){ await apiOnline('live_liberar', { item_id:item, liberado:a==='liberar' }); toast(a==='liberar'?'Peça liberada para as clientes.':'Peça escondida.'); return renderLives(); }
+    if(a==='remover'){ if(!confirm('Tirar esta peça da live?')) return; await apiOnline('live_item_remover', { item_id:item }); toast('Peça tirada.'); return renderLives(); }
+    if(a==='editar') return formLive(livesDados.find(l=>l.id===id));
+    if(a==='peca-rapida') return formPecaRapida(id);
+    if(a==='peca-estoque') return formPecaEstoque(id);
+  }catch(e){ toast(e.message); }
+}
+// R-274: a data da live é digitada em horário de Brasília (UTC-3, sem horário de verão) e vai ao servidor em UTC
+function liveDataIso(v){ const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(v||'')); if(!m) return ''; return new Date(Date.UTC(+m[1], +m[2]-1, +m[3], +m[4]+3, +m[5])).toISOString(); }
+function liveDataLocal(iso){ if(!iso) return ''; const d = new Date(Date.parse(iso) - 3*3600e3); return isNaN(d) ? '' : d.toISOString().slice(0,16); }
+function liveDataBR(iso){ const d = new Date(Date.parse(iso) - 3*3600e3); if(isNaN(d)) return ''; const p = n=>String(n).padStart(2,'0'); return p(d.getUTCDate())+'/'+p(d.getUTCMonth()+1)+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes()); }
+function formLive(l){
+  abrirModal(l ? 'Editar live' : 'Nova live', `
+    <label class="f" for="eL_t">Título</label><input class="inp" id="eL_t" value="${escapeHtml(l?.titulo||'')}" placeholder="Ex.: Live de aliança e anel de formatura">
+    <div class="grid g2"><div><label class="f" for="eL_p">Onde vai passar</label><select class="inp" id="eL_p"><option value="youtube">YouTube (o vídeo aparece na página)</option><option value="instagram">Instagram (botão para assistir lá)</option><option value="tiktok">TikTok (botão para assistir lá)</option></select></div>
+    <div><label class="f" for="eL_u">Link da live</label><input class="inp" id="eL_u" value="${escapeHtml(l?.url||'')}" placeholder="https://"></div></div>
+    <label class="f" for="eL_d">Programar para (horário de Brasília)</label><input class="inp" id="eL_d" type="datetime-local" value="${escapeHtml(liveDataLocal(l?.agendada_para))}">
+    <div class="muted" style="font-size:12px;margin-top:4px">Aparece na página de links com a data e o botão "Adicionar à agenda". Deixe vazio se ainda não tem data.</div>
+    <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eL_ok">Salvar</button></div>`);
+  if(l) $('#eL_p').value = l.plataforma;
+  $('#eL_ok').addEventListener('click', async ()=>{ try{ const r = await apiOnline('live_salvar', { id:l?.id, titulo:$('#eL_t').value, plataforma:$('#eL_p').value, url:$('#eL_u').value, ...(liveDataIso($('#eL_d').value) !== (l?.agendada_para ? new Date(l.agendada_para).toISOString() : '') ? { agendada_para: liveDataIso($('#eL_d').value) } : {}) }); liveAberta = r.id; fecharModal(); toast('Live salva.'); renderLives(); }catch(e){ toast(e.message); } });
+}
+$('#btnNovaLive').addEventListener('click', ()=> formLive(null));
+function lojasPeca(){ return (INIT?.lojas||[]).filter(l=>l.cnpj); }
+function formPecaRapida(liveId){
+  abrirModal('Peça rápida', `
+    <label class="f" for="eR_n">Nome da peça</label><input class="inp" id="eR_n" placeholder="Ex.: Anel solitário ouro 18k">
+    <div class="grid g3"><div><label class="f" for="eR_pr">Preço (R$)</label><input class="inp" id="eR_pr" inputmode="decimal"></div><div><label class="f" for="eR_q">Quantidade</label><input class="inp" id="eR_q" inputmode="numeric" value="1"></div>
+    <div><label class="f" for="eR_l">Sai de qual loja</label><select class="inp" id="eR_l">${lojasPeca().map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)}</option>`).join('')}</select></div></div>
+    <label class="f" for="eR_f">Foto (tire agora ou escolha)</label><input class="inp" id="eR_f" type="file" accept="image/*" capture="environment">
+    <label class="chkl"><input type="checkbox" id="eR_lib" checked> Liberar para as clientes já</label>
+    <p class="dica">Vira uma peça no estoque da loja, marcada “live”, e some da vitrine quando a live acabar. Falta completar NCM e categoria no cadastro do produto depois, para a nota fiscal.</p>
+    <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eR_ok">Criar peça</button></div>`);
+  $('#eR_ok').addEventListener('click', async ()=>{
+    const bt = $('#eR_ok'); bt.disabled = true;
+    try{
+      const foto_data = await fotoReduzida($('#eR_f').files[0]);
+      await apiOnline('live_item', { live_id:liveId, nome:$('#eR_n').value, preco_venda:num($('#eR_pr').value), quantidade:parseInt($('#eR_q').value)||0, loja_id:$('#eR_l').value, foto_data, liberado:$('#eR_lib').checked });
+      fecharModal(); toast('Peça criada.'); renderLives();
+    }catch(e){ bt.disabled = false; toast(e.message); }
+  });
+}
+function fotoReduzida(arq){
+  return new Promise(res=>{
+    if(!arq) return res(null);
+    const rd = new FileReader();
+    rd.onload = ()=>{ const im = new Image(); im.onload = ()=>{ const k = Math.min(1, 1000/Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width*k); c.height = Math.round(im.height*k); c.getContext('2d').drawImage(im,0,0,c.width,c.height); res(c.toDataURL('image/jpeg',0.82)); }; im.onerror = ()=>res(null); im.src = rd.result; };
+    rd.onerror = ()=>res(null); rd.readAsDataURL(arq);
+  });
+}
+function formPecaEstoque(liveId){
+  abrirModal('Peça do estoque', `
+    <label class="f" for="eE_b">Buscar peça (nome ou código)</label><div style="display:flex;gap:8px;"><input class="inp" id="eE_b"><button class="btn btn-ghost" id="eE_bb" type="button">Buscar</button></div>
+    <div id="eE_res" style="margin:8px 0;"></div><div id="eE_form" style="display:none;"></div>`);
+  const buscar = async ()=>{
+    $('#eE_res').innerHTML = htmlCarregando('Buscando…');
+    try{
+      const r = await api('listarProdutos', { busca:$('#eE_b').value.trim(), offset:0, limit:8 });
+      $('#eE_res').innerHTML = (r.produtos||[]).map(p=>`<button class="btn btn-ghost" type="button" style="display:block;width:100%;text-align:left;margin:4px 0;" data-pid="${escapeHtml(p.id)}">${escapeHtml(p.site?.nome||p.nomeInterno)} · ${escapeHtml(p.codigo||'')} · ${escapeHtml(linhaEstoque(p))}</button>`).join('') || '<p class="dica">Nada encontrado.</p>';
+      $$('#eE_res [data-pid]').forEach(b=> b.addEventListener('click', ()=> escolher((r.produtos||[]).find(p=>p.id===b.dataset.pid))));
+    }catch(e){ $('#eE_res').innerHTML = htmlErro(e.message); }
+  };
+  $('#eE_bb').addEventListener('click', buscar); $('#eE_b').addEventListener('keydown', e=>{ if(e.key==='Enter') buscar(); });
+  function escolher(p){
+    const lj = lojasPeca().filter(l=>Number((p.estoquePorLoja||{})[l.id]||0)>0);
+    $('#eE_res').innerHTML = `<b>${escapeHtml(p.site?.nome||p.nomeInterno)}</b>`;
+    $('#eE_form').style.display = '';
+    $('#eE_form').innerHTML = `<div class="grid g3"><div><label class="f" for="eE_pr">Preço na live (R$)</label><input class="inp" id="eE_pr" inputmode="decimal" placeholder="${escapeHtml(numBR(p.precoVenda))}"></div><div><label class="f" for="eE_q">Quantidade</label><input class="inp" id="eE_q" inputmode="numeric" value="1"></div>
+      <div><label class="f" for="eE_l">Sai de qual loja</label><select class="inp" id="eE_l">${lj.length ? lj.map(l=>`<option value="${escapeHtml(l.id)}">${escapeHtml(l.nome)} (${Number(p.estoquePorLoja[l.id])})</option>`).join('') : '<option value="">Sem estoque</option>'}</select></div></div>
+      <label class="chkl"><input type="checkbox" id="eE_lib"> Liberar para as clientes já (desmarcado = escondida até você liberar)</label>
+      <div class="modal-actions"><button class="btn btn-ghost" data-fechar>Cancelar</button><button class="btn btn-accent" id="eE_ok">Adicionar à live</button></div>`;
+    $('#eE_ok').addEventListener('click', async ()=>{ try{ await apiOnline('live_item', { live_id:liveId, produto_id:p.id, preco_venda:num($('#eE_pr').value), quantidade:parseInt($('#eE_q').value)||0, loja_id:$('#eE_l').value, liberado:$('#eE_lib').checked }); fecharModal(); toast('Peça adicionada.'); renderLives(); }catch(e){ toast(e.message); } });
+  }
+}
+
 async function salvarProduto(p){
   if(!$('#eP_lojasAuto').checked && !$$('.eP_lj').some(c=>c.checked)){ toast('Marque pelo menos uma loja que vende, ou Automático.'); return; }
   const site = {
@@ -446,7 +740,7 @@ async function salvarProduto(p){
     lojasAuto: $('#eP_lojasAuto').checked, lojaIds: $$('.eP_lj').filter(c=>c.checked).map(c=>c.value),
     lojaId: $('#eP_lojasAuto').checked ? (p.site?.lojaId||null) : ($$('.eP_lj').find(c=>c.checked)?.value || null), metal: $('#eP_metal').value || null, preco: num($('#eP_preco').value), precoDe: num($('#eP_precoDe').value),
     numerosAro: $('#eP_aros').value.split(',').map(x=>x.trim()).filter(Boolean), prazoEncomenda: $('#eP_prazo').value.trim(),
-    destaque: $('#eP_dest').checked, lancamento: $('#eP_lanc').checked, sobEncomenda: $('#eP_enc').checked, personalizavel: $('#eP_pers').checked,
+    destaque: $('#eP_dest').checked, lancamento: $('#eP_lanc').checked, sobEncomenda: $('#eP_enc').checked, personalizavel: $('#eP_pers').checked, mostrarMedida: $('#eP_medida').checked,
     condicao: $('#eP_cond').value, estado: $('#eP_estado').value.trim(), historia: $('#eP_hist').value.trim(), garantiaDias: parseInt($('#eP_gar').value)||null,
     descricao: textoParaHtml($('#eP_desc').value), seoTitulo: $('#eP_seoT').value.trim(), seoDescricao: $('#eP_seoD').value.trim(),
   };
@@ -697,6 +991,8 @@ function setTab(id){
   currentTab = id; $$('.tab-content').forEach(t=>t.classList.toggle('active', t.id==='tab-'+id));
   parent.postMessage({ type:'activeTab', modulo:'site', tabId:id }, '*');
   if(id==='config'){ cfgSite = null; renderConfig(); }
+  if(id==='lives') renderLives();
+  else pararLives();
 }
 function atualizarFaixaLoja(){ const f=$('#lojaFaixa'); if(window.__lojaAtual && window.__lojaAtual.nome){ f.style.display='block'; f.style.setProperty('--loja-cor', window.__lojaAtual.cor || 'var(--t-primary)'); f.textContent=window.__lojaAtual.nome; } else f.style.display='none'; }
 function preencherSelects(){
@@ -709,6 +1005,20 @@ function preencherSelects(){
   $('#lnkSiteReforma').href = SITES_CFG.reforma.url;
   renderChipsPed();
 }
+// R-333: editor completo do produto no app (produtos-app.html?id=) por cima da tela
+function abrirAppEmbutido(id){
+  const ant = document.getElementById('appEmbOv'); if(ant) ant.remove();
+  const ov = document.createElement('div'); ov.id = 'appEmbOv';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10000;display:flex;align-items:stretch;justify-content:center;padding:10px;';
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:100%;max-width:760px;display:flex;flex-direction:column;overflow:hidden;"><div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #eee;"><b>Produto no app</b><button type="button" class="btn btn-ghost btn-sm" id="appEmbX">Fechar</button></div><iframe id="appEmbIf" src="produtos-app.html?id='+encodeURIComponent(id)+'" style="flex:1;border:0;width:100%;" title="Produto no app"></iframe></div>';
+  document.body.appendChild(ov);
+  ov.querySelector('#appEmbX').addEventListener('click', ()=>{ ov.remove(); carregarApp(); });
+}
+window.addEventListener('message', ev=>{
+  const d = ev.data, f = document.getElementById('appEmbIf'); if(!d || !f || ev.source !== f.contentWindow) return;
+  if(d.type==='ready' && d.modulo==='appprodEmbed') f.contentWindow.postMessage({ type:'auth', user: currentUser }, '*');
+  if(d.type==='appprodFechar'){ const ov = document.getElementById('appEmbOv'); if(ov) ov.remove(); carregarApp(); }
+});
 window.addEventListener('message', async ev=>{
   if(ev.source !== window.parent) return;
   const d = ev.data; if(!d || !d.type) return;
@@ -716,8 +1026,9 @@ window.addEventListener('message', async ev=>{
     currentUser = d.user; __senha = currentUser ? currentUser.senha : null;
     try{ INIT = await api('init'); }
     catch(e){ $('#resumoBox').innerHTML = htmlErro(e.message); return; }
+    try{ ONLINE = await apiOnline('config'); }catch(e){ ONLINE = { painel:false }; }   // desligado/sem permissão/sem função: a seção nem aparece
     preencherSelects();
-    const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, { id:'config', label:'Configurações' } ];
+    const tabs = [ { id:'resumo', label:'Resumo' }, { id:'produtos', label:'Produtos' }, { id:'pedidos', label:'Pedidos' }, { id:'market', label:'Marketplaces' }, ...(ONLINE.painel ? [{ id:'lives', label:'Lives' }] : []), { id:'config', label:'Configurações' } ];
     parent.postMessage({ type:'tabs', modulo:'site', tabs, active:'resumo' }, '*');
   }
   if(d.type==='gotoTab' && d.tabId) setTab(d.tabId);

@@ -1,3 +1,7 @@
+// insumos-api v26 (13/12, R-312): resumoVia devolve `terceirizado` (tag na Oficina).
+// insumos-api v21 (13/12, Felipe — REGRAS.md R-311): link da via para FÁBRICA TERCEIRIZADA. op `viaLink` (com sessão, quem vê as vias) cria/reaproveita
+//   um link de 30 dias (tabela via_links); `viaLinkRevogar` desativa; `viaPublica` (SEM sessão, só com o token) devolve o cartão da via para quem é de fora:
+//   código, tipo, entrega (1 dia antes), descrição, informação interna, itens, observações e fotos — NUNCA valores, pagamento, cliente, telefone, CPF ou vendedora.
 // insumos-api v20 (06/12, Felipe — REGRAS.md R-175): FÁBRICA (ex-Fábrica) — via nova (pesoObrigatorio) só sai da fábrica (LIBERADO PELA FÁBRICA)
 //   com o peso de saída de todo item de metal. SERVIÇO: perda de acabamento = entrada × perdaAcabamentoPct (_config, padrão 4%) sai do saldo
 //   da fábrica para o local "purificacao" (recupera no fim do ano: PERDA_ACABAMENTO, par); ajuste = saída − (entrada − perda): positivo =
@@ -48,6 +52,30 @@ const num = (v: unknown) => { const n = Number(String(v ?? "").replace(",", ".")
 const ABAS = ["vias", "saldos", "movimentos", "cadastro", "baixaVia"];
 /** Via de SERVIÇO (conserto, relógio, gravação) baixa como serviço; o resto (aliança, fabricação, joias) como fabricação. */
 const finalidadeDoTipo = (nome: string) => /SERVI|RELOG|GRAVA|CONSERT/i.test(String(nome || "")) ? "servico" : "fabricacao";
+
+/* ---------- R-311: via para fábrica terceirizada (link público, sem valores e sem dados do cliente) ---------- */
+const fotosDe = (arr: any) => (Array.isArray(arr) ? arr : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter((u: any) => typeof u === "string" && /^(https:\/\/|data:image\/)/.test(u)).slice(0, 8);
+const diaAntes = (iso: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); if (!m) return ""; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]) - 86400e3); return d.toISOString().slice(0, 10); };
+async function viaPublica(b: any): Promise<Response> {
+  const token = texto(b.token || (b.params && b.params.token), 80);
+  if (!/^[a-f0-9]{40}$/.test(token)) return json({ error: "Link inválido." }, 404);
+  const { data: lk } = await admin.from("via_links").select("os_id,expira_em,revogado").eq("token", token).maybeSingle();
+  if (!lk || lk.revogado || Date.parse(lk.expira_em) < Date.now()) return json({ error: "Este link não está mais ativo. Peça um novo à Vilaça Joias." }, 404);
+  const { data: row } = await admin.from("ordens_servico").select("id,payload").eq("id", lk.os_id).maybeSingle();
+  if (!row) return json({ error: "Via não encontrada." }, 404);
+  const o: any = row.payload || {};
+  const itens = (Array.isArray(o.itens) ? o.itens : []).map((i: any) => ({ descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1, metal: String(i.metal || ""),
+    obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, fotos: fotosDe(i.fotos),
+    gravacao: i.gravacao && typeof i.gravacao === "object" && (i.gravacao.nome || i.gravacao.observacoes) ? { texto: String(i.gravacao.nome || ""), tipo: String(i.gravacao.tipo || ""), orientacao: String(i.gravacao.orientacao || ""), obs: String(i.gravacao.observacoes || "") } : null }));
+  // 13/12 (Felipe): TODAS as observações da via, inclusive as internas (da loja, da fábrica e do sistema), com quem escreveu e as fotos de cada uma
+  const obs = (Array.isArray(o.observacoes) ? o.observacoes : []).map((x: any) => ({ descricao: String(x.descricao || x.recado || ""), nome: String(x.nome || ""), origem: String(x.origem || ""), criadoEm: x.criadoEm || null, fotos: fotosDe(x.fotos) }))
+    .filter((x: any) => x.descricao || x.fotos.length).slice(-200);
+  const tipo = String(o.serviceTypeName || "");
+  const cravacao = /CRAVA/i.test([tipo, o.descricao, ...itens.map((i: any) => i.descricao + " " + i.obs)].join(" "));
+  // só o que a fábrica precisa para fazer a peça — nada de valores, pagamento, cliente, telefone, CPF ou vendedora
+  return json({ ok: true, via: { codigoVia: String(o.codigoVia || o.via || ""), tipo, entregaAte: diaAntes(o.data || ""), status: String(o.status || ""), encaixe: !!o.encaixe, cravacao,
+    descricao: String(o.descricao || ""), infoInterna: String(o.infoInterna || ""), itens, fotos: fotosDe(o.fotos), observacoes: obs, validoAte: lk.expira_em } });
+}
 
 /* ---------- PESO DAS PEÇAS (v14) ---------- */
 /** Status em que a peça já foi enviada para a Fábrica (a entrada conta a partir daqui). */
@@ -142,6 +170,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
   let b: any; try { b = await req.json(); } catch { return json({ error: "json inválido" }, 400); }
   try {
+    if (b && b.op === "viaPublica") return await viaPublica(b);   // R-311: único ponto sem sessão; só lê, só com o token
     const { data: cfgRow } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle();
     const config = (cfgRow && cfgRow.payload) || {};
     const user = (config.users || []).find((u: any) => sessaoValida(u, b.senha));
@@ -553,6 +582,7 @@ Deno.serve(async (req: Request) => {
       const v: any = { id: r.id, codigoVia: o.codigoVia || o.via || "", via: o.via || "", numero: o.numero || "", cliente: o.cliente || "", telefone: o.telefone || "",
         lojaId: o.lojaId || "", serviceTypeId: o.serviceTypeId || "",
         serviceTypeName: o.serviceTypeName || "", data: o.data || "", status: o.status || "", descricao: o.descricao || "", infoInterna: o.infoInterna || "", localAtual: o.localAtual || "loja",
+        terceirizado: o.terceirizado ? { nome: String(o.terceirizado.nome || ""), retorno: !!o.terceirizado.retorno, pronto: !!o.terceirizado.pronto } : null,   // R-312
         criadoEm: o.criadoEm || null, pesoObrigatorio: !!o.pesoObrigatorio, vendedora: o.vendedora || "", encaixe: !!o.encaixe, finalidade: finalidadeDoTipo(o.serviceTypeName || ""), itens, fotos,
         observacoes: obs.map((x: any) => ({ id: x.id, nome: x.nome, descricao: x.descricao, criadoEm: x.criadoEm, ciente: !!x.ciente, cienteNome: x.cienteNome || null, avisaLoja: (x.notificarPara || []).length > 0, origem: x.origem || "" })),
         historicoOficina: Array.isArray(o.historicoOficina) ? o.historicoOficina.slice(-20) : [],
@@ -578,6 +608,25 @@ Deno.serve(async (req: Request) => {
       if (busca) lista = lista.filter((v: any) => String(v.busca || "").toUpperCase().includes(busca));
       lista.sort((a: any, b: any) => String(a.data || "9999").localeCompare(String(b.data || "9999")));
       return json({ ok: true, vias: lista, tipos: (config.tiposServico || []).map((t: any) => ({ id: t.id, nome: t.nome })) });
+    }
+    /* R-311: link da via para fábrica terceirizada */
+    if (op === "viaLink" || op === "viaLinkRevogar") {
+      precisa("vias");
+      const osId = texto(p.id, 80);
+      const { data: os } = await admin.from("ordens_servico").select("id").eq("id", osId).maybeSingle();
+      if (!os) return json({ error: "Via não encontrada." }, 404);
+      const agoraIso = new Date().toISOString();
+      if (op === "viaLinkRevogar") {
+        await admin.from("via_links").update({ revogado: true }).eq("os_id", osId).eq("revogado", false);
+        return json({ ok: true });
+      }
+      const { data: ja } = await admin.from("via_links").select("token,expira_em").eq("os_id", osId).eq("revogado", false).gt("expira_em", agoraIso).order("criado_em", { ascending: false }).limit(1);
+      if (ja && ja[0]) return json({ ok: true, token: ja[0].token, expiraEm: ja[0].expira_em });
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(20))).map((x) => x.toString(16).padStart(2, "0")).join("");
+      const expira = new Date(Date.now() + 30 * 86400e3).toISOString();
+      const { error: eL } = await admin.from("via_links").insert({ token, os_id: osId, criado_por: quem.nome || quem.id, expira_em: expira });
+      if (eL) return json({ error: "Não foi possível criar o link." }, 500);
+      return json({ ok: true, token, expiraEm: expira });
     }
     if (op === "via") {
       precisa("vias");

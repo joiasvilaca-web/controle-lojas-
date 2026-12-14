@@ -87,22 +87,24 @@ Deno.serve(async (req: Request) => {
     if (b.op === "reservar") {
       const lojaId = String(b.lojaId || "");
       if (!lojaId) return json({ error: "loja obrigatória" }, 400);
-      const agg: Record<string, number> = {};
+      const agg: Record<string, number> = {};   // R-331: chave produto + variação ("pid@@variação")
       for (const it of (Array.isArray(b.itens) ? b.itens : []).slice(0, 300)) {
         const pid = String((it && it.produtoId) || "");
         const q = Number(it && it.quantidade);
+        const vr = String((it && it.variacao) || "").replace(/@@/g, "").slice(0, 80);
         if (!pid || !isFinite(q) || q <= 0) continue;
-        agg[pid] = (agg[pid] || 0) + q;
+        const k = vr ? pid + "@@" + vr : pid;
+        agg[k] = (agg[k] || 0) + q;
       }
-      const ids = Object.keys(agg);
+      const ids = [...new Set(Object.keys(agg).map((k) => k.split("@@")[0]))];
       if (ids.length) {
         const { data: prods, error: ep } = await admin.from("produtos_estoque").select("id").in("id", ids);
         if (ep) throw ep;
         const existe = new Set((prods || []).map((p: any) => p.id));
-        for (const id of ids) if (!existe.has(id)) delete agg[id];
+        for (const k of Object.keys(agg)) if (!existe.has(k.split("@@")[0])) delete agg[k];
       }
       await liberar(tipo, origemId, nome, "substituída");
-      const rows = Object.entries(agg).map(([produto_id, quantidade]) => ({ produto_id, loja_id: lojaId, quantidade, origem_tipo: tipo, origem_id: origemId, usuario: nome }));
+      const rows = Object.entries(agg).map(([k, quantidade]) => { const [produto_id, vr] = k.split("@@"); return { produto_id, loja_id: lojaId, quantidade, origem_tipo: tipo, origem_id: origemId, usuario: nome, variacao: vr || null }; });
       if (rows.length) {
         const { error } = await admin.from("estoque_reservas").insert(rows);
         if (error) throw error;
@@ -129,7 +131,7 @@ Deno.serve(async (req: Request) => {
         if (!trava || !trava.length) continue;
         const { data: saldo, error: em } = await admin.rpc("registrar_movimento_estoque", {
           p_produto_id: r.produto_id, p_loja_id: r.loja_id, p_tipo_movimento: tipoMov,
-          p_quantidade: -Number(r.quantidade), p_usuario: nome, p_referencia_id: origemId, p_observacao: "baixa de reserva " + tipo,
+          p_quantidade: -Number(r.quantidade), p_usuario: nome, p_referencia_id: origemId, p_observacao: (r.variacao ? "@@VAR:" + r.variacao + "@@" : "") + "baixa de reserva " + tipo,   // R-331
         });
         if (em) {
           await admin.from("estoque_reservas").update({ status: "ativa", updated_at: agoraIso() }).eq("id", r.id);
@@ -147,7 +149,7 @@ Deno.serve(async (req: Request) => {
       const qtd = Number(b.quantidade);
       if (!produtoId || !lojaId || !isFinite(qtd) || qtd <= 0 || qtd > 100000) return json({ error: "produto, loja e quantidade são obrigatórios" }, 400);
       // só devolve o que foi baixado por ESTE pedido
-      const { data: baixadas, error: eb } = await admin.from("estoque_reservas").select("id, produto_id, loja_id, quantidade")
+      const { data: baixadas, error: eb } = await admin.from("estoque_reservas").select("id, produto_id, loja_id, quantidade, variacao")
         .eq("origem_tipo", tipo).eq("origem_id", origemId).eq("status", "baixada");
       if (eb) throw eb;
       if (!baixadas || !baixadas.length) return json({ ok: false, error: "este pedido não tem peça baixada do estoque" }, 409);
@@ -158,9 +160,11 @@ Deno.serve(async (req: Request) => {
         if (et) throw et;
         if (!trava || !trava.length) return json({ ok: false, error: "esta peça já foi devolvida" }, 409);
       }
+      let vrDev = String(b.variacao || "").replace(/@@/g, "").slice(0, 80);   // R-331: devolve na mesma variação que saiu
+      if (!vrDev && b.reservaId !== undefined && b.reservaId !== null) { const rv = (baixadas || []).find((x: any) => Number(x.id) === Number(b.reservaId)) as any; if (rv && rv.variacao) vrDev = rv.variacao; }
       const { data: saldo, error: em } = await admin.rpc("registrar_movimento_estoque", {
         p_produto_id: produtoId, p_loja_id: lojaId, p_tipo_movimento: "CANCELAMENTO_PEDIDO",
-        p_quantidade: qtd, p_usuario: nome, p_referencia_id: origemId, p_observacao: "devolução de pedido baixado",
+        p_quantidade: qtd, p_usuario: nome, p_referencia_id: origemId, p_observacao: (vrDev ? "@@VAR:" + vrDev + "@@" : "") + "devolução de pedido baixado",
       });
       if (em) {
         if (b.reservaId !== undefined && b.reservaId !== null) await admin.from("estoque_reservas").update({ status: "baixada", updated_at: agoraIso() }).eq("id", Number(b.reservaId));

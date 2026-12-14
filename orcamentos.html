@@ -19,6 +19,7 @@
 <script src="condicoes-pagamento.js"></script>
 <script src="vilaca-extras.js"></script>
 <script src="acompanhamento-ui.js"></script>
+<script src="/cache-tabela.js"></script>
 <script>
 /* ===== WhatsApp automático (05/11): o ícone do WhatsApp dispara a via/mensagem direto pelo número da loja (função enviar-via).
    Sempre pelo número de atendimento cadastrado; se estiver desconectado, avisa e NÃO abre o WhatsApp comum (regra 09/11). ===== */
@@ -585,16 +586,26 @@ async function gatewayLogin(senhaTentativa){ return gatewayCall({ op:'login', se
  * truncadas — a busca de cliente simplesmente não encontrava quem estava fora dessas
  * primeiras mil linhas. Tabela pequena continua custando uma requisição só.
  */
-async function gatewaySelectTudo(table){
+async function gatewaySelectTudoRede(table){
   const linhas = [];
+  const _pg = {}; const _ped = pagina => _pg[pagina] || (_pg[pagina] = gatewayCall({ op:'selectPage', table, params:{ from: pagina * 1000, tamanho: 1000 } }).catch(e => ({ error: String(e && e.message || e) })));   /* R-338: depois da 1ª página cheia, pede as 3 seguintes juntas (mesma ordem e mesmo resultado, só mais rápido) */
   for(let pagina=0; pagina<500; pagina++){
-    const r = await gatewayCall({ op:'selectPage', table, params:{ from: linhas.length, tamanho: 1000 } });   // o servidor (Supabase) devolve no máximo 1000 linhas por chamada: pedir mais fazia o fim da lista sumir
+    const r = await _ped(pagina);   // o servidor (Supabase) devolve no máximo 1000 linhas por chamada: pedir mais fazia o fim da lista sumir
     if(!r || r.error){ console.error('erro lendo '+table, r && r.error); return { data: linhas, error: r && r.error }; }
     const lote = r.data || [];
+    if(!r.fim && lote.length >= 1000) for(let k=1; k<=3; k++) _ped(pagina+k);
     linhas.push(...lote);
     if(r.fim || lote.length === 0) break;
   }
   return { data: linhas, error: null };
+}
+/** R-339: tabelas grandes reaproveitam a cópia do aparelho quando o servidor diz que nada mudou. */
+async function gatewaySelectTudo(table){
+  if(window.VilacaCacheTabela && VilacaCacheTabela.cobre(table)){
+    const r = await VilacaCacheTabela.ler(table, (typeof __gatewaySenha !== 'undefined' ? __gatewaySenha : ''), gatewayCall, async()=>{ const x = await gatewaySelectTudoRede(table); return { linhas: x.data, erro: x.error }; });
+    return { data: r.linhas, error: r.erro || null };
+  }
+  return gatewaySelectTudoRede(table);
 }
 const supabaseClient = {
   from(table){
@@ -1127,9 +1138,11 @@ function aplicarPrecoPedras(lista){
 async function produtosEstoqueGet(){
   try{
     const linhas = [];
+    const _pg = {}; const _ped = pg => _pg[pg] || (_pg[pg] = gatewayCall({ op:'selectPage', table:'produtos_estoque', params:{ from: pg * 1000, tamanho: 1000 } }).catch(e => ({ error: String(e && e.message || e) })));   /* R-338 */
     for(let pg=0; pg<100; pg++){   // o servidor devolve no máximo 1000 linhas por chamada
-      const r = await gatewayCall({ op:'selectPage', table:'produtos_estoque', params:{ from: linhas.length, tamanho: 1000 } });
+      const r = await _ped(pg);
       const lote = (r && r.data) || [];
+      if(r && !r.error && !r.fim && lote.length >= 1000) for(let k=1; k<=3; k++) _ped(pg+k);
       linhas.push(...lote);
       if(!r || r.error || r.fim || lote.length===0) break;
     }
@@ -2244,7 +2257,7 @@ function recalcularValorAjustado(it){
   // Seleciona produto pelo autocomplete
   function selecionarProduto(idx, produto){
     const it=holder.itens[idx];
-    it.produtoEstoqueId=produto.id; it.produto=produto.nome; it.avulso=false;
+    it.produtoEstoqueId=produto.id; it.produto=(window.PromoProduto?PromoProduto.nomeEfetivo(produto):produto.nome); it.avulso=false;   /* R-316 */
     it.precoOriginal=produto.precoVenda!=null?produto.precoVenda:'';
     if(it.valorUnitario===''||it.valorUnitario==null) it.valorUnitario=it.precoOriginal||'';
 
@@ -2255,6 +2268,7 @@ function recalcularValorAjustado(it){
       /* 10/12 (R-213): promoção do produto vigente troca o desconto do tipo (fora da janela volta ao padrão). */
       const _cp = (window.PromoProduto && _b > 0) ? PromoProduto.calcular(produto, _b, _d) : null;
       if(_cp && _cp.promo){ _d = _cp.desconto; }
+      if(_cp && _cp.app && _cp.valorVenda > _b && (it.ajusteTipo==='nenhum' || !it.ajusteTipo) && (it.valorUnitario===''||it.valorUnitario==null||Number(it.valorUnitario)===_b)){ it.ajusteTipo='nenhum'; it.valorUnitario=_cp.valorVenda; }   /* R-316 */
       if(_d > 0 && _d <= 100 && _b > 0 && (it.ajusteTipo==='nenhum' || !it.ajusteTipo) && !it._descManual && (it.valorUnitario===''||it.valorUnitario==null||Number(it.valorUnitario)===_b)){
         it.ajusteTipo='desconto'; it.ajusteModo='percentual'; it.ajustePerc=_d; it.ajusteQtd=_d; it.ajusteValR='';
         it.valorUnitario = (_cp && _cp.promo) ? _cp.valorVenda : Math.round(_b*(1-_d/100));

@@ -128,7 +128,7 @@ function b64(bytes: Uint8Array) {
 }
 
 // ───── Gemini ─────
-async function gerarProva(joia: any, pessoa: any, tipo: string) {
+async function gerarProva(joia: any, pessoa: any, tipo: string, medidaCm = 0) {
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) throw new Error("GEMINI_API_KEY ausente");
   const modelo = Deno.env.get("GEMINI_PROVADOR_MODEL") || Deno.env.get("GEMINI_IMAGE_MODEL") || "gemini-2.5-flash-image";
@@ -136,6 +136,7 @@ async function gerarProva(joia: any, pessoa: any, tipo: string) {
     `Virtual jewelry try-on for a jewelry store. Image 1 is the JEWELRY product photo. Image 2 is the CUSTOMER photo.\n` +
     `Edit image 2 so the customer is wearing exactly the jewelry from image 1, which is ${TIPOS[tipo]}.\n` +
     `Rules: keep the customer's face, identity, skin, hair, clothes, pose, background and lighting unchanged. ` +
+    (medidaCm > 0 ? `The real jewelry measures about ${medidaCm} cm along the measured dimension: use this real size to scale it correctly on the customer.\n` : "") +
     `Copy the jewelry faithfully (same design, metal color, stones, proportions); do not invent a different piece. ` +
     `Realistic scale, shadows and reflections matching the photo's light. Photorealistic, no text, no watermark, no extra people.`;
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
@@ -266,7 +267,7 @@ Deno.serve(async (req) => {
       await gravarUsos(usos);
 
       try {
-        const foto = await gerarProva(p.joia, p.pessoa, tipo);
+        const medida = Number(p.medidaCm); const foto = await gerarProva(p.joia, p.pessoa, tipo, isFinite(medida) && medida > 0 && medida < 100 ? Math.round(medida * 10) / 10 : 0);
         return json({ ok: true, foto, restantes: Math.max(0, Number(cfg.limitePorIp) - usos.porIp[h]) });
       } catch (e) {
         console.error("provar:", String(e)); // nunca logar as fotos

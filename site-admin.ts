@@ -26,7 +26,8 @@ function podeSite(u: any) {
 
 const CAMPOS_SITE = ["publicado", "nome", "slug", "descricao", "seoTitulo", "seoDescricao", "destaque", "lancamento", "sobEncomenda", "prazoEncomenda",
   "personalizavel", "lojaId", "precoDe", "preco", "metal", "ordem", "numerosAro", "marca", "fotos", "caracteristicas",
-  "condicao", "estado", "historia", "garantiaDias", "lojaIds", "lojasAuto", "marketplaces"];
+  "condicao", "estado", "historia", "garantiaDias", "lojaIds", "lojasAuto", "marketplaces", "mostrarMedida",
+  "entrega", "prazoMinDias"];   // R-267 (Vilaça On Line): entrega = "estoque" | "producao"
 const CAMPOS_CONFIG = ["nome", "whatsapp", "email", "instagram", "freteGratisAcima", "freteTabela", "prazoEnvio", "parcelasMax", "parcelaMinima", "descontoPix",
   "cupomPrimeiraCompra", "cupons", "lojasAtivas", "faixa", "banners", "hero", "checkoutModo", "fotoPadrao", "empresa", "garantiaDias"];
 const CANAIS = ["mercadolivre", "shopee", "tiktok", "amazon"];
@@ -55,16 +56,35 @@ async function tratarFoto(url: string, padrao: any) {
   const img = await fetch(url);
   if (!img.ok) throw new Error("Não consegui baixar a foto original.");
   const bytes = new Uint8Array(await img.arrayBuffer());
-  const form = new FormData();
-  form.append("imageFile", new Blob([bytes], { type: img.headers.get("content-type") || "image/jpeg" }), "foto.jpg");
-  form.append("background.color", padrao?.fundo || "FFFFFF");
-  form.append("padding", String(padrao?.margem ?? 0.14));
-  form.append("outputSize", padrao?.tamanho || "1600x1600");
-  if ((padrao?.sombra ?? "ai.soft") !== "nenhuma") form.append("shadow.mode", padrao?.sombra || "ai.soft");
-  form.append("export.format", "webp");
-  const r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: form });
+  const montar = (comLuz: boolean) => {
+    const form = new FormData();
+    form.append("imageFile", new Blob([bytes], { type: img.headers.get("content-type") || "image/jpeg" }), "foto.jpg");
+    form.append("background.color", padrao?.fundo || "FFFFFF");
+    form.append("padding", String(padrao?.margem ?? 0.14));
+    form.append("outputSize", padrao?.tamanho || "1600x1600");
+    if (comLuz) form.append("lighting.mode", "ai.preserve-hue-and-saturation");   // R-326: luz sem mudar tom/saturação do ouro e da prata
+    if ((padrao?.sombra ?? "ai.soft") !== "nenhuma") form.append("shadow.mode", padrao?.sombra || "ai.soft");
+    form.append("export.format", "webp"); return form;
+  };
+  let r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: montar(true) });
+  if (!r.ok && (r.status === 400 || r.status === 402 || r.status === 403)) r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: montar(false) });
   if (!r.ok) throw new Error(`Photoroom respondeu ${r.status}: ${(await r.text()).slice(0, 200)}`);
   return new Uint8Array(await r.arrayBuffer());
+}
+
+// R-326: só a iluminação (mantém o fundo e as cores); sem a IA de luz da Photoroom, devolve null
+async function tratarLuz(url: string) {
+  try {
+    let apiKey = Deno.env.get("PHOTOROOM_API_KEY");
+    if (!apiKey) { const { data } = await sb.from("site_segredos").select("valor").eq("chave", "PHOTOROOM_API_KEY").maybeSingle(); apiKey = data?.valor || ""; }
+    if (!apiKey) return null;
+    const img = await fetch(url); if (!img.ok) return null;
+    const form = new FormData(); form.append("imageFile", new Blob([new Uint8Array(await img.arrayBuffer())], { type: img.headers.get("content-type") || "image/jpeg" }), "foto.jpg");
+    form.append("removeBackground", "false"); form.append("referenceBox", "originalImage"); form.append("maxWidth", "1600"); form.append("maxHeight", "1600");
+    form.append("lighting.mode", "ai.preserve-hue-and-saturation"); form.append("export.format", "webp");
+    const r = await fetch("https://image-api.photoroom.com/v2/edit", { method: "POST", headers: { "x-api-key": apiKey }, body: form });
+    return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+  } catch (_e) { return null; }
 }
 
 Deno.serve(async (req) => {
@@ -133,6 +153,16 @@ Deno.serve(async (req) => {
       const atual = p.site || {};
       const novo: any = { ...atual };
       for (const k of CAMPOS_SITE) if (body.site && k in body.site) novo[k] = body.site[k];
+      // R-267: entrega da peça no Vilaça On Line. Só mexe quando o campo "entrega" vem no pedido (a tela só o manda com a chave ligada).
+      if (body.site && "entrega" in body.site) {
+        novo.entrega = novo.entrega === "producao" ? "producao" : "estoque";
+        if (novo.entrega === "producao") {
+          const lj = [...(Array.isArray(novo.lojaIds) ? novo.lojaIds : []), novo.lojaId].filter(Boolean);
+          if (lj.includes("loja_rj")) return json({ error: "Sob encomenda é só para peça Vilaça (Reforma Joias fica fora)." }, 400);
+          novo.prazoMinDias = Math.max(10, Math.floor(Number(novo.prazoMinDias) || 10));   // mínimo de 10 dias a partir do pagamento
+          novo.sobEncomenda = true; novo.prazoEncomenda = novo.prazoMinDias + " dias";      // mantém o site atual coerente
+        } else if (atual.entrega === "producao") { novo.sobEncomenda = false; novo.prazoMinDias = null; }
+      }
       if (novo.slug) novo.slug = slugify(novo.slug);
       if (!novo.slug) novo.slug = slugify(novo.nome || p.nome) + "-" + String(body.id).slice(-4);
       // slug único
@@ -179,6 +209,96 @@ Deno.serve(async (req) => {
       if (eUp) throw eUp;
       const url = sb.storage.from("site-produtos").getPublicUrl(path).data.publicUrl;
       const novas = fotos.map((f: any) => (f.id === alvo.id ? { ...f, siteUrl: url, tratadoSiteEm: new Date().toISOString(), tratadoSitePor: quem } : f));
+      await sb.from("produtos_estoque").update({ payload: { ...p, fotos: novas }, updated_at: new Date().toISOString() }).eq("id", body.id);
+      return json({ ok: true, url });
+    }
+
+    if (op === "appBuscar" || op === "appAdicionar") {   // R-329: vincular um produto que já existe no PDV ao app (venda/promoção) por On Line › Produtos
+      if (!(user.nivel === "diretoria" || user.nivel === "gerente")) return json({ error: "Só a diretoria e a gerência mexem nos produtos do app." }, 403);
+      if (op === "appBuscar") {
+        const q = String(body.q || "").replace(/[%,()*\\]/g, " ").trim().slice(0, 60);
+        if (q.length < 2) return json({ ok: true, lista: [] });
+        const { data } = await sb.from("produtos_estoque").select("id,payload").or(`payload->>nome.ilike.%${q}%,payload->>codigoInterno.ilike.%${q}%`).limit(15);
+        const lista = (data || []).map((r: any) => { const p = r.payload || {}, a = p.appDisp || {};
+          return { id: r.id, nome: p.nome || "", codigo: p.codigoInterno || "", precoVenda: p.precoVenda ?? null, estoqueApp: Math.max(0, Math.floor(Number((p.estoquePorLoja || {}).loja_ec) || 0)), noApp: Number(a.valor) > 0, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor) || null, nomeApp: a.nome || "", variacoes: Array.isArray((p.varLoja || {}).loja_ec) ? p.varLoja.loja_ec : [] }; });
+        return json({ ok: true, lista });
+      }
+      const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      if (!row) return json({ error: "produto não encontrado" }, 404);
+      const v = Number(String(body.valor ?? "").replace(/\./g, "").replace(",", "."));
+      if (!(v > 0)) return json({ error: "Informe o valor no app (maior que zero)." }, 400);
+      const qtd = Math.floor(Number(body.qtd));
+      if (!(qtd >= 0) || qtd > 100000) return json({ error: "Informe a quantidade do Ecommerce." }, 400);
+      const vars = (Array.isArray(body.variacoes) ? body.variacoes : []).map((x: any) => ({ nome: String(x.nome || "").trim().slice(0, 60), qtd: Math.max(0, Math.floor(Number(x.qtd) || 0)) })).filter((x: any) => x.nome || x.qtd);
+      if (vars.length) {
+        if (vars.some((x: any) => !x.nome || x.nome.includes("@@"))) return json({ error: "Toda variação precisa de um nome (sem @@)." }, 400);
+        if (new Set(vars.map((x: any) => x.nome.toLowerCase())).size !== vars.length) return json({ error: "Há variações com nome repetido." }, 400);
+        if (vars.reduce((s: number, x: any) => s + x.qtd, 0) !== qtd) return json({ error: "A soma das variações precisa ser igual à quantidade do Ecommerce." }, 400);
+      }
+      const antes = Math.floor(Number((row.payload.estoquePorLoja || {}).loja_ec) || 0), delta = qtd - antes;
+      if (delta !== 0) {   // ajuste direto no Ecommerce, registrado no histórico de estoque
+        const { error: er } = await sb.rpc("registrar_movimento_estoque", { p_produto_id: body.id, p_loja_id: "loja_ec", p_tipo_movimento: "AJUSTE_INVENTARIO", p_quantidade: delta, p_usuario: user.nome || "", p_referencia_id: body.id, p_observacao: "Ajuste do estoque do app (On Line › Produtos)" });
+        if (er) return json({ error: "Não consegui ajustar o estoque: " + er.message }, 400);
+      }
+      const { data: row2 } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      const p = (row2 || row).payload;
+      const a = { ...(p.appDisp || {}), ativo: true, noAr: false, arquivado: false, modo: body.modo === "promocao" ? "promocao" : "venda", valor: Math.round(v * 100) / 100, nome: String(body.nome || "").trim().toUpperCase().slice(0, 120), desde: (p.appDisp && p.appDisp.desde) || new Date().toISOString() };
+      const varLoja = { ...(p.varLoja || {}) }; if (vars.length) varLoja.loja_ec = vars; else delete varLoja.loja_ec;
+      await sb.from("produtos_estoque").update({ payload: { ...p, appDisp: a, varLoja }, updated_at: new Date().toISOString() }).eq("id", body.id);
+      return json({ ok: true, appDisp: a });
+    }
+
+    if (op === "appLista" || op === "appSalvar") {   // R-327: produtos "Disponível no app" (venda e promoção) dentro de On Line › Produtos
+      if (!(user.nivel === "diretoria" || user.nivel === "gerente")) return json({ error: "Só a diretoria e a gerência mexem nos produtos do app." }, 403);
+      if (op === "appLista") {
+        const { data } = await sb.from("produtos_estoque").select("id,payload").not("payload->appDisp->>valor", "is", null).limit(500);
+        const lista = (data || []).filter((r: any) => Number(r.payload?.appDisp?.valor) > 0).map((r: any) => { const p = r.payload, a = p.appDisp;
+          return { id: r.id, nome: p.nome || "", codigo: p.codigoInterno || "", precoVenda: p.precoVenda ?? null, estoqueApp: Math.max(0, Math.floor(Number((p.estoquePorLoja || {}).loja_ec) || 0)), capa: fotoUrl((p.fotos || [])[0]), ativo: a.ativo !== false, noAr: !!a.noAr, arquivado: !!a.arquivado, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor), nomeApp: a.nome || "" }; });
+        return json({ ok: true, lista });
+      }
+      const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      if (!row) return json({ error: "produto não encontrado" }, 404);
+      const p = row.payload, a = { ...(p.appDisp || {}) };
+      if (typeof body.ativo === "boolean") a.ativo = body.ativo;
+      if (typeof body.noAr === "boolean") a.noAr = body.noAr;   // R-328: só e-commerce/app; o PDV não muda
+      if (typeof body.arquivado === "boolean") { a.arquivado = body.arquivado; if (body.arquivado) a.noAr = true; }
+      if (body.modo === "venda" || body.modo === "promocao") a.modo = body.modo;
+      if (body.valor !== undefined) { const v = Number(String(body.valor).replace(/\./g, "").replace(",", ".")); if (!(v > 0)) return json({ error: "Informe um valor maior que zero." }, 400); a.valor = Math.round(v * 100) / 100; }
+      if (body.nome !== undefined) a.nome = String(body.nome || "").trim().toUpperCase().slice(0, 120);
+      if (!(Number(a.valor) > 0)) return json({ error: "Este produto ainda não tem valor no app." }, 400);
+      await sb.from("produtos_estoque").update({ payload: { ...p, appDisp: a }, updated_at: new Date().toISOString() }).eq("id", body.id);
+      return json({ ok: true, appDisp: a });
+    }
+
+    if (op === "luzFoto") {   // R-326: só tratar a iluminação (foto que não foi marcada para tratamento completo)
+      const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      if (!row) return json({ error: "produto não encontrado" }, 404);
+      const p = row.payload; const fotos = Array.isArray(p.fotos) ? p.fotos : [];
+      const alvo = fotos.find((f: any) => f.id === body.fotoId);
+      if (!alvo) return json({ error: "foto não encontrada" }, 404);
+      const bytes = await tratarLuz(alvo.recorteUrl || alvo.driveUrl || alvo.url);
+      if (!bytes) return json({ error: "A IA de iluminação não está disponível agora. Tente de novo mais tarde." }, 503);
+      const path = `tratadas/${body.id}/${alvo.id}-luz-${Date.now()}.webp`;
+      const { error: eUp } = await sb.storage.from("site-produtos").upload(path, bytes, { contentType: "image/webp", upsert: true }); if (eUp) throw eUp;
+      const url = sb.storage.from("site-produtos").getPublicUrl(path).data.publicUrl;
+      const novas = fotos.map((f: any) => (f.id === alvo.id ? { ...f, siteUrl: url, tratadoSiteEm: new Date().toISOString(), tratadoSitePor: quem, soLuz: true } : f));
+      await sb.from("produtos_estoque").update({ payload: { ...p, fotos: novas }, updated_at: new Date().toISOString() }).eq("id", body.id);
+      return json({ ok: true, url });
+    }
+
+    if (op === "tratadaSet") {   // R-326: troca a foto do site pela versão com o acabamento editorial feito no navegador
+      const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ""));
+      if (!m) return json({ error: "imagem inválida" }, 400);
+      const bin = atob(m[2]); if (bin.length > 6_000_000) return json({ error: "imagem muito grande (máx. 6 MB)" }, 400);
+      const { data: row } = await sb.from("produtos_estoque").select("payload").eq("id", body.id).single();
+      if (!row) return json({ error: "produto não encontrado" }, 404);
+      const p = row.payload; const fotos = Array.isArray(p.fotos) ? p.fotos : [];
+      const alvo = fotos.find((f: any) => f.id === body.fotoId);
+      if (!alvo) return json({ error: "foto não encontrada" }, 404);
+      const path = `tratadas/${body.id}/${alvo.id}-editorial-${Date.now()}.${m[1] === "jpeg" ? "jpg" : m[1]}`;
+      const { error: eUp } = await sb.storage.from("site-produtos").upload(path, Uint8Array.from(bin, (c) => c.charCodeAt(0)), { contentType: `image/${m[1]}`, upsert: true }); if (eUp) throw eUp;
+      const url = sb.storage.from("site-produtos").getPublicUrl(path).data.publicUrl;
+      const novas = fotos.map((f: any) => (f.id === alvo.id ? { ...f, siteUrl: url, tratadoSiteEm: new Date().toISOString(), tratadoSitePor: quem, editorial: true } : f));
       await sb.from("produtos_estoque").update({ payload: { ...p, fotos: novas }, updated_at: new Date().toISOString() }).eq("id", body.id);
       return json({ ok: true, url });
     }

@@ -20,10 +20,22 @@
     var i = ms(pr.inicio), now = agora == null ? Date.now() : agora;
     return (i != null && now < i) ? pr : null;
   }
+  /** R-316: "Disponível no app" — valor (e nome) próprios, sem regra de vínculo com o fator/tabela. Vale até acabar o estoque ou desligar. */
+  function estoqueTotal(p) { var e = p && p.estoquePorLoja; if (!e || typeof e !== 'object') return null; var s = 0; for (var k in e) s += Number(e[k]) || 0; return s; }
+  function app(p) {
+    var a = p && p.appDisp; if (!a || !a.ativo || !(Number(a.valor) > 0)) return null;
+    var est = estoqueTotal(p); if (est != null && est <= 0) return null;
+    return a;
+  }
+  function nomeEfetivo(p) { var a = app(p); return (a && a.nome) ? a.nome : (p && p.nome) || ''; }
   /** Conta final. tabela = valor de tabela; descPadrao = desconto % do tipo (Cadastro › Fator › Venda).
    *  Sem promoção: valorVenda = tabela × (1 − descPadrao), arredondado ao real (igual ao cadastro). */
   function calcular(p, tabela, descPadrao, agora) {
-    var t = Number(tabela), pr = vigente(p, agora), dp = Number(descPadrao) || 0;
+    var t = Number(tabela), pr = vigente(p, agora), dp = Number(descPadrao) || 0, ap = app(p);
+    if (ap) {   // R-316: o valor do app vence a promoção por data e o fator (sem regra de vínculo)
+      var va = Math.round(Number(ap.valor));
+      return { promo: true, app: true, modoApp: ap.modo, tabela: t > 0 ? t : null, desconto: t > 0 ? Math.max(0, r2((1 - va / t) * 100)) : 0, valorVenda: va, fim: null };
+    }
     if (!(t > 0)) return { promo: false, tabela: null, desconto: dp, valorVenda: null, fim: null };
     if (pr) {
       if (pr.modo === 'valor' && Number(pr.valorVenda) > 0) {
@@ -45,5 +57,5 @@
   function paraIso(local) { return local ? String(local).slice(0, 16) + ':00-03:00' : ''; }
   /** ISO → valor de <input type=datetime-local> (Brasília). */
   function deIso(iso) { var t = ms(iso); return t == null ? '' : new Date(t - 3 * 3600e3).toISOString().slice(0, 16); }
-  g.PromoProduto = { vigente: vigente, agendada: agendada, calcular: calcular, fmt: fmt, paraIso: paraIso, deIso: deIso };
+  g.PromoProduto = { app: app, nomeEfetivo: nomeEfetivo, estoqueTotal: estoqueTotal, vigente: vigente, agendada: agendada, calcular: calcular, fmt: fmt, paraIso: paraIso, deIso: deIso };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -532,6 +532,47 @@ async function sugerirData(config: any, serviceTypeId: string, prazoDias: number
   }
   return { data: d, motivo: "sem vaga em 90 dias" };
 }
+/* R-285: cancelar o pedido do Serviço On Line também cancela a via (O.S.) no PDV/caixa.
+ * Mesma regra do PDV (R-045/R-047): pago vira CRÉDITO do cliente, sem saída no caixa; caixa fechado só a diretoria.
+ * Casos que o PDV trata com mais decisões (ouro, cashback, fiado, devolução de item, peça já baixada) NÃO são feitos aqui:
+ * devolve { erro } pedindo o cancelamento pelo PDV, e nada é cancelado. */
+async function cancelarViaDoServico(p: any, user: any, motivo: string): Promise<{ erro?: string; recebido?: number; destino?: string }> {
+  if (!p.os?.id) return {};
+  const { data: osRow } = await admin.from("ordens_servico").select("payload").eq("id", p.os.id).maybeSingle();
+  const o = osRow?.payload; if (!o) return {};
+  if (o.status === "cancelado") return { recebido: 0, destino: "ja" };
+  const pags: any[] = Array.isArray(o.pagamentos) ? o.pagamentos : [];
+  const recebido = Math.round(pags.reduce((a, x) => a + ((x.formaId === "__fiado" || x.formaId === "__credito" || x.formaId === "__cashback") ? 0 : (Number(x.valor) || 0)), 0) * 100) / 100;
+  const pdv = "Cancele esta via pelo PDV › Cancelar pedido (aqui o app não faz esse caso).";
+  if ((o.trocas || []).length) return { erro: "A via " + (o.codigoVia || "") + " já teve item devolvido. " + pdv };
+  if (pags.some((x) => x.formaId === "__fiado" || x.formaId === "__credito" || x.formaId === "__cashback" || Number(x.creditoOuro) > 0) || o.fiadoDebitoId || o.cashback) return { erro: "A via " + (o.codigoVia || "") + " tem fiado, crédito, ouro ou cashback. " + pdv };
+  if (o.estoqueBaixadoEm && !o.estoqueEstornadoEm) return { erro: "A via " + (o.codigoVia || "") + " já baixou peças do estoque. " + pdv };
+  if (recebido > 0.004 && user.nivel !== "diretoria") {
+    const dias = new Set<string>(); const dia = (v: any) => { const t = typeof v === "number" ? v : Date.parse(String(v)); return isFinite(t) ? new Date(t - 3 * 3600e3).toISOString().slice(0, 10) : ""; };
+    const base = /^\d{4}-\d{2}-\d{2}/.test(String(o.data || "")) ? String(o.data).slice(0, 10) : dia(o.criadoEm); if (base) dias.add(base);
+    for (const x of pags) { if (Number(x.valor) > 0) { const d = /^\d{4}-\d{2}-\d{2}/.test(String(x.data || "")) ? String(x.data).slice(0, 10) : base; if (d) dias.add(d); } }
+    for (const d of dias) { const { data: kv } = await admin.from("painel_ordens_kv").select("value").eq("key", "caixa_fech:" + o.lojaId + ":" + d).maybeSingle(); if (kv?.value?.fechado) return { erro: "O caixa de " + d.split("-").reverse().join("/") + " desta loja já foi fechado. Só a diretoria cancela via paga com caixa fechado." }; }
+  }
+  let cli: any = null;
+  if (recebido > 0.004) {
+    const cid = p.os.clienteId || (await garantirCliente(p));
+    const { data: cr } = cid ? await admin.from("clientes_cadastro").select("id,payload").eq("id", cid).maybeSingle() : { data: null };
+    if (!cr) return { erro: "Cliente não encontrado no cadastro: o valor pago vira crédito dele. Cadastre o cliente e tente de novo." };
+    cli = cr;
+  }
+  if (cli) {
+    const pl = cli.payload || {}; pl.credito = Math.round(((Number(pl.credito) || 0) + recebido) * 100) / 100;
+    if (!Array.isArray(pl.creditoMovimentos)) pl.creditoMovimentos = [];
+    pl.creditoMovimentos.push({ data: new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10), valor: recebido, tipo: "cancelamento", obs: "Cancelamento O.S. " + (o.codigoVia || "") + " (Serviço On Line)", viaId: o.id, por: user.nome });
+    const { error: eC } = await admin.from("clientes_cadastro").update({ payload: pl }).eq("id", cli.id); if (eC) return { erro: "Não consegui gravar o crédito do cliente: " + eC.message };
+  }
+  await admin.from("estoque_reservas").update({ status: "liberada", updated_at: new Date().toISOString(), observacao: "cancelado", usuario: user.nome }).eq("origem_tipo", "os").eq("origem_id", o.id).eq("status", "ativa");
+  o.status = "cancelado"; o.motivoCancelamento = motivo; o.canceladoPor = user.nome; o.canceladoEm = Date.now(); o.caixaSaidaCancelamento = 0;
+  if (cli) o.cancelamentoDestino = { tipo: "credito", valor: recebido };
+  o.historico = [...(o.historico || []), { em: new Date().toISOString(), por: user.nome, acao: "Pedido cancelado pelo Serviço On Line" + (motivo ? ": " + motivo : "") + (cli ? " · " + fmtMoney(recebido) + " viraram crédito do cliente" : "") }];
+  const { error: eO } = await admin.from("ordens_servico").update({ payload: o, updated_at: new Date().toISOString() }).eq("id", o.id); if (eO) return { erro: "Não consegui cancelar a via: " + eO.message };
+  return { recebido, destino: cli ? "credito" : "nada" };
+}
 async function garantirCliente(p: any) {
   const digits = onlyDigits(p.cliente?.telefone); if (digits.length < 10) return null;
   const { data } = await admin.from("clientes_cadastro").select("id,payload").ilike("payload->>telefone", `%${digits.slice(-8)}%`).limit(10);
@@ -852,8 +893,10 @@ Deno.serve(async (req: Request) => {
       const p = row.payload;
       if ([STATUS.ENTREGUE, STATUS.CANCELADO].includes(p.status)) return json({ error: "Pedido já encerrado." }, 400);
       const motivo = String(params.motivo || "").trim().slice(0, 300); if (!motivo) return json({ error: "Informe o motivo." }, 400);
-      p.cancelamento = { motivo, em: Date.now(), por }; p.status = STATUS.CANCELADO;
-      evento(p, "cancelado", por, motivo); await salvarPedido(row, p); return json({ ok: true });
+      const cv = await cancelarViaDoServico(p, user, motivo); if (cv.erro) return json({ error: cv.erro }, 400);   // R-285: cancela a via no PDV/caixa antes
+      p.cancelamento = { motivo, em: Date.now(), por, via: p.os?.codigoVia || null, creditoGerado: cv.destino === "credito" ? cv.recebido : 0 }; p.status = STATUS.CANCELADO;
+      evento(p, "cancelado", por, motivo + (cv.destino === "credito" ? ` · via ${p.os?.codigoVia} cancelada, ${fmtMoney(cv.recebido || 0)} viraram crédito do cliente` : (p.os?.id ? ` · via ${p.os?.codigoVia} cancelada` : "")));
+      await salvarPedido(row, p); return json({ ok: true, via: p.os?.codigoVia || null, credito: cv.destino === "credito" ? cv.recebido : 0 });
     }
     if (op === "registrarEnvioCliente") {   // v6: código reverso (autorização de postagem) e rastreio da peça que o cliente envia
       const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
