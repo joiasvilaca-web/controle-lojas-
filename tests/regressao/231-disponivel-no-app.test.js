@@ -15,7 +15,7 @@ module.exports = { casos: [
  } },
  { nome: 'R-316: cadastro, PDV, orçamento, consulta e etiqueta usam a conta', bug: 'tela ignora o valor do app', rodar: async ({ t, ler }) => {
    const idx = ler('index.html');
-   t.ok(/Disponível no app — em vendas/.test(idx) && /Disponível no app — em promoção/.test(idx) && /Novo nome do produto/.test(idx), 'botões, desabilitar e novo nome no cadastro');
+   t.ok(/abrirAppProduto/.test(idx) && /em promoção/.test(idx) && /Novo nome do produto/.test(idx), 'janela de valor/nome e desabilitar no cadastro (R-336: os dois botões antigos saíram)');
    t.ok(/appDisp: \(d\.appDisp && Number\(d\.appDisp\.valor\) > 0\)/.test(idx) && /nomeEfetivo\(produto\)/.test(idx), 'salva null ao desligar; etiqueta com o nome do app');
    for (const f of ['vendas.html', 'orcamentos.html']) { const s = ler(f); t.ok(/nomeEfetivo\(produto\)/.test(s) && /_cp\.app && _cp\.valorVenda > _b/.test(s), f + ': nome e valor do app'); }
    t.ok(/c\.app && c\.modoApp/.test(ler('consulta-preco.html')), 'consulta de preço');
