@@ -126,6 +126,9 @@ async function homePublico() {
   ]);
   const c: any = (h as any)?.payload || null;
   if (!c) return { ligada: true, vazio: true };
+  // R-341: o card da Promoção na tela inicial só aparece com a promoção NO AR (chave geral ligada + promoção ativa dentro da janela), igual à promoAtiva() do promo-api
+  const [{ data: pcfg }, { data: pativa }] = await Promise.all([ sb.from("site_config").select("payload").eq("id", "promocao").maybeSingle(), sb.from("promocoes").select("inicio,fim").eq("ativa", true).maybeSingle() ]);
+  const tPromo = Date.now(); const promoNoAr = !!pativa && (pcfg as any)?.payload?.ligada !== false && !((pativa as any).inicio && new Date((pativa as any).inicio).getTime() > tPromo) && !((pativa as any).fim && new Date((pativa as any).fim).getTime() < tPromo);
   if (c.ligada === false) return { ligada: false };
   const L: any = (lk as any)?.payload || {};
   const grupos = { texto: String(c.grupos?.texto || ""), lista: (c.grupos?.lista && c.grupos.lista.length ? c.grupos.lista : L.grupos || []).map((g: any) => ({ titulo: String(g.titulo || "").slice(0, 80), url: urlOk(g.url) })).filter((g: any) => g.url) };
@@ -150,7 +153,7 @@ async function homePublico() {
   const txt = (v: any, n = 160) => String(v ?? "").slice(0, n);
   return {
     ligada: true,
-    promo: { ligada: c.promo?.ligada === true, selo: txt(c.promo?.selo, 60), titulo: txt(c.promo?.titulo), preco: txt(c.promo?.preco), botao: txt(c.promo?.botao, 30), link: urlOk(c.promo?.link), imagem: urlOk(c.promo?.imagem) },
+    promo: { ligada: c.promo?.ligada === true && promoNoAr, selo: txt(c.promo?.selo, 60), titulo: txt(c.promo?.titulo), preco: txt(c.promo?.preco), botao: txt(c.promo?.botao, 30), link: urlOk(c.promo?.link), imagem: urlOk(c.promo?.imagem) },
     redes: (c.redes || []).map((r: any) => ({ nome: txt(r.nome, 30), tipo: ["whats", "insta", "tiktok", "face", "youtube"].includes(r.tipo) ? r.tipo : "whats", link: urlOk(r.link), ligada: r.ligada !== false })),
     categorias: (c.categorias || []).map((x: any) => ({ id: slugify(String(x.id || x.nome)), nome: txt(x.nome, 40), imagem: ["aneis", "brincos", "pingentes", "correntaria"].includes(x.imagem) ? x.imagem : "aneis", slugs: (x.slugs || []).map((s: any) => slugify(String(s))), ligada: x.ligada !== false })),
     botoes: Object.fromEntries(["live", "orcamento", "grupos", "lojas", "reforma"].map((k) => [k, { ligado: c.botoes?.[k]?.ligado !== false, titulo: txt(c.botoes?.[k]?.titulo, 40), descricao: txt(c.botoes?.[k]?.descricao, 80) }])),
