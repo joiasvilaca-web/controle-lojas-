@@ -46,6 +46,27 @@
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:13.5px;display:none;z-index:2000;max-width:90vw;}
   .linha-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
   input[type=file]{display:none;}
+  /* R-345: celular — botões grandes, uma coluna, formulários sem zoom do iOS, janelas em tela cheia */
+  .acoes.bloco{flex-direction:column;} .acoes.bloco .btn{width:100%;}
+  @media (max-width:640px){
+    .wrap{padding:12px 12px 32px;}
+    .page-sub{display:none;} .page-title{font-size:18px;}
+    .page-head{align-items:stretch;} .page-head .acoes{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;}
+    .page-head .acoes .btn{width:100%;min-height:52px;font-size:15px;} #btnEnviar{grid-column:1 / -1;}
+    .card{padding:12px;border-radius:14px;}
+    .lote-cab{align-items:flex-start;} .lote-cab .acoes,.card > .acoes{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;margin-top:8px;}
+    .card .acoes .btn,.card .acoes .btn-sm{width:100%;min-height:44px;font-size:14px;white-space:normal;text-align:center;}
+    .item{flex-direction:column;align-items:stretch;} .item .txt{min-width:0;} .item .acoes{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+    .fotos img{width:72px;height:72px;}
+    .modal{padding:0;align-items:stretch;} .modal-box{max-width:none;min-height:100vh;border-radius:0;padding:16px 14px 28px;}
+    .modal-box h2{font-size:19px;} .modal-box .acoes{display:grid;grid-template-columns:1fr 1fr;gap:8px;} .modal-box .acoes.bloco{grid-template-columns:1fr;}
+    .modal-box .acoes .btn{width:100%;min-height:48px;font-size:15px;}
+    .field input,.field select,.field textarea,.busca input{font-size:16px;min-height:48px;}
+    .busca{flex-wrap:wrap;} .busca input{flex:1 1 100%;} .busca .btn{flex:1;min-height:48px;}
+    #camBox video{max-width:none;}
+    .grid{grid-template-columns:1fr 1fr;}
+    #toast{bottom:16px;width:92vw;text-align:center;}
+  }
 </style>
 </head>
 <body>
@@ -115,7 +136,28 @@ function cartaoLote(l){
   ${l.entrega==='maos'&&l.status!=='aberto'?'<div class="muted small"><b>Entrega em mãos</b> — disponível para retirada.</div>':''}${l.terc_status==='despachado'?`<div class="muted small"><b>Terceirizado despachou</b> (${l.terc_entrega==='maos'?'entregar em mãos / disponível para retirada':'pelos Correios'}).</div>`:''}
   ${l.itens.map(i=>`<div class="item"><div class="txt"><b>${esc(i.codigo||'')}</b>${i.retorno?' <span class="st tag-ret">RETORNO</span>':''}${i.status==='recebido'?' <span class="st st-recebido">RECEBIDA</span>':(i.status==='pronto'?' <span class="st st-despachado">PRONTO RETORNANDO FÁBRICA</span>':'')}${i.valor!=null&&INIT.podeValores?' <span class="st">'+brl(i.valor)+'</span>':''}${i.info_terc?'<div class="small"><b>Fábrica:</b> '+esc(i.info_terc)+'</div>':''}<br>${esc(i.texto||'')}</div></div>`).join('')}</div>`;
 }
-function baixarPdf(r){ const a = document.createElement('a'); a.href = 'data:application/pdf;base64,' + r.base64; a.download = r.nome; document.body.appendChild(a); a.click(); a.remove(); }
+/** R-345: etiqueta em PDF — IMPRIMIR, COMPARTILHAR ou BAIXAR (o PDF vem em base64 dos Correios) */
+function baixarPdf(r){
+  const bin = atob(r.base64), u8 = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i] = bin.charCodeAt(i);
+  const blob = new Blob([u8], { type:'application/pdf' }), url = URL.createObjectURL(blob), nome = r.nome || 'etiqueta.pdf';
+  const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex'; o.style.zIndex = 1500;
+  o.innerHTML = '<div class="modal-box"><h2>Etiqueta '+esc(r.codigo||'')+'</h2><div class="muted small">Escolha o que fazer com a etiqueta.</div><div class="acoes bloco" style="margin-top:12px"><button class="btn btn-accent btn-lg" id="pdfImp">IMPRIMIR</button><button class="btn btn-lg" id="pdfShare">COMPARTILHAR</button><button class="btn btn-lg" id="pdfBaixa">BAIXAR PDF</button><button class="btn btn-lg" id="pdfFecha">Fechar</button></div></div>';
+  document.body.appendChild(o);
+  const fecha = ()=>{ o.remove(); setTimeout(()=>URL.revokeObjectURL(url), 60000); };
+  o.querySelector('#pdfFecha').addEventListener('click', fecha);
+  o.querySelector('#pdfBaixa').addEventListener('click', ()=>{ const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); });
+  o.querySelector('#pdfImp').addEventListener('click', ()=>{
+    try{ const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; f.src = url; document.body.appendChild(f); f.onload = ()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ window.open(url, '_blank'); } setTimeout(()=>f.remove(), 60000); }; }
+    catch(e){ window.open(url, '_blank'); }
+  });
+  o.querySelector('#pdfShare').addEventListener('click', async ()=>{
+    try{ const file = new File([blob], nome, { type:'application/pdf' });
+      if(navigator.canShare && navigator.canShare({ files:[file] })){ await navigator.share({ files:[file], title:'Etiqueta '+(r.codigo||'') }); return; }
+      if(navigator.share){ await navigator.share({ title:'Etiqueta '+(r.codigo||''), text:'Etiqueta dos Correios '+(r.codigo||'') }); return; }
+    }catch(e){ if(e && e.name==='AbortError') return; }
+    toast('Este aparelho não compartilha arquivo: baixei o PDF para você enviar.', 4500); o.querySelector('#pdfBaixa').click();
+  });
+}
 document.getElementById('lista').addEventListener('click', async e=>{
   const lk = e.target.closest('[data-link]'), et = e.target.closest('[data-etq]');
   if(lk){ try{ const r = await api('linkLote', { loteId:lk.dataset.link }); await mostrarLink(r); }catch(err){ toast(err.message, 4500); } return; }
@@ -140,11 +182,20 @@ async function mostrarLink(r){
 let camStream = null, camTimer = null;
 function fecharCam(){ clearInterval(camTimer); camTimer = null; if(camStream){ camStream.getTracks().forEach(t=>t.stop()); camStream = null; } const b = document.getElementById('camBox'); if(b) b.style.display='none'; }
 async function ligarCam(aoLer){
-  if(!('BarcodeDetector' in window)){ toast('Este navegador não lê código pela câmera. Use o leitor ou digite o código.', 4500); return; }
   try{
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast('Este aparelho não deixa abrir a câmera aqui. Use o leitor ou digite o código.', 5000); return; }
+    if(!('BarcodeDetector' in window)){   // iPhone/Safari: leitor por script (mesmo do resto do app)
+      toast('Preparando o leitor…', 2500);
+      if(!window.__zcPoly){
+        await new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='https://cdn.jsdelivr.net/npm/@undecaf/zbar-wasm@0.9.15/dist/index.js'; sc.onload=res; sc.onerror=rej; document.head.appendChild(sc); });
+        await new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='https://cdn.jsdelivr.net/npm/@undecaf/barcode-detector-polyfill@0.9.21/dist/index.js'; sc.onload=res; sc.onerror=rej; document.head.appendChild(sc); });
+        window.__zcPoly = true;
+      }
+      if(window.barcodeDetectorPolyfill) window.BarcodeDetector = window.barcodeDetectorPolyfill.BarcodeDetectorPolyfill;
+    }
     const det = new window.BarcodeDetector({ formats:['code_128','code_39','ean_13','qr_code','data_matrix'] });
-    camStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' } });
-    const video = document.getElementById('camVideo'); video.srcObject = camStream; await video.play();
+    camStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ ideal:'environment' } }, audio:false });
+    const video = document.getElementById('camVideo'); video.setAttribute('playsinline',''); video.muted = true; video.srcObject = camStream; await video.play();
     document.getElementById('camBox').style.display = 'block';
     camTimer = setInterval(async ()=>{ try{ const r = await det.detect(video); if(r && r[0] && r[0].rawValue){ const c = r[0].rawValue; fecharCam(); aoLer(c); } }catch(e){} }, 400);
   }catch(e){ toast('Câmera indisponível: ' + (e.message||'permissão negada'), 4500); fecharCam(); }
@@ -207,11 +258,26 @@ async function imprimirLote(){
     const r = await api('lotePrint', { loteId:LOTE.id });
     if(!r.itens.length){ toast('O lote está vazio.'); return; }
     const dia = iso=>{ const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso||''); return m ? m[3]+'/'+m[2]+'/'+m[1] : '—'; };
-    const w = window.open('', '_blank'); if(!w){ toast('Permita pop-ups para imprimir.', 4500); return; }
     const css = '@page{size:80mm auto;margin:0}html{background:#fff}body{margin:0;width:72mm;padding:2mm 4mm;font-family:Arial,Helvetica,sans-serif;color:#000}.v{padding:3mm 0 4mm;border-bottom:1.5px dashed #000;page-break-inside:avoid}.v:last-child{border-bottom:0}.c{font-size:30px;font-weight:800;letter-spacing:.02em;line-height:1.05}.s{font-size:11px;margin-bottom:2mm}.h{font-size:11px;font-weight:700;text-transform:uppercase;margin:3mm 0 .5mm}.t{font-size:14px;white-space:pre-wrap;word-break:break-word}.d{font-size:20px;font-weight:800}.cab{text-align:center;font-size:13px;font-weight:700;padding-bottom:2mm;border-bottom:1.5px solid #000;margin-bottom:1mm}';
-    w.document.write('<!doctype html><meta charset="utf-8"><title>Lote '+esc(r.lote.codigo)+'</title><style>'+css+'</style><div class="cab">LOTE '+esc(r.lote.codigo)+'<br>'+esc(r.lote.terceirizado)+' · '+r.itens.length+' via(s)</div>'
-      + r.itens.map((i,k)=>'<div class="v"><div class="s">via '+(k+1)+' de '+r.itens.length+'</div><div class="c">'+esc(i.codigo)+(i.retorno?' (RETORNO)':'')+'</div><div class="h">Observação da oficina</div><div class="t">'+esc(i.texto||'—')+'</div><div class="h">Data prevista de entrega</div><div class="d">'+esc(dia(i.entregaAte))+'</div></div>').join(''));
-    w.document.close(); setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 400);
+    const corpo = '<div class="cab">LOTE '+esc(r.lote.codigo)+'<br>'+esc(r.lote.terceirizado)+' · '+r.itens.length+' via(s)</div>'
+      + r.itens.map((i,k)=>'<div class="v"><div class="s">via '+(k+1)+' de '+r.itens.length+'</div><div class="c">'+esc(i.codigo)+(i.retorno?' (RETORNO)':'')+'</div><div class="h">Observação da oficina</div><div class="t">'+esc(i.texto||'—')+'</div><div class="h">Data prevista de entrega</div><div class="d">'+esc(dia(i.entregaAte))+'</div></div>').join('');
+    const htmlDoc = '<!doctype html><meta charset="utf-8"><title>Lote '+esc(r.lote.codigo)+'</title><style>'+css+'</style>'+corpo;
+    const txt = 'LOTE '+r.lote.codigo+' · '+r.lote.terceirizado+' · '+r.itens.length+' via(s)\n\n' + r.itens.map((i,k)=>'VIA '+(k+1)+'/'+r.itens.length+': '+i.codigo+(i.retorno?' (RETORNO)':'')+'\nObservação da oficina: '+(i.texto||'—')+'\nData prevista de entrega: '+dia(i.entregaAte)).join('\n\n');
+    const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex'; o.style.zIndex = 1500;
+    o.innerHTML = '<div class="modal-box"><h2>Cupons do lote '+esc(r.lote.codigo)+'</h2><div class="muted small">'+r.itens.length+' via(s) em cupom de 80 mm. Escolha o que fazer.</div><div class="acoes bloco" style="margin-top:12px"><button class="btn btn-accent btn-lg" id="cpImp">IMPRIMIR</button><button class="btn btn-lg" id="cpShare">COMPARTILHAR</button><button class="btn btn-lg" id="cpFecha">Fechar</button></div></div>';
+    document.body.appendChild(o);
+    o.querySelector('#cpFecha').addEventListener('click', ()=>o.remove());
+    o.querySelector('#cpImp').addEventListener('click', ()=>{
+      try{ const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f); f.contentDocument.open(); f.contentDocument.write(htmlDoc); f.contentDocument.close(); setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ toast('Não consegui abrir a impressão.', 4000); } setTimeout(()=>f.remove(), 60000); }, 400); }
+      catch(e){ toast('Não consegui abrir a impressão.', 4000); }
+    });
+    o.querySelector('#cpShare').addEventListener('click', async ()=>{
+      try{ const file = new File([new Blob([htmlDoc], { type:'text/html' })], 'lote-'+r.lote.codigo+'.html', { type:'text/html' });
+        if(navigator.canShare && navigator.canShare({ files:[file] })){ await navigator.share({ files:[file], title:'Lote '+r.lote.codigo, text:txt }); return; }
+        if(navigator.share){ await navigator.share({ title:'Lote '+r.lote.codigo, text:txt }); return; }
+      }catch(e){ if(e && e.name==='AbortError') return; }
+      window.open('https://wa.me/?text='+encodeURIComponent(txt), '_blank', 'noopener');
+    });
   }catch(e){ toast(e.message, 5000); }
 }
 function telaDespacho(){
@@ -372,19 +438,25 @@ async function telaTerc(){
   ${R.pagamentos.length?`<h3 style="margin-top:14px">Pagamentos feitos</h3>${R.pagamentos.slice(0,30).map(p=>`<div class="small">${dataBR(p.pago_em)} · ${esc((ts.find(x=>x.id===p.terceirizado_id)||{}).nome||'')} · <b>${brl(p.valor)}</b> · ${(p.itens||[]).length} serviço(s)</div>`).join('')}`:''}
   <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="fecharModal()">Fechar</button></div>`);
   document.getElementById('tNovo').addEventListener('click', ()=>formTerc(null));
-  document.getElementById('tLinkCad').addEventListener('click', async ev=>{   // R-345: o terceirizado preenche o próprio cadastro (link de uso único, 7 dias)
-    const b = ev.target; b.disabled = true;
-    try{
-      const r = await api('cadastroLinkCriar'); const msg = 'Olá! Para cadastrar seus dados na Vilaça Joias, preencha por este link (vale 7 dias e só pode ser usado uma vez): ' + r.url;
-      try{ await navigator.clipboard.writeText(r.url); }catch(e){}
-      const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex';
-      o.innerHTML = '<div class="modal-box"><h2>Link de cadastro</h2><div class="muted small">Envie ao terceirizado. Depois de salvar, o link deixa de funcionar e ele não acessa mais o cadastro.</div><div class="field"><input readonly value="'+esc(r.url)+'" onclick="this.select()"></div><div class="acoes" style="justify-content:flex-end"><button class="btn" id="lcCopia">Copiar</button><button class="btn btn-accent" id="lcZap">Compartilhar</button><button class="btn" id="lcFecha">Fechar</button></div></div>';
-      document.body.appendChild(o);
-      o.querySelector('#lcCopia').addEventListener('click', async ()=>{ try{ await navigator.clipboard.writeText(r.url); toast('Link copiado.'); }catch(e){ toast('Selecione e copie o link.'); } });
-      o.querySelector('#lcZap').addEventListener('click', async ()=>{ if(navigator.share){ try{ await navigator.share({ text: msg }); return; }catch(e){ if(e&&e.name==='AbortError') return; } } window.open('https://wa.me/?text='+encodeURIComponent(msg), '_blank', 'noopener'); });
-      o.querySelector('#lcFecha').addEventListener('click', ()=>o.remove());
-    }catch(e){ toast(e.message, 5000); }
-    b.disabled = false;
+  document.getElementById('tLinkCad').addEventListener('click', ()=>{   // R-345: pede o APELIDO e gera o link (uso único, 7 dias) para o terceirizado preencher o próprio cadastro
+    const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex'; o.style.zIndex = 1500;
+    o.innerHTML = '<div class="modal-box"><h2>Link de cadastro</h2><div class="muted small">Digite o apelido do terceirizado (como vocês o chamam). O link vale 7 dias e só pode ser usado uma vez; ele preenche nome, CPF, celular, endereço e a chave PIX.</div><div class="field" style="margin-top:10px"><label for="lcApe">Apelido</label><input id="lcApe" maxlength="60" autocomplete="off" autocapitalize="characters" placeholder="Ex.: ANTONIO DA SOLDA"></div><div class="acoes bloco"><button class="btn btn-accent btn-lg" id="lcGera">GERAR LINK</button><button class="btn btn-lg" id="lcFecha">Cancelar</button></div></div>';
+    document.body.appendChild(o);
+    o.querySelector('#lcFecha').addEventListener('click', ()=>o.remove());
+    o.querySelector('#lcApe').focus();
+    o.querySelector('#lcGera').addEventListener('click', async ev=>{
+      const b = ev.target, ape = o.querySelector('#lcApe').value.trim(); if(ape.length < 2){ toast('Digite o apelido.'); return; }
+      b.disabled = true;
+      try{
+        const r = await api('cadastroLinkCriar', { apelido:ape });
+        const msg = 'Olá, ' + ape + '! Para cadastrar seus dados na Vilaça Joias (inclua a chave PIX para receber), preencha por este link. Vale 7 dias e só pode ser usado uma vez: ' + r.url;
+        try{ await navigator.clipboard.writeText(r.url); }catch(e){}
+        o.querySelector('.modal-box').innerHTML = '<h2>Link de '+esc(ape.toUpperCase())+'</h2><div class="muted small">Envie ao terceirizado. Depois de salvar, o link deixa de funcionar e ele não acessa mais o cadastro.</div><div class="field" style="margin-top:10px"><input readonly value="'+esc(r.url)+'" onclick="this.select()"></div><div class="acoes bloco"><button class="btn btn-accent btn-lg" id="lcZap">COMPARTILHAR</button><button class="btn btn-lg" id="lcCopia">Copiar link</button><button class="btn btn-lg" id="lcFecha2">Fechar</button></div>';
+        o.querySelector('#lcCopia').addEventListener('click', async ()=>{ try{ await navigator.clipboard.writeText(r.url); toast('Link copiado.'); }catch(e){ toast('Selecione e copie o link.'); } });
+        o.querySelector('#lcZap').addEventListener('click', async ()=>{ if(navigator.share){ try{ await navigator.share({ text: msg }); return; }catch(e){ if(e&&e.name==='AbortError') return; } } window.open('https://wa.me/?text='+encodeURIComponent(msg), '_blank', 'noopener'); });
+        o.querySelector('#lcFecha2').addEventListener('click', ()=>o.remove());
+      }catch(e){ toast(e.message, 5000); b.disabled = false; }
+    });
   });
   box.querySelectorAll('[data-te]').forEach(b=>b.addEventListener('click', ()=>formTerc(ts.find(x=>x.id===b.dataset.te))));
   box.querySelectorAll('[data-iv]').forEach(b=>b.addEventListener('click', async ()=>{

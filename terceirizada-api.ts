@@ -228,7 +228,7 @@ Deno.serve(async (req: Request) => {
       const th = await sha256hex("cad|" + tok);
       const { data: lk } = await admin.from("terc_cadastro_links").select("*").eq("token_hash", th).maybeSingle();
       if (!lk || lk.usado || new Date(lk.expira_em).getTime() < Date.now() || (lk.tentativas || 0) >= 10) return erro(ERRO_CADASTRO, 404);
-      if (b.op === "cadastroVer") return json({ ok: true, valido: true });
+      if (b.op === "cadastroVer") return json({ ok: true, valido: true, apelido: String(lk.apelido || "") });
       const pc = b.params || {};
       await admin.from("terc_cadastro_links").update({ tentativas: (lk.tentativas || 0) + 1 }).eq("token_hash", th);
       const nome = texto(pc.nome, 120).toUpperCase(); if (nome.split(/\s+/).filter(Boolean).length < 2) return erro("Informe o nome completo.");
@@ -237,13 +237,14 @@ Deno.serve(async (req: Request) => {
       const cep = digitos(pc.cep, 8); if (cep.length !== 8) return erro("Informe o CEP completo (8 números).");
       const rua = texto(pc.rua, 160).toUpperCase(), numero = texto(pc.numero, 20).toUpperCase(), bairro = texto(pc.bairro, 80).toUpperCase(), cidade = texto(pc.cidade, 80).toUpperCase(), uf = texto(pc.uf, 2).toUpperCase();
       if (!rua || !numero || !bairro || !cidade || uf.length !== 2) return erro("Informe o endereço completo: rua, número, bairro, cidade e UF.");
+      const pixInf = texto(pc.pix, 140); if (pixInf.length < 5) return erro("Informe a chave PIX para receber seus pagamentos.");
       const { data: igual } = await admin.from("terceirizados").select("id").or("cpf.eq." + cpf + ",telefone.eq." + tel).limit(1);
       if (igual && igual.length) return erro("Já existe um cadastro com este CPF ou celular. Fale com a Vilaça.");
       // usa o link ANTES de gravar (atômico): duas abas não criam dois cadastros
       const { data: usou } = await admin.from("terc_cadastro_links").update({ usado: true, usado_em: new Date().toISOString() }).eq("token_hash", th).eq("usado", false).select("token_hash");
       if (!usou || !usou.length) return erro(ERRO_CADASTRO, 404);
       const novo = rid("terc");
-      const { error: ei } = await admin.from("terceirizados").insert({ id: novo, criado_por: "LINK DE CADASTRO", nome, telefone: tel, cep, rua, numero, complemento: texto(pc.complemento, 80).toUpperCase(), bairro, cidade, uf, apelido: "", cpf, pix: texto(pc.pix, 140), ativo: true, origem: "link" });
+      const { error: ei } = await admin.from("terceirizados").insert({ id: novo, criado_por: "LINK DE CADASTRO", nome, telefone: tel, cep, rua, numero, complemento: texto(pc.complemento, 80).toUpperCase(), bairro, cidade, uf, apelido: String(lk.apelido || ""), cpf, pix: pixInf, ativo: true, origem: "link" });
       if (ei) { await admin.from("terc_cadastro_links").update({ usado: false, usado_em: null }).eq("token_hash", th); console.error("cadastro terceirizado", String(ei.message || ei).slice(0, 80)); return erro("Não foi possível salvar agora. Tente de novo em instantes.", 500); }
       await admin.from("terc_cadastro_links").update({ terceirizado_id: novo }).eq("token_hash", th);
       return json({ ok: true });
@@ -407,8 +408,9 @@ Deno.serve(async (req: Request) => {
 
     if (op === "cadastroLinkCriar") {
       if (!podeValores) return erro("Só a diretoria e a oficina geram o link de cadastro.", 403);
+      const ape = texto(p.apelido, 60).toUpperCase(); if (ape.length < 2) return erro("Informe o apelido do terceirizado antes de gerar o link.");
       const tok = novoToken(); const agora = Date.now();
-      const { error } = await admin.from("terc_cadastro_links").insert({ token_hash: await sha256hex("cad|" + tok), criado_por: quem, expira_em: new Date(agora + 7 * 86400e3).toISOString() });
+      const { error } = await admin.from("terc_cadastro_links").insert({ token_hash: await sha256hex("cad|" + tok), criado_por: quem, apelido: ape, expira_em: new Date(agora + 7 * 86400e3).toISOString() });
       if (error) throw error;
       const base = String(Deno.env.get("SUPABASE_URL") || "").includes("mpgkvstzigeaimuynpxc") ? "https://teste.vilaca.app" : "https://vilaca.app";
       return json({ ok: true, url: base + "/terc-cadastro.html?t=" + tok, validoAte: new Date(agora + 7 * 86400e3).toISOString() });

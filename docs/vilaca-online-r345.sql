@@ -11,3 +11,4 @@ create table if not exists terc_cadastro_links (
   tentativas int not null default 0
 );
 alter table terc_cadastro_links enable row level security;
+alter table terc_cadastro_links add column if not exists apelido text;

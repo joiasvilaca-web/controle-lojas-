@@ -14,4 +14,14 @@ module.exports = { casos: [
    t.ok(/op === "loteRastreio"/.test(api) && /etiqueta emitida/i.test(api) && /pt-BR/.test(api), 'status dos Correios ignora etiqueta emitida');
    t.ok(/size:80mm/.test(os), 'cupom 80 mm');
  } },
+ { nome: 'R-345: Fábrica abre terc sem cair no Dashboard; câmera no iPhone; imprimir/compartilhar; apelido e PIX', bug: 'botão da Fábrica caía no Dashboard, câmera não lia, link sem apelido/PIX', rodar: async ({ t, ler }) => {
+   const idx = ler('index.html'), os = ler('os-terceirizada.html'), api = ler('terceirizada-api.ts'), cad = ler('terc-cadastro.html');
+   t.ok(/terc:\['caixa','terc'\]/.test(idx), 'terc é sub-tela do ADM (o botão da Fábrica não cai no Dashboard)');
+   t.ok(/subs\.includes\('insumos'\)\) subs = subs\.filter\(x=>x!=='terc'\)/.test(idx), 'sem cartão separado para quem tem a Fábrica');
+   t.ok(/barcode-detector-polyfill/.test(os) && /facingMode:\{ ideal:'environment' \}/.test(os), 'câmera com leitor para iPhone');
+   t.ok(/id="pdfImp"/.test(os) && /id="pdfShare"/.test(os) && /id="cpImp"/.test(os) && /id="cpShare"/.test(os), 'etiqueta e cupons: imprimir e compartilhar');
+   t.ok(/id="lcApe"/.test(os) && /Informe o apelido do terceirizado/.test(api), 'link de cadastro pede o apelido');
+   t.ok(/id="pix"/.test(cad) && /Informe a chave PIX/.test(api), 'cadastro exige a chave PIX');
+   t.ok(/@media \(max-width:640px\)/.test(os), 'visual de celular');
+ } },
 ] };
