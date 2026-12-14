@@ -114,7 +114,7 @@
     /* topo */
     var topo = h('header', { class:'topo' }, [
       h('div', { class:'marca' }, [link(h('a', { class:'tap', 'aria-label':'Vilaça Joias' }, [logo()]), '#/'),
-        link(h('a', { class:'tap ac3' }, [h('span', { text:'Área do cliente' }), bo('perfil')]), '/conta', 'conta')]),
+        link(h('a', { class:'tap ac3', 'aria-label':'Área do cliente' }, [h('span', { text:'Área do cliente' }), bo('perfil')]), '/conta', 'conta')]),
       h('nav', { class:'menu', 'aria-label':'Menu' }, [
         link(h('a', { text:'Início', 'aria-current':'page' }), '#/'), link(h('a', { text:'Compre On Line' }), '#compre'),
         B('live').ligado ? link(h('a', { text:'YouTube Live' }), '#/live', 'live') : null,
