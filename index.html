@@ -2,6 +2,7 @@
 <html lang="pt-BR" data-ds>
 <head>
 <script src="supabase-config.js"></script>
+<script src="/cache-tabela.js"></script>
 <script>
 /* R-275 (12/12): vilaca.app puro abre a Loja On Line (só com a chave "raiz" ligada). A equipe NUNCA é desviada: sessão salva, marca de equipe, app instalado ou ?gestao abrem o sistema; na dúvida (erro, demora) também. /gestao e /index.html nunca consultam nada. */
 (function(){
@@ -4398,12 +4399,12 @@ function renderReservaCfgTab(main){
  * trabalhar com uma lista truncada: o Marketing só enxergava os clientes mais antigos
  * e a importação comparava duplicados contra uma lista incompleta.
  */
-async function gatewaySelectTudo(table, aoProgredir){
+async function gatewaySelectTudoRede(table, aoProgredir){
   const linhas = [];
   const _pg = {}; const _ped = pagina => _pg[pagina] || (_pg[pagina] = gatewayCall({ op:'selectPage', table, params:{ from: pagina * 1000, tamanho: 1000 } }).catch(e => ({ error: String(e && e.message || e) })));   /* R-338: depois da 1ª página cheia, pede as 3 seguintes juntas (mesma ordem e mesmo resultado, só mais rápido) */
   for(let pagina=0; pagina<500; pagina++){
     const r = await _ped(pagina);   // o servidor (Supabase) devolve no máximo 1000 linhas por chamada: pedir mais fazia o fim da lista sumir
-    if(!r || r.error){ console.error('erro lendo '+table, r && r.error); break; }
+    if(!r || r.error){ console.error('erro lendo '+table, r && r.error); linhas.__parcial = true; break; }
     const lote = r.data || [];
     if(!r.fim && lote.length >= 1000) for(let k=1; k<=3; k++) _ped(pagina+k);
     linhas.push(...lote);
@@ -4411,6 +4412,15 @@ async function gatewaySelectTudo(table, aoProgredir){
     if(r.fim || lote.length === 0) break;
   }
   return linhas;
+}
+/** R-339: tabelas grandes reaproveitam a cópia do aparelho quando o servidor diz que nada mudou. */
+async function gatewaySelectTudo(table, aoProgredir){
+  if(window.VilacaCacheTabela && VilacaCacheTabela.cobre(table)){
+    const r = await VilacaCacheTabela.ler(table, (typeof __gatewaySenha !== 'undefined' ? __gatewaySenha : ''), gatewayCall, async()=>{ const l = await gatewaySelectTudoRede(table, aoProgredir); return { linhas: l, erro: l && l.__parcial ? 'parcial' : null }; });
+    if(r && r.doCache && typeof aoProgredir === "function") aoProgredir(r.linhas.length);
+    return r.linhas;
+  }
+  return gatewaySelectTudoRede(table, aoProgredir);
 }
 
 let clientesCacheIdx = null;

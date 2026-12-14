@@ -285,6 +285,7 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="/cache-tabela.js"></script>
 <script>
 /* ── SEGURANÇA: só aceita mensagens vindas do próprio app ───────────────────
    Sem esta checagem, qualquer site que abrisse este arquivo num iframe poderia
@@ -495,18 +496,27 @@ window.addEventListener('load', ()=>{ parent.postMessage({ type:'ready', modulo:
  * trabalhar com uma lista truncada. Era por isso que os clientes importados não
  * apareciam aqui no Marketing: só chegavam os mais antigos.
  */
-async function gatewaySelectTudo(table){
+async function gatewaySelectTudoRede(table){
   const linhas = [];
   const _pg = {}; const _ped = pagina => _pg[pagina] || (_pg[pagina] = gatewayCall({ op:'selectPage', table, params:{ from: pagina * 1000, tamanho: 1000 } }).catch(e => ({ error: String(e && e.message || e) })));   /* R-338: depois da 1ª página cheia, pede as 3 seguintes juntas (mesma ordem e mesmo resultado, só mais rápido) */
   for(let pagina=0; pagina<500; pagina++){
     const r = await _ped(pagina);   // o servidor (Supabase) devolve no máximo 1000 linhas por chamada: pedir mais fazia o fim da lista sumir
-    if(!r || r.error){ console.error('erro lendo '+table, r && r.error); break; }
+    if(!r || r.error){ console.error('erro lendo '+table, r && r.error); linhas.__parcial = true; break; }
     const lote = r.data || [];
     if(!r.fim && lote.length >= 1000) for(let k=1; k<=3; k++) _ped(pagina+k);
     linhas.push(...lote);
     if(r.fim || lote.length === 0) break;
   }
   return linhas;
+}
+/** R-339: tabelas grandes reaproveitam a cópia do aparelho quando o servidor diz que nada mudou. */
+async function gatewaySelectTudo(table){
+  if(window.VilacaCacheTabela && VilacaCacheTabela.cobre(table)){
+    const r = await VilacaCacheTabela.ler(table, (typeof __gatewaySenha !== 'undefined' ? __gatewaySenha : ''), gatewayCall, async()=>{ const l = await gatewaySelectTudoRede(table); return { linhas: l, erro: l && l.__parcial ? 'parcial' : null }; });
+    if(r && r.doCache && false) aoProgredir(r.linhas.length);
+    return r.linhas;
+  }
+  return gatewaySelectTudoRede(table);
 }
 async function loadAll(){
   // O cadastro de clientes NÃO é mais baixado aqui: eram dezenas de milhares de

@@ -1,0 +1,41 @@
+module.exports = { casos: [
+ { nome: 'R-339: cópia local só vale se a versão do servidor é a mesma; qualquer dúvida baixa tudo', bug: 'estoque e clientes eram baixados inteiros (≈8.400 e ≈20.000 linhas) a cada abertura de tela.', rodar: async ({ t, ler }) => {
+   const vm = require('vm');
+   const mkIdb = () => { const dados = {}; const req = f => { const r = {}; setTimeout(() => f(r), 0); return r; };
+     return { open() { const r = {}; setTimeout(() => { r.result = { createObjectStore() {}, close() {}, transaction() { const tx = {}; tx.objectStore = () => ({ get: k => { const g = {}; setTimeout(() => { g.result = dados[k] === undefined ? undefined : JSON.parse(JSON.stringify(dados[k])); g.onsuccess && g.onsuccess(); }, 0); return g; }, put: (v, k) => { dados[k] = JSON.parse(JSON.stringify(v)); setTimeout(() => tx.oncomplete && tx.oncomplete(), 0); } }); return tx; } }; r.onupgradeneeded && r.onupgradeneeded(); r.onsuccess && r.onsuccess(); }, 0); return r; }, dados }; };
+   const carregarLib = idb => { const ctx = { window: {}, indexedDB: idb, Date, Array, JSON, Promise, setTimeout, String }; ctx.window.indexedDB = idb; vm.createContext(ctx); vm.runInContext(ler('cache-tabela.js'), ctx); return ctx.window.VilacaCacheTabela; };
+   const linhas = [{ id: 'a' }, { id: 'b' }];
+   const mk = (versao) => { let baixou = 0; return { chamar: async b => (typeof versao === 'function' ? versao(b) : versao), carregar: async () => { baixou++; return { linhas, erro: null }; }, get baixou() { return baixou; } }; };
+   const idb = mkIdb(); const L = carregarLib(idb);
+   t.ok(L.cobre('produtos_estoque') && L.cobre('clientes_cadastro') && !L.cobre('vendas_pdv') && !L.cobre('ordens_servico'), 'só estoque e clientes usam cópia local');
+   let m = mk({ n: 2, mx: 'T1' });
+   let r = await L.ler('produtos_estoque', 'tok', m.chamar, m.carregar);
+   t.ok(m.baixou === 1 && !r.doCache, '1ª vez: baixa tudo');
+   r = await L.ler('produtos_estoque', 'tok', m.chamar, m.carregar);
+   t.ok(m.baixou === 1 && r.doCache && r.linhas.length === 2, 'mesma versão: usa a cópia, não baixa');
+   m = mk({ n: 3, mx: 'T1' }); r = await L.ler('produtos_estoque', 'tok', m.chamar, m.carregar);
+   t.ok(m.baixou === 1 && !r.doCache, 'nº de linhas mudou: baixa de novo');
+   m = mk({ n: 3, mx: 'T2' }); r = await L.ler('produtos_estoque', 'tok', m.chamar, m.carregar);
+   t.ok(m.baixou === 1 && !r.doCache, 'última alteração mudou: baixa de novo');
+   m = mk({ n: 3, mx: 'T2' }); r = await L.ler('produtos_estoque', 'outro-login', m.chamar, m.carregar);
+   t.ok(m.baixou === 1 && !r.doCache, 'outro login (outro token): não reaproveita a cópia');
+   m = mk({ error: 'op inválida' }); r = await L.ler('produtos_estoque', 'tok', m.chamar, m.carregar);
+   t.ok(m.baixou === 1 && !r.doCache, 'servidor sem a op de versão (ainda não atualizado): caminho antigo');
+   m = mk(() => { throw new Error('rede'); }); r = await L.ler('produtos_estoque', 'tok', m.chamar, m.carregar);
+   t.ok(m.baixou === 1, 'falha de rede na versão: caminho antigo');
+   m = mk({ n: 2, mx: 'T1' }); r = await L.ler('clientes_cadastro', '', m.chamar, m.carregar);
+   t.ok(m.baixou === 1 && !r.doCache, 'sem token de sessão: caminho antigo');
+   const idb2 = mkIdb(); const L2 = carregarLib(idb2); let baixou = 0;
+   await L2.ler('clientes_cadastro', 'tok', async () => ({ n: 1, mx: 'X' }), async () => { baixou++; return { linhas, erro: 'parcial' }; });
+   await L2.ler('clientes_cadastro', 'tok', async () => ({ n: 1, mx: 'X' }), async () => { baixou++; return { linhas, erro: null }; });
+   t.ok(baixou === 2, 'leitura com erro/parcial nunca vira cópia');
+   const L3 = carregarLib(undefined); baixou = 0;
+   r = await L3.ler('produtos_estoque', 'tok', async () => ({ n: 1, mx: 'X' }), async () => { baixou++; return { linhas, erro: null }; });
+   t.ok(baixou === 1 && r.linhas.length === 2, 'sem IndexedDB no aparelho: funciona como antes');
+   const gw = ler('db-gateway.ts');
+   t.ok(/op==="versaoTabela"/.test(gw) && /table!=="produtos_estoque"&&table!=="clientes_cadastro"/.test(gw), 'gateway: op versaoTabela só para as duas tabelas');
+   const sql = ler('sql/r339-versao-tabelas.sql');
+   t.ok(/BEFORE UPDATE ON public\.produtos_estoque/.test(sql) && /BEFORE UPDATE ON public\.clientes_cadastro/.test(sql), 'banco: updated_at acompanha toda alteração');
+   for (const f of ['index.html', 'marketing.html', 'vendas.html', 'orcamentos.html', 'painel-ordens.html']) t.ok(/cache-tabela\.js/.test(ler(f)) && /gatewaySelectTudoRede/.test(ler(f)), f + ' usa o cache de tabela');
+ } },
+] };
