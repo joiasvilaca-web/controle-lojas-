@@ -156,7 +156,7 @@ const lojaEcommerce = (config: any) => {
 };
 const parteLoja = (l: any) => { const tel = so(l.telefone); return { nome: l.razaoSocial || l.nome, cpfCnpj: so(l.cnpj), dddTelefone: tel.slice(0, 2), telefone: tel.slice(2), endereco: { cep: so(l.cep), logradouro: l.endereco, numero: l.numero, complemento: l.complemento || "", bairro: l.bairro, cidade: l.cidade, uf: l.estado } }; };
 /** R-345: Juiz de Fora (sem acento/caixa) = entrega em mãos; qualquer outra cidade = Correios */
-const ehJuizDeFora = (cidade: unknown) => String(cidade ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase() === "juiz de fora";
+const ehJuizDeFora = (cidade: unknown) => String(cidade ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase() === "juiz de fora";
 const padraoEntregaDe = (cidade: unknown) => (ehJuizDeFora(cidade) ? "maos" : "correios");
 /** R-345: a devolução (reversa) SEMPRE chega ao Ecommerce: Rua Halfeld, 640 – 1º andar, Centro, Juiz de Fora/MG, CEP 36010-002 (a loja mudou em 14/12/2026) */
 const DESTINO_REVERSA = { endereco: "RUA HALFELD", numero: "640", complemento: "1º ANDAR", bairro: "CENTRO", cidade: "Juiz de Fora", estado: "MG", cep: "36010002" };
