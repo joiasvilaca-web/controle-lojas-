@@ -587,10 +587,12 @@ async function gatewayLogin(senhaTentativa){ return gatewayCall({ op:'login', se
  */
 async function gatewaySelectTudo(table){
   const linhas = [];
+  const _pg = {}; const _ped = pagina => _pg[pagina] || (_pg[pagina] = gatewayCall({ op:'selectPage', table, params:{ from: pagina * 1000, tamanho: 1000 } }).catch(e => ({ error: String(e && e.message || e) })));   /* R-338: depois da 1ª página cheia, pede as 3 seguintes juntas (mesma ordem e mesmo resultado, só mais rápido) */
   for(let pagina=0; pagina<500; pagina++){
-    const r = await gatewayCall({ op:'selectPage', table, params:{ from: pagina * 1000, tamanho: 1000 } });   // o servidor (Supabase) devolve no máximo 1000 linhas por chamada: pedir mais fazia o fim da lista sumir
+    const r = await _ped(pagina);   // o servidor (Supabase) devolve no máximo 1000 linhas por chamada: pedir mais fazia o fim da lista sumir
     if(!r || r.error){ console.error('erro lendo '+table, r && r.error); return { data: linhas, error: r && r.error }; }
     const lote = r.data || [];
+    if(!r.fim && lote.length >= 1000) for(let k=1; k<=3; k++) _ped(pagina+k);
     linhas.push(...lote);
     if(r.fim || lote.length === 0) break;
   }
@@ -1127,9 +1129,11 @@ function aplicarPrecoPedras(lista){
 async function produtosEstoqueGet(){
   try{
     const linhas = [];
+    const _pg = {}; const _ped = pg => _pg[pg] || (_pg[pg] = gatewayCall({ op:'selectPage', table:'produtos_estoque', params:{ from: pg * 1000, tamanho: 1000 } }).catch(e => ({ error: String(e && e.message || e) })));   /* R-338 */
     for(let pg=0; pg<100; pg++){   // o servidor devolve no máximo 1000 linhas por chamada
-      const r = await gatewayCall({ op:'selectPage', table:'produtos_estoque', params:{ from: pg * 1000, tamanho: 1000 } });
+      const r = await _ped(pg);
       const lote = (r && r.data) || [];
+      if(r && !r.error && !r.fim && lote.length >= 1000) for(let k=1; k<=3; k++) _ped(pg+k);
       linhas.push(...lote);
       if(!r || r.error || r.fim || lote.length===0) break;
     }
