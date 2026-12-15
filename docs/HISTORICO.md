@@ -765,3 +765,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 15/12 — R-344: código de entrada da conta só por e-mail (sem seletor/WhatsApp); resgate na loja sem motivo, com código enviado ao e-mail novo (teste 260; 196/259 ajustados). Só no TESTE.
 
 - 15/12 — R-344: botão "Recuperar conta on line" no cadastro do cliente (index.html, só gestão, CPF preenchido; teste 261). Só no TESTE.
+
+- 15/12 — Redesign Fase 3 (PDV): `pdv.css` nas telas Preço, Caixa, Orçamento, Venda (+reserva/cancelamento) e Pedido; "Carregando…" visível no Orçamento/Venda/Pedido (testes 262 e 263). Só na `redesign-ui`/prévia `teste`. Detalhes em `docs/redesign/ENTREGA-FASE-3.md`.
