@@ -17,6 +17,7 @@ module.exports = { casos: [
    const j = ler('cli/conta.js'), h = ler('conta.html'), v = JSON.parse(ler('vercel.json'));
    t.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test(j), 'conta.js sem innerHTML/eval');
    t.ok(/code_challenge/.test(j) && /s256/i.test(j) && /grant_type=pkce/.test(j), 'PKCE com S256');
+   t.ok(!/desvincularGoogle/.test(j), 'sem botão de desvincular na tela da cliente (pedido do Felipe, 15/12)');
    t.ok(!/<script>[^<]/.test(h) && /src="\/cli\/conta\.js"/.test(h), 'sem script inline na página');
    const ent = (v.headers || []).find(x => /conta/.test(x.source));
    const csp = ent && (ent.headers.find(x => /content-security-policy/i.test(x.key)) || {}).value || '';
