@@ -144,14 +144,13 @@
       cfg.google && emNavegadorEmbutido() ? h('div', { class:'aviso', text:'Para entrar com o Google, abra esta página no Chrome ou no Safari.' }) : null,
       cfg.google ? h('div', { class:'ou', text:'ou' }) : null,
       h('div', { class:'cx-t', text:'Entrar de outra forma' }),
-      h('div', { class:'suave', text:'Use o e-mail ou o celular que você informou na sua compra. Enviamos um código — sem senha.' }),
+      h('div', { class:'suave', text:'Use o e-mail ou o celular que você informou na sua compra. Enviamos um código para o e-mail cadastrado — sem senha.' }),
       h('label', { class:'lb' }, [ 'E-mail ou celular com DDD', h('input', { id:'ctt', class:'cp', autocomplete:'username', inputmode:'email', placeholder:'(00) 00000-0000 ou e-mail', value:contato||'' }) ]),
-      cfg.whatsapp ? h('label', { class:'lb' }, [ 'Receber o código por', h('select', { id:'can', class:'cp' }, [ h('option', { value:'email', text:'E-mail' }), h('option', { value:'whatsapp', text:'WhatsApp' }) ]) ]) : null,
       h('div', { id:'m0', class:'aviso', style:'display:none' }),
       h('button', { class:'bt ouro', id:'b0', type:'button', text:'Enviar código', onclick:function(){
         var ct = val('ctt'); if(!ct){ msg('m0','Informe seu e-mail ou celular.',true); return; }
-        var can = cfg.whatsapp ? document.getElementById('can').value : 'email'; var b = document.getElementById('b0'); ocupado(b,true,'Enviando…');
-        chamar('codigo', { contato:ct, canal:can }).then(function(r){ ocupado(b,false); if(r.error){ msg('m0', r.error, true); return; } codigo(ct, r.texto); }).catch(function(){ ocupado(b,false); falhou('m0')(); });
+        var b = document.getElementById('b0'); ocupado(b,true,'Enviando…');
+        chamar('codigo', { contato:ct }).then(function(r){ ocupado(b,false); if(r.error){ msg('m0', r.error, true); return; } codigo(ct, r.texto); }).catch(function(){ ocupado(b,false); falhou('m0')(); });
       } }),
       cfg.cadastro ? h('button', { class:'bt sec', type:'button', text:'Criar conta', onclick:telaCadastro }) : null ]);
     app.replaceChildren(h('div', { class:'tit', text:'Sua conta Vilaça' }), c);
@@ -221,7 +220,7 @@
         raiz.appendChild(h('div', { class:'tit', style:'font-size:19px;padding-top:18px', text:'Meus serviços (reforma e joias)' }));
         r.servicos.forEach(function(s){ var l = String(s.link||''); raiz.appendChild(h('div', { class:'cx' }, [ h('div', { class:'cx-t', text:'Serviço #' + s.numero }), h('div', { class:'suave', text:s.status }), l.indexOf('/reforma.html?t=') === 0 ? h('a', { class:'x', href:l, text:'Acompanhar' }) : null ])); });
       }
-      if(r.google) blocoCodigo(raiz, 'Google vinculado', 'Você entra com o Google (' + (r.googleEmail || '') + '). Para desvincular, confirmamos com um código.', function(){ return chamar('desvincularGoogle', { sessao:sessao() }); }, function(c){ return chamar('desvincularGoogle', { sessao:sessao(), codigo:c }); });
+      if(r.google){ /* R-344 (15/12, Felipe): sem botão de desvincular; quem precisa trocar de Google fala com a loja (resgate) */ }
       else if(cfg.google && !emNavegadorEmbutido()) raiz.appendChild(h('div', { class:'cx' }, [ h('div', { class:'cx-t', text:'Entrar com o Google' }), h('div', { class:'suave', text:'Vincule o seu Google para entrar sem esperar código.' }), h('button', { class:'gbtn', type:'button', onclick:googleIniciar }, [ gLogo(), h('span', { text:'Vincular Google' }) ]) ]));
       raiz.appendChild(h('button', { class:'bt sec', type:'button', style:'width:calc(100% - 32px);margin:18px 16px 40px', text:'Sair', onclick:function(){ chamar('sair', { sessao:sessao() }).catch(function(){}); guardar(''); iniciar(); } }));
       app.replaceChildren(raiz);

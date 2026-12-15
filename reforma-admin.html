@@ -1454,7 +1454,7 @@ function cfgResgate(box){
   const el = (t, a, f)=>{ const n = document.createElement(t); if(a) Object.keys(a).forEach(k=>{ if(k==='text') n.textContent = a[k]; else n.setAttribute(k, a[k]); }); (f||[]).forEach(c=>n.appendChild(typeof c==='string'?document.createTextNode(c):c)); return n; };
   const card = el('div', { class:'card' });
   card.appendChild(el('div', { class:'section-label', text:'Conta da cliente — resgate' }));
-  card.appendChild(el('div', { class:'dica', text:'Para a cliente que perdeu o e-mail e o WhatsApp da compra. Confira o documento com foto antes. O resgate troca o contato, desvincula o Google e desconecta todos os aparelhos dela.' }));
+  card.appendChild(el('div', { class:'dica', text:'Para a cliente que perdeu o e-mail e o WhatsApp da compra. Confira o documento com foto antes. Informe o novo e-mail: enviamos um código para ele, a cliente lê e você digita aqui. O resgate troca o contato, desvincula o Google e desconecta todos os aparelhos dela.' }));
   const cpf = el('input', { class:'inp', id:'rgCpf', inputmode:'numeric', placeholder:'CPF da cliente', 'aria-label':'CPF da cliente', style:'max-width:220px;' });
   const bt = el('button', { class:'btn btn-ghost', type:'button', text:'Buscar conta' });
   const msg = el('div', { class:'muted', style:'margin:8px 0;' }); const res = el('div');
@@ -1467,19 +1467,23 @@ function cfgResgate(box){
       const ficha = el('div', { class:'kv' }, [ el('span', { text:'Conta' }), el('b', { style:'font-weight:500;text-align:right;', text:(c.nome||'(sem nome)')+' · '+(c.email||'sem e-mail')+' · '+(c.telefone||'sem celular')+(c.google?' · Google vinculado ('+c.googleEmail+')':'')+' · criada em '+dt(c.criadaEm) }) ]);
       res.appendChild(ficha);
       (c.historico||[]).forEach(h=> res.appendChild(el('div', { class:'muted', text: dt(h.em)+' — '+h.texto })));
-      const em = el('input', { class:'inp', placeholder:'Novo e-mail (opcional)', 'aria-label':'Novo e-mail', inputmode:'email' });
+      const em = el('input', { class:'inp', placeholder:'Novo e-mail da cliente', 'aria-label':'Novo e-mail', inputmode:'email' });
       const tl = el('input', { class:'inp', placeholder:'Novo celular com DDD (opcional)', 'aria-label':'Novo celular', inputmode:'tel' });
-      const mt = el('input', { class:'inp', placeholder:'Motivo (ex.: perdeu o chip e o e-mail)', 'aria-label':'Motivo', style:'grid-column:span 2;' });
+      const cd = el('input', { class:'inp', placeholder:'Código recebido por e-mail', 'aria-label':'Código', inputmode:'numeric', maxlength:'6', style:'display:none;' });
       const ck = el('input', { type:'checkbox', id:'rgDoc' });
-      const go = el('button', { class:'btn', type:'button', text:'Resgatar conta' });
-      res.appendChild(el('div', { class:'grid g3', style:'margin-top:8px;' }, [em, tl, mt]));
+      const go = el('button', { class:'btn', type:'button', text:'Enviar código ao e-mail' });
+      res.appendChild(el('div', { class:'grid g3', style:'margin-top:8px;' }, [em, tl, cd]));
       res.appendChild(el('div', { class:'campo-chk' }, [ el('label', { class:'chkl' }, [ck, ' Conferi o documento com foto da cliente']) ]));
       res.appendChild(el('div', { class:'acoes' }, [go]));
       go.onclick = async ()=>{
         if(!ck.checked){ showToast('Confirme que conferiu o documento com foto.'); return; }
         go.disabled = true;
-        try{ const x = await olApi('contaResgatar', { contaId:c.id, email:em.value, telefone:tl.value, motivo:mt.value, documentoConferido:true }); showToast(x.texto || 'Conta resgatada.'); res.replaceChildren(); msg.textContent = x.texto || 'Conta resgatada.'; }
-        catch(e){ showToast(e.message); go.disabled = false; }
+        try{
+          const x = await olApi('contaResgatar', { contaId:c.id, email:em.value, telefone:tl.value, codigo:cd.value, documentoConferido:true });
+          showToast(x.texto || 'Pronto.');
+          if(x.etapa==='codigo'){ cd.style.display=''; cd.focus(); go.textContent='Confirmar código e resgatar'; em.disabled = true; tl.disabled = true; msg.textContent = x.texto; go.disabled = false; return; }
+          res.replaceChildren(); msg.textContent = x.texto || 'Conta resgatada.';
+        }catch(e){ showToast(e.message); go.disabled = false; }
       };
     }catch(e){ msg.textContent = e.message; }
   };

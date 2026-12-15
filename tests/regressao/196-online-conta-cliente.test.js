@@ -14,7 +14,7 @@ module.exports = { casos: [
 { nome: 'R-270: servidor — código só ao contato cadastrado, hash, limites, sessão em hash, atrás da chave', bug: 'código vazando para outro contato, guardado em claro ou sem limite', rodar: async ({ t, ler }) => {
   const a = ler('online-conta.ts');
   t.ok(/onlinePayload\(\)/.test(a) && /ligada: false/.test(a), 'tudo atrás da chave ligada');
-  t.ok(/enviarEmailCodigo\(conta\.email, codigo\)/.test(a) && /enviarWhatsCodigo\(conta\.telefone, codigo, wm\)/.test(a), 'envia para o e-mail/celular DA CONTA (não o digitado)');
+  t.ok(/enviarEmailCodigo\(conta\.email, codigo\)/.test(a) && !/enviarWhatsCodigo\(conta\.telefone/.test(a), 'envia só para o e-mail DA CONTA (não o digitado; sem WhatsApp, 15/12)');
   t.ok(/Se existir uma conta com esse contato/.test(a) && !/Conta não encontrada|não existe conta/i.test(a), 'resposta igual exista a conta ou não (sem enumerar)');
   t.ok(/sha256\(\(await pepper\(\)\)/.test(a) && !/codigo_hash: codigo\b/.test(a), 'código guardado só como hash com segredo');
   t.ok(/porContato \|\| 0\) >= 3 \|\| \(porIp \|\| 0\) >= 10/.test(a) && /MAX_TENTATIVAS = 5/.test(a) && /VALE_CODIGO_MIN = 10/.test(a), 'limites: 3 por contato/15 min, 10 por IP/h, 5 tentativas, 10 min');
@@ -47,7 +47,7 @@ module.exports = { casos: [
     return { ok: true };
   };
   const page = await abrir(browser, ler, resp);
-  t.ok(await page.locator('#can option[value="whatsapp"]').count() === 1, 'oferece WhatsApp quando o modelo está aprovado');
+  t.ok(await page.locator('#can').count() === 0, 'sem seletor de canal: o código vai sempre por e-mail (15/12)');
   await page.fill('#ctt', 'm@x.com'); await page.click('#b0'); await page.waitForTimeout(400);
   t.ok(/enviamos um código/.test(await page.locator('#app').textContent()), 'resposta neutra depois de pedir o código');
   await page.fill('#cod', '000000'); await page.click('#b2'); await page.waitForTimeout(400);
@@ -66,7 +66,7 @@ module.exports = { casos: [
 } },
 { nome: 'R-270: sessão vencida volta para a entrada', bug: 'cliente preso numa tela vazia com sessão antiga', rodar: async ({ browser, t, ler }) => {
   const page = await abrir(browser, ler, b => b.op === 'eu' ? { error: 'sessao', sessaoExpirada: true } : { ok: true, whatsapp: false }, 'b'.repeat(64));
-  t.ok(/Enviar código/.test(await page.locator('#app').textContent()) && await page.locator('#can').count() === 0, 'volta para a entrada (sem WhatsApp quando não aprovado)');
+  t.ok(/Enviar código/.test(await page.locator('#app').textContent()) && await page.locator('#can').count() === 0, 'volta para a entrada (sem seletor de canal)');
   t.ok(await page.evaluate(() => !localStorage.getItem('vilaca_conta_v1')), 'sessão vencida é apagada');
   await page.context().close();
 } },

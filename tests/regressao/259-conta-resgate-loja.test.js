@@ -4,7 +4,7 @@ module.exports = { casos: [
    const a = ler('online-api.ts');
    t.ok(/op === "contaBuscar" \|\| op === "contaResgatar"\) \{ if \(!\(user\.nivel === "diretoria" \|\| user\.nivel === "gerente"\)\)/.test(a), 'só diretoria e gerente');
    const i = a.indexOf('async function opConta'), f = a.slice(i, a.indexOf('R-344 RESGATE FIM', i));
-   t.ok(/documentoConferido !== true/.test(f) && /motivo\.length < 5/.test(f), 'exige documento conferido e motivo');
+   t.ok(/documentoConferido !== true/.test(f) && !/motivo\.length < 5/.test(f) && !/motivo = String/.test(f), 'exige documento conferido; sem campo motivo (15/12)');
    t.ok(/google_sub: null, google_email: null, google_em: null, provas/.test(f), 'desvincula o Google e zera as provas (fica só o contato novo)');
    t.ok(/via: "loja"/.test(f) && /from\("clientes_sessoes"\)\.delete\(\)\.eq\("conta_id", c\.id\)/.test(f), 'prova via loja e apaga todas as sessões');
    t.ok(/Resgate na loja por/.test(f) && /mascEmail\(c\.email\)/.test(f), 'histórico com quem, motivo e contato anterior mascarado');
