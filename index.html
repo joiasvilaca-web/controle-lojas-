@@ -5334,6 +5334,46 @@ function cbChipTexto(c){
   const d = Cashback.hoje(), disp = Cashback.disponivel(c, d), lib = Cashback.aLiberar(c, d);
   return cadBrl(disp) + (lib>0 ? ` <span style="font-weight:400;color:var(--muted);">(+${cadBrl(lib)} a liberar)</span>` : '');
 }
+/* R-344 (15/12): recuperar a conta on line (/conta) da cliente, direto do cadastro. Só diretoria/gerente; CPF já preenchido; código vai ao e-mail NOVO. */
+async function recContaApi(dados){
+  const r = await fetch(SUPABASE_URL + '/functions/v1/online-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify(Object.assign({ senha: __gatewaySenha }, dados)) });
+  const j = await r.json().catch(()=>null); if(!r.ok || !j || j.error) throw new Error((j && j.error) || 'Sem conexão.'); return j;
+}
+function abrirRecuperarContaOnline(cli){
+  openModal(`<h3>Recuperar conta on line</h3>
+    <div class="muted" style="margin-bottom:8px;">Para a cliente que perdeu o e-mail e o WhatsApp da compra. Confira o documento com foto. Enviamos um código ao e-mail novo; a cliente lê e você digita aqui. Isso troca o contato, desvincula o Google e desconecta os aparelhos dela.</div>
+    <div class="grid g2"><div><label class="f" for="rcCpf">CPF</label><input class="inp" id="rcCpf" inputmode="numeric"></div><div style="align-self:end;"><button class="btn btn-ghost" id="rcBuscar" type="button">Buscar conta</button></div></div>
+    <div id="rcMsg" class="muted" style="margin:8px 0;"></div><div id="rcFicha"></div>
+    <div id="rcForm" style="display:none;">
+      <div class="grid g2"><div><label class="f" for="rcEmail">Novo e-mail</label><input class="inp" id="rcEmail" inputmode="email"></div><div><label class="f" for="rcTel">Novo celular com DDD (opcional)</label><input class="inp" id="rcTel" inputmode="tel"></div></div>
+      <label class="f" for="rcCod" id="rcCodL" style="display:none;">Código recebido por e-mail</label><input class="inp" id="rcCod" inputmode="numeric" maxlength="6" style="display:none;max-width:160px;">
+      <label style="display:block;margin:8px 0;"><input type="checkbox" id="rcDoc"> Conferi o documento com foto da cliente</label>
+      <button class="btn btn-accent" id="rcGo" type="button">Enviar código ao e-mail</button>
+    </div>
+    <div class="modal-actions"><button class="btn btn-ghost" id="rcVoltar" type="button">Voltar</button></div>`);
+  const $ = (i)=>document.getElementById(i); let conta = null;
+  $('rcCpf').value = onlyDigitsCli(cli && cli.cpf || '');
+  $('rcVoltar').addEventListener('click', ()=>{ closeModal(); openClienteModalCadastro(cli); });
+  $('rcBuscar').addEventListener('click', async ()=>{
+    $('rcMsg').textContent = 'Buscando…'; $('rcFicha').textContent = ''; $('rcForm').style.display = 'none';
+    try{
+      const r = await recContaApi({ op:'contaBuscar', cpf:$('rcCpf').value }); conta = r.conta; $('rcMsg').textContent = '';
+      $('rcFicha').textContent = (conta.nome||'(sem nome)')+' · '+(conta.email||'sem e-mail')+' · '+(conta.telefone||'sem celular')+(conta.google?' · Google vinculado ('+conta.googleEmail+')':'');
+      $('rcForm').style.display = '';
+    }catch(e){ $('rcMsg').textContent = e.message; }
+  });
+  $('rcGo').addEventListener('click', async ()=>{
+    if(!$('rcDoc').checked){ showToast('Confirme que conferiu o documento com foto.'); return; }
+    $('rcGo').disabled = true;
+    try{
+      const x = await recContaApi({ op:'contaResgatar', contaId:conta.id, email:$('rcEmail').value, telefone:$('rcTel').value, codigo:$('rcCod').value, documentoConferido:true });
+      showToast(x.texto || 'Pronto.');
+      if(x.etapa==='codigo'){ $('rcCod').style.display = ''; $('rcCodL').style.display = ''; $('rcCod').focus(); $('rcGo').textContent = 'Confirmar código e recuperar'; $('rcEmail').disabled = true; $('rcTel').disabled = true; $('rcMsg').textContent = x.texto; $('rcGo').disabled = false; return; }
+      $('rcForm').style.display = 'none'; $('rcFicha').textContent = ''; $('rcMsg').textContent = x.texto || 'Conta recuperada.';
+    }catch(e){ showToast(e.message); $('rcGo').disabled = false; }
+  });
+  if($('rcCpf').value) $('rcBuscar').click();
+}
 function openClienteModalCadastro(cli, somenteVer){
   const resumoExtras = cli ? `
     <div class="cad-modal-resumo">
@@ -5341,6 +5381,7 @@ function openClienteModalCadastro(cli, somenteVer){
       <button class="btn btn-ghost btn-sm" id="ccBtnCashback" title="Ver as vias que geraram cashback, valores e vencimentos.">${cadIco('carteira')} Cashback: <b style="color:var(--ok);">${cbChipTexto(cli)}</b></button>
       <button class="btn btn-ghost btn-sm" id="ccBtnDebitos">${cadIco('recibo')} Fiado: <b style="color:${saldoDevedorCliente(cli)>0?'var(--danger)':'var(--ok)'};">${cadBrl(saldoDevedorCliente(cli))}</b></button>
       <button class="btn btn-ghost btn-sm" id="ccBtnHistorico">${cadIco('lista')} Histórico de compras e O.S.</button>
+      ${(currentUser && (currentUser.nivel==='diretoria'||currentUser.nivel==='gerente'))?`<button class="btn btn-ghost btn-sm" id="ccBtnContaOnline" title="Cliente perdeu o e-mail/WhatsApp da conta no site? Recupere aqui.">${cadIco('cadeado')} Recuperar conta on line</button>`:''}
     </div>` : '';
   openModal(`
     <h3>${somenteVer?'Cliente':cli?'Editar cliente':'Novo cliente'}${cli&&window.ClienteLojas?ClienteLojas.html(cli):''}</h3>
@@ -5398,6 +5439,7 @@ function openClienteModalCadastro(cli, somenteVer){
     document.getElementById('ccBtnCashback').addEventListener('click', ()=>{ closeModal(); abrirCashbackModal(cli); });
     document.getElementById('ccBtnDebitos').addEventListener('click', ()=>{ closeModal(); abrirDebitosModal(cli); });
     document.getElementById('ccBtnHistorico').addEventListener('click', ()=>{ closeModal(); abrirHistoricoCliente(cli); });
+    const bco = document.getElementById('ccBtnContaOnline'); if(bco) bco.addEventListener('click', ()=>{ closeModal(); abrirRecuperarContaOnline(cli); });   // R-344
   }
   document.getElementById('ccCancelar').addEventListener('click', closeModal);
   if(somenteVer){

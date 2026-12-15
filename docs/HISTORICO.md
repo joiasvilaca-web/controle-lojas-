@@ -763,3 +763,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 15/12 R-344: removido o bloco 'Google vinculado / Enviar código' (desvincular) do painel da /conta, a pedido do Felipe. Servidor e resgate na loja intactos.
 
 - 15/12 — R-344: código de entrada da conta só por e-mail (sem seletor/WhatsApp); resgate na loja sem motivo, com código enviado ao e-mail novo (teste 260; 196/259 ajustados). Só no TESTE.
+
+- 15/12 — R-344: botão "Recuperar conta on line" no cadastro do cliente (index.html, só gestão, CPF preenchido; teste 261). Só no TESTE.
