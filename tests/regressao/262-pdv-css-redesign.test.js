@@ -1,7 +1,7 @@
 /* 15/12 (redesign Fase 3): o PDV usa o pdv.css compartilhado — só visual.
    Trava: cada tela do PDV carrega o pdv.css DEPOIS do <style> local; o arquivo só tem regras escopadas em html[data-ds],
    nunca !important em display (o JS controla), nenhuma cor fixa (só tokens) e a página não ganha rolagem lateral no celular. */
-const TELAS = ['consulta-preco.html', 'caixa.html', 'orcamentos.html'];
+const TELAS = ['consulta-preco.html', 'caixa.html', 'orcamentos.html', 'vendas.html'];
 const semEstouro = async (t, p, nome) => { const r = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]); t.ok(r[0] <= r[1] + 1, `${nome}: página com ${r[0]}px numa tela de ${r[1]}px`); };
 module.exports = { casos: [
   { nome: 'Redesign PDV: telas carregam o pdv.css depois do <style> local', bug: 'pdv.css antes do estilo local (perde a cascata) ou esquecido', rodar: async ({ t, ler }) => {

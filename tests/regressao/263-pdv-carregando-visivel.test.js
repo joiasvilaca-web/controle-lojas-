@@ -10,4 +10,11 @@ module.exports = { casos: [
     t.ok(mostra > 0 && carrega > 0 && mostra < carrega, 'view-app aparece antes de await loadAll()');
     t.ok(/<main id="mainContent"><div class="estado" role="status">Carregando orçamentos…<\/div><\/main>/.test(h), 'texto de carregamento continua no HTML');
   } },
+  { nome: 'Venda: ao entrar pelo app, mostra "Carregando vendas…" (não fica em branco)', bug: '#view-app só aparecia no enterApp(), depois do loadAll()', rodar: async ({ t, ler }) => {
+    const h = ler('vendas.html'), a = trechoAuth(h);
+    t.ok(a, 'tratamento do auth encontrado');
+    const mostra = a.indexOf("getElementById('view-app').style.display = 'block'"), carrega = a.indexOf('await loadAll()');
+    t.ok(mostra > 0 && carrega > 0 && mostra < carrega, 'view-app aparece antes de await loadAll()');
+    t.ok(/<main id="mainContent"><p class="carregando-tela">Carregando vendas…<\/p><\/main>/.test(h), 'texto de carregamento continua no HTML');
+  } },
 ] };
