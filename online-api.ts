@@ -770,23 +770,51 @@ async function opConta(op: string, b: any, quem: string): Promise<Response> {
     const hist = (Array.isArray(c.historico) ? c.historico : []).slice(-5).reverse().map((h: any) => ({ em: h.em, texto: String(h.texto || "").slice(0, 200) }));
     return json({ ok: true, conta: { id: c.id, nome: c.nome || "", email: mascEmail(c.email), telefone: mascTel(c.telefone), google: !!c.google_sub, googleEmail: mascEmail(c.google_email || ""), origem: c.origem || "compra", criadaEm: c.created_at, historico: hist } });
   }
-  // contaResgatar
+  // contaResgatar (15/12): sem motivo; o código vai ao E-MAIL NOVO e a loja digita o que a cliente lê
   if (b.documentoConferido !== true) return json({ error: "Confirme que conferiu o documento com foto." }, 400);
-  const motivo = String(b.motivo || "").trim().slice(0, 200); if (motivo.length < 5) return json({ error: "Escreva o motivo do resgate." }, 400);
   const email = String(b.email || "").trim().toLowerCase().slice(0, 120), tel = celularValido(b.telefone);
-  if (!email && !tel) return json({ error: "Informe o novo e-mail ou o novo celular." }, 400);
-  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "E-mail inválido." }, 400);
+  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Informe o novo e-mail da cliente (o código vai para ele)." }, 400);
   if (String(b.telefone || "").trim() && !tel) return json({ error: "Celular inválido (use DDD + 9 dígitos)." }, 400);
   const { data: c } = await sb.from("clientes_contas").select("*").eq("id", String(b.contaId || "")).maybeSingle(); if (!c) return json({ error: "Conta não encontrada." }, 404);
-  if (email) { const { data: o } = await sb.from("clientes_contas").select("id").ilike("email", email.replace(/[\\%_]/g, (m) => "\\" + m)).neq("id", c.id).limit(1); if (o && o.length) return json({ error: "Esse e-mail já pertence a outra conta." }, 409); }
+  { const { data: o } = await sb.from("clientes_contas").select("id").ilike("email", email.replace(/[\\%_]/g, (m) => "\\" + m)).neq("id", c.id).limit(1); if (o && o.length) return json({ error: "Esse e-mail já pertence a outra conta." }, 409); }
   if (tel) { const { data: o } = await sb.from("clientes_contas").select("id").eq("telefone", tel).neq("id", c.id).limit(1); if (o && o.length) return json({ error: "Esse celular já pertence a outra conta." }, 409); }
-  const em = new Date().toISOString(); const provas: any[] = [];
-  if (email) provas.push({ tipo: "email", v: email, via: "loja", em }); if (tel) provas.push({ tipo: "tel", v: tel, via: "loja", em });
-  const hist = (Array.isArray(c.historico) ? c.historico : []).concat([{ em, texto: "Resgate na loja por " + quem + " (documento conferido). Motivo: " + motivo + ". Contato anterior: " + (mascEmail(c.email) || "-") + " / " + (mascTel(c.telefone) || "-") + (c.google_sub ? ". Google desvinculado." : "") }]).slice(-50);
-  const patch: any = { google_sub: null, google_email: null, google_em: null, provas, historico: hist }; if (email) patch.email = email; if (tel) patch.telefone = tel;
+  const chave = "email:" + email; const agora = Date.now(); const cod = so(b.codigo);
+  const pepper = async () => { const { data } = await sb.from("site_segredos").select("valor").eq("chave", "conta_pepper").maybeSingle(); if (data && data.valor) return String(data.valor); const v = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, ""); await sb.from("site_segredos").upsert({ chave: "conta_pepper", valor: v, updated_at: new Date().toISOString() }); return v; };
+  const sha = async (x: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x)))).map((n) => n.toString(16).padStart(2, "0")).join("");
+  if (!cod) {   // etapa 1: envia o código ao e-mail novo
+    const { count } = await sb.from("clientes_codigos").select("id", { count: "exact", head: true }).eq("contato", chave).gte("created_at", new Date(agora - 15 * 60e3).toISOString());
+    if ((count || 0) >= 3) return json({ error: "Muitos pedidos de código. Aguarde alguns minutos." }, 429);
+    const codigo = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000)); const hash = await sha((await pepper()) + "|" + chave + "|" + codigo);
+    await sb.from("clientes_codigos").update({ usado: true }).eq("contato", chave).eq("usado", false);
+    await sb.from("clientes_codigos").insert({ contato: chave, canal: "email", codigo_hash: hash, expira_em: new Date(agora + 10 * 60e3).toISOString(), ip: null });
+    try {
+      const simulado = (Deno.env.get("SUPABASE_URL") || "").includes("mpgkvstzigeaimuynpxc") && (Deno.env.get("CONTA_ENVIO_SIMULADO") === "1" || String(await segredo("CONTA_ENVIO_SIMULADO")).trim() === "1");
+      if (simulado) { const { error } = await sb.from("teste_codigos").insert({ contato: chave, codigo }); if (error) throw new Error("teste_codigos indisponível"); }
+      else await emailCodigoResgate(email, codigo);
+    } catch (e) { console.error("código do resgate", String((e as any)?.message || e).slice(0, 80)); return json({ error: "Não foi possível enviar o e-mail agora. Tente de novo." }, 502); }
+    return json({ ok: true, etapa: "codigo", texto: "Enviamos um código de 6 dígitos para " + mascEmail(email) + ". Peça à cliente para ler o e-mail e digite o código aqui." });
+  }
+  // etapa 2: confere o código (5 tentativas, uso único) e aplica o resgate
+  const { data: rows } = await sb.from("clientes_codigos").select("*").eq("contato", chave).eq("usado", false).gte("expira_em", new Date().toISOString()).order("created_at", { ascending: false }).limit(1);
+  const row = rows && rows[0]; const ruim = json({ error: "Código inválido ou vencido." }, 400); if (!row || cod.length !== 6) return ruim;
+  const t0 = Number(row.tentativas || 0); if (t0 >= 5) { await sb.from("clientes_codigos").update({ usado: true }).eq("id", row.id); return json({ error: "Muitas tentativas. Peça um código novo." }, 400); }
+  const { data: cas } = await sb.from("clientes_codigos").update({ tentativas: t0 + 1 }).eq("id", row.id).eq("tentativas", t0).eq("usado", false).select("id"); if (!cas || !cas.length) return ruim;
+  if ((await sha((await pepper()) + "|" + chave + "|" + cod)) !== row.codigo_hash) { if (t0 + 1 >= 5) await sb.from("clientes_codigos").update({ usado: true }).eq("id", row.id); return ruim; }
+  const { data: gasto } = await sb.from("clientes_codigos").update({ usado: true }).eq("id", row.id).eq("usado", false).select("id"); if (!gasto || !gasto.length) return ruim;
+  const em = new Date().toISOString(); const provas: any[] = [{ tipo: "email", v: email, via: "loja", em }];
+  const hist = (Array.isArray(c.historico) ? c.historico : []).concat([{ em, texto: "Resgate na loja por " + quem + " (documento conferido; código confirmado no novo e-mail). Contato anterior: " + (mascEmail(c.email) || "-") + " / " + (mascTel(c.telefone) || "-") + (c.google_sub ? ". Google desvinculado." : "") }]).slice(-50);
+  const patch: any = { google_sub: null, google_email: null, google_em: null, provas, historico: hist, email }; if (tel) patch.telefone = tel;
   const { error } = await sb.from("clientes_contas").update(patch).eq("id", c.id); if (error) return json({ error: "Não foi possível salvar agora." }, 500);
   await sb.from("clientes_sessoes").delete().eq("conta_id", c.id);
-  return json({ ok: true, texto: "Conta resgatada. A cliente já pode entrar com o novo contato (código) ou com o Google." });
+  return json({ ok: true, texto: "Conta resgatada. A cliente já pode entrar com o novo e-mail (código) ou com o Google." });
+}
+async function emailCodigoResgate(para: string, codigo: string) {
+  const from = Deno.env.get("GMAIL_FROM_EMAIL") || "vilacajoias3@gmail.com"; const bd = "alt_" + crypto.randomUUID().replace(/-/g, ""); const q = (x: string) => x.replace(/(.{76})/g, "$1\r\n");
+  const texto = `Seu código para recuperar a conta Vilaça Joias: ${codigo}\nEle vale 10 minutos. Se não foi você, ignore este e-mail.`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:420px"><p>Seu código para recuperar a conta <b>Vilaça Joias</b>:</p><p style="font-size:30px;letter-spacing:6px;font-weight:700;color:#5A1633">${codigo}</p><p style="color:#666">Vale 10 minutos. Se não foi você, ignore este e-mail.</p></div>`;
+  const raw = b64Utf8([`From: Vilaça Joias <${from}>`, `To: ${para}`, `Subject: =?UTF-8?B?${b64Utf8("Seu código de recuperação: " + codigo)}?=`, "MIME-Version: 1.0", `Content-Type: multipart/alternative; boundary="${bd}"`, "", `--${bd}`, 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", q(b64Utf8(texto)), `--${bd}`, 'Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", q(b64Utf8(html)), `--${bd}--`, ""].join("\r\n")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: "Bearer " + await gmailToken(), "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
+  if (!r.ok) throw new Error("Gmail " + r.status);
 }
 // ==== R-344 RESGATE FIM ====
 

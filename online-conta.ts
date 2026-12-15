@@ -57,10 +57,9 @@ async function contasPorEmail(e: string): Promise<any[]> { const { data } = awai
 const contatoDaChave = (k: string) => { const i = k.indexOf(":"); return { tipo: k.slice(0, i) as "email" | "tel", v: k.slice(i + 1) }; };
 // contato da conta para receber código: e-mail (ou o canal pedido); WhatsApp só com modelo aprovado
 async function contatoDaConta(conta: any, canal?: string): Promise<{ tipo: "email" | "tel"; v: string } | null> {
-  const wm = await modeloWhats(); const tel = so(conta.telefone);
-  if (canal === "whatsapp" && wm && tel) return { tipo: "tel", v: tel };
+  // R-344 (15/12): código de acesso só por e-mail; nunca WhatsApp/celular
   if (conta.email) return { tipo: "email", v: String(conta.email).toLowerCase() };
-  return wm && tel ? { tipo: "tel", v: tel } : null;
+  return null;
 }
 async function emitir(c: { tipo: "email" | "tel"; v: string }, ip: string): Promise<{ ok: boolean; chave: string; limite?: boolean }> {
   const chave = c.tipo + ":" + c.v; const agora = Date.now();
@@ -80,8 +79,8 @@ async function enviarCodigo(chave: string, codigo: string) {
   if (await simulando()) { const { error } = await admin.from("teste_codigos").insert({ contato: chave, codigo }); if (error) throw new Error("teste_codigos indisponível"); return; }
   try {
     const c = contatoDaChave(chave);
-    if (c.tipo === "tel") { const wm = await modeloWhats(); if (wm) await enviarWhatsCodigo(c.v, codigo, wm); }
-    else await enviarEmailCodigo(c.v, codigo);
+    if (c.tipo === "tel") return;   // sem WhatsApp: código só por e-mail
+    await enviarEmailCodigo(c.v, codigo);
   } catch (e) { console.error("envio do código", String((e as any)?.message || e).slice(0, 80)); }   // nunca devolve o motivo
 }
 // confere o código de um contato (mesma lógica atômica de sempre: tentativa contada antes, uso único)
@@ -176,7 +175,7 @@ async function enviarWhatsCodigo(tel: string, codigo: string, m: { nome: string;
 }
 
 // ---------- ops ----------
-async function opConfig(fl: any) { return { ok: true, whatsapp: !!(await modeloWhats()), google: fl.google === true, cadastro: fl.cadastro === true }; }
+async function opConfig(fl: any) { return { ok: true, whatsapp: false, google: fl.google === true, cadastro: fl.cadastro === true }; }
 
 async function opCodigo(b: any, ip: string) {
   const c = contatoDe(b.contato); if (!c) return { error: "Informe um e-mail ou celular com DDD válido." };
@@ -186,15 +185,13 @@ async function opCodigo(b: any, ip: string) {
     ip ? admin.from("clientes_codigos").select("id", { count: "exact", head: true }).eq("ip", ip).gte("created_at", new Date(agora - 3600e3).toISOString()) : Promise.resolve({ count: 0 }),
   ]);
   if ((porContato || 0) >= 3 || (porIp || 0) >= 10) return { error: "Muitos pedidos de código. Aguarde alguns minutos e tente de novo." };
-  const conta = await achaConta(c); const msg = { ok: true, texto: "Se existir uma conta com esse contato, enviamos um código. Ele vale " + VALE_CODIGO_MIN + " minutos." };
+  const conta = await achaConta(c); const msg = { ok: true, texto: "Se existir uma conta com esse contato, enviamos um código para o e-mail cadastrado. Ele vale " + VALE_CODIGO_MIN + " minutos." };
   if (!conta) { await admin.from("clientes_codigos").insert({ contato: chave, canal: "nenhum", codigo_hash: "-", expira_em: new Date(agora).toISOString(), usado: true, ip: ip || null }); return msg; }
-  const wm = await modeloWhats();
-  let canal = b.canal === "whatsapp" && wm ? "whatsapp" : "email";
-  if (canal === "email" && !conta.email) canal = wm ? "whatsapp" : "email";
+  const canal = "email";   // sempre e-mail cadastrado da conta, mesmo que a cliente tenha digitado o celular
   const codigo = codigo6(); const hash = await sha256((await pepper()) + "|" + chave + "|" + codigo);
   await admin.from("clientes_codigos").update({ usado: true }).eq("contato", chave).eq("usado", false);
   await admin.from("clientes_codigos").insert({ contato: chave, canal, codigo_hash: hash, expira_em: new Date(agora + VALE_CODIGO_MIN * 60e3).toISOString(), ip: ip || null });
-  try { if (await simulando()) await enviarCodigo(chave, codigo); else if (canal === "whatsapp" && wm) await enviarWhatsCodigo(conta.telefone, codigo, wm); else if (conta.email) await enviarEmailCodigo(conta.email, codigo); }
+  try { if (await simulando()) await enviarCodigo(chave, codigo); else if (conta.email) await enviarEmailCodigo(conta.email, codigo); }
   catch (e) { console.error("envio do código", String((e as any)?.message || e).slice(0, 80)); }   // nunca devolve o motivo (não revela se a conta existe)
   return msg;
 }
@@ -204,7 +201,7 @@ async function opEntrar(b: any, ip: string) {
   const chave = c.tipo + ":" + c.v;
   const v = await conferirCodigo(chave, cod); if (!v.ok) return { error: v.erro };
   const conta = await achaConta(c); if (!conta) return { error: "Código inválido ou vencido." };
-  await atualizarConta(conta.id, {}, { tipo: c.tipo, v: c.v, via: "codigo" });   // R-344: contato provado
+  await atualizarConta(conta.id, {}, conta.email ? { tipo: "email", v: String(conta.email).toLowerCase(), via: "codigo" } : { tipo: c.tipo, v: c.v, via: "codigo" });   // R-344: prova = e-mail que recebeu o código
   return { ok: true, sessao: await criarSessao(conta, b.aparelho, ip) };
 }
 
@@ -300,7 +297,7 @@ async function opGoogleVincular(b: any, ip: string) {
     if (!(await gastarTentativa(p))) return SEM_TENT;
     const c = contatoDe(b.contato); const conta = c ? await achaConta(c) : null;
     if (conta) {
-      const alvo = await contatoDaConta(conta, b.canal);
+      const alvo = await contatoDaConta(conta);
       if (alvo) { const e = await emitir(alvo, ip); if (e.limite) return { error: "Muitos pedidos de código. Aguarde alguns minutos e tente de novo." }; await admin.from("clientes_pend").update({ etapa: "codigo", conta_alvo: conta.id, dados: { ...p.dados, chave: e.chave } }).eq("token_hash", p.token_hash); }
     }
     return { ok: true, etapa: "codigo", texto: TXT_CODIGO };
@@ -381,7 +378,7 @@ async function contatosPromoSemProva(conta: any): Promise<{ tipo: "email" | "tel
 async function opPromoProvar(b: any, ip: string) {
   const conta = await contaDaSessao(b.sessao); if (!conta) return { error: "sessao", sessaoExpirada: true };
   const cs = await contatosPromoSemProva(conta);
-  for (const c of cs) { if (c.tipo === "tel" && !(await modeloWhats())) continue; const e = await emitir(c, ip); if (e.limite) return { error: "Muitos pedidos de código. Aguarde alguns minutos e tente de novo." }; }
+  for (const c of cs) { if (c.tipo === "tel") continue; const e = await emitir(c, ip); if (e.limite) return { error: "Muitos pedidos de código. Aguarde alguns minutos e tente de novo." }; }
   return { ok: true, texto: "Se existe pedido da promoção com o seu CPF, enviamos um código ao contato daquela compra. Ele vale " + VALE_CODIGO_MIN + " minutos." };
 }
 async function opPromoProvarConfirmar(b: any) {
