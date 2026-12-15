@@ -2054,6 +2054,8 @@ async function aplicarAbandonoOrdem(order){
   order.canceladoPor = currentUser.nome; order.canceladoEm = agora;   // a venda sai da meta/comissão no mês da baixa
   order.caixaSaidaCancelamento = 0;                                  // não passa pelo caixa
   order.cancelamentoDestino = { tipo:'abandono', valor: c.credito };
+  // 15/12 (R-347): a peça vai para a diretoria (desmanche) — libera a reserva de estoque do pedido. Não devolve peça baixada. Nunca bloqueia a baixa.
+  try{ if(order.reservaLojaId){ const rl = await estoqueApi('liberar', { origemTipo:'os', origemId: order.id, motivo:'abandonada' }); if(estoqueApiFalhou(rl)) showToast('Via abandonada, mas não consegui liberar a reserva de estoque: ' + ((rl&&rl.error)||'erro') + '.'); } }catch(e){ console.error('abandono liberar reserva', e); }
   closeModal();
   return true;
 }
@@ -3551,7 +3553,7 @@ async function bloqueioSaldoEntrega(o){
 function valorRecebidoExibir(o){ return valorRecebidoDe(o) + creditoOuroDe(o); }
 function valorAReceberDe(o){ return Math.max(0, (Number(o.valorTotal)||0) - creditoOuroDe(o) - CondPag.somaBase(o.pagamentos, config, p=>!(p.formaId==='__fiado'||p.formaId==='__credito'||p.formaId==='__cashback'))); }  // cartão quita pela base (valor/1,2)
 /** true quando NENHUMA informação de pagamento foi lançada — dispara o aviso vermelho e o filtro. */
-function semPagamentoLancado(o){ if((o.itens||[]).length && o.itens.every(it=>it.semCobranca)) return false; return !o.valorTotal && (!o.pagamentos || o.pagamentos.length===0); }
+function semPagamentoLancado(o){ if((o.itens||[]).length && o.itens.every(it=>it.semCobranca)) return false; const v = Number(o.valorTotal)>0 ? Number(o.valorTotal) : (o.itens||[]).reduce((s,it)=> s + ((it && !it.devolvido && !it.semCobranca) ? (Number(it.valorUnitario)||0)*(Number(it.quantidade)||1) : 0), 0); return !(v>0) && (!o.pagamentos || o.pagamentos.length===0); }
 
 /* ============================================================
    OBSERVAÇÕES / NOTIFICAÇÕES INTERNAS

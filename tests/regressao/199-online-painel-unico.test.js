@@ -53,7 +53,7 @@ module.exports = { casos: [
   t.igual(await page.locator('#tab-inicio .page-title').innerText(), 'Serviço On Line', 'título como antes');
   t.ok(await page.locator('#olFilaBar:visible').count() === 0 && await page.locator('#olColLoja').count() === 0, 'sem fila e sem coluna Loja On Line');
   const tabs = await page.evaluate(() => (window.__msgs.find(m => m && m.type === 'tabs') || {}).tabs || []);
-  t.ok(tabs.some(x => x.id === 'inicio' && x.label === 'Início') && !tabs.some(x => x.id === 'lojaol'), 'abas como antes');
+  t.ok(tabs.some(x => x.id === 'inicio' && x.label === 'Painel') && !tabs.some(x => x.id === 'lojaol') && !(await page.evaluate(() => pedSegs().some(x => x[0] === 'produtos'))), 'abas R-342 (Painel · Pedidos · Cadastrar · Configurações); Produtos só com a chave');
   t.ok(!estado.chamadas.some(c => c.op === 'painel_fila'), 'nem pergunta a fila ao servidor');
   await page.evaluate(() => setTab('lojaol')); await page.waitForTimeout(200);
   t.ok(!estado.chamadas.some(c => c.op === 'ped_listar'), 'aba Loja On Line não carrega desligada');
@@ -64,7 +64,7 @@ module.exports = { casos: [
   const { page, estado } = await entrar(browser, { painel: true, gestao: false });
   t.igual(await page.locator('#tab-inicio .page-title').innerText(), 'On Line', 'título On Line');
   const tabs = await page.evaluate(() => (window.__msgs.find(m => m && m.type === 'tabs') || {}).tabs || []);
-  t.ok(tabs.some(x => x.id === 'inicio' && x.label === 'Painel') && tabs.some(x => x.id === 'lojaol' && x.label === 'Loja On Line'), 'abas Painel e Loja On Line');
+  t.ok(tabs.some(x => x.id === 'inicio' && x.label === 'Painel') && tabs.some(x => x.id === 'pedidos') && await page.evaluate(() => pedSegs().some(x => x[0] === 'produtos')), 'abas Painel e Pedidos (botão Produtos = Loja On Line) — R-342');
   const col = await page.locator('#olColLoja').innerText();
   t.ok(/Loja On Line/i.test(col) && /Falta anexar a nota fiscal\s*1/.test(col) && /Pronto para retirada\s*1/.test(col) && /Na fábrica[^0-9]*2/.test(col), 'coluna Loja On Line com contadores: ' + col.replace(/\n/g, ' | '));
   t.ok(/Ao vivo agora — 1 pagando, 2 na fila/.test(await page.locator('#olColLive').innerText()), 'coluna Live');

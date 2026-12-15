@@ -746,3 +746,11 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 14/12 R-337: Fase 4 — 4 problemas de acessibilidade das telas do cliente corrigidos (axe sem violações).
 - 14/12 R-338: Fase 5 — leitura de tabelas grandes em páginas paralelas (PDV: 9 pedidos em fila → ~3 rodadas).
 - 14/12 R-339: Fase 6 — cópia local (IndexedDB) das listas de estoque/clientes com checagem de versão no servidor; produção (SQL + gateway v71) só após 22h.
+- 14/12 R-340: aviso "Sem pagamento lançado e com valor zerado" passa a olhar o valor dos itens (pagar depois com valor não avisa; valor zerado avisa, pagar depois ou na hora).
+- 14/12 R-341: card da Promoção na tela inicial só aparece com a promoção no ar (chave geral + promoção ativa na janela).
+- 14/12 R-342: Serviço On Line reorganizado em 4 abas (Painel · Pedidos · Cadastrar · Configurações), com balão de pedidos novos, Métricas/Estimativas no Painel e Vigentes/Arquivadas em Cadastrar.
+- 14/12 R-343: rastreio ignora "Etiqueta emitida" (pré-postagem); só evento real vira enviado/e-mail de postado.
+- 14/12 R-345: O.S. Terceirizada na Fábrica, cadastro do terceirizado por link (uso único), padrão de entrega pela cidade, reversa fixa Halfeld 640, status dos Correios no lote e cupom 80 mm.
+- 15/12 R-346: acompanhamento-auto v34 não envia aviso automático ao número oficial 7617 (vias MC165P/MC249S).
+- 15/12 R-347: baixa ABANDONADA libera a reserva de estoque (painel-ordens). Pendente: ouro devolvido à diretoria virar lançamento na Oficina (sem modelo de lançamento de ouro definido; precisa spec).
+- 15/12 Status (madrugada, Felipe dormindo): R-343 online-api v13 + promo-devolucao v4 no REAL; R-346 acompanhamento-auto v34 no REAL; R-347 no ar (main). Fase 6/R-339 já completa em produção (gatilhos trg_versao_*, db-gateway v71, front na main). R-344: Supabase Auth do TESTE confere (google true, email/phone false); NÃO implementado ainda (servidor online-conta v2, conta.html, CSP, testes) — segue docs/PLANO-R344-login-google.md; cliente OAuth de produção só o Felipe cria. Avaliações do Google: site_segredos sem GOOGLE_PLACES_KEY (nem YOUTUBE_API_KEY) — parado até o Felipe fornecer a chave. Ouro devolvido à diretoria → lançamento na Oficina: sem modelo de lançamento de ouro definido, aguardando especificação.

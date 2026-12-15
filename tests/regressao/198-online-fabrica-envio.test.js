@@ -44,7 +44,7 @@ module.exports = { casos: [
   t.ok(/rot: "Pagamento confirmado"/.test(linha) && /Peça sendo feita/.test(linha) && !/por\b|criadoPor|vendedora|historico/.test(linha), 'linha do tempo só com passos e datas');
   const cv = ler('conta.html'); t.ok(/p\.linhaTempo/.test(cv), 'conta mostra a linha do tempo');
   const po = ler('painel-ordens.html'); t.ok(/!s\.soOnline \|\| selected===s\.id/.test(po) && /ON LINE #/.test(po), 'tipo E-COMMERCE some do pedido manual; via mostra selo ON LINE');
-  const st = ler('reforma-admin.html'); t.ok(/id="tab-lojaol"/.test(st) && /ONLINE\.painel \? \[\{ id:'lojaol'/.test(st) && /olApi\('ped_etiqueta'/.test(st) && /olApi\('ped_retirada'/.test(st) && !/pedon/.test(ler('site.html')), 'aba Loja On Line só com a chave painel (R-273: saiu do SITE e veio para o card On Line)');
+  const st = ler('reforma-admin.html'); t.ok(/id="tab-lojaol"/.test(st) && /ONLINE\.painel \? \[\['produtos','Produtos'/.test(st) && /olApi\('ped_etiqueta'/.test(st) && /olApi\('ped_retirada'/.test(st) && !/pedon/.test(ler('site.html')), 'aba Loja On Line só com a chave painel (R-273: saiu do SITE e veio para o card On Line)');
   t.ok(/Todo o resto só sai com AÇÃO HUMANA/.test(ler('AGENTS.md')), 'regra fixa do disparo intacta');
 } },
 ] };

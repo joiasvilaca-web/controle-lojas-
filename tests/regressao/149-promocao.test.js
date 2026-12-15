@@ -17,7 +17,7 @@ module.exports = { casos: [
     t.ok(/\/provador\?promo=/.test(p), 'Experimentar abre o provador com a promoção');
     t.ok(/Promoção relâmpago/.test(l) && /promo-api/.test(l), 'card no /cliente');
     t.ok(/st\.promo \? '\/promo(cao)?'/.test(pv), 'provador volta para a promoção');
-    t.ok(/id:'promo', label:'Promoção'/.test(a) && /pmApi\('admConfig'/.test(a) && /admEtiqueta/.test(a), 'aba Promoção no adm do /cliente');
+    t.ok(/id:'cadastrar', label:'Cadastrar'/.test(a) && /data-ps/.test(a) && /pmApi\('admConfig'/.test(a) && /admEtiqueta/.test(a), 'Promoção no adm do /cliente: Cadastrar, Pedidos, Métricas e Configurações (R-342)');
     t.ok(/"\/promo", "destination": "\/promo\.html"/.test(v), 'rota /promo');
   } },
 ] };

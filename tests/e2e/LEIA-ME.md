@@ -10,3 +10,5 @@ node tests/e2e/run.js 03       # só os que começam com 03
 ```
 Variáveis: `E2E_BASE` (padrão https://teste.vilaca.app), `VENDOR_DIR` (padrão /tmp/vendor/node_modules).
 Trava: recusa rodar se a página não for de teste/treino e o banco não for o de teste; bloqueia e simula chamadas a WhatsApp, pagamento, Correios e IA. O relatório sai em `relatorio*.json` (ignorado no git).
+
+> Caixa: se a E2E rodar em outro dia, feche antes o caixa do dia anterior no teste (ver docs/FASE8-TESTE.md).
