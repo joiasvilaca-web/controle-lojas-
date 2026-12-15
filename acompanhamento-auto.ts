@@ -1,3 +1,4 @@
+// acompanhamento-auto v34 (15/12/2026, R-346): o número oficial do WhatsApp da Vilaça (32 98830-7617) nunca recebe aviso automático (vias internas da loja, ex.: MC165P/MC249S).
 // acompanhamento-auto v30 (22/11/2026, Felipe): pós-venda do PEDIDO sai sozinho no dia em que fica ENTREGUE (antes: 7 dias depois) — modelo pos_venda_garantia (Utilidade) com o botão do Google da loja. Venda continua com o pós-venda depois de N dias.
 // acompanhamento-auto v29 (22/11/2026, Felipe: "os avisos devem estar no cartão, não vamos mudar a msg do WhatsApp"): os avisos de prazo (lembrete e final) saem com a MESMA mensagem aprovada do pedido pronto (pedido_pronto_acompanhamento) e o link; prazo, desmanche e crédito aparecem só no cartão (acompanhar.html / get-order-status). Sem modelos novos na Meta.
 // acompanhamento-auto v28 (22/11/2026, pedido do Felipe): PRAZO DE RETIRADA do pedido PRONTO. Sem pagamento: aviso ao cliente com 15 dias e aviso final (desmanche) com 30. Com pagamento (parcial ou total): aviso com 30 e aviso final com 60, já com o crédito (pago − 20% de perda). No vencimento: tarefa na Agenda para a vendedora e os gerentes da loja (recolher a via e lançar ABANDONADA); 15 dias depois sem baixa: tarefa para a diretoria. Conta a partir do PRONTO (pedidos que já estavam prontos contam a partir de 22/11). (v29: sem modelos novos — mesma mensagem do pronto.) Tudo fica em payload.abandono (Histórico da via).
@@ -46,6 +47,7 @@ function celular(t: string): string | null {
   let d = String(t || "").replace(/\D/g, "");
   if (d.length === 13 && d.startsWith("55")) d = d.slice(2);
   if (d.length !== 11 || Number(d.slice(0, 2)) < 11 || d[2] !== "9") return null;
+  if (d === "32988307617") return null;   // v34 (R-346): número oficial da própria Vilaça (vias internas) nunca recebe mensagem automática
   return "55" + d;
 }
 function agoraBR(ms = Date.now()) {
