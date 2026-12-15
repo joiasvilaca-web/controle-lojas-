@@ -758,3 +758,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 15/12 R-344 promovido para produção (aprovado pelo Felipe após teste ponta a ponta no TESTE): backup bkp_20261215_clientes_contas, SQL no REAL, online-conta apontada para o commit novo, front na main. Chaves google/cadastro continuam desligadas até o Google estar ativo no Supabase REAL (Client ID/Secret digitados pelo Felipe).
 - 15/12 R-344 resgate na loja: online-api (contaBuscar/contaResgatar) + card em reforma-admin.html (Configurações). Feito primeiro no TESTE; produção após teste.
 - 15/12 R-344: removido o bloco 'Google vinculado / Enviar código' (desvincular) do painel da /conta, a pedido do Felipe. Servidor e resgate na loja intactos.
+
+- 15/12 — R-344: código de entrada da conta só por e-mail (sem seletor/WhatsApp); resgate na loja sem motivo, com código enviado ao e-mail novo (teste 260; 196/259 ajustados). Só no TESTE.
