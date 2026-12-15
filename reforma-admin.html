@@ -1447,6 +1447,42 @@ function renderConfig(){
   document.getElementById('cfTestar').onclick = async ()=>{ const el=document.getElementById('cfTesteRes'); el.textContent='calculando…'; try{ const r = await api('calcularFrete', { cepDestino:document.getElementById('cfTesteCep').value, servico:document.getElementById('cfServPadrao').value }); const x=r.resultado; el.textContent = `${x.servico}: ${fmtMoney(x.valor)}${x.prazo!=null?' · '+x.prazo+' dias':''} (${x.origem}${x.faixa?' '+x.faixa:''})${x.aviso?' — '+x.aviso:''}`; }catch(e){ el.textContent = 'Erro: '+e.message; } };
   document.getElementById('cfWaListar').onclick = async ()=>{ try{ const r = await api('listarInstancias'); document.getElementById('cfWaLista').textContent = r.instancias.map(i=>`${i.nome} (${i.estado}${i.perfil?' · '+i.perfil:''})`).join(', ')||'nenhuma'; }catch(e){ showToast(e.message, 5000); } };
   document.getElementById('cfWaTeste').onclick = async ()=>{ try{ await api('enviarWhatsApp', { telefone:document.getElementById('cfWaTel').value, texto:'Teste do Serviço On Line — Vilaça Joias.' }); showToast('Mensagem de teste enviada.'); }catch(e){ showToast(e.message, 6000); } };
+  cfgResgate(box);   // R-344
+}
+/* R-344: resgate da conta da cliente (perdeu o e-mail e o WhatsApp). Só gestão; só textContent (nada vira HTML). */
+function cfgResgate(box){
+  const el = (t, a, f)=>{ const n = document.createElement(t); if(a) Object.keys(a).forEach(k=>{ if(k==='text') n.textContent = a[k]; else n.setAttribute(k, a[k]); }); (f||[]).forEach(c=>n.appendChild(typeof c==='string'?document.createTextNode(c):c)); return n; };
+  const card = el('div', { class:'card' });
+  card.appendChild(el('div', { class:'section-label', text:'Conta da cliente — resgate' }));
+  card.appendChild(el('div', { class:'dica', text:'Para a cliente que perdeu o e-mail e o WhatsApp da compra. Confira o documento com foto antes. O resgate troca o contato, desvincula o Google e desconecta todos os aparelhos dela.' }));
+  const cpf = el('input', { class:'inp', id:'rgCpf', inputmode:'numeric', placeholder:'CPF da cliente', 'aria-label':'CPF da cliente', style:'max-width:220px;' });
+  const bt = el('button', { class:'btn btn-ghost', type:'button', text:'Buscar conta' });
+  const msg = el('div', { class:'muted', style:'margin:8px 0;' }); const res = el('div');
+  card.appendChild(el('div', { class:'acoes' }, [cpf, bt])); card.appendChild(msg); card.appendChild(res); box.appendChild(card);
+  const dt = (iso)=>{ try{ return new Date(iso).toLocaleString('pt-BR', { timeZone:'America/Sao_Paulo' }); }catch(e){ return ''; } };
+  bt.onclick = async ()=>{
+    msg.textContent = 'Buscando…'; res.replaceChildren();
+    try{
+      const r = await olApi('contaBuscar', { cpf: cpf.value }); const c = r.conta; msg.textContent = '';
+      const ficha = el('div', { class:'kv' }, [ el('span', { text:'Conta' }), el('b', { style:'font-weight:500;text-align:right;', text:(c.nome||'(sem nome)')+' · '+(c.email||'sem e-mail')+' · '+(c.telefone||'sem celular')+(c.google?' · Google vinculado ('+c.googleEmail+')':'')+' · criada em '+dt(c.criadaEm) }) ]);
+      res.appendChild(ficha);
+      (c.historico||[]).forEach(h=> res.appendChild(el('div', { class:'muted', text: dt(h.em)+' — '+h.texto })));
+      const em = el('input', { class:'inp', placeholder:'Novo e-mail (opcional)', 'aria-label':'Novo e-mail', inputmode:'email' });
+      const tl = el('input', { class:'inp', placeholder:'Novo celular com DDD (opcional)', 'aria-label':'Novo celular', inputmode:'tel' });
+      const mt = el('input', { class:'inp', placeholder:'Motivo (ex.: perdeu o chip e o e-mail)', 'aria-label':'Motivo', style:'grid-column:span 2;' });
+      const ck = el('input', { type:'checkbox', id:'rgDoc' });
+      const go = el('button', { class:'btn', type:'button', text:'Resgatar conta' });
+      res.appendChild(el('div', { class:'grid g3', style:'margin-top:8px;' }, [em, tl, mt]));
+      res.appendChild(el('div', { class:'campo-chk' }, [ el('label', { class:'chkl' }, [ck, ' Conferi o documento com foto da cliente']) ]));
+      res.appendChild(el('div', { class:'acoes' }, [go]));
+      go.onclick = async ()=>{
+        if(!ck.checked){ showToast('Confirme que conferiu o documento com foto.'); return; }
+        go.disabled = true;
+        try{ const x = await olApi('contaResgatar', { contaId:c.id, email:em.value, telefone:tl.value, motivo:mt.value, documentoConferido:true }); showToast(x.texto || 'Conta resgatada.'); res.replaceChildren(); msg.textContent = x.texto || 'Conta resgatada.'; }
+        catch(e){ showToast(e.message); go.disabled = false; }
+      };
+    }catch(e){ msg.textContent = e.message; }
+  };
 }
 
 /* ============================================================ CALCULADORA DE PESO ============================================================

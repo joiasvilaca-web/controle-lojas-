@@ -757,6 +757,39 @@ async function avisarLive(cfg: any): Promise<number> {
 
 // ==== R-294 HOME FIM
 
+// ==== R-344 RESGATE DA CONTA DA CLIENTE (só diretoria e gerente) ====
+const cpfValido = (c0: string) => { const c = so(c0); if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false; for (const n of [9, 10]) { let t = 0; for (let i = 0; i < n; i++) t += Number(c[i]) * (n + 1 - i); if (((t * 10) % 11) % 10 !== Number(c[n])) return false; } return true; };
+const celularValido = (t: any) => { const d = so(t).replace(/^55(\d{11})$/, "$1"); return /^\d{2}9\d{8}$/.test(d) ? d : ""; };
+const mascEmail = (e: string) => { const [a, d] = String(e || "").split("@"); return d ? (a.slice(0, 2) + "***@" + d) : ""; };
+const mascTel = (t: string) => { const d = so(t); return d.length >= 10 ? "(" + d.slice(0, 2) + ") *****-" + d.slice(-4) : ""; };
+async function opConta(op: string, b: any, quem: string): Promise<Response> {
+  if (op === "contaBuscar") {
+    const cpf = so(b.cpf); if (!cpfValido(cpf)) return json({ error: "CPF inválido. Confira os números." }, 400);
+    const { data: c } = await sb.from("clientes_contas").select("id,nome,email,telefone,google_sub,google_email,origem,created_at,historico").eq("cpf", cpf).maybeSingle();
+    if (!c) return json({ error: "Nenhuma conta com esse CPF." }, 404);
+    const hist = (Array.isArray(c.historico) ? c.historico : []).slice(-5).reverse().map((h: any) => ({ em: h.em, texto: String(h.texto || "").slice(0, 200) }));
+    return json({ ok: true, conta: { id: c.id, nome: c.nome || "", email: mascEmail(c.email), telefone: mascTel(c.telefone), google: !!c.google_sub, googleEmail: mascEmail(c.google_email || ""), origem: c.origem || "compra", criadaEm: c.created_at, historico: hist } });
+  }
+  // contaResgatar
+  if (b.documentoConferido !== true) return json({ error: "Confirme que conferiu o documento com foto." }, 400);
+  const motivo = String(b.motivo || "").trim().slice(0, 200); if (motivo.length < 5) return json({ error: "Escreva o motivo do resgate." }, 400);
+  const email = String(b.email || "").trim().toLowerCase().slice(0, 120), tel = celularValido(b.telefone);
+  if (!email && !tel) return json({ error: "Informe o novo e-mail ou o novo celular." }, 400);
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "E-mail inválido." }, 400);
+  if (String(b.telefone || "").trim() && !tel) return json({ error: "Celular inválido (use DDD + 9 dígitos)." }, 400);
+  const { data: c } = await sb.from("clientes_contas").select("*").eq("id", String(b.contaId || "")).maybeSingle(); if (!c) return json({ error: "Conta não encontrada." }, 404);
+  if (email) { const { data: o } = await sb.from("clientes_contas").select("id").ilike("email", email.replace(/[\\%_]/g, (m) => "\\" + m)).neq("id", c.id).limit(1); if (o && o.length) return json({ error: "Esse e-mail já pertence a outra conta." }, 409); }
+  if (tel) { const { data: o } = await sb.from("clientes_contas").select("id").eq("telefone", tel).neq("id", c.id).limit(1); if (o && o.length) return json({ error: "Esse celular já pertence a outra conta." }, 409); }
+  const em = new Date().toISOString(); const provas: any[] = [];
+  if (email) provas.push({ tipo: "email", v: email, via: "loja", em }); if (tel) provas.push({ tipo: "tel", v: tel, via: "loja", em });
+  const hist = (Array.isArray(c.historico) ? c.historico : []).concat([{ em, texto: "Resgate na loja por " + quem + " (documento conferido). Motivo: " + motivo + ". Contato anterior: " + (mascEmail(c.email) || "-") + " / " + (mascTel(c.telefone) || "-") + (c.google_sub ? ". Google desvinculado." : "") }]).slice(-50);
+  const patch: any = { google_sub: null, google_email: null, google_em: null, provas, historico: hist }; if (email) patch.email = email; if (tel) patch.telefone = tel;
+  const { error } = await sb.from("clientes_contas").update(patch).eq("id", c.id); if (error) return json({ error: "Não foi possível salvar agora." }, 500);
+  await sb.from("clientes_sessoes").delete().eq("conta_id", c.id);
+  return json({ ok: true, texto: "Conta resgatada. A cliente já pode entrar com o novo contato (código) ou com o Google." });
+}
+// ==== R-344 RESGATE FIM ====
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   let body: any;
@@ -775,6 +808,7 @@ Deno.serve(async (req) => {
     const user = (Array.isArray(config.users) ? config.users : []).find((u: any) => sessaoValida(u, senha));
     if (!user) return json({ error: "sessão expirada" }, 401);
     // R-273: o painel único (card On Line do PDV) usa só config, painel_fila e ped_*; campanhas e lives continuam exigindo o módulo Site
+    if (op === "contaBuscar" || op === "contaResgatar") { if (!(user.nivel === "diretoria" || user.nivel === "gerente")) return json({ error: "só diretoria e gerente" }, 403); return await opConta(op, body, user.apelido || user.nome || "usuário"); }   // R-344: só gestão; não depende da chave do painel nem do módulo Site
     const opPainel = op === "config" || op === "painel_fila" || (typeof op === "string" && (op.startsWith("ped_") || op.startsWith("postagem_")));
     if (!(podeSite(user) || (opPainel && podeReforma(user)))) return json({ error: "sem permissão para o módulo Site" }, 403);
     const quem = user.apelido || user.nome || "usuário";
