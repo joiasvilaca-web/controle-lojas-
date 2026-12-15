@@ -9,7 +9,7 @@ module.exports = { casos: [
    const ct = ler('conta.html'), css = ler('cli/conta.css');
    t.ok(/cli\/conta\.css/.test(ct) && !/fonts\.googleapis/.test(ct) && !/Cormorant/.test(ct), 'usa o css novo, sem fontes do Google');
    t.ok(/Marcellus/.test(css) && /#5A1633|var\(--vinho\)/.test(css) && /#0B6B4F|var\(--verde\)/.test(css), 'vinho, esmeralda e Marcellus');
-   t.ok(/online-conta/.test(ct) && /chamar\('entrar'/.test(ct) && /chamar\('codigo'/.test(ct), 'lógica de login e pedidos segue no lugar');
+   t.ok(/online-conta/.test(ler('cli/conta.js')) && /chamar\('entrar'/.test(ler('cli/conta.js')) && /chamar\('codigo'/.test(ler('cli/conta.js')), 'lógica de login e pedidos segue no lugar');
  } },
  { nome: 'R-305: imagem da promoção com IA', bug: 'sem como pôr foto da joia no card', rodar: async ({ t, ler }) => {
    const api = ler('online-api.ts'), ui = ler('cli/config-site.js');
