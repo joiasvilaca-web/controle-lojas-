@@ -752,3 +752,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 14/12 R-343: rastreio ignora "Etiqueta emitida" (pré-postagem); só evento real vira enviado/e-mail de postado.
 - 14/12 R-345: O.S. Terceirizada na Fábrica, cadastro do terceirizado por link (uso único), padrão de entrega pela cidade, reversa fixa Halfeld 640, status dos Correios no lote e cupom 80 mm.
 - 15/12 R-346: acompanhamento-auto v34 não envia aviso automático ao número oficial 7617 (vias MC165P/MC249S).
+- 15/12 R-347: baixa ABANDONADA libera a reserva de estoque (painel-ordens). Pendente: ouro devolvido à diretoria virar lançamento na Oficina (sem modelo de lançamento de ouro definido; precisa spec).
