@@ -221,7 +221,7 @@
         raiz.appendChild(h('div', { class:'tit', style:'font-size:19px;padding-top:18px', text:'Meus serviços (reforma e joias)' }));
         r.servicos.forEach(function(s){ var l = String(s.link||''); raiz.appendChild(h('div', { class:'cx' }, [ h('div', { class:'cx-t', text:'Serviço #' + s.numero }), h('div', { class:'suave', text:s.status }), l.indexOf('/reforma.html?t=') === 0 ? h('a', { class:'x', href:l, text:'Acompanhar' }) : null ])); });
       }
-      if(r.google) blocoCodigo(raiz, 'Google vinculado', 'Você entra com o Google (' + (r.googleEmail || '') + '). Para desvincular, confirmamos com um código.', function(){ return chamar('desvincularGoogle', { sessao:sessao() }); }, function(c){ return chamar('desvincularGoogle', { sessao:sessao(), codigo:c }); });
+      if(r.google){ /* R-344 (15/12, Felipe): sem botão de desvincular; quem precisa trocar de Google fala com a loja (resgate) */ }
       else if(cfg.google && !emNavegadorEmbutido()) raiz.appendChild(h('div', { class:'cx' }, [ h('div', { class:'cx-t', text:'Entrar com o Google' }), h('div', { class:'suave', text:'Vincule o seu Google para entrar sem esperar código.' }), h('button', { class:'gbtn', type:'button', onclick:googleIniciar }, [ gLogo(), h('span', { text:'Vincular Google' }) ]) ]));
       raiz.appendChild(h('button', { class:'bt sec', type:'button', style:'width:calc(100% - 32px);margin:18px 16px 40px', text:'Sair', onclick:function(){ chamar('sair', { sessao:sessao() }).catch(function(){}); guardar(''); iniciar(); } }));
       app.replaceChildren(raiz);
