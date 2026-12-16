@@ -38,7 +38,7 @@
     var AUTO = { cNomeC:'name', cMail:'email', cTel:'tel', eCep:'postal-code', eRua:'address-line1', eNum:'address-line2', eBai:'address-level3', eCid:'address-level2', eUf:'address-level1' };   // R-287: o navegador preenche sozinho
     function campo(rot, id, attrs){ var i = h('input', Object.assign({ id:id, class:'cp', autocomplete: AUTO[id] || 'off' }, attrs||{})); return h('label', { class:'lb' }, [ rot, i ]); }
     function v(id){ var e = document.getElementById(id); return e ? e.value.trim() : ''; }
-    function erro(t){ var e = document.getElementById('sacErro'); if(e){ e.textContent = t || ''; if(t) e.scrollIntoView({ block:'center' }); } }
+    function erro(t){ var e = document.getElementById('sacErro'); if(e){ e.textContent = t || ''; e.style.display = t ? 'block' : 'none'; if(t) e.scrollIntoView({ block:'center' }); }   /* 16/12: o aviso nascia escondido e nunca aparecia */ }
     function itensReq(){ return ler().map(function(x){ return { id:x.id, qtd:x.qtd, variacao:x.v || '' }; }); }
 
     function desenhar(){
@@ -122,7 +122,7 @@
         var fr = (st.frete||[]).find(function(x){ return x.chave === g.chave; });
         var bl = h('div', { class:'grp' }, [ h('div', { class:'grp-t', text:g.lojaNome + (g.producao ? ' (feita para você)' : '') }) ]);
         if(g.retiradaOk && st.metodo === 'pix') bl.appendChild(h('label', { class:'lb ck' }, [ h('input', { type:'radio', name:'ent_'+g.chave, onclick:function(){ st.entregas[g.chave] = { tipo:'retirada' }; totais(); } }), ' Retirar na loja (grátis) — só com Pix' ]));
-        if(fr) fr.servicos.forEach(function(s){ bl.appendChild(h('label', { class:'lb ck' }, [ h('input', { type:'radio', name:'ent_'+g.chave, checked: (st.entregas[g.chave]||{}).codigo === s.codigo ? 'checked' : null, onclick:function(){ st.entregas[g.chave] = { tipo:'correios', codigo:s.codigo, valor:s.valor }; totais(); } }), ' ' + s.servico + ' — ' + (s.valor ? brl(s.valor) : 'frete grátis') + (s.prazoDias ? ' · ' + s.prazoDias + ' dias úteis' : '') ])); });
+        if(fr) fr.servicos.forEach(function(s){ bl.appendChild(h('label', { class:'lb ck' }, [ h('input', { type:'radio', name:'ent_'+g.chave, checked: (st.entregas[g.chave]||{}).codigo === s.codigo ? 'checked' : null, onclick:function(){ st.entregas[g.chave] = { tipo:'correios', codigo:s.codigo, valor:s.valor }; totais(); } }), ' ' + s.servico + ' — ' + (s.valor ? brl(s.valor) : 'frete grátis') + (s.prazoDias ? ' · ' + s.prazoDias + (s.prazoDias === 1 ? ' dia útil' : ' dias úteis') : '') ])); });
         else if(!(g.retiradaOk && st.metodo === 'pix')) bl.appendChild(h('div', { class:'parc', text:'Informe o CEP e calcule o frete.' }));
         box.appendChild(bl);
       });

@@ -152,6 +152,8 @@ async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = fal
   if (itens.length > MAX_LINHAS) return { linhas, erros: ["A sacola aceita até " + MAX_LINHAS + " peças diferentes."] };
   const ids = [...new Set(itens.map((i: any) => txt(i.id, 80)))];
   const { data: prods } = await admin.from("produtos_estoque").select("id," + CAMPOS.map((c) => `${c}:payload->${c}`).join(",")).in("id", ids);
+  const { data: appf } = await admin.from("app_produtos").select("produto_id,fotos").in("produto_id", ids);   // 16/12: a sacola mostra a mesma foto da vitrine do app (R-319)
+  const fotoApp = (id: string) => { const a: any = (appf || []).find((x: any) => x.produto_id === id); return a ? [...(a.fotos || [])].sort((x: any, y: any) => Number(!!y.capa) - Number(!!x.capa)).map((f: any) => f && f.url).filter((u: any) => typeof u === "string" && u.startsWith("https://"))[0] || null : null; };
   const { data: res } = await admin.from("estoque_reservas").select("produto_id,loja_id,quantidade").eq("status", "ativa").in("produto_id", ids);
   const { data: camps } = await admin.from("campanhas").select("*").eq("ativa", true);
   const vivas = (camps || []).filter((c: any) => !c.fim || new Date(c.fim).getTime() + num(c.tolerancia_min) * 60e3 > Date.now());
@@ -178,7 +180,7 @@ async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = fal
       const pp = pr.modo === "valor" && num(pr.valorVenda) > 0 ? Math.round(num(pr.valorVenda)) : Math.round(base * (1 - Math.min(100, Math.max(0, num(pr.desconto))) / 100));
       if (pp > 0 && pp < base) { cheio = base; base = pp; }
     }
-    const foto = ((s.fotos && s.fotos.length ? s.fotos : r.fotos) || []).map((f: any) => (typeof f === "string" ? f : (f && f.tipo !== "video" && !f.ocultarSite ? (f.siteUrl || f.driveUrl || f.url) : ""))).filter(Boolean)[0] || null;
+    const foto = fotoApp(id) || ((s.fotos && s.fotos.length ? s.fotos : r.fotos) || []).map((f: any) => (typeof f === "string" ? f : (f && f.tipo !== "video" && !f.ocultarSite ? (f.siteUrl || f.driveUrl || f.url) : ""))).filter(Boolean)[0] || null;
     const ci = (cits || []).find((x: any) => x.produto_id === id && x.liberado !== false && num(x.quantidade) - num(x.vendidos) > 0 && !(!daFila && emFila.has(x.id) && (campDe(x) || {}).fila));
     // live: peça esgotada só porque tem gente pagando (ou já há fila) → a cliente entra na fila, parada no Finalizar
     const ciFila = ci || daFila ? null : (cits || []).find((x: any) => { const c = campDe(x); return x.produto_id === id && x.liberado !== false && c && c.tipo === "live" && c.fila && (emFila.has(x.id) || pendDe(x.id) > 0); });

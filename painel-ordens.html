@@ -1472,6 +1472,7 @@ async function loadAll(){
   orders = ordersR; orders.forEach(snapOrdem); codes = codesR || []; orcamentos = orcamentosR; vendasParaHistorico = vendasHistR;
   produtosEstoque = aplicarPrecoPedras(produtosR || []);
   setTimeout(sincronizarAutorizacoesPendentes, 1500); setInterval(sincronizarAutorizacoesPendentes, 20000);
+  ligarAtualizacaoAutomaticaOS();   // R-351
   if(!clientes) clientes = [];
   // Clientes NÃO são mais baixados aqui, nem em segundo plano (22 mil+ linhas, ~7,5 MB
   // em 23 viagens a cada abertura). Busca e checagem de duplicidade consultam o servidor.
@@ -1639,8 +1640,75 @@ async function carregarOrdensDoBanco(){
   try{
     const r = await gatewayCall({ op:'selectAll', table:'ordens_servico' });
     if(r && r.error){ console.error('erro ao carregar ordens_servico', r.error); return []; }
-    return (r && Array.isArray(r.data)) ? r.data.map(row=>row.payload) : [];
+    const linhas = (r && Array.isArray(r.data)) ? r.data : [];
+    linhas.forEach(row=>{ if(row && row.updated_at && (!__osCursor || Date.parse(row.updated_at) > Date.parse(__osCursor))) __osCursor = row.updated_at; });   // R-351: ponto de partida da atualização automática
+    return linhas.map(row=>row.payload);
   }catch(e){ console.error('erro ao carregar ordens_servico', e); return []; }
+}
+/* ============================================================
+   R-351 (16/12, Felipe): A TELA SE ATUALIZA SOZINHA.
+   Antes a via lançada em outro computador só aparecia depois de atualizar a página (a Fábrica, com a tela
+   aberta, não via a via enviada). Agora, a cada 30 s (e ao voltar para a aba), a tela pede ao servidor só as
+   vias que mudaram e redesenha a lista/quadro. Não passa por cima de alteração local ainda não gravada e
+   não redesenha com janela aberta, pedido novo em preenchimento ou cartão sendo arrastado (espera a próxima volta).
+   ============================================================ */
+let __osCursor = null, __osSincOcupado = false, __osRedesenhoPendente = false;
+function osTelaVisivel(){ return !document.hidden && window.innerWidth > 0; }   // aba em segundo plano ou módulo escondido no app: não consulta
+function osPodeRedesenhar(){
+  if(modoNovaOrdem) return false;
+  const ov = document.getElementById('modalOverlay'); if(ov && ov.classList.contains('show')) return false;
+  if(document.querySelector('.arrastando')) return false;
+  const a = document.activeElement;   // digitando ou com a lista de status aberta: espera (o campo Buscar pedido fica fora da parte redesenhada)
+  if(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !(currentTab === 'painel' && a.closest && a.closest('#bvSecaoPedidos'))) return false;
+  return currentTab === 'painel' || currentTab === 'agenda';
+}
+function osRedesenhar(){
+  if(!osPodeRedesenhar()){ __osRedesenhoPendente = true; return false; }
+  __osRedesenhoPendente = false;
+  const rol = document.scrollingElement || document.documentElement, y = rol.scrollTop;
+  try{
+    if(currentTab === 'painel'){ if(window.__renderTabelaOS) window.__renderTabelaOS(); if(window.__renderProntos) window.__renderProntos(); }
+    else renderView();
+  }catch(e){ console.error('atualização automática: erro ao redesenhar', e); }
+  rol.scrollTop = y;
+  return true;
+}
+/** Junta na lista as vias que vieram do servidor. Devolve true se algo mudou na tela. */
+function aplicarMudancasOrdens(linhas){
+  let mudou = false;
+  (linhas||[]).forEach(row=>{
+    const p = row && row.payload; if(!p || !p.id) return;
+    const atual = orders.find(o=> o && o.id === p.id);
+    if(!atual){ orders.push(p); snapOrdem(p); mudou = true; return; }
+    if(__ordemSnap.get(p.id) !== JSON.stringify(atual)) return;   // tem alteração local ainda não gravada: não passa por cima
+    if(osMesmoConteudo(atual, p)) return;
+    Object.keys(atual).forEach(k=>{ delete atual[k]; }); Object.assign(atual, p); snapOrdem(atual); mudou = true;   // troca o conteúdo sem trocar o objeto (janelas abertas continuam apontando para a mesma via)
+  });
+  return mudou;
+}
+function osMesmoConteudo(a, b){ const norm = v=> (v && typeof v === 'object') ? (Array.isArray(v) ? v.map(norm) : Object.keys(v).sort().reduce((o,k)=>{ o[k] = norm(v[k]); return o; }, {})) : v; try{ return JSON.stringify(norm(a)) === JSON.stringify(norm(b)); }catch(e){ return false; } }
+async function sincronizarOrdensRemotas(){
+  if(__osSincOcupado || !__osCursor || !osTelaVisivel() || typeof orders === 'undefined' || !Array.isArray(orders)) return;
+  __osSincOcupado = true;
+  try{
+    let mudou = false;
+    for(let volta = 0; volta < 5; volta++){
+      const r = await gatewayCallBruto({ op:'mudancas', table:'ordens_servico', params:{ desde: __osCursor } });
+      if(!r || r.error || !Array.isArray(r.data)) break;
+      if(aplicarMudancasOrdens(r.data)) mudou = true;
+      if(r.mx && Date.parse(r.mx) > Date.parse(__osCursor)) __osCursor = r.mx;
+      if(!r.mais) break;
+    }
+    if(mudou || __osRedesenhoPendente) osRedesenhar();
+  }catch(e){ /* sem internet: tenta na próxima volta */ }
+  finally{ __osSincOcupado = false; }
+}
+window.__sincOrdens = sincronizarOrdensRemotas;
+function ligarAtualizacaoAutomaticaOS(){
+  if(window.__osAutoLigado) return; window.__osAutoLigado = true;
+  setInterval(sincronizarOrdensRemotas, 30000);
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) sincronizarOrdensRemotas(); });
+  window.addEventListener('focus', ()=> sincronizarOrdensRemotas());
 }
 async function saveConfig(){
   const unificado = montarUnificadoApartirDoConfigLegado(config);

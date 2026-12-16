@@ -62,4 +62,5 @@ Sem mudança de banco, sem Edge Function, sem custo. Dados antigos: as vias APRO
 3. O aviso fica vermelho com 1 dia. Outro prazo?
 
 ## Itens novos do Felipe (acrescentar aqui antes de fazer)
-- (vazio)
+- **16/12 — quando o aviso começa:** o aviso "Vias que não foram para a fábrica" começa **logo depois da bipagem, no momento em que a pessoa aperta ENVIAR PARA FÁBRICA (Concluir)**: toda via que **realmente tem que ir** (APROVADA, sem autorização pendente, da loja) e **não foi bipada** nesse envio já entra no aviso na hora — no resumo do envio, na tela de Pedidos e em Avisos. Não espera virar o dia.
+- 16/12 — já feito fora deste plano (R-351): a tela de Pedidos se atualiza sozinha a cada 30 s, então o aviso e o contador do botão aparecem também para quem já estava com a tela aberta.

@@ -1131,11 +1131,14 @@ function salvarSessao(){
     localStorage.setItem(SESSAO_CHAVE, JSON.stringify({
       senha: __gatewaySenha,
       modulo: moduloAtual,
+      sub: (moduloAtual && typeof subAtualDoGrupo === 'function') ? (subAtualDoGrupo(moduloAtual) || null) : null,   // R-351: ao atualizar a página, volta para a MESMA tela (ex.: PDV › Pedido), não para os cartões
       expiraEm: Date.now() + SESSAO_VALIDADE_MS,
     }));
     localStorage.setItem('vilaca_equipe', '1');   // R-275: este aparelho é da equipe (fica mesmo depois de sair)
   }catch(e){ /* se o navegador bloquear storage, só não persiste */ }
 }
+/* R-351: guarda a tela em que a pessoa está no instante em que a página é atualizada/fechada. */
+window.addEventListener('pagehide', ()=>{ try{ if(__gatewaySenha && moduloAtual) salvarSessao(); }catch(e){} });
 function lerSessao(){
   try{
     const raw = localStorage.getItem(SESSAO_CHAVE);
@@ -1831,7 +1834,7 @@ async function tentarRestaurarSessao(){
   await loadConfig();
   salvarSessao(); // renova a validade
   __restauracaoSessao = true;
-  enterShell(s.modulo || null);
+  enterShell(s.modulo || null, s.sub || null);
   atualizarBannerComo();
   try{ Promise.resolve(mostrarPopupsDaVia()).catch(e=>console.error(e)).then(()=> mostrarAuditoriaCredito()).catch(e=>console.error(e)); }catch(e){ console.error(e); }   // 01/12 (R-149) vias com pendência; 02/12 (R-156) créditos para a diretoria conferir
   return true;
@@ -2345,7 +2348,7 @@ function preaquecerModulos(){
   }catch(e){ /* só otimização */ }
 }
 let __restauracaoSessao = false;   // true quando o app só reabriu a sessão salva (F5): não repete a pergunta de loja
-function enterShell(moduloInicial){
+function enterShell(moduloInicial, subInicial){
   document.getElementById('loginView').style.display = 'none';
   document.getElementById('shellView').style.display = 'flex';
   preaquecerModulos();
@@ -2401,6 +2404,7 @@ function enterShell(moduloInicial){
   }
   if(moduloInicial){
     alvo = permitidos.find(m=>m.id===moduloInicial) || null;
+    if(alvo && recarga && subInicial) definirSubDoGrupo(alvo.id, subInicial);   // R-351 (selecionarModulo confere a permissão da sub-tela)
   }
   if(!alvo){
     // Administração (Cadastro/DP) só como tela inicial se for a única coisa liberada —

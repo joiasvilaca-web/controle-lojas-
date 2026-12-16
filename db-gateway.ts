@@ -707,6 +707,18 @@ Deno.serve(async (req: Request) => {
       if (e2) throw e2;
       return json({n:count,mx:ult&&ult[0]?ult[0].updated_at:null});
     }
+    if (op==="mudancas") {
+      // R-351: só as linhas alteradas depois de `desde` — a tela de Pedidos se atualiza sozinha sem baixar tudo de novo.
+      // `updated_at` é carimbado pelo banco (gatilho trg_os_updated_at); volta 5 s para não perder gravação que terminou fora de ordem.
+      if (table!=="ordens_servico") return json({error:"tabela sem mudanças"},400);
+      const t0=Date.parse(String((params&&params.desde)||""));
+      if (!Number.isFinite(t0)) return json({error:"data inválida"},400);
+      const LIM=300;
+      const{data,error}=await admin.from(table).select("*").gt("updated_at",new Date(t0-5000).toISOString()).order("updated_at",{ascending:true}).order("id",{ascending:true}).limit(LIM);
+      if (error) throw error;
+      const brutas=data||[];
+      return json({data:filtrarPorLojaDoUsuario(brutas,table,user),mx:brutas.length?brutas[brutas.length-1].updated_at:null,mais:brutas.length>=LIM});
+    }
     if (op==="selectAll") {
       const TAM_PAGINA=1000;
       const pagina1=async(from:number)=>{
