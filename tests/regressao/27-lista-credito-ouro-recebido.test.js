@@ -16,6 +16,8 @@ module.exports = { casos: [
       const comum = { valorTotal: 1000, pagamentos: [{ formaId: '__credito', valor: 1000 }] };
       t.ok(c.valorRecebidoExibir(comum) === 0, arq + ' crédito comum não é recebido'); t.ok(c.valorAReceberDe(comum) === 1000, arq + ' crédito comum segue a receber');
       t.ok(c.valorRecebidoDe(ouro) === 0, arq + ' cancelar/devolver segue sem contar o crédito');
+      const cb = { valorTotal: 568.59, pagamentos: [{ formaId: '__cashback', valor: 6.99 }, { formaId: 'pt_cartao', valor: 561.6, noTotal: true }] };
+      t.ok(Math.abs(c.valorAReceberDe(cb)) < 0.005, arq + ' cashback usado quita: a receber = 0 (16/12)'); t.ok(c.valorRecebidoExibir(cb) === 561.6, arq + ' cashback não vira recebido/comissão');
       const misto = { valorTotal: 1000, pagamentos: [{ formaId: '__credito', valor: 1000, creditoOuro: 400 }] };
       t.ok(c.valorRecebidoExibir(misto) === 400, arq + ' misto'); t.ok(c.valorAReceberDe(misto) === 600, arq + ' misto a receber');
     }
