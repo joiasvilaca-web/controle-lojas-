@@ -13,4 +13,11 @@ module.exports = { casos: [
     t.ok(h.indexOf('Carregando conciliação…', i) > i && h.indexOf('Carregando conciliação…', i) < j, 'texto de carregamento antes do loadAll');
     t.ok(h.indexOf('enterApp();', j) > j, 'enterApp continua depois do loadAll');
   } },
+  { nome: 'O.S. Terceirizada: ENVIAR/RECEBER/TERCEIRIZADOS começam desativados e liberam quando o init volta (ou falha)', bug: 'botões clicáveis antes do init respondiam sem INIT carregado', rodar: async ({ t, ler }) => {
+    const h = ler('os-terceirizada.html');
+    for (const id of ['btnEnviar', 'btnReceber', 'btnTerc']) t.ok(new RegExp('id="' + id + '"[^>]*\\bdisabled>').test(h), id + ' nasce disabled');
+    const i = h.indexOf("d.type==='auth'"), ini = h.indexOf("await api('init')", i);
+    t.ok(h.indexOf('liberarBotoes();', ini) > ini, 'libera depois do init');
+    t.ok(/catch\(e\)\{ liberarBotoes\(\);/.test(h), 'libera também no erro do init (a mensagem aparece)');
+  } },
 ] };
