@@ -45,6 +45,15 @@
   .empty{padding:28px 16px;text-align:center;color:var(--ink-faint);}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:13.5px;display:none;z-index:2000;max-width:90vw;}
   .linha-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  /* R-350: filtro de lotes, itens do lote e pagamentos a efetuar */
+  .filtro-lotes{display:flex;gap:8px;margin:0 0 12px;} .filtro-lotes .btn.ativo{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);}
+  .pg-total{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);margin:10px 0;}
+  .pg-total b{font-size:20px;font-variant-numeric:tabular-nums;}
+  .pg-terc{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px;}
+  .pg-lote{border-top:1px solid var(--line);margin-top:10px;padding-top:8px;}
+  .pg-lote-cab{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-weight:700;font-size:13px;}
+  .pg-item{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;padding:5px 0;}
+  .pg-item .val{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;}
   input[type=file]{display:none;}
   /* R-345: celular — botões grandes, uma coluna, formulários sem zoom do iOS, janelas em tela cheia */
   .acoes.bloco{flex-direction:column;} .acoes.bloco .btn{width:100%;}
@@ -78,11 +87,16 @@
     <div class="acoes">
       <button class="btn btn-accent btn-lg" id="btnEnviar" type="button" disabled>ENVIAR</button>
       <button class="btn btn-lg" id="btnReceber" type="button" disabled>RECEBER</button>
+      <button class="btn btn-lg" id="btnPagar" type="button" style="display:none" disabled>PAGAMENTOS</button>
       <button class="btn btn-lg" id="btnTerc" type="button" style="display:none" disabled>TERCEIRIZADOS</button>
       <button class="btn btn-lg" id="btnModelo" type="button" style="display:none">SOLICITAR MODELO WHATSAPP</button>
     </div>
   </div>
   <div id="semAcesso"></div>
+  <div class="filtro-lotes" id="filtroLotes" role="tablist" aria-label="Quais lotes mostrar">
+    <button type="button" class="btn btn-sm ativo" data-fl="abertos" role="tab" aria-selected="true">Em andamento</button>
+    <button type="button" class="btn btn-sm" data-fl="recebidos" role="tab" aria-selected="false">Recebidos</button>
+  </div>
   <div id="lista"><div class="empty">Carregando…</div></div>
 </div>
 
@@ -112,11 +126,13 @@ document.addEventListener('keydown', e=>{ if(e.key==='Escape' && modal.style.dis
 const NOME_LOTE = { aberto:'ABERTO', despachado:'DESPACHADO', recebido:'RECEBIDO' };
 const brl = v => 'R$ ' + Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const dataBR = iso => { try{ return new Date(iso).toLocaleDateString('pt-BR'); }catch(e){ return ''; } };
+let FILTRO = 'abertos', LOTES = [];   // R-350: Em andamento × Recebidos; LOTES guarda o que está na tela (para Ver itens)
 async function carregarLotes(){
   const el = document.getElementById('lista');
   try{
-    const r = await api('lotes', { status:'abertos' });
-    if(!r.lotes.length){ el.innerHTML = '<div class="empty"><b>Nenhum lote em andamento.</b><br>Toque em ENVIAR para abrir um lote.</div>'; return; }
+    const r = await api('lotes', { status:FILTRO });
+    LOTES = r.lotes || [];
+    if(!r.lotes.length){ el.innerHTML = FILTRO==='recebidos' ? '<div class="empty"><b>Nenhum lote recebido ainda.</b></div>' : '<div class="empty"><b>Nenhum lote em andamento.</b><br>Toque em ENVIAR para abrir um lote.</div>'; return; }
     el.innerHTML = r.lotes.map(cartaoLote).join('');
     carregarRastros(r.lotes);
   }catch(e){ el.innerHTML = '<div class="empty">Não foi possível carregar: '+esc(e.message)+'</div>'; }
@@ -133,7 +149,7 @@ async function carregarRastros(lotes){
 function cartaoLote(l){
   const pend = l.itens.filter(i=>i.status!=='recebido').length;
   return `<div class="card"><div class="lote-cab"><div><b>${esc(l.codigo||'')}</b> · ${esc(l.terceirizado||'')} <span class="st st-${esc(l.status)}">${NOME_LOTE[l.status]||esc(l.status)}</span><div class="muted small">Aberto em ${dataBR(l.criado_em)} por ${esc(l.criado_por||'')} · ${l.itens.length} via(s), ${pend} com o terceirizado</div></div>
-  <div class="acoes">${l.status==='aberto'?`<button class="btn btn-sm" data-abrir="${esc(l.id)}">Abrir lote</button>`:''}<button class="btn btn-sm" data-link="${esc(l.id)}">Link do terceirizado</button>${l.etiqueta&&l.etiqueta.codigo?`<button class="btn btn-sm" data-etq="${esc(l.id)}" data-lado="nossa">Etiqueta ${esc(l.etiqueta.codigo)}</button>`:''}${l.terc_reverso&&l.terc_reverso.codigo?`<button class="btn btn-sm" data-etq="${esc(l.id)}" data-lado="reverso">Código reverso ${esc(l.terc_reverso.codigo)}</button>`:''}</div></div>
+  <div class="acoes">${l.status==='aberto'?`<button class="btn btn-sm" data-abrir="${esc(l.id)}">Abrir lote</button>`:''}<button class="btn btn-sm" data-ver="${esc(l.id)}">Ver itens</button><button class="btn btn-sm" data-link="${esc(l.id)}">Link do terceirizado</button>${l.etiqueta&&l.etiqueta.codigo?`<button class="btn btn-sm" data-etq="${esc(l.id)}" data-lado="nossa">Etiqueta ${esc(l.etiqueta.codigo)}</button>`:''}${l.terc_reverso&&l.terc_reverso.codigo?`<button class="btn btn-sm" data-etq="${esc(l.id)}" data-lado="reverso">Código reverso ${esc(l.terc_reverso.codigo)}</button>`:''}</div></div>
   ${(l.etiqueta&&l.etiqueta.codigo)||(l.terc_reverso&&l.terc_reverso.codigo)?`<div data-rastro="${esc(l.id)}" style="margin:6px 0"><span class="muted small">Consultando os Correios…</span></div>`:''}
   ${l.entrega==='maos'&&l.status!=='aberto'?'<div class="muted small"><b>Entrega em mãos</b> — disponível para retirada.</div>':''}${l.terc_status==='despachado'?`<div class="muted small"><b>Terceirizado despachou</b> (${l.terc_entrega==='maos'?'entregar em mãos / disponível para retirada':'pelos Correios'}).</div>`:''}
   ${l.itens.map(i=>`<div class="item"><div class="txt"><b>${esc(i.codigo||'')}</b>${i.retorno?' <span class="st tag-ret">RETORNO</span>':''}${i.status==='recebido'?' <span class="st st-recebido">RECEBIDA</span>':(i.status==='pronto'?' <span class="st st-despachado">PRONTO RETORNANDO FÁBRICA</span>':'')}${i.valor!=null&&INIT.podeValores?' <span class="st">'+brl(i.valor)+'</span>':''}${i.info_terc?'<div class="small"><b>Fábrica:</b> '+esc(i.info_terc)+'</div>':''}<br>${esc(i.texto||'')}</div></div>`).join('')}</div>`;
@@ -164,6 +180,8 @@ document.getElementById('lista').addEventListener('click', async e=>{
   const lk = e.target.closest('[data-link]'), et = e.target.closest('[data-etq]');
   if(lk){ try{ const r = await api('linkLote', { loteId:lk.dataset.link }); await mostrarLink(r); }catch(err){ toast(err.message, 4500); } return; }
   if(et){ try{ toast('Gerando o PDF…'); baixarPdf(await api('etiquetaPdf', { loteId:et.dataset.etq, lado:et.dataset.lado })); }catch(err){ toast(err.message, 6000); } return; }
+  const ver = e.target.closest('[data-ver]');
+  if(ver){ const l = LOTES.find(x=>x.id===ver.dataset.ver); if(l) telaItensLote(l); return; }
   const b = e.target.closest('[data-abrir]'); if(!b) return;
   try{ const r = await api('lotes', { status:'abertos' }); const l = r.lotes.find(x=>x.id===b.dataset.abrir); if(l){ LOTE = l; telaLote(); } }catch(err){ toast(err.message); }
 });
@@ -430,6 +448,63 @@ document.getElementById('btnModelo').addEventListener('click', async ()=>{
 
 /* ---------- TERCEIRIZADOS (diretoria e oficina) ---------- */
 document.getElementById('btnTerc').addEventListener('click', ()=> telaTerc());
+/* ---------- R-350 (16/12, Felipe): itens de qualquer lote (aberto, despachado ou recebido) ---------- */
+const NOME_ITEM = { enviado:'COM O TERCEIRIZADO', pronto:'PRONTO RETORNANDO FÁBRICA', recebido:'RECEBIDA' };
+function telaItensLote(l){
+  const total = l.itens.reduce((s,i)=> s + (i.valor!=null ? Number(i.valor) : 0), 0);
+  abrirModal(`<h2>Lote ${esc(l.codigo||'')} · ${esc(l.terceirizado||'')} <span class="st st-${esc(l.status)}">${NOME_LOTE[l.status]||esc(l.status)}</span></h2>
+  <div class="muted small">Aberto em ${dataBR(l.criado_em)} por ${esc(l.criado_por||'')}${l.despachado_em?' · despachado em '+dataBR(l.despachado_em):''} · ${l.itens.length} via(s)${INIT.podeValores&&total>0?' · total '+brl(total):''}</div>
+  ${l.itens.length ? l.itens.map(i=>`<div class="item"><div class="txt"><b>${esc(i.codigo||'')}</b>${i.retorno?' <span class="st tag-ret">RETORNO</span>':''} <span class="st ${i.status==='recebido'?'st-recebido':(i.status==='pronto'?'st-despachado':'st-aberto')}">${NOME_ITEM[i.status]||esc(i.status||'')}</span>${i.valor!=null&&INIT.podeValores?' <span class="st">'+brl(i.valor)+'</span>':''}${i.pago?' <span class="st st-recebido">PAGO</span>':''}
+    <br>${esc(i.texto||'')}${i.info_terc?'<div class="small"><b>Fábrica:</b> '+esc(i.info_terc)+'</div>':''}
+    <div class="muted small">${i.recebido_em?'Recebida em '+dataBR(i.recebido_em)+(i.recebido_por?' por '+esc(i.recebido_por):''):''}</div>
+    <div class="fotos">${(i.fotos||[]).map(f=>`<a href="${esc(f.driveUrl||'')}" target="_blank" rel="noopener"><img src="${esc(f.driveUrl||'')}" alt="foto da via ${esc(i.codigo||'')}"></a>`).join('')}</div></div></div>`).join('') : '<div class="empty">Nenhuma via neste lote.</div>'}
+  <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="fecharModal()">Fechar</button></div>`);
+}
+/* ---------- R-350: PAGAMENTOS A EFETUAR (o que o terceirizado já devolveu e ainda não foi pago) ---------- */
+async function atualizarBotaoPagar(){
+  const b = document.getElementById('btnPagar'); if(!b || !INIT || !INIT.podeValores) return;
+  try{ const R = await api('resumoTerceirizados'); const tot = Object.values(R.devendo||{}).reduce((s,d)=> s + Number(d.total||0), 0); b.textContent = tot > 0 ? 'PAGAMENTOS · ' + brl(tot) : 'PAGAMENTOS'; }catch(e){}
+}
+async function telaPagamentos(){
+  const ts = INIT.terceirizados||[]; let R;
+  try{ R = await api('resumoTerceirizados'); }
+  catch(e){ abrirModal('<h2>PAGAMENTOS A EFETUAR</h2><div class="aviso" role="alert"><b>Não foi possível carregar os pagamentos.</b> '+esc(e.message)+'</div><div class="acoes"><button class="btn btn-accent" id="pgDeNovo">Tentar de novo</button><button class="btn" onclick="fecharModal()">Fechar</button></div>'); document.getElementById('pgDeNovo').addEventListener('click', telaPagamentos); return; }
+  const dev = R.devendo||{}, sv = R.semValor||{}, ids = [...new Set([...Object.keys(dev), ...Object.keys(sv)])];
+  const geral = ids.reduce((s,k)=> s + Number((dev[k]||{}).total||0), 0);
+  const nomeT = id => { const t = ts.find(x=>x.id===id); return t ? t : { nome:'Terceirizado', id }; };
+  const bloco = id => { const t = nomeT(id), d = dev[id] || { total:0, itens:[] }, s = sv[id] || [];
+    const porLote = {}; d.itens.forEach(i=>{ (porLote[i.loteId] = porLote[i.loteId] || { codigo:i.lote, itens:[], total:0 }).itens.push(i); porLote[i.loteId].total += Number(i.valor||0); });
+    return `<div class="pg-terc"><div class="pg-lote-cab"><span>${esc(t.nome)}${t.apelido?' ('+esc(t.apelido)+')':''}</span><span>A pagar: ${brl(d.total)}</span></div>
+      <div class="muted small">${t.pix?'Pix: '+esc(t.pix):'Sem chave Pix no cadastro'}</div>
+      ${Object.keys(porLote).map(lid=>{ const L = porLote[lid]; return `<div class="pg-lote"><div class="pg-lote-cab"><span>Lote ${esc(L.codigo||'')} · ${L.itens.length} serviço(s) · ${brl(L.total)}</span>${INIT.podePagar?`<button class="btn btn-sm btn-accent" data-pgl="${esc(lid)}" data-pg="${esc(id)}" data-pt="${L.total}" data-pn="${esc(t.nome)}" data-pc="${esc(L.codigo||'')}">Pagar este lote</button>`:''}</div>
+        ${L.itens.map(i=>`<div class="pg-item"><span><b>${esc(i.codigo)}</b>${i.retorno?' · RETORNO':''}${i.texto?' · <span class="muted">'+esc(i.texto)+'</span>':''}</span><span><span class="val">${brl(i.valor)}</span> <button class="btn btn-sm" data-iv="${esc(i.id)}" data-vv="${i.valor}">Editar valor</button></span></div>`).join('')}</div>`; }).join('')}
+      ${s.length?`<div class="pg-lote"><div class="pg-lote-cab"><span>Devolvidos sem valor · ${s.length}</span></div>${s.map(i=>`<div class="pg-item"><span><b>${esc(i.codigo)}</b> · lote ${esc(i.lote||'')}${i.texto?' · <span class="muted">'+esc(i.texto)+'</span>':''}</span><span><button class="btn btn-sm" data-iv="${esc(i.id)}" data-vv="">Informar valor</button></span></div>`).join('')}</div>`:''}
+      ${INIT.podePagar&&d.itens.length&&Object.keys(porLote).length>1?`<div class="acoes" style="margin-top:10px"><button class="btn btn-accent" data-pg="${esc(id)}" data-pt="${d.total}" data-pn="${esc(t.nome)}">PAGAR TUDO · ${brl(d.total)}</button></div>`:''}</div>`; };
+  abrirModal(`<h2>PAGAMENTOS A EFETUAR</h2><div class="muted small">Serviços que o terceirizado já devolveu e ainda não foram pagos. Ao pagar, o valor entra nos Gastos como pago (Terceirizado, loja Ecommerce) e sai desta lista.</div>
+  <div class="pg-total"><span>Total a pagar</span><b>${brl(geral)}</b></div>
+  <div class="field" style="max-width:240px"><label for="pgForma">Forma do pagamento</label><select id="pgForma"><option>PIX</option><option>DINHEIRO</option><option>TRANSFERÊNCIA</option></select></div>
+  ${ids.length ? ids.map(bloco).join('') : '<div class="empty"><b>Nada a pagar.</b><br>Quando o terceirizado devolver um lote com valor, ele aparece aqui.</div>'}
+  ${!INIT.podePagar&&ids.length?'<div class="aviso">Só a diretoria dá baixa no pagamento.</div>':''}
+  ${(R.pagamentos||[]).length?`<h3 style="margin-top:14px">Pagamentos feitos</h3>${R.pagamentos.slice(0,30).map(p=>`<div class="pg-item"><span>${dataBR(p.pago_em)} · ${esc(nomeT(p.terceirizado_id).nome)} · ${(p.itens||[]).length} serviço(s)${p.pago_por?' · por '+esc(p.pago_por):''}</span><span class="val">${brl(p.valor)}</span></div>`).join('')}`:''}
+  <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="fecharModal()">Fechar</button></div>`);
+  box.querySelectorAll('[data-iv]').forEach(b=>b.addEventListener('click', async ()=>{
+    const v = prompt('Valor do serviço (R$):', String(b.dataset.vv||'').replace('.',',')); if(v===null) return;
+    try{ await api('itemValor', { itemId:b.dataset.iv, valor:v }); toast('Valor atualizado.'); telaPagamentos(); }catch(e){ toast(e.message, 4500); }
+  }));
+  box.querySelectorAll('[data-pg]').forEach(b=>b.addEventListener('click', async ()=>{
+    const forma = (document.getElementById('pgForma')||{}).value || 'PIX', lote = b.dataset.pgl || '';
+    if(!confirm('Pagar '+brl(b.dataset.pt)+' a '+b.dataset.pn+(lote?' (lote '+b.dataset.pc+')':'')+' por '+forma+'? O valor entra nos Gastos como pago e sai da lista.')) return;
+    b.disabled = true;
+    try{ const r = await api('terceirizadoPagar', { terceirizadoId:b.dataset.pg, loteId:lote, forma }); toast('Pago: '+brl(r.total)+(r.gastoId?' · lançado nos Gastos':' · valor zero, sem gasto'), 4500); atualizarBotaoPagar(); telaPagamentos(); }catch(e){ toast(e.message, 5000); b.disabled = false; }
+  }));
+}
+document.getElementById('btnPagar').addEventListener('click', ()=> telaPagamentos());
+document.getElementById('filtroLotes').addEventListener('click', e=>{
+  const b = e.target.closest('[data-fl]'); if(!b || b.dataset.fl===FILTRO) return;
+  FILTRO = b.dataset.fl;
+  document.querySelectorAll('#filtroLotes [data-fl]').forEach(x=>{ const on = x===b; x.classList.toggle('ativo', on); x.setAttribute('aria-selected', on?'true':'false'); });
+  document.getElementById('lista').innerHTML = '<div class="empty">Carregando…</div>'; carregarLotes();
+});
 async function telaTerc(){
   const ts = INIT.terceirizados||[]; let R = { devendo:{}, pagamentos:[] };
   try{ R = await api('resumoTerceirizados'); }catch(e){}
@@ -495,10 +570,10 @@ window.addEventListener('message', async ev=>{
   if(d.type==='auth'){
     __senha = d.user ? d.user.senha : null;
     // 16/12 (redesign B4): ENVIAR/RECEBER/TERCEIRIZADOS nascem desativados e só liberam quando o init volta (ou falha, com a mensagem)
-    const liberarBotoes = ()=>['btnEnviar','btnReceber','btnTerc'].forEach(i=>{ const b = document.getElementById(i); if(b) b.disabled = false; });
+    const liberarBotoes = ()=>['btnEnviar','btnReceber','btnTerc','btnPagar'].forEach(i=>{ const b = document.getElementById(i); if(b) b.disabled = false; });
     try{ INIT = await api('init'); }catch(e){ liberarBotoes(); document.getElementById('semAcesso').innerHTML = '<div class="empty">'+esc(e.message)+'</div>'; return; }
     liberarBotoes();
-    if(INIT.podeValores) document.getElementById('btnTerc').style.display = '';
+    if(INIT.podeValores){ document.getElementById('btnTerc').style.display = ''; document.getElementById('btnPagar').style.display = ''; atualizarBotaoPagar(); }
     if(INIT.podePagar) document.getElementById('btnModelo').style.display = '';
     carregarLotes(); carregarAvisos();
   }

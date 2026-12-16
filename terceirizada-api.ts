@@ -470,6 +470,7 @@ Deno.serve(async (req: Request) => {
       let q = admin.from("terc_lotes").select("id").order("criado_em", { ascending: false }).limit(60);
       if (p.terceirizadoId) q = q.eq("terceirizado_id", texto(p.terceirizadoId, 80));
       if (p.status === "abertos") q = q.in("status", ["aberto", "despachado"]);
+      if (p.status === "recebidos") q = q.eq("status", "recebido").limit(30);   // R-350: lotes já recebidos, para consultar os itens
       const { data } = await q;
       const lotes = [];
       for (const r of data || []) { const l = await carregarLote(r.id); if (l) lotes.push(l); }
@@ -710,37 +711,43 @@ Deno.serve(async (req: Request) => {
       const prontos = (its || []).map((i: any) => ({ codigo: i.codigo, terceirizado: nm(i.terc_lotes.terceirizado_id), lote: i.terc_lotes.codigo, entrega: i.terc_lotes.terc_status === "despachado" ? i.terc_lotes.terc_entrega : null, despachado: i.terc_lotes.terc_status === "despachado" }));
       return json({ ok: true, prontos, retirada: prontos.filter((x) => x.despachado && x.entrega === "maos") });
     }
+    // R-350 (16/12, Felipe): "a pagar" = serviço ainda não pago que o terceirizado já devolveu — ele despachou de volta OU a via/lote já foi recebido na Fábrica.
+    const devolvido = (i: any) => i.terc_lotes.terc_status === "despachado" || i.terc_lotes.status === "recebido" || i.status === "recebido";
     if (op === "resumoTerceirizados") {
       if (!podeValores) return erro("Sem permissão.", 403);
-      const { data: its } = await admin.from("terc_itens").select("id,codigo,valor,pago,status,retorno,pronto_em,terc_lotes!inner(codigo,terceirizado_id,terc_status)").not("valor", "is", null).eq("pago", false).limit(1000);
+      const { data: its } = await admin.from("terc_itens").select("id,codigo,texto,valor,pago,status,retorno,pronto_em,recebido_em,terc_lotes!inner(id,codigo,terceirizado_id,terc_status,status)").eq("pago", false).limit(1000);
       const { data: pgs } = await admin.from("terc_pagamentos").select("*").order("pago_em", { ascending: false }).limit(200);
-      const dev: Record<string, any> = {};
+      const dev: Record<string, any> = {}, semValor: Record<string, any[]> = {};
       for (const i of (its || []) as any[]) {
-        if (i.terc_lotes.terc_status !== "despachado") continue;
-        const k = i.terc_lotes.terceirizado_id; dev[k] = dev[k] || { total: 0, itens: [] };
-        dev[k].total = r2(dev[k].total + Number(i.valor)); dev[k].itens.push({ id: i.id, codigo: i.codigo, valor: i.valor, retorno: !!i.retorno, lote: i.terc_lotes.codigo });
+        if (!devolvido(i)) continue;
+        const k = i.terc_lotes.terceirizado_id;
+        const linha = { id: i.id, codigo: i.codigo, texto: String(i.texto || "").slice(0, 160), valor: i.valor, retorno: !!i.retorno, lote: i.terc_lotes.codigo, loteId: i.terc_lotes.id, recebido: i.status === "recebido" };
+        if (i.valor === null || i.valor === undefined) { (semValor[k] = semValor[k] || []).push(linha); continue; }   // devolvido sem valor: aparece para a diretoria informar o valor
+        dev[k] = dev[k] || { total: 0, itens: [] };
+        dev[k].total = r2(dev[k].total + Number(i.valor)); dev[k].itens.push(linha);
       }
-      return json({ ok: true, devendo: dev, pagamentos: pgs || [] });
+      return json({ ok: true, devendo: dev, semValor, pagamentos: pgs || [] });
     }
     if (op === "terceirizadoPagar") {
       if (!podePagar) return erro("Só a diretoria paga terceirizados.", 403);
-      const tid = texto(p.terceirizadoId, 80);
+      const tid = texto(p.terceirizadoId, 80), loteId = texto(p.loteId, 80);   // R-350: loteId (opcional) paga só aquele lote
+      const FORMAS = ["PIX", "DINHEIRO", "TRANSFERÊNCIA"]; const forma = FORMAS.includes(String(p.forma || "").toUpperCase()) ? String(p.forma).toUpperCase() : "PIX";
       const { data: t } = await admin.from("terceirizados").select("nome").eq("id", tid).maybeSingle();
       if (!t) return erro("Terceirizado não encontrado.", 404);
-      const { data: its } = await admin.from("terc_itens").select("id,codigo,valor,terc_lotes!inner(terceirizado_id,terc_status)").eq("terc_lotes.terceirizado_id", tid).eq("terc_lotes.terc_status", "despachado").eq("pago", false).not("valor", "is", null);
-      const lista = (its || []) as any[];
-      if (!lista.length) return erro("Nada a pagar para este terceirizado.", 409);
+      const { data: its } = await admin.from("terc_itens").select("id,codigo,valor,status,terc_lotes!inner(id,codigo,terceirizado_id,terc_status,status)").eq("terc_lotes.terceirizado_id", tid).eq("pago", false).not("valor", "is", null);
+      const lista = ((its || []) as any[]).filter((i) => devolvido(i) && (!loteId || i.terc_lotes.id === loteId));
+      if (!lista.length) return erro(loteId ? "Nada a pagar neste lote." : "Nada a pagar para este terceirizado.", 409);
       const total = r2(lista.reduce((s, i) => s + Number(i.valor), 0));
       const pagId = rid("tpg"); let gastoId: string | null = null; const hoje = hojeBR();
       if (total > 0) {
         gastoId = "g" + crypto.randomUUID().replace(/-/g, "").slice(0, 15);
-        const { error } = await admin.from("gastos").insert({ id: gastoId, payload: { id: gastoId, nome: "TERCEIRIZADO — " + t.nome, categoria: "Terceirizado", valor: total, lojaId: "loja_ec", status: "pago", pago: true, vencimento: hoje, dataPagamento: hoje, formaPagamento: "PIX", criadoEm: hoje, responsavel: quem, obs: "Pagamento de " + lista.length + " serviço(s) terceirizado(s): " + lista.map((i) => i.codigo).join(", ") } });
+        const { error } = await admin.from("gastos").insert({ id: gastoId, payload: { id: gastoId, nome: "TERCEIRIZADO — " + t.nome, categoria: "Terceirizado", valor: total, lojaId: "loja_ec", status: "pago", pago: true, vencimento: hoje, dataPagamento: hoje, formaPagamento: forma, criadoEm: hoje, responsavel: quem, obs: "Pagamento de " + lista.length + " serviço(s) terceirizado(s): " + lista.map((i) => i.codigo).join(", ") } });
         if (error) throw error;
       }
-      const { error: e2 } = await admin.from("terc_pagamentos").insert({ id: pagId, terceirizado_id: tid, valor: total, itens: lista.map((i) => ({ id: i.id, codigo: i.codigo, valor: i.valor })), pago_em: new Date().toISOString(), pago_por: quem, gasto_id: gastoId });
+      const { error: e2 } = await admin.from("terc_pagamentos").insert({ id: pagId, terceirizado_id: tid, valor: total, itens: lista.map((i) => ({ id: i.id, codigo: i.codigo, valor: i.valor, lote: i.terc_lotes.codigo })), pago_em: new Date().toISOString(), pago_por: quem, gasto_id: gastoId });
       if (e2) throw e2;
       await admin.from("terc_itens").update({ pago: true, pagamento_id: pagId }).in("id", lista.map((i) => i.id));
-      return json({ ok: true, total, gastoId, qtd: lista.length });
+      return json({ ok: true, total, gastoId, qtd: lista.length, forma });
     }
     if (op === "etiquetaPdf") {
       const { data: l } = await admin.from("terc_lotes").select("*").eq("id", texto(p.loteId, 80)).maybeSingle();
