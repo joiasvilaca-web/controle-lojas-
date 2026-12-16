@@ -245,6 +245,7 @@ async function api(body){
     const res = await fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer ' + SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __senha, tela: 2, ...body }) });
     const j = await res.json().catch(() => ({ error:'Resposta inválida do servidor.' }));
     if(res.status === 401 && EMBEDDED) parent.postMessage({ type:'sessaoExpirada', modulo:'fichaloja' }, '*');
+    if(j && typeof j === 'object') j.__http = res.status;
     return j;
   }catch(e){ return { error:'Sem conexão. Confira a internet e tente de novo.', offline:true }; }
 }
@@ -807,7 +808,7 @@ $('bHist').addEventListener('click', abrirHistorico);
 /* ---------- entrada ---------- */
 async function iniciar(){
   const r = await api({ op:'init' });
-  if(!r || !r.ok){ $('semAcesso').innerHTML = `${ico(r && r.offline ? 'alerta' : 'cadeado', 28)}<b>${r && r.offline ? 'Sem conexão' : 'Sem acesso à ficha da loja'}</b>${esc((r && r.error) || 'Tente de novo.')}`; return; }
+  if(!r || !r.ok){ $('semAcesso').innerHTML = `${ico(r && r.__http !== 401 && r.__http !== 403 ? 'alerta' : 'cadeado', 28)}<b>${r && r.offline ? 'Sem conexão' : (r && (r.__http === 401 || r.__http === 403)) ? 'Sem acesso à ficha da loja' : 'Não foi possível abrir a ficha da loja'}</b>${esc((r && r.error) || 'Tente de novo.')}`; return; }
   E.lojas = r.lojas || []; E.equipe = r.equipe || {}; E.resumo = r.resumo || {}; E.fornecedores = r.fornecedores || [];
   if(E.lojas.some(l => l.id === GERAL)) api({ op:'abrir', lojaId:GERAL }).then(g => { if(g && g.ok && !ehGeral()){ E.geral = normalizar(g.payload); if(E.ficha && E.secao === 'apres') pintarConteudo(); } });
   if(!E.lojas.some(l => !l.geral)){ $('semAcesso').innerHTML = `${ico('loja', 28)}<b>Nenhuma loja liberada</b>Seu usuário não está vinculado a nenhuma loja.`; return; }
