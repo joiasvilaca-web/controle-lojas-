@@ -22,11 +22,10 @@ module.exports = { casos: [
       t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
     }
   } },
-  { nome: 'Diretoria: botões à vista e 3 pontinhos só com Devolver item e Excluir pedido', rodar: async ({ t, abrir }) => {
+  { nome: 'Diretoria: botões à vista, sem 3 pontinhos, sem Devolver item e sem Excluir (16/12, R-361: cancelar/excluir só pelo cartão CANCELAMENTO)', rodar: async ({ t, abrir }) => {
     const p = await comNivel(abrir, 'diretoria'); const a = await acoes(p);
     t.ok(a.ver && a.mail && a.retirada && a.wa, 'Ver, WhatsApp, e-mail e Retirada visíveis');
-    t.ok(a.menu && a.devolver && a.excluir && !a.historico, 'menu só com Devolver item e Excluir pedido');
-    t.igual(await p.evaluate(() => document.querySelectorAll('.tabela-os tbody tr .menu-mais-lista')[0].querySelectorAll('button').length), 2, 'dois itens no menu');
+    t.ok(!a.menu && !a.devolver && !a.excluir && !a.historico, 'sem 3 pontinhos, sem Devolver item e sem Excluir pedido (antes, R-165: a diretoria tinha)');
   } },
   { nome: 'Histórico da via dentro da via: aparece e funciona em Ver detalhes (só leitura) e em Editar', bug: 'histórico só pelos 3 pontinhos', rodar: async ({ t, abrir }) => {
     const p = await comNivel(abrir, 'vendedora');

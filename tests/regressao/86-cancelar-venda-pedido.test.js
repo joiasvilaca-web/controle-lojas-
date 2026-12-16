@@ -1,13 +1,13 @@
 /* 01/12 (REGRAS.md R-074): o card Cancelamento foi dividido nos botões Cancelar venda (Venda) e Cancelar pedido (Pedido).
    16/12 (Felipe, R-357): os botões Cancelar saíram para todos; o cancelamento volta a ser feito num cartão só — CANCELAMENTO, no ADM
-   (vendas e pedidos juntos). As duas telas ocultas do PDV continuam (atalhos antigos), sem cartão. */
+   (vendas e pedidos juntos) — 16/12 depois: no PDV (R-361). As duas telas ocultas do PDV continuam (atalhos antigos), sem cartão. */
 module.exports = { casos: [
   { nome: 'Sem card Cancelamento; duas telas ocultas (venda e pedido) abertas pelos botões', bug: 'cancelamento num card só', rodar: async ({ t, ler }) => {
     const i = ler('index.html');
     const pdv = i.slice(i.indexOf('const PDV_SUBMODULOS'), i.indexOf('const CAIXA_SUBMODULOS'));
-    t.ok(!/CANCELAMENTO/.test(pdv), 'nenhum cartão de cancelamento no PDV');
-    t.ok(/cancel:\{ icone:'undo', +titulo:'CANCELAMENTO'/.test(i) && /src:'vendas\.html\?modo=cancelamento', permModulo:'cancelamento'/.test(i), 'cartão CANCELAMENTO no ADM (vendas e pedidos)');
-    t.ok(/out\.unshift\('cancel'\)/.test(i), 'cartão aparece para quem tem Venda ou Pedido');
+    const adm = i.slice(i.indexOf('const CAIXA_SUBMODULOS'), i.indexOf('let caixaSubAtual'));
+    t.ok(/cancel: \{ label:'Cancelamento', icon:'↩️', src:'vendas\.html\?modo=cancelamento', permModulo:'cancelamento' \}/.test(pdv) && !/cancel:/.test(adm), 'cartão CANCELAMENTO no PDV (vendas e pedidos), fora do ADM (R-361)');
+    t.ok(/if\(ativo\('vendas'\) \|\| ativo\('os'\)\) out\.push\('cancel'\);/.test(i) && /cancel:\{ icone:'undo', +titulo:'CANCELAMENTO'/.test(i), 'cartão aparece para quem tem Venda ou Pedido');
     t.ok(/src:'vendas\.html\?modo=cancelamento&tipo=venda'/.test(i) && /src:'vendas\.html\?modo=cancelamento&tipo=pedido'/.test(i), 'duas telas');
     t.ok(/x!=='cancv' && x!=='cancp'/.test(i), 'sem cartão no PDV');
     t.ok(/cancelamento_venda:\['pdvg','cancv'\]/.test(i) && /cancelamento_pedido:\['pdvg','cancp'\]/.test(i), 'atalhos dos botões');
@@ -25,6 +25,6 @@ module.exports = { casos: [
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'cancelamento-regras.js'), 'utf8'), ctx);
     const R = ctx.window.CancRegras, paga = { pagamentos:[{ formaId:'pt_pix', valor:10 }] };
     t.ok(R.soPeloCard(paga, false, m=> av.push(m), true, 'pedido') && R.soPeloCard(paga, false, m=> av.push(m), true, 'venda'), 'bloqueia fora da tela de cancelar');
-    t.ok(msgs[0].alvo === 'cancelamento' && msgs[1].alvo === 'cancelamento' && /cartão CANCELAMENTO, no ADM/.test(av[0]), 'abre o cartão CANCELAMENTO do ADM (R-357)');
+    t.ok(msgs[0].alvo === 'cancelamento' && msgs[1].alvo === 'cancelamento' && /cartão CANCELAMENTO/.test(av[0]) && !/no ADM/.test(av[0]), 'abre o cartão CANCELAMENTO (R-357/R-361)');
   } },
 ] };

@@ -77,13 +77,13 @@ module.exports = { casos: [
     t.ok(/Meu total líquido/.test(s) && /% da minha loja/.test(s) && /% do meu grupo/.test(s), 'Minhas vendas: meu total líquido, % da loja, % do grupo');
     t.ok(/ehMeuReg\(o\)/.test(s.slice(s.indexOf('function renderServicosOnline'), s.indexOf('function renderServicosOnline') + 4000)), 'Serviço On Line: só as dela em andamento');
   } },
-  { nome: 'Shell e DP (R-354/R-355): Administração = gerente em todas as lojas; função atualiza sozinha; cartão CANCELAMENTO no ADM', bug: 'perfil Administrativo com acesso menor que o da gerente', rodar: async ({ t }) => {
+  { nome: 'Shell e DP (R-354/R-355): Administração = gerente em todas as lojas; função atualiza sozinha; cartão CANCELAMENTO no PDV', bug: 'perfil Administrativo com acesso menor que o da gerente', rodar: async ({ t }) => {
     const d = H.ler('dp.html');
     t.ok(/const VERSAO_FN_ADM = 2;/.test(d) && /nome:'Administração', nivelBase:'gerente'/.test(d) && /permissoes:permissoesPadrao\('gerente'\)/.test(d), 'Administração com as permissões da gerente');
     t.ok(!/MODULOS_FORA_DO_ADM/.test(d), 'nada tirado da Administração');
     t.ok(/\(Number\(config\.funcoesAcesso\[i\]\.v\)\|\|0\) < VERSAO_FN_ADM\)\{ config\.funcoesAcesso\[i\] = funcaoAdministrativo\(\); reaplicarFuncao/.test(d), 'função antiga é atualizada ao abrir o DP');
     const s = H.ler('index.html');
-    t.ok(/out\.unshift\('cancel'\)/.test(s) && /cancelamento:\['caixa','cancel'\]/.test(s), 'CANCELAMENTO no ADM e atalho');
+    t.ok(/out\.push\('cancel'\)/.test(s) && /cancelamento:\['pdvg','cancel'\]/.test(s), 'CANCELAMENTO no PDV e atalho (R-361)');
     t.ok(/'Administração'/.test(s), 'rótulo do nível mostra Administração');
   } },
 ] };
