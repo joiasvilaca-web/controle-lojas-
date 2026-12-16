@@ -1,4 +1,4 @@
-# Skills e ferramentas instaladas (atualizado em 16/12/2026)
+# Skills e ferramentas instaladas (atualizado em 16/12/2026, 2ª rodada)
 
 Branch: `skills/instalar-design-e-ferramentas` (a partir da `main`; **sem merge**). Nenhum código do app foi alterado; o `DESIGN.md` da raiz não foi tocado.
 
@@ -26,7 +26,16 @@ Comando base: `npx skills add <repo> --skill '*' -y -a claude-code` (escopo do *
 | blader/humanizer | `humanizer` | |
 | heygen-com/hyperframes (9) | `hyperframes`, `hyperframes-cli`, `hyperframes-registry`, `media-use`, `slideshow`, `style-sampling`, `reverse-any-video`, `remotion-to-hyperframes`, `figma` | |
 
-**MCP** (`.mcp.json`): só o **Context7** → `https://mcp.context7.com/mcp`. Sem autenticação feita; a ativação completa pede login/chave de API do Felipe depois (não criada).
+**MCP** (`.mcp.json`): **Context7** → `https://mcp.context7.com/mcp` (sem autenticação feita; a ativação completa pede login/chave de API do Felipe depois), **Playwright** e **Figma** (abaixo).
+
+## Segunda rodada (16/12/2026) — PR desta data
+| Item | Situação | O que é / como instalar / quando usar |
+|---|---|---|
+| **Stop Slop** (hardikpandya/stop-slop, MIT) | Instalada em `.claude/skills/stop-slop/` | Tira padrões de texto com cara de IA (frases prontas, jargão, estruturas clichês). Instalar/reinstalar: `npx skills add hardikpandya/stop-slop --skill '*' -y -a claude-code`. Usar ao escrever ou revisar textos que o app e o conteúdo mostram (mensagens, avisos, descrições). Convive com `humanizer`: uma por vez na mesma tarefa |
+| **Playwright** (MCP) | Registrado em `.mcp.json` (`npx @playwright/mcp@latest --headless`) | Abrir o app num navegador de verdade, tirar prints e conferir o visual renderizado. Escolhido o MCP (e não o plugin `playwright@claude-plugins-official`) porque o plugin se instala por comando do Claude Code na máquina de cada pessoa e não fica gravado no repositório; o `.mcp.json` vale para qualquer sessão, como o Context7. Precisa de Node e de um Chromium; as sessões na nuvem já têm. Alternativa pelo plugin, se preferir: `/plugin install playwright@claude-plugins-official` |
+| **Figma MCP** (oficial) | Registrado em `.mcp.json` (`https://mcp.figma.com/mcp`); **PENDENTE do login do Felipe** | Ler designs do Figma e levá-los para código. A ativação pede entrar com a conta do Figma (OAuth) na primeira vez que for usado; não foi feita nenhuma autenticação. O repositório já tem a skill `figma` (do pacote hyperframes), que é outra coisa |
+| **shadcn MCP** | **NÃO APLICÁVEL — não instalado** | O shadcn gera componentes React com Tailwind e exige `components.json`. O front do app é HTML, CSS e JavaScript puro (`cli.css`, `home.js`), sem React nem Tailwind nem bundler, e o AGENTS.md proíbe esses itens. Registrar o MCP só traria código que não roda aqui. Decisão do Felipe depois |
+| frontend-design, UI UX Pro Max, make-interfaces-feel-better | **Já existiam** (PR #5 e #6) | Não reinstalados |
 
 ## Anotação (não é skill)
 - **Playwright CLI** (`microsoft/playwright-cli`): `npm install -g @playwright/cli@latest` na máquina local. Não instalado na sessão.
