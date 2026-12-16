@@ -14,6 +14,7 @@ const TELAS = {
   'produtos-app.html': ['adm-base.css', 'adm-terceiros.css'],
   'marketing.html': ['adm-base.css', 'adm-marketing.css'],
   'insumos.html': ['adm-base.css', 'adm-fabrica.css'],
+  'transferencias-reposicoes.html': ['adm-base.css', 'adm-transferencias.css'],
 };
 const semEstouro = async (t, p, nome) => { const r = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]); t.ok(r[0] <= r[1] + 1, `${nome}: página com ${r[0]}px numa tela de ${r[1]}px`); };
 const partes = s => { const r = []; let d = 0, a = ''; for (const c of s) { if (c === '(') d++; if (c === ')') d--; if (c === ',' && !d) { r.push(a); a = ''; } else a += c; } r.push(a); return r; };
