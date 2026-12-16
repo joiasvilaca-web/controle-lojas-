@@ -165,14 +165,19 @@
     nos.push(grid);
     /* produtos (16/12, Felipe): sem cartões de categoria — as peças vêm soltas, sem ordem, só com um filtro de tipo */
     var tipos = h('div', { class:'tipos', role:'group', 'aria-label':'Filtrar por tipo' }), gradeP = h('div', { class:'grade' }, [h('div', { class:'msgc', text:'Carregando as joias…' })]);
-    var secP = h('section', { class:'sec', id:'compre' }, [h('h2', { class:'serif h2', text:'Compre On Line' }), tipos, gradeP]);
+    /* 16/12 (Felipe, visual): faixa de confiança no topo da vitrine — só apresenta dados que já vêm da config (nota, avaliações, endereço, horário) */
+    var ljC = (c.lojas || []).filter(function(l){ return l.ligada !== false; });
+    var conf = ljC.length ? h('div', { class:'conf', role:'list', 'aria-label':'Nossas lojas no Google' }, ljC.map(function(l){
+      return h('div', { class:'cf', role:'listitem' }, [estrelas(l) || h('span', { class:'nota', text:'Loja física' }), h('b', { text:l.nomePublico || l.nome }), h('span', { text:l.endereco || '' }), h('span', { text:l.horario || '' })]);
+    })) : null;
+    var secP = h('section', { class:'sec', id:'compre' }, [h('h2', { class:'serif h2', text:'Compre On Line' }), conf, tipos, gradeP].filter(Boolean));
     nos.push(secP);
     produtosHome(tipos, gradeP, secP);
     /* rodapé (tablet/site) */
     var lj = (c.lojas || []).filter(function(l){ return l.ligada !== false; });
     var rod = h('footer', { class:'rod' }, [h('div', { class:'rgrid' }, [
       h('div', { class:'rcol' }, [logo()]),
-      h('div', { class:'rcol' }, [h('h3', { text:'LOJAS E HORÁRIOS' })].concat(lj.map(function(l){ return h('span', {}, [h('b', { text:l.nome }), ' · ' + (l.horario || '')]); }))),
+      h('div', { class:'rcol' }, [h('h3', { text:'LOJAS E HORÁRIOS' })].concat(lj.map(function(l){ return h('span', {}, [h('b', { text:l.nome }), ' · ' + (l.horario || ''), l.endereco ? h('small', { text:l.endereco }) : '']); }))),
       h('div', { class:'rcol' }, [h('h3', { text:'ATENDIMENTO' })].concat(((c.rodape && c.rodape.atendimento) || []).filter(function(a){ return a && a.titulo; }).map(function(a){ return seguro(a.url) ? h('a', { href:a.url, text:a.titulo }) : h('span', { text:a.titulo }); })))
     ]), h('div', { class:'fim', text:'© Grupo Vilaça Joias · Juiz de Fora - MG' })]);
     nos.push(rod);
