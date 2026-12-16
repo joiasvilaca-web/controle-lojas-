@@ -46,7 +46,8 @@ module.exports = { casos: [
   { nome: 'privacidade e ligação na página', bug: 'foto/vídeo do cliente nunca sai do aparelho (R-182)', rodar: async ({ t }) => {
     const s = ler('provador-ao-vivo.js'), h = ler('provador.html');
     t.ok(!/fetch\(|XMLHttpRequest|sendBeacon|localStorage|sessionStorage|supabase/i.test(s), 'o espelho não envia nada nem guarda');
-    t.ok(/id="btVivo"/.test(h) && /provador-ao-vivo\.js/.test(h) && /ProvadorVivo\.abrir/.test(h), 'botão e script ligados na página');
+    // 16/12 (Felipe, R-364): o botão "Espelho ao vivo" foi RETIRADO de todos os locais; o script continua só para o recorte da joia (ProvadorVivo.recortar)
+    t.ok(!/id="btVivo"/.test(h) && /provador-ao-vivo\.js/.test(h) && /ProvadorVivo\.recortar/.test(h), 'sem botão de espelho; script ligado só para o recorte');
     t.ok(/getTracks\(\)\.forEach\(function \(t\) \{ t\.stop\(\)/.test(s), 'câmera desliga ao fechar');
     t.ok(/R-199/.test(ler('REGRAS.md')), 'regra escrita');
   } },

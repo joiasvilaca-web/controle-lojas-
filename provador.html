@@ -104,7 +104,6 @@
   <h1>Provador de joias</h1>
   <p>Veja a joia em você antes de comprar</p>
   <p id="cota" style="margin-top:8px;font-size:13px;color:var(--ouro-claro)"></p>
-  <button type="button" id="btComo">Como usar o provador</button>
 </header>
 <main class="wrap">
   <section class="manut" id="manut"><h2>Em manutenção</h2><p>O provador volta em breve. Enquanto isso, fale com a gente pelo WhatsApp.</p><a class="bt pri" href="/cliente" style="display:inline-block;text-decoration:none;flex:none">Voltar aos links</a></section>
@@ -124,12 +123,14 @@
   <div id="app">
     <section class="passo">
       <h2><span class="n">1</span>A joia</h2>
+      <div id="joiaEntrada">
       <p class="dica">Envie a foto da joia ou cole o link do post do Instagram ou do produto no nosso site. Se tiver várias joias na foto, você escolhe uma.</p>
       <div class="linha">
         <button class="bt" type="button" data-abrir="arqJoia">Enviar foto da joia</button>
       </div>
       <input type="url" id="linkJoia" inputmode="url" placeholder="Ou cole o link (Instagram ou site)" autocomplete="off">
       <button class="bt" type="button" id="btLink" style="width:100%">Buscar joia pelo link</button>
+      </div>
       <input type="file" id="arqJoia" accept="image/*" hidden>
       <div class="prev" id="prevJoia"><img alt="Joia escolhida"><div class="tit"></div><button class="x" type="button" aria-label="Trocar joia" data-limpar="joia">×</button></div>
       <div id="escolha"><p class="dica" id="escolhaTxt" style="margin-bottom:8px"></p><div class="foto-sel"><img alt="Joias encontradas" id="escImg"><div id="escCx"></div></div><div class="chips" id="escChips"></div></div>
@@ -156,7 +157,6 @@
         <button class="bt" type="button" data-abrir="camPessoa">Tirar foto</button>
         <button class="bt" type="button" data-abrir="arqPessoa">Escolher da galeria</button>
       </div>
-      <button class="bt pri" type="button" id="btVivo" style="width:100%;margin-top:8px;display:none">Espelho ao vivo (ver na hora)</button>
       <input type="file" id="camPessoa" accept="image/*" capture="user" hidden>
       <input type="file" id="arqPessoa" accept="image/*" hidden>
       <div class="prev" id="prevPessoa"><img alt="Sua foto"><button class="x" type="button" aria-label="Trocar foto" data-limpar="pessoa">×</button></div>
@@ -174,8 +174,7 @@
         <button class="bt" type="button" id="btBaixar">Salvar foto</button>
         <button class="bt" type="button" id="btCompart">Compartilhar</button>
       </div>
-      <a class="bt esm" id="btQuero" target="_blank" rel="noopener" style="display:none;text-align:center;text-decoration:none;margin-top:8px;line-height:28px">Quero essa joia (WhatsApp)</a>
-      <button class="bt" type="button" id="btOutra" style="width:100%;margin-top:8px">Provar outra joia</button>
+      <a class="bt esm" id="btQuero" style="display:none;text-align:center;text-decoration:none;margin-top:8px;line-height:28px">Colocar no carrinho</a>
       <p class="dica" id="restantes" style="margin-top:10px"></p>
     </section>
   </div>
@@ -334,7 +333,7 @@
     var p = v.play(); if (p && p.catch) p.catch(function(){});
   };
   $('introVideo').addEventListener('ended', function(){ $('introUsar').textContent = 'Usar o app'; $('introUsar').className = 'bt pri'; });
-  $('introNao').onclick = fecharIntro; $('introUsar').onclick = fecharIntro; $('btComo').onclick = abrirIntro;
+  $('introNao').onclick = fecharIntro; $('introUsar').onclick = fecharIntro;   // 16/12: sem pergunta do vídeo ao abrir
   function atualizarGuia(){
     var ok = !!(st.joia && st.tipo);
     $('guia').style.display = ok ? 'flex' : 'none';
@@ -352,24 +351,33 @@
     }).catch(function(){ return st.joia; });
   }
   // 09/12 (R-199): espelho ao vivo — a joia aparece na câmera na hora; tudo no aparelho, nada é enviado nem guardado.
-  function vivoOk(){ return !!(!st.promo && st.joia && st.tipo && window.ProvadorVivo && window.ProvadorVivo.suportado(st.tipo) && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
-  window.vivoBotao = vivoBotao;
-  function vivoBotao(){ $('btVivo').style.display = vivoOk() ? 'block' : 'none'; atualizarGuia(); }
+    window.vivoBotao = vivoBotao;
+  function vivoBotao(){ atualizarGuia(); }   // 16/12: espelho ao vivo retirado (só a foto)
+  // 16/12 (Felipe): o botão do WhatsApp virou "Colocar no carrinho" — peça da loja vai para a sacola; promoção leva à compra da promoção; sem peça/promoção não há botão
+  function botaoCompra(){
+    var b = $('btQuero'); b.style.display = 'none';
+    if (st.promo) { b.textContent = 'Comprar na promoção'; b.href = st.promo ? '/promocao' : '/loja?sacola=1'; b.onclick = null; b.style.display = 'block'; return; }
+    if (st.pecaId) {
+      b.textContent = 'Colocar no carrinho'; b.href = '/loja?sacola=1'; b.style.display = 'block';
+      b.onclick = function(e){ e.preventDefault(); if (st.pecaVars) { location.href = '/loja?p=' + encodeURIComponent(st.pecaLoja); return; } try { window.Sacola.adicionar(st.pecaId, ''); } catch(x){} location.href = '/loja?sacola=1'; };
+    }
+  }
   function mostrarResultado(foto, restantes){
     st.res = foto; $('imgRes').src = foto.src || ('data:'+foto.mime+';base64,'+foto.base64);
     $('restantes').textContent = restantes != null ? ('Você ainda pode fazer '+restantes+' prova(s) hoje.') : '';
-    if (st.whatsapp) {
-      var t = 'Olá! Experimentei uma joia no provador e quero saber mais' + (st.titulo ? ': '+st.titulo : '') + (st.link ? ' ('+st.link+')' : '') + '.';
-      $('btQuero').href = st.promo ? '/promocao' : 'https://wa.me/'+st.whatsapp+'?text='+encodeURIComponent(t); if (st.promo) { $('btQuero').textContent = 'Comprar na promoção'; $('btQuero').removeAttribute('target'); } $('btQuero').style.display='block';
-    }
+    botaoCompra();
     $('resultado').style.display='block'; $('resultado').scrollIntoView({ behavior:'smooth', block:'start' });
   }
-  $('btVivo').onclick = function(){
-    aviso('');
-    window.ProvadorVivo.abrir({ joia: st.joia.src || ('data:'+st.joia.mime+';base64,'+st.joia.base64), tipo: st.tipo, aoCapturar: function(f){ mostrarResultado(f, null); } })
-      .catch(function(e){ aviso(e && e.message ? e.message : 'Não consegui abrir o espelho. Use a foto.'); });
-  };
-  $('btProvar').onclick = function(){
+  // 16/12 (Felipe): ao apertar Experimentar abre um convite OPCIONAL para criar conta / entrar (Google, criar ou entrar); "Agora não" segue direto
+  function convite(depois){
+    var visto = !!st.convidado; st.convidado = true;   // uma vez por visita (sem guardar nada no aparelho)
+    if (visto) { depois(); return; }
+    var o = document.createElement('div'); o.className = 'intro'; o.style.display = 'flex'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
+    o.innerHTML = '<div class="cx2"><h3>Quer guardar suas provas?</h3><p>Crie sua conta ou entre para acompanhar pedidos e comprar mais rápido. É opcional.</p><div class="linha" style="flex-direction:column"><a class="bt pri" href="/conta" style="text-align:center;text-decoration:none">Entrar com o Google</a><a class="bt" href="/conta" style="text-align:center;text-decoration:none">Criar conta</a><a class="bt" href="/conta" style="text-align:center;text-decoration:none">Já tenho conta — entrar</a><button class="bt" type="button" id="cvAgora">Agora não</button></div></div>';
+    document.body.appendChild(o);
+    o.querySelector('#cvAgora').onclick = function(){ o.remove(); depois(); };
+  }
+  function provar(){
     aviso(''); $('btProvar').disabled = true; $('carregando').style.display='block'; $('resultado').style.display='none';
     joiaParaIA().then(function(jj){ return chamar('provar', { joia:{ base64:jj.base64, mime:jj.mime }, pessoa:{ base64:st.pessoa.base64, mime:st.pessoa.mime }, tipo:st.tipo, medidaCm:st.medidaCm || 0 }); }).then(function(r){
       $('carregando').style.display='none'; pronto();
@@ -377,13 +385,11 @@
       st.res = r.foto; $('imgRes').src = 'data:'+r.foto.mime+';base64,'+r.foto.base64;
       $('restantes').textContent = r.restantes != null ? ('Você ainda pode fazer '+r.restantes+' prova(s) hoje.') : '';
       if (r.restantes != null) cota(r.restantes, st.limite);
-      if (st.whatsapp) {
-        var t = 'Olá! Experimentei uma joia no provador e quero saber mais' + (st.titulo ? ': '+st.titulo : '') + (st.link ? ' ('+st.link+')' : '') + '.';
-        $('btQuero').href = st.promo ? '/promocao' : 'https://wa.me/'+st.whatsapp+'?text='+encodeURIComponent(t); if (st.promo) { $('btQuero').textContent = 'Comprar na promoção'; $('btQuero').removeAttribute('target'); } $('btQuero').style.display='block';
-      }
+      botaoCompra();
       $('resultado').style.display='block'; $('resultado').scrollIntoView({ behavior:'smooth', block:'start' });
     });
-  };
+  }
+  $('btProvar').onclick = function(){ convite(provar); };
   function arquivoRes(){
     var bin = atob(st.res.base64), u = new Uint8Array(bin.length); for (var i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i);
     return new File([u], 'provador-vilaca.'+(st.res.mime.indexOf('png')>-1?'png':'jpg'), { type: st.res.mime });
@@ -394,13 +400,11 @@
     if (navigator.canShare && navigator.canShare({ files:[f] })) navigator.share({ files:[f], title:'Provador Vilaça Joias' }).catch(function(){});
     else $('btBaixar').click();
   };
-  $('btOutra').onclick = function(){ st.joia=null; mostrar('joia', null); $('linkJoia').value=''; $('resultado').style.display='none'; window.scrollTo({ top:0, behavior:'smooth' }); pronto(); };
 
   chamar('config').then(function(r){
     if (r && r.ok && !r.ligado) { $('app').style.display='none'; $('manut').style.display='block'; }
     if (r && r.whatsapp) st.whatsapp = r.whatsapp;
     if (r && r.videos) st.videos = r.videos;
-    if (r && r.ok && r.ligado && !st.introVisto) { st.introVisto = true; abrirIntro(); }
     if (r && r.limite) { st.limite = r.limite; cota(r.restantes, r.limite, r.esgotadoHoje); }
   });
   /* 09/12/2026 (R-211): veio da PROMOÇÃO (/provador?promo=id) — a joia e o tipo já chegam prontos; a cliente só manda a foto ou usa o espelho */
@@ -409,7 +413,7 @@
     fetch(window.SUPABASE_URL + '/functions/v1/promo-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ op:'ver' }) })
       .then(function(r){ return r.json(); }).then(function(d){
         if (!d || !d.ativa || !d.promo || d.promo.id !== pid) return;
-        st.promo = d.promo.id; if (window.vivoBotao) vivoBotao();   // R-232: na Promoção não tem espelho ao vivo, só a foto
+        st.promo = d.promo.id; $('joiaEntrada').style.display = 'none'; vivoBotao();
         var fs = (d.promo.midias || []).filter(function(m){ return m.tipo !== 'video' && /^https:\/\//.test(m.url); }); var f = fs.filter(function(m){ return m.tipo === 'provador' || m.provador === true; })[0] || fs[0]; if (!f) return;   // R-229: foto própria do Experimentar (só a peça, sem arte/texto) tem prioridade
         return fetch(f.url).then(function(r){ return r.blob(); }).then(function(bl){ return new Promise(function(ok){ var fr = new FileReader(); fr.onload = function(){ ok(fr.result); }; fr.readAsDataURL(bl); }); })
           .then(function(du){ return reduzirSrc(du); }).then(function(foto){ novaFotoJoia(foto, d.promo.titulo || '', ''); setTimeout(function(){ marcarTipo(d.promo.tipo); }, 400); });
@@ -423,7 +427,7 @@
         var p = d && d.peca; if (!p) return;
         var url = (p.experimentar && p.experimentar.url) || (p.fotos || [])[0] || ''; if (!/^https:\/\//.test(url)) return;
         if (p.experimentar && p.experimentar.regua && Number(p.experimentar.regua.cm) > 0) st.medidaCm = Number(p.experimentar.regua.cm);
-        st.pecaLoja = p.slug;
+        st.pecaLoja = p.slug; st.pecaId = p.id; st.pecaVars = !!(p.variacoes && p.variacoes.length); $('joiaEntrada').style.display = 'none';
         return fetch(url).then(function(r){ return r.blob(); }).then(function(bl){ return new Promise(function(ok){ var fr = new FileReader(); fr.onload = function(){ ok(fr.result); }; fr.readAsDataURL(bl); }); })
           .then(function(du){ return reduzirSrc(du); }).then(function(foto){ novaFotoJoia(foto, p.nome || '', ''); setTimeout(function(){ marcarTipo(p.tipoProvador); }, 400); });
       }).catch(function(){});
@@ -433,6 +437,7 @@
   }
 })();
 </script>
+<script src="/loja-sacola.js"></script>
 <script src="/provador-ao-vivo.js" defer></script>
 </body>
 </html>

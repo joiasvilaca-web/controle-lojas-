@@ -107,7 +107,7 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, produtos: (data || []).map((r: any) => ({ id: r.id, nome: r.payload.nome, codigo: r.payload.codigoInterno || "", preco: r.payload.precoVenda ?? null })) });
     }
     // R-333: tudo do produto do app num lugar só — marcação (venda/promoção), valor, apelido, estoque do Ecommerce, variações, no ar/arquivado
-    const dispDe = (r: any) => { const pl = (r && r.payload) || {}, a = pl.appDisp || {}; return { id: r.id, nome: pl.nome || "", codigo: pl.codigoInterno || "", precoVenda: pl.precoVenda ?? null, ec: Math.max(0, Math.floor(Number((pl.estoquePorLoja || {}).loja_ec) || 0)), variacoes: Array.isArray((pl.varLoja || {}).loja_ec) ? pl.varLoja.loja_ec : [], marcado: Number(a.valor) > 0, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor) || null, nomeApp: a.nome || "", ativo: a.ativo === true, noAr: !!a.noAr, arquivado: !!a.arquivado, fotosCadastro: (pl.fotos || []).filter((f: any) => f && f.tipo !== "video").length }; };
+    const dispDe = (r: any) => { const pl = (r && r.payload) || {}, a = pl.appDisp || {}; return { id: r.id, nome: pl.nome || "", codigo: pl.codigoInterno || "", precoVenda: pl.precoVenda ?? null, ec: Math.max(0, Math.floor(Number((pl.estoquePorLoja || {}).loja_ec) || 0)), variacoes: Array.isArray((pl.varLoja || {}).loja_ec) ? pl.varLoja.loja_ec : [], marcado: Number(a.valor) > 0, modo: a.modo === "promocao" ? "promocao" : "venda", valor: Number(a.valor) || null, nomeApp: a.nome || "", descricao: a.descricao || "", observacao: a.observacao || "", ativo: a.ativo === true, noAr: !!a.noAr, arquivado: !!a.arquivado, fotosCadastro: (pl.fotos || []).filter((f: any) => f && f.tipo !== "video").length }; };
     const dispProduto = async (id: string) => { const { data } = await admin.from("produtos_estoque").select("id,payload").eq("id", id).maybeSingle(); if (!data) throw Object.assign(new Error("Produto não encontrado."), { status: 404 }); return dispDe(data); };
     if (op === "lista") {
       const { data: l } = await admin.from("produtos_estoque").select("id,payload").not("payload->appDisp->>valor", "is", null).limit(800);
@@ -142,6 +142,7 @@ Deno.serve(async (req: Request) => {
           if (er) return erro("Não consegui ajustar o estoque: " + er.message);
         }
         a.modo = p.modo === "promocao" ? "promocao" : "venda"; a.valor = Math.round(v * 100) / 100; a.nome = String(p.nome || "").trim().toUpperCase().slice(0, 120);
+        a.descricao = String(p.descricao || "").trim().slice(0, 1500); a.observacao = String(p.observacao || "").trim().slice(0, 600);   // 16/12: texto próprio do app; só aparece para a cliente se preenchido
         a.ativo = true; a.desde = a.desde || new Date().toISOString();
         if (a.arquivado) { a.arquivado = false; a.noAr = false; }
         p.__vars = vars;

@@ -31,7 +31,8 @@ module.exports = { casos: [
   } },
   { nome: 'página: popup 1x, guia por tipo, aviso de foto usada, joia recortada na IA', rodar: async ({ t }) => {
     const h = ler('provador.html');
-    t.ok(/id="intro"/.test(h) && /st\.introVisto/.test(h) && /id="btComo"/.test(h), 'popup uma vez por visita + botão Como usar');
+    // 16/12 (Felipe, R-364): sem pergunta do vídeo ao abrir e sem botão "Como usar"
+    t.ok(!/abrirIntro\(\); *\}/.test(h.replace(/function abrirIntro[\s\S]*?\n  \}/, '')) && !/id="btComo"/.test(h), 'sem pergunta do vídeo e sem botão Como usar');
     ['colar', 'brinco', 'anel', 'pulseira', 'relogio', 'piercing'].forEach(k => t.ok(new RegExp(k + ":'").test(h.slice(h.indexOf('var GUIA'))), 'guia de ' + k));
     t.ok(/id="guia"/.test(h) && /mesma posição da foto da joia/.test(h), 'guia na etapa da foto');
     t.ok(/if \(j\.usada\)/.test(h), 'aviso quando a joia está na pessoa');

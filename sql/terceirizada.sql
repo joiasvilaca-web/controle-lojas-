@@ -78,3 +78,9 @@ revoke all on public.terceirizados, public.terc_lotes, public.terc_itens, public
 alter table public.terceirizados add column if not exists apelido text, add column if not exists cpf text;
 alter table public.terc_links add column if not exists tentativas int not null default 0, add column if not exists bloqueado_ate timestamptz;
 alter table public.terc_itens add column if not exists info_obs_id text;
+
+-- 16/12: chaves que faltavam (sem elas o embed terc_lotes!inner do PostgREST falha e a lista de pagamentos vinha vazia)
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname='terc_itens_lote_fk') then alter table public.terc_itens add constraint terc_itens_lote_fk foreign key (lote_id) references public.terc_lotes(id); end if;
+  if not exists (select 1 from pg_constraint where conname='terc_lotes_terc_fk') then alter table public.terc_lotes add constraint terc_lotes_terc_fk foreign key (terceirizado_id) references public.terceirizados(id); end if;
+end $$;

@@ -25,9 +25,13 @@ module.exports = { casos: [
     t.ok(/80,00/.test(await p.locator('#btnPagar').innerText()), 'botão mostra o total a pagar');
     await p.locator('#btnPagar').click(); await p.waitForTimeout(500);
     const txt = await p.locator('#modalBox').innerText();
-    t.ok(/PAGAMENTOS A EFETUAR/.test(txt) && /LT-0002/.test(txt) && /JN7P/.test(txt), 'lista o lote devolvido e a via');
+    t.ok(/PAGAMENTOS/.test(txt) && /A receber/.test(txt) && /LT-0002/.test(txt) && /JN7P/.test(txt), 'lista o lote devolvido e a via');
     t.ok(/Devolvidos sem valor/.test(txt) && /MC9P/.test(txt), 'mostra o que voltou sem valor');
     t.ok(/Pix: 32999990000/.test(txt), 'mostra a chave Pix do terceirizado');
+    // 16/12 (Felipe): escolher o terceirizado e filtrar os pagamentos feitos
+    t.ok(await p.locator('#pgTerc option[value="t1"]').count() === 1 && await p.locator('#mVoltar:visible').count() === 1, 'seletor de terceirizado e botão Voltar');
+    await p.selectOption('#pgTerc', 't1'); await p.waitForTimeout(200);
+    t.ok(/LT-0002/.test(await p.locator('#pgReceber').innerText()), 'filtrando pelo terceirizado ainda lista o lote');
     p.once('dialog', d => d.accept());
     await p.locator('[data-pgl="l2"]').click(); await p.waitForTimeout(600);
     const pg = ch.find(b => b.op === 'terceirizadoPagar');

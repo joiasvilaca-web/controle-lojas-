@@ -109,7 +109,7 @@ function montar(row: any, ctx: any, completo = false) {
     const txt = String(s.descricao || "").replace(/<\/p>|<br\s*\/?>/gi, "\n\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     { const cs = cat ? slugify(cat.nome) : ""; const tp = /anel|alianca/.test(cs) ? "anel" : /brinco/.test(cs) ? "brinco" : /pulseira|bracelete/.test(cs) ? "pulseira" : /relogio/.test(cs) ? "relogio" : /piercing/.test(cs) ? "piercing" : /colar|corrente|cordao|pingente|gargantilha|escapulario/.test(cs) ? "colar" : ""; if (tp) out.tipoProvador = tp; }   // R-320
     if (af && af.experimentar && af.experimentar.url) out.experimentar = { url: af.experimentar.url, regua: af.experimentar.regua || null };   // R-319: foto do Experimentar + régua (cm)
-    Object.assign(out, { fotos, descricao: txt, numerosAro: (p.numerosAro || []).length ? p.numerosAro : (s.numerosAro || []), personalizavel: !!s.personalizavel, prazoMinDias: s.entrega === "producao" ? Math.max(10, Math.floor(num(s.prazoMinDias) || 10)) : null });
+    Object.assign(out, { fotos, descricao: ap ? String(ap.descricao || "").trim() : txt, observacao: ap ? String(ap.observacao || "").trim() : "", numerosAro: (p.numerosAro || []).length ? p.numerosAro : (s.numerosAro || []), personalizavel: !!s.personalizavel, prazoMinDias: s.entrega === "producao" ? Math.max(10, Math.floor(num(s.prazoMinDias) || 10)) : null });
   }
   return out;
 }

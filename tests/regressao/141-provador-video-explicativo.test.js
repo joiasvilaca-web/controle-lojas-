@@ -12,20 +12,10 @@ module.exports = { casos: [
     t.ok(/addEventListener\('ended'/.test(h) && /'Usar o app'/.test(h), 'no fim do vídeo o botão vira Usar o app');
     t.ok(!/var SLIDES/.test(h), 'popup de 3 telas saiu (R-201 item 4 trocado)');
   } },
-  { nome: 'fluxo na tela: abre a pergunta; Sim mostra o vídeo; Usar o app fecha; Não fecha', rodar: async ({ browser, t }) => {
-    const page = await abrir(browser, 'provador.html', { entrar: false, servidor: (b) => b.op === 'config' ? { ok: true, ligado: true, whatsapp: '', tipos: [], limite: 5, restantes: 5, esgotadoHoje: false, videos: {} } : undefined });
-    await page.waitForTimeout(500);
-    await page.locator('#btComo').click(); await page.waitForTimeout(150);   // (no teste a página abre por arquivo; a abertura automática é conferida pelo contrato do 139)
-    t.ok(await page.locator('#intro').isVisible() && await page.locator('#introPerg').isVisible(), 'abre perguntando');
-    await page.locator('#introSim').click(); await page.waitForTimeout(200);
-    t.ok(await page.locator('#introVid').isVisible() && /provador-tutorial\.mp4/.test(await page.locator('#introVideo').getAttribute('src')), 'Sim mostra o vídeo');
-    await page.evaluate(() => document.getElementById('introVideo').dispatchEvent(new Event('ended')));
-    t.igual(await page.locator('#introUsar').innerText(), 'Usar o app', 'fim do vídeo: Usar o app');
-    await page.locator('#introUsar').click(); await page.waitForTimeout(150);
-    t.ok(!(await page.locator('#intro').isVisible()), 'Usar o app abre o app');
-    await page.locator('#btComo').click(); await page.waitForTimeout(150);
-    await page.locator('#introNao').click(); await page.waitForTimeout(150);
-    t.ok(!(await page.locator('#intro').isVisible()), 'Não abre o app direto');
+  { nome: 'fluxo na tela: R-364 (16/12, Felipe) — não abre mais a pergunta do vídeo ao abrir nem há botão Como usar', rodar: async ({ browser, t }) => {
+    const page = await abrir(browser, 'provador.html', { entrar: false, servidor: (b) => b.op === 'config' ? { ok: true, ligado: true, whatsapp: '', tipos: [], limite: 5, restantes: 5, esgotadoHoje: false } : { ok: true } });
+    await page.waitForTimeout(600);
+    t.ok(!(await page.locator('#intro').isVisible()) && (await page.locator('#btComo').count()) === 0, 'abre direto no app, sem pergunta de vídeo');
     t.igual(page.errosJs.length, 0, 'sem erro de JavaScript: ' + page.errosJs.join(' | '));
     await page.context().close();
   } },

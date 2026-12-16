@@ -47,6 +47,7 @@
   .linha-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
   /* R-350: filtro de lotes, itens do lote e pagamentos a efetuar */
   .filtro-lotes{display:flex;gap:8px;margin:0 0 12px;} .filtro-lotes .btn.ativo{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);}
+  .voltar-linha{margin:0 0 8px;} .pg-filtro{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:10px 0;}
   .pg-total{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);margin:10px 0;}
   .pg-total b{font-size:20px;font-variant-numeric:tabular-nums;}
   .pg-terc{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px;}
@@ -117,7 +118,8 @@ async function api(op, params){
   return j;
 }
 const modal = document.getElementById('modal'), box = document.getElementById('modalBox');
-function abrirModal(html){ box.innerHTML = html; modal.style.display = 'flex'; }
+function abrirModal(html, voltar){ box.innerHTML = '<div class="voltar-linha"><button class="btn btn-sm" type="button" id="mVoltar">← Voltar</button></div>' + html; modal.style.display = 'flex'; document.getElementById('mVoltar').addEventListener('click', ()=> (typeof voltar==='function' ? voltar() : fecharModal())); }   // 16/12: botão Voltar dentro de toda tela de botão
+function voltarSobre(o){ const bx = o.querySelector('.modal-box'); if(!bx) return; const d = document.createElement('div'); d.className = 'voltar-linha'; d.innerHTML = '<button class="btn btn-sm" type="button">← Voltar</button>'; d.firstChild.addEventListener('click', ()=>o.remove()); bx.insertBefore(d, bx.firstChild); }
 function fecharModal(){ fecharCam(); modal.style.display = 'none'; box.innerHTML = ''; LOTE = null; VIA = null; FOTOS = []; EDIT = null; carregarLotes(); }
 modal.addEventListener('click', e=>{ if(e.target===modal) fecharModal(); });
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && modal.style.display==='flex') fecharModal(); });
@@ -160,7 +162,7 @@ function baixarPdf(r){
   const blob = new Blob([u8], { type:'application/pdf' }), url = URL.createObjectURL(blob), nome = r.nome || 'etiqueta.pdf';
   const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex'; o.style.zIndex = 1500;
   o.innerHTML = '<div class="modal-box"><h2>Etiqueta '+esc(r.codigo||'')+'</h2><div class="muted small">Escolha o que fazer com a etiqueta.</div><div class="acoes bloco" style="margin-top:12px"><button class="btn btn-accent btn-lg" id="pdfImp">IMPRIMIR</button><button class="btn btn-lg" id="pdfShare">COMPARTILHAR</button><button class="btn btn-lg" id="pdfBaixa">BAIXAR PDF</button><button class="btn btn-lg" id="pdfFecha">Fechar</button></div></div>';
-  document.body.appendChild(o);
+  document.body.appendChild(o); voltarSobre(o);
   const fecha = ()=>{ o.remove(); setTimeout(()=>URL.revokeObjectURL(url), 60000); };
   o.querySelector('#pdfFecha').addEventListener('click', fecha);
   o.querySelector('#pdfBaixa').addEventListener('click', ()=>{ const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); });
@@ -193,7 +195,7 @@ async function mostrarLink(r){
   const wa = tel ? 'https://wa.me/55' + tel + '?text=' + encodeURIComponent(msg) : '';
   const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex';
   o.innerHTML = '<div class="modal-box"><h2>Link do terceirizado</h2><div class="field"><input readonly value="'+esc(r.url)+'" onclick="this.select()"></div><div class="acoes" style="justify-content:flex-end"><button class="btn btn-accent" id="lkDireto">Enviar direto (WhatsApp oficial)</button>'+(wa?'<a class="btn btn-accent" target="_blank" rel="noopener" href="'+esc(wa)+'">Enviar no WhatsApp</a>':'')+'<button class="btn" id="lkFecha">Fechar</button></div></div>';
-  document.body.appendChild(o);
+  document.body.appendChild(o); voltarSobre(o);
   o.querySelector('#lkDireto').addEventListener('click', async ev=>{ const b = ev.target; b.disabled = true; try{ const x = await api('linkEnviar', { loteId:r.loteId }); toast('Enviado para '+x.para, 5000); }catch(e){ toast(e.message, 7000); b.disabled = false; } });
   o.querySelector('#lkFecha').addEventListener('click', ()=>o.remove());
 }
@@ -285,7 +287,7 @@ async function imprimirLote(){
     const txt = 'LOTE '+r.lote.codigo+' · '+r.lote.terceirizado+' · '+r.itens.length+' via(s)\n\n' + r.itens.map((i,k)=>'VIA '+(k+1)+'/'+r.itens.length+': '+i.codigo+(i.retorno?' (RETORNO)':'')+'\nObservação da oficina: '+(i.texto||'—')+'\nData prevista de entrega: '+dia(i.entregaAte)).join('\n\n');
     const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex'; o.style.zIndex = 1500;
     o.innerHTML = '<div class="modal-box"><h2>Cupons do lote '+esc(r.lote.codigo)+'</h2><div class="muted small">'+r.itens.length+' via(s) em cupom de 80 mm. Escolha o que fazer.</div><div class="acoes bloco" style="margin-top:12px"><button class="btn btn-accent btn-lg" id="cpImp">IMPRIMIR</button><button class="btn btn-lg" id="cpShare">COMPARTILHAR</button><button class="btn btn-lg" id="cpFecha">Fechar</button></div></div>';
-    document.body.appendChild(o);
+    document.body.appendChild(o); voltarSobre(o);
     o.querySelector('#cpFecha').addEventListener('click', ()=>o.remove());
     o.querySelector('#cpImp').addEventListener('click', ()=>{
       try{ const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f); f.contentDocument.open(); f.contentDocument.write(htmlDoc); f.contentDocument.close(); setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ toast('Não consegui abrir a impressão.', 4000); } setTimeout(()=>f.remove(), 60000); }, 400); }
@@ -469,34 +471,46 @@ async function telaPagamentos(){
   const ts = INIT.terceirizados||[]; let R;
   try{ R = await api('resumoTerceirizados'); }
   catch(e){ abrirModal('<h2>PAGAMENTOS A EFETUAR</h2><div class="aviso" role="alert"><b>Não foi possível carregar os pagamentos.</b> '+esc(e.message)+'</div><div class="acoes"><button class="btn btn-accent" id="pgDeNovo">Tentar de novo</button><button class="btn" onclick="fecharModal()">Fechar</button></div>'); document.getElementById('pgDeNovo').addEventListener('click', telaPagamentos); return; }
-  const dev = R.devendo||{}, sv = R.semValor||{}, ids = [...new Set([...Object.keys(dev), ...Object.keys(sv)])];
-  const geral = ids.reduce((s,k)=> s + Number((dev[k]||{}).total||0), 0);
+  const dev = R.devendo||{}, sv = R.semValor||{};
   const nomeT = id => { const t = ts.find(x=>x.id===id); return t ? t : { nome:'Terceirizado', id }; };
+  const idsPag = [...new Set([...Object.keys(dev), ...Object.keys(sv)])];
+  const todos = [...new Set([...ts.filter(t=>t.ativo!==false && t.origem!=='relogio').map(t=>t.id), ...idsPag, ...(R.pagamentos||[]).map(p=>p.terceirizado_id)])];
+  const geral = idsPag.reduce((s,k)=> s + Number((dev[k]||{}).total||0), 0);
   const bloco = id => { const t = nomeT(id), d = dev[id] || { total:0, itens:[] }, s = sv[id] || [];
     const porLote = {}; d.itens.forEach(i=>{ (porLote[i.loteId] = porLote[i.loteId] || { codigo:i.lote, itens:[], total:0 }).itens.push(i); porLote[i.loteId].total += Number(i.valor||0); });
-    return `<div class="pg-terc"><div class="pg-lote-cab"><span>${esc(t.nome)}${t.apelido?' ('+esc(t.apelido)+')':''}</span><span>A pagar: ${brl(d.total)}</span></div>
+    return `<div class="pg-terc"><div class="pg-lote-cab"><span>${esc(t.nome)}${t.apelido?' ('+esc(t.apelido)+')':''}</span><span>A receber: ${brl(d.total)}</span></div>
       <div class="muted small">${t.pix?'Pix: '+esc(t.pix):'Sem chave Pix no cadastro'}</div>
+      ${!d.itens.length&&!s.length?'<div class="muted small" style="margin-top:6px">Nada a receber.</div>':''}
       ${Object.keys(porLote).map(lid=>{ const L = porLote[lid]; return `<div class="pg-lote"><div class="pg-lote-cab"><span>Lote ${esc(L.codigo||'')} · ${L.itens.length} serviço(s) · ${brl(L.total)}</span>${INIT.podePagar?`<button class="btn btn-sm btn-accent" data-pgl="${esc(lid)}" data-pg="${esc(id)}" data-pt="${L.total}" data-pn="${esc(t.nome)}" data-pc="${esc(L.codigo||'')}">Pagar este lote</button>`:''}</div>
         ${L.itens.map(i=>`<div class="pg-item"><span><b>${esc(i.codigo)}</b>${i.retorno?' · RETORNO':''}${i.texto?' · <span class="muted">'+esc(i.texto)+'</span>':''}</span><span><span class="val">${brl(i.valor)}</span> <button class="btn btn-sm" data-iv="${esc(i.id)}" data-vv="${i.valor}">Editar valor</button></span></div>`).join('')}</div>`; }).join('')}
       ${s.length?`<div class="pg-lote"><div class="pg-lote-cab"><span>Devolvidos sem valor · ${s.length}</span></div>${s.map(i=>`<div class="pg-item"><span><b>${esc(i.codigo)}</b> · lote ${esc(i.lote||'')}${i.texto?' · <span class="muted">'+esc(i.texto)+'</span>':''}</span><span><button class="btn btn-sm" data-iv="${esc(i.id)}" data-vv="">Informar valor</button></span></div>`).join('')}</div>`:''}
       ${INIT.podePagar&&d.itens.length&&Object.keys(porLote).length>1?`<div class="acoes" style="margin-top:10px"><button class="btn btn-accent" data-pg="${esc(id)}" data-pt="${d.total}" data-pn="${esc(t.nome)}">PAGAR TUDO · ${brl(d.total)}</button></div>`:''}</div>`; };
-  abrirModal(`<h2>PAGAMENTOS A EFETUAR</h2><div class="muted small">Serviços que o terceirizado já devolveu e ainda não foram pagos. Ao pagar, o valor entra nos Gastos como pago (Terceirizado, loja Ecommerce) e sai desta lista.</div>
-  <div class="pg-total"><span>Total a pagar</span><b>${brl(geral)}</b></div>
-  <div class="field" style="max-width:240px"><label for="pgForma">Forma do pagamento</label><select id="pgForma"><option>PIX</option><option>DINHEIRO</option><option>TRANSFERÊNCIA</option></select></div>
-  ${ids.length ? ids.map(bloco).join('') : '<div class="empty"><b>Nada a pagar.</b><br>Quando o terceirizado devolver um lote com valor, ele aparece aqui.</div>'}
-  ${!INIT.podePagar&&ids.length?'<div class="aviso">Só a diretoria dá baixa no pagamento.</div>':''}
-  ${(R.pagamentos||[]).length?`<h3 style="margin-top:14px">Pagamentos feitos</h3>${R.pagamentos.slice(0,30).map(p=>`<div class="pg-item"><span>${dataBR(p.pago_em)} · ${esc(nomeT(p.terceirizado_id).nome)} · ${(p.itens||[]).length} serviço(s)${p.pago_por?' · por '+esc(p.pago_por):''}</span><span class="val">${brl(p.valor)}</span></div>`).join('')}`:''}
+  abrirModal(`<h2>PAGAMENTOS</h2><div class="muted small">Escolha o terceirizado para ver o que tem a receber e o que já foi pago. Ao pagar, o valor entra nos Gastos como pago (Terceirizado, loja Ecommerce) e sai da lista.</div>
+  <div class="pg-total"><span>Total a pagar (todos)</span><b>${brl(geral)}</b></div>
+  <div class="pg-filtro"><div class="field" style="min-width:220px"><label for="pgTerc">Terceirizado</label><select id="pgTerc"><option value="">TODOS</option>${todos.map(id=>`<option value="${esc(id)}">${esc(nomeT(id).nome)}${dev[id]?' — '+brl(dev[id].total):''}</option>`).join('')}</select></div>
+  <div class="field" style="max-width:200px"><label for="pgForma">Forma do pagamento</label><select id="pgForma"><option>PIX</option><option>DINHEIRO</option><option>TRANSFERÊNCIA</option></select></div></div>
+  <h3>A receber</h3><div id="pgReceber"></div>
+  <h3 style="margin-top:14px">Pagamentos feitos</h3><div id="pgFeitos"></div>
   <div class="acoes" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="fecharModal()">Fechar</button></div>`);
-  box.querySelectorAll('[data-iv]').forEach(b=>b.addEventListener('click', async ()=>{
-    const v = prompt('Valor do serviço (R$):', String(b.dataset.vv||'').replace('.',',')); if(v===null) return;
-    try{ await api('itemValor', { itemId:b.dataset.iv, valor:v }); toast('Valor atualizado.'); telaPagamentos(); }catch(e){ toast(e.message, 4500); }
-  }));
-  box.querySelectorAll('[data-pg]').forEach(b=>b.addEventListener('click', async ()=>{
-    const forma = (document.getElementById('pgForma')||{}).value || 'PIX', lote = b.dataset.pgl || '';
-    if(!confirm('Pagar '+brl(b.dataset.pt)+' a '+b.dataset.pn+(lote?' (lote '+b.dataset.pc+')':'')+' por '+forma+'? O valor entra nos Gastos como pago e sai da lista.')) return;
-    b.disabled = true;
-    try{ const r = await api('terceirizadoPagar', { terceirizadoId:b.dataset.pg, loteId:lote, forma }); toast('Pago: '+brl(r.total)+(r.gastoId?' · lançado nos Gastos':' · valor zero, sem gasto'), 4500); atualizarBotaoPagar(); telaPagamentos(); }catch(e){ toast(e.message, 5000); b.disabled = false; }
-  }));
+  const desenhar = ()=>{
+    const f = document.getElementById('pgTerc').value;
+    const ids = f ? [f] : idsPag;
+    document.getElementById('pgReceber').innerHTML = ids.length ? ids.map(bloco).join('') : '<div class="empty"><b>Nada a pagar.</b><br>Quando o terceirizado devolver um lote com valor, ele aparece aqui.</div>';
+    if(!INIT.podePagar && ids.length) document.getElementById('pgReceber').insertAdjacentHTML('beforeend','<div class="aviso">Só a diretoria dá baixa no pagamento.</div>');
+    const pf = (R.pagamentos||[]).filter(p=>!f || p.terceirizado_id===f);
+    document.getElementById('pgFeitos').innerHTML = pf.length ? pf.map(p=>`<div class="pg-item"><span>${dataBR(p.pago_em)} · ${esc(nomeT(p.terceirizado_id).nome)} · ${(p.itens||[]).length} serviço(s)${p.pago_por?' · por '+esc(p.pago_por):''}</span><span class="val">${brl(p.valor)}</span></div>`).join('') : '<div class="muted small">Nenhum pagamento feito.</div>';
+    box.querySelectorAll('[data-iv]').forEach(b=>b.addEventListener('click', async ()=>{
+      const v = prompt('Valor do serviço (R$):', String(b.dataset.vv||'').replace('.',',')); if(v===null) return;
+      try{ await api('itemValor', { itemId:b.dataset.iv, valor:v }); toast('Valor atualizado.'); telaPagamentos(); }catch(e){ toast(e.message, 4500); }
+    }));
+    box.querySelectorAll('[data-pg]').forEach(b=>b.addEventListener('click', async ()=>{
+      const forma = (document.getElementById('pgForma')||{}).value || 'PIX', lote = b.dataset.pgl || '';
+      if(!confirm('Pagar '+brl(b.dataset.pt)+' a '+b.dataset.pn+(lote?' (lote '+b.dataset.pc+')':'')+' por '+forma+'? O valor entra nos Gastos como pago e sai da lista.')) return;
+      b.disabled = true;
+      try{ const r = await api('terceirizadoPagar', { terceirizadoId:b.dataset.pg, loteId:lote, forma }); toast('Pago: '+brl(r.total)+(r.gastoId?' · lançado nos Gastos':' · valor zero, sem gasto'), 4500); atualizarBotaoPagar(); telaPagamentos(); }catch(e){ toast(e.message, 5000); b.disabled = false; }
+    }));
+  };
+  document.getElementById('pgTerc').addEventListener('change', desenhar); desenhar();
 }
 document.getElementById('btnPagar').addEventListener('click', ()=> telaPagamentos());
 document.getElementById('filtroLotes').addEventListener('click', e=>{
@@ -518,7 +532,7 @@ async function telaTerc(){
   document.getElementById('tLinkCad').addEventListener('click', ()=>{   // R-345: pede o APELIDO e gera o link (uso único, 7 dias) para o terceirizado preencher o próprio cadastro
     const o = document.createElement('div'); o.className = 'modal'; o.style.display = 'flex'; o.style.zIndex = 1500;
     o.innerHTML = '<div class="modal-box"><h2>Link de cadastro</h2><div class="muted small">Digite o apelido do terceirizado (como vocês o chamam). O link vale 7 dias e só pode ser usado uma vez; ele preenche nome, CPF, celular, endereço e a chave PIX.</div><div class="field" style="margin-top:10px"><label for="lcApe">Apelido</label><input id="lcApe" maxlength="60" autocomplete="off" autocapitalize="characters" placeholder="Ex.: ANTONIO DA SOLDA"></div><div class="acoes bloco"><button class="btn btn-accent btn-lg" id="lcGera">GERAR LINK</button><button class="btn btn-lg" id="lcFecha">Cancelar</button></div></div>';
-    document.body.appendChild(o);
+    document.body.appendChild(o); voltarSobre(o);
     o.querySelector('#lcFecha').addEventListener('click', ()=>o.remove());
     o.querySelector('#lcApe').focus();
     o.querySelector('#lcGera').addEventListener('click', async ev=>{
@@ -553,7 +567,7 @@ function formTerc(t){
   <div class="grid">${c('tCep','CEP',t.cep,'inputmode="numeric"')}${c('tRua','Rua',t.rua)}${c('tNum','Número',t.numero)}${c('tComp','Complemento',t.complemento)}${c('tBai','Bairro',t.bairro)}${c('tCid','Cidade',t.cidade)}${c('tUf','UF',t.uf,'maxlength="2"')}</div>
   ${c('tPix','Pix (chave)',t.pix)}
   ${t.id?`<label class="linha-form" style="margin:6px 0"><input type="checkbox" id="tAtivo" ${t.ativo!==false?'checked':''}> Ativo</label>`:''}
-  <div class="acoes" style="justify-content:flex-end"><button class="btn" id="tVolta">Voltar</button><button class="btn btn-accent" id="tSalva">SALVAR</button></div>`);
+  <div class="acoes" style="justify-content:flex-end"><button class="btn" id="tVolta">Voltar</button><button class="btn btn-accent" id="tSalva">SALVAR</button></div>`, telaTerc);
   document.getElementById('tVolta').addEventListener('click', telaTerc);
   document.getElementById('tSalva').addEventListener('click', async ()=>{
     const g = id=>document.getElementById(id).value;

@@ -2,6 +2,8 @@
 module.exports = { casos: [
 { nome: 'R-232: vindo da Promoção não mostra o espelho ao vivo', bug: 'espelho na promoção', rodar: async ({ t, ler }) => {
   const p = ler('provador.html');
-  t.ok(/function vivoOk\(\)\{ return !!\(!st\.promo &&/.test(p) && /st\.promo = d\.promo\.id; if \(window\.vivoBotao\) vivoBotao\(\);/.test(p), 'espelho escondido com st.promo');
+  // 16/12 (Felipe, R-364): espelho ao vivo retirado de todo o Experimentar; na promoção também some o envio de foto/link da joia e o botão leva à compra da promoção
+  t.ok(!/id="btVivo"/.test(p) && !/vivoOk/.test(p), 'espelho escondido com st.promo');
+  t.ok(/st\.promo = d\.promo\.id; \$\('joiaEntrada'\)\.style\.display = 'none'/.test(p) && /Comprar na promoção/.test(p), 'promoção: sem envio de foto da joia e botão de compra da promoção');
 } },
 ] };

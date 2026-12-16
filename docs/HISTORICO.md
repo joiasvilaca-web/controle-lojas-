@@ -782,3 +782,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 16/12 — R-043: cashback usado quita o "A receber" (vendas.html, painel-ordens.html, dashboard.html; teste 27). Só no TESTE.
 - 16/12 (Felipe) R-362/R-363: Enviar e Receber da fábrica em duas colunas; pendência de nota em popup (pendencias-api op notaNumero); assistência técnica de relógio (PRD008349/PRD008350) com terceirizado por marca. Testes 113, 118 ajustados; 280 novo.
 - 16/12 (Felipe) R-901: suíte completa só para mudança grande; pequena roda sintaxe + testes da área.
+- 16/12 (Felipe) R-364: terceirizado (Voltar, Pagamentos por terceirizado, chaves do banco que escondiam o débito), app do cliente com descrição/observação, Experimentar sem espelho/vídeo/WhatsApp e logo em cor fixa. Teste 281.
