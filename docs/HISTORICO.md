@@ -767,3 +767,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 15/12 — R-344: botão "Recuperar conta on line" no cadastro do cliente (index.html, só gestão, CPF preenchido; teste 261). Só no TESTE.
 
 - 15/12 — Redesign Fase 3 (PDV): `pdv.css` nas telas Preço, Caixa, Orçamento, Venda (+reserva/cancelamento) e Pedido; "Carregando…" visível no Orçamento/Venda/Pedido (testes 262 e 263). Só na `redesign-ui`/prévia `teste`. Detalhes em `docs/redesign/ENTREGA-FASE-3.md`.
+- 16/12 (redesign Bloco 4 ADM, Felipe): CSS por tela (adm-base.css + adm-<tela>.css) em 14 telas do ADM, 4 correções de "Carregando…" (Produção, Conciliação, Marketing, O.S. Terceirizada) e Serviço On Line de volta ao ADM (R-073 alterada; testes 85/121/268). Detalhes: docs/redesign/ENTREGA-BLOCO-4.md. Só em redesign-ui/teste.
