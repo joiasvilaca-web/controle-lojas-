@@ -6,6 +6,10 @@ const TELAS = {
   'producao.html': ['adm-base.css', 'adm-producao.css'],
   'controle-horas.html': ['adm-base.css', 'adm-horas.css'],
   'ficha-loja.html': ['adm-base.css', 'adm-ficha.css'],
+  'inventario.html': ['adm-base.css', 'adm-inventario.css'],
+  'inventario-os.html': ['adm-base.css', 'adm-inventario.css'],
+  'gastos.html': ['adm-base.css', 'adm-financeiro.css'],
+  'conciliacao.html': ['adm-base.css', 'adm-financeiro.css'],
 };
 const semEstouro = async (t, p, nome) => { const r = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]); t.ok(r[0] <= r[1] + 1, `${nome}: página com ${r[0]}px numa tela de ${r[1]}px`); };
 const partes = s => { const r = []; let d = 0, a = ''; for (const c of s) { if (c === '(') d++; if (c === ')') d--; if (c === ',' && !d) { r.push(a); a = ''; } else a += c; } r.push(a); return r; };
