@@ -28,7 +28,9 @@ module.exports = { casos: [
   t.ok(/APELIDOS_RESERVADOS = \["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"\]/.test(cp) && /APELIDOS_RESERVADOS\.includes\(p\.base\)/.test(cp) && /RES = \["gestao", "loja", "live", "conta", "cliente", "links", "promo", "promocao", "provador"\]/.test(ck), 'apelidos reservados nos dois lugares (cartão e indicação)');
   const pub = ler('online-public.ts');
   t.ok(pub.indexOf('body.op === "raiz"') < pub.indexOf('payload?.ligada !== true) return json({ ligada: false })') && /ligada === true && \(ch as any\)\?\.payload\?\.raiz === true/.test(pub), 'op raiz: só verdadeira com loja ligada E raiz ligada; responde mesmo com a loja desligada');
-  ['loja.html', 'live.html', 'conta.html'].forEach(f => t.ok(/href="\/gestao"[^>]*>Área da equipe/.test(ler(f)), f + ': link "Área da equipe"'));
+  /* 16/12 (Felipe): o link "Área da equipe" saiu das telas do cliente — a equipe entra direto por vilaca.app/gestao. */
+  ['loja.html', 'live.html', 'conta.html', 'home.html'].forEach(f => t.ok(!/Área da equipe/.test(ler(f)), f + ': sem o link "Área da equipe"'));
+  ['loja.html', 'live.html', 'conta.html', 'home.html'].forEach(f => t.ok(/<link rel="icon"[^>]*href="\/cli\/icones\/icon-192\.png"/.test(ler(f)), f + ': ícone na aba do navegador'));
   const todos = ['index.html', 'online-public.ts', 'vercel.json'].map(ler).join('\n');
   t.ok(!/vilacajoias\.com\.br|traycheckout/i.test(ler('online-public.ts')) && !/redirects/.test(ler('vercel.json')), 'nada da Tray neste bloco');
 } },

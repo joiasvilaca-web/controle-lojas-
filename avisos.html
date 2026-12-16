@@ -311,6 +311,17 @@ async function calcularAvisos(){
       verVia: true,
       abrir:{ alvo:'os', registroId:o.id },
     }))});
+    /* R-349 (16/12): vias APROVADAS que não foram para a fábrica — vendedora vê as dela; gerente e diretoria, todas; a Fábrica não vê */
+    if(currentUser.nivel!=='oficina'){
+      const ultEnv = AvisosCore.regras.ultimoEnvioPorLoja(ordens), meusN = meusNomes();
+      const paradas = ordens.map(o=>({ o, motivo: AvisosCore.regras.viaParadaNaLoja(o, ultEnv) })).filter(x=> x.motivo && (currentUser.nivel!=='vendedora' || ['vendedora','criadoPor','funcionario'].some(k=> meusN.has(String(x.o[k]||'').trim().toLowerCase())))).sort((a,b)=> (a.o.criadoEm||0)-(b.o.criadoEm||0));
+      if(paradas.length) grupos.push({ titulo:'Vias que não foram para a fábrica', tipo:'danger', itens: paradas.map(({o, motivo})=>({
+        titulo: `${o.codigoVia ? o.codigoVia+' — ' : ''}${o.cliente||'Sem cliente'}`,
+        sub: `${motivo}${o.loja?' · '+o.loja:''}${o.vendedora?' · '+o.vendedora:''}`,
+        tag: 'na loja', tagTipo: (Date.now() - (Number(o.criadoEm)||Date.now())) > 86400000 ? 'danger' : 'wait',
+        abrir:{ alvo:'os', registroId:o.id },
+      }))});
+    }
     if(vencidas.length) grupos.push({ titulo:'Vencidos ainda na fábrica', tipo:'danger', itens: vencidas.map(o=>({
       titulo: `${o.codigoVia ? o.codigoVia+' — ' : ''}${o.cliente||'Sem cliente'}`,
       sub: `${o.serviceTypeName||o.descricao||'Serviço'} · entrega prevista ${fmtDate(o.data)}${o.loja?' · '+o.loja:''}${o.vendedora?' · '+o.vendedora:''}`,

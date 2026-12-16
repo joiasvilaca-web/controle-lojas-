@@ -280,6 +280,15 @@
   .av-pend{border-color:var(--st-laranja,#c26a00);}
   .av-sempag{border-color:var(--danger);}
   .av-os-t{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14.5px;color:var(--ink);}
+  .cont-fab{display:inline-flex;min-width:22px;height:22px;padding:0 6px;margin-left:6px;border-radius:999px;background:var(--danger);color:var(--surface);font-size:12.5px;font-weight:800;align-items:center;justify-content:center;line-height:1;}
+  .bols-loja{display:inline-flex;gap:4px;margin-left:8px;flex-wrap:wrap;vertical-align:middle;}
+  .bols-loja:empty{display:none;}
+  .bol-loja{position:relative;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 7px 0 8px;border-radius:999px;background:var(--danger);color:var(--surface);font-size:11.5px;font-weight:800;line-height:1;letter-spacing:.02em;}
+  .bol-loja b{font-weight:800;} .bol-loja i{font-style:normal;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--surface);color:var(--danger);display:inline-flex;align-items:center;justify-content:center;font-size:11.5px;}
+  .bol-loja.zero{background:var(--surface-2);color:var(--muted);border:1px solid var(--line);} .bol-loja.zero i{background:transparent;color:inherit;}
+  .bol-loja:hover::after,.bol-loja:focus::after{content:attr(data-dica);position:absolute;z-index:60;top:calc(100% + 8px);left:50%;transform:translateX(-50%);width:max-content;max-width:min(320px,80vw);white-space:pre-line;text-align:left;padding:10px 12px;border-radius:10px;background:var(--ink);color:var(--surface);font-size:12.5px;font-weight:600;line-height:1.45;letter-spacing:0;text-transform:none;box-shadow:0 10px 24px -10px rgba(0,0,0,.45);pointer-events:none;}
+  .av-parada .av-sp-linha.atrasada .via{color:var(--danger);}
+  .page-head > div:last-child:not(:first-child){max-width:100%;min-width:0;}   /* 16/12: com as bolinhas os botões ficaram mais largos — quebram linha em vez de alargar a página */
   .av-os-n{display:inline-flex;min-width:22px;height:22px;padding:0 7px;border-radius:999px;background:var(--danger-soft);color:var(--danger);font-size:12.5px;align-items:center;justify-content:center;}
   .av-os-sub,.av-os-vazio{font-size:13px;color:var(--ink-faint);margin-top:4px;}
   .av-pend-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:10px;margin-top:10px;}
@@ -4387,6 +4396,7 @@ function posSalvarPedido(order){
   if(!window.ViasPrint || !order) return;
   let oficinaOk = true;
   try{ Cupom.imprimir.silencioso = true; oficinaOk = printOrder(order, 'fabrica') !== false; } catch(e){ oficinaOk = false; console.error('via oficina', e); } finally { Cupom.imprimir.silencioso = false; }
+  if(!oficinaOk) marcarViaFabricaImpressa(order, false);   // R-349: a via entra no aviso "não foi para a fábrica" 
   const ops = [{ rotulo:'VIA CLIENTE', cor:'#7A1F3D', fn:()=> printOrder(order, 'cliente') },
     { rotulo:'VIA FÁBRICA', cor:'#C26A00', fn:()=> printOrder(order, 'fabrica') }];
   if(ViasPrint.temPagamento(order)) ops.push({ rotulo:'VIA CAIXA', cor:'#1B7F4B', fn:()=> imprimirViaCaixaOS(order) });
@@ -4400,6 +4410,11 @@ function posPagamentoPendenteOS(order, pagAntes, saldoAntes){
     { rotulo:'VIA CAIXA', cor:'#1B7F4B', fn:()=> imprimirViaCaixaOS(order, novos, 'PAGAMENTO DE VIA PAGAR DEPOIS') }]);
 }
 function printOrder(order, tipoVia){
+  const r = printOrderBase(order, tipoVia);
+  if(tipoVia === 'fabrica' && r !== false) try{ marcarViaFabricaImpressa(order, true); }catch(e){}   // R-349
+  return r;
+}
+function printOrderBase(order, tipoVia){
   const paymentTypesMap = {};
   (config.paymentTypes||[]).forEach(pt=>{ paymentTypesMap[pt.id] = pt.nome; });
   paymentTypesMap['__credito'] = 'CRÉDITO CLIENTE'; paymentTypesMap['__cashback'] = 'CASHBACK'; paymentTypesMap['__fiado'] = 'Fiado';
@@ -7079,7 +7094,7 @@ function renderPainel(main){
           <button type="button" data-modo-os="quadro" class="${modoListaOS()==='quadro'?'ativo':''}">${ico('grade',15)} Quadro</button>
         </div>
       </div>
-      ${currentUser.nivel!=='oficina' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost" id="btnEnviarFabrica">${ico('ferramenta')} ENVIAR PARA FÁBRICA</button>${podeColocarStatus('pronto') ? `<button class="btn btn-ghost" id="btnReceberFabrica">${ico('pacote')} RECEBER DA FÁBRICA</button>` : ''}${ehVG ? `<button class="btn btn-ghost" id="btnAgendaPainel">${ico('calendario')} Agenda</button>` : ''}<button class="btn btn-danger" id="btnCancelarPedidoPainel" title="Cancelar pedido: um pedido inteiro ou um item">${ico('cancelar')} Cancelar</button><button class="btn btn-accent" id="btnNovoPedidoPainel">${ico('mais')} Novo pedido</button></div>` : `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent" id="btnFabReceber">${ico('pacote')} RECEBER DAS LOJAS</button><button class="btn btn-accent" id="btnFabEnviar">${ico('ferramenta')} ENVIAR PARA A LOJA</button><button class="btn btn-ghost" id="btnFabPendencia">${ico('alerta')} PENDÊNCIA</button></div>`}
+      ${currentUser.nivel!=='oficina' ? `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-ghost" id="btnEnviarFabrica">${ico('ferramenta')} ENVIAR PARA FÁBRICA<span class="cont-fab" id="contEnviarFab" style="display:none"></span></button>${podeColocarStatus('pronto') ? `<button class="btn btn-ghost" id="btnReceberFabrica">${ico('pacote')} RECEBER DA FÁBRICA<span class="bols-loja" id="bolsReceberFab"></span></button>` : ''}${ehVG ? `<button class="btn btn-ghost" id="btnAgendaPainel">${ico('calendario')} Agenda</button>` : ''}<button class="btn btn-danger" id="btnCancelarPedidoPainel" title="Cancelar pedido: um pedido inteiro ou um item">${ico('cancelar')} Cancelar</button><button class="btn btn-accent" id="btnNovoPedidoPainel">${ico('mais')} Novo pedido</button></div>` : `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-accent" id="btnFabReceber">${ico('pacote')} RECEBER DAS LOJAS<span class="bols-loja" id="bolsFabReceber"></span></button><button class="btn btn-accent" id="btnFabEnviar">${ico('ferramenta')} ENVIAR PARA A LOJA</button><button class="btn btn-ghost" id="btnFabPendencia">${ico('alerta')} PENDÊNCIA</button></div>`}
     </div>
     <div id="prontosCard"></div>
     <div id="bvSecaoPedidos"></div>
@@ -7204,6 +7219,15 @@ function renderPainel(main){
           }).join('')}</div>` : `<div class="av-os-vazio">Nenhuma pendência aberta. Para achar uma via, use o Buscar pedido.</div>`)
         + `</section>`;
     }
+    { /* R-349: vias APROVADAS que não foram para a fábrica — vendedora vê as dela; gerente e diretoria, todas da loja */
+      const ult = ultimoEnvioFabricaPorLoja();
+      const paradas = orders.map(o=>({ o, motivo: motivoViaParada(o, ult) })).filter(x=> x.motivo && daMinhaLoja(x.o) && (currentUser.nivel!=='vendedora' || euSouDaVia(x.o))).sort((a,b)=> (a.o.criadoEm||0)-(b.o.criadoEm||0));
+      if(paradas.length){
+        html += `<section class="av-os av-sempag av-parada" aria-label="Vias que não foram para a fábrica"><div class="av-os-t">${ico('alerta',16)} Vias que não foram para a fábrica <span class="av-os-n">${paradas.length}</span></div>`
+          + `<div class="av-os-sub">Pedido aprovado que continua na loja. Imprima a via da fábrica e mande pelo botão ENVIAR PARA FÁBRICA.</div>`
+          + `<div class="av-sp-lista">${paradas.slice(0, 60).map(({o, motivo})=>`<div class="av-sp-linha${(Date.now()-(Number(o.criadoEm)||Date.now())) > 86400000 ? ' atrasada' : ''}"><span class="via">${escapeHtml(viaTxt(o)||'—')}</span><span class="av-sp-cli"><b>${escapeHtml(o.cliente||'Sem cliente')}</b><small>${escapeHtml([motivo, o.vendedora, haQuantoTempo(o.criadoEm)].filter(Boolean).join(' · '))}</small></span>${siglaLojaHtml(o.lojaId, nomeLojaOrder(o))}<button type="button" class="btn btn-ghost btn-sm" data-par-abrir="${escapeHtml(o.id)}">Abrir via</button><button type="button" class="btn btn-accent btn-sm" data-par-imp="${escapeHtml(o.id)}">Imprimir via da fábrica</button></div>`).join('')}</div></section>`;
+      }
+    }
     const semPag = orders.filter(o=> o && !['rascunho','cancelado','abandonada'].includes(o.status) && semPagamentoLancado(o) && (daMinhaLoja(o) || ehGestaoLoja())).sort((a,b)=> (b.criadoEm||0)-(a.criadoEm||0));
     if(semPag.length){
       html += `<section class="av-os av-sempag" aria-label="Pedidos sem pagamento lançado"><div class="av-os-t">${ico('alerta',16)} Sem pagamento lançado e com valor zerado <span class="av-os-n">${semPag.length}</span></div>`
@@ -7215,6 +7239,8 @@ function renderPainel(main){
     box.querySelectorAll('[data-pend-wa]').forEach(b=> b.addEventListener('click', ()=>{ const o = orders.find(x=>x.id===b.dataset.pendWa); if(o) sendWhatsApp(o); }));
     box.querySelectorAll('[data-pend-abrir]').forEach(b=> b.addEventListener('click', ()=> openEditModal(b.dataset.pendAbrir, true)));
     box.querySelectorAll('[data-sp-pagar]').forEach(b=> b.addEventListener('click', ()=> openEditModal(b.dataset.spPagar, false, true)));
+    box.querySelectorAll('[data-par-abrir]').forEach(b=> b.addEventListener('click', ()=> openEditModal(b.dataset.parAbrir, true)));
+    box.querySelectorAll('[data-par-imp]').forEach(b=> b.addEventListener('click', ()=>{ const o = orders.find(x=> x.id===b.dataset.parImp); if(o) printOrder(o, 'fabrica'); }));
   }
 
   /* ── 04/12 (Felipe, R-164) BUSCA ÚNICA + MUDAR STATUS ─────────────────────────────────────────────
@@ -7499,6 +7525,7 @@ function renderPainel(main){
   window.__enviarPosVendaOS = enviarPosVendaOS;   // usado pelos testes de regressão (10-whatsauto)
 
   function renderTable(){
+    try{ atualizarContadoresFabrica(); }catch(e){ console.error(e); }   // R-349: bolinhas dos botões
     try{ desenharAcompanhamentoOS(); }catch(e){ console.error('acompanhamento', e); }
     // no Quadro, "status" e "só gerados hoje" não se aplicam (as colunas já são os status)
     { const q = modoListaOS()==='quadro'; fStatus.style.display = q ? 'none' : ''; const lh = fHoje.closest('label'); if(lh) lh.style.display = q ? 'none' : ''; }
@@ -7853,45 +7880,105 @@ function abrirBipagemFabrica(modo, aoConcluir){
   document.getElementById('fbFechar').addEventListener('click', ()=>{ closeModal(); if(aoConcluir) aoConcluir(); });
   setTimeout(()=>{ try{ leitor.focus(); }catch(e){} }, 80);
 }
-/** Lote: pedidos APROVADOS da loja → ENVIADO P/ FÁBRICA (só número da via e nome). */
+/* ============================================================
+   R-349 (16/12, Felipe): VIA DE PEDIDO NÃO PODE FICAR PARADA NA LOJA.
+   ============================================================ */
+const LOJAS_CONTADOR = ['MC','JV','JB','JN','RJ'];   // as lojas que mandam/recebem via da fábrica (bolinhas dos botões)
+function lojasDoContador(){
+  const minhas = (currentUser && currentUser.nivel==='vendedora') ? (currentUser.lojas||[]).concat(currentUser.lojaExtra && currentUser.lojaExtra.id ? [currentUser.lojaExtra.id] : []) : null;
+  return (config.lojas||[]).filter(l=> l && LOJAS_CONTADOR.includes(String(l.abreviacao||'').toUpperCase().trim()) && (!minhas || minhas.includes(l.id)))
+    .sort((a,b)=> LOJAS_CONTADOR.indexOf(String(a.abreviacao).toUpperCase().trim()) - LOJAS_CONTADOR.indexOf(String(b.abreviacao).toUpperCase().trim()));
+}
+/** Vias APROVADAS que têm que ir para a fábrica (sem liberação pendente). lojaId vazio = todas as que a pessoa vê. */
+function viasParaEnviarFabrica(lojaId){ return orders.filter(o=> o && o.status==='aguardando' && !viaTravadaPorAutorizacao(o) && (!lojaId || o.lojaId===lojaId)); }
+function lojaDoEnvio(){ return (document.getElementById('filtroLoja')||{}).value || (window.__lojaAtual && window.__lojaAtual.id) || ''; }
+function ultimoEnvioFabricaPorLoja(){ const m = {}; orders.forEach(o=>{ const t = Number(o && o.enviadoFabricaEm)||0; if(t && o.lojaId && t > (m[o.lojaId]||0)) m[o.lojaId] = t; }); return m; }
+/** Motivo de a via estar parada na loja ('' = não está). Mesma regra de avisos-core.js › viaParadaNaLoja. */
+function motivoViaParada(o, ult){
+  if(!o || o.status!=='aguardando' || viaTravadaPorAutorizacao(o)) return '';
+  const c = Number(o.criadoEm)||0;
+  if(c && ult && ult[o.lojaId] && c < ult[o.lojaId]) return 'Ficou para trás no último envio para a fábrica';
+  if(c){ const d = new Date(c), h = new Date(); if(new Date(d.getFullYear(), d.getMonth(), d.getDate()) < new Date(h.getFullYear(), h.getMonth(), h.getDate())) return 'Lançada em ' + d.toLocaleDateString('pt-BR') + ' e ainda não enviada'; }
+  if(o.viaFabricaFalhou && !o.viaFabricaImpressaEm) return 'A via da fábrica não foi impressa';
+  return '';
+}
+function haQuantoTempo(ms){ const m = Math.max(0, Math.round((Date.now() - (Number(ms)||Date.now()))/60000)); if(m < 60) return 'há ' + m + ' min'; const h = Math.round(m/60); if(h < 24) return 'há ' + h + ' h'; const d = Math.round(h/24); return 'há ' + d + (d===1 ? ' dia' : ' dias'); }
+function euSouDaVia(o){ if(!currentUser || !o) return false; const fu = ((config && config.funcionarios)||[]).find(x=> x.id===currentUser.funcionarioId) || {}; const meus = [currentUser.nome, currentUser.apelido, fu.nome, fu.apelido].map(n=> String(n||'').trim().toLowerCase()).filter(Boolean); return ['vendedora','criadoPor','funcionario'].some(k=>{ const v = String(o[k]||'').trim().toLowerCase(); return v && meus.includes(v); }); }
+/** Marca na via se a VIA DA FÁBRICA foi mandada para a impressora (o navegador não informa se a pessoa cancelou a janela). */
+function marcarViaFabricaImpressa(order, ok){
+  if(!order || !order.id) return;
+  if(ok){ order.viaFabricaImpressaEm = Date.now(); delete order.viaFabricaFalhou; } else if(!order.viaFabricaImpressaEm) order.viaFabricaFalhou = true;
+  if(orders.includes(order)) Promise.resolve().then(()=> saveOrders()).catch(e=> console.error('marca da via da fábrica', e));
+}
+/** Bolinhas dos botões: vias que precisam ir (ENVIAR PARA FÁBRICA) e vias que devem chegar, por loja (RECEBER). */
+function atualizarContadoresFabrica(){
+  const cE = document.getElementById('contEnviarFab');
+  if(cE){ const n = viasParaEnviarFabrica(lojaDoEnvio()).length; cE.textContent = n ? String(n) : ''; cE.style.display = n ? '' : 'none'; cE.title = n ? n + (n===1 ? ' via precisa' : ' vias precisam') + ' ir para a fábrica' : ''; }
+  const bolas = (id, status, rotulo)=>{
+    const el = document.getElementById(id); if(!el) return;
+    el.innerHTML = lojasDoContador().map(l=>{
+      const vias = orders.filter(o=> o && o.status===status && o.lojaId===l.id).map(o=> viaTxt(o) || o.codigoVia || '—').sort((a,b)=> String(a).localeCompare(String(b), 'pt-BR', { numeric:true }));
+      const sg = String(l.abreviacao||'').toUpperCase().trim();
+      const dica = sg + ' — ' + (vias.length ? vias.length + (vias.length===1 ? ' via ' : ' vias ') + rotulo + ':\n' + vias.join(', ') : 'nenhuma via ' + rotulo);
+      return `<span class="bol-loja${vias.length ? '' : ' zero'}" data-loja="${escapeHtml(sg)}" data-n="${vias.length}" data-dica="${escapeHtml(dica)}" title="${escapeHtml(dica)}"><b>${escapeHtml(sg)}</b><i>${vias.length}</i></span>`;
+    }).join('');
+  };
+  bolas('bolsReceberFab', 'oficina_pronto', 'para chegar da fábrica');
+  bolas('bolsFabReceber', 'enviado_fabrica', 'para chegar na fábrica');
+}
+/** ENVIAR PARA FÁBRICA (R-349; muda a R-169 só no Enviar): sem lista para marcar — leu ou digitou o código, a via passa na hora
+ *  de APROVADO para ENVIADO P/ FÁBRICA. Ao concluir, mostra as vias da loja que ficaram para trás (elas entram no aviso). */
 function abrirEnviarParaFabrica(aoConcluir){
-  const filtroLoja = (document.getElementById('filtroLoja')||{}).value || (window.__lojaAtual && window.__lojaAtual.id) || '';
-  const lista = orders.filter(o=>o.status==='aguardando' && (!filtroLoja || o.lojaId===filtroLoja)).sort((a,b)=>String(viaTxt(a)).localeCompare(String(viaTxt(b)), 'pt-BR', {numeric:true}));
-  const nomeLoja = filtroLoja ? String(((config.lojas||[]).find(l=>l.id===filtroLoja)||{}).nome||'').toUpperCase() : 'TODAS AS LOJAS';
-  if(!lista.length){
-    openModal(`<h3>ENVIAR PARA FÁBRICA</h3><p class="muted">Nenhum pedido com status APROVADO${nomeLoja?' em '+escapeHtml(nomeLoja):''} para enviar.</p><div class="modal-actions"><button class="btn btn-accent" id="efFechar">Fechar</button></div>`);
-    document.getElementById('efFechar').addEventListener('click', closeModal);
-    return;
-  }
+  const filtroLoja = lojaDoEnvio();
+  const nomeLoja = filtroLoja ? String(((config.lojas||[]).find(l=>l.id===filtroLoja)||{}).nome||'').toUpperCase() : '';
+  const chave = t => String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   openModal(`
     <h3>ENVIAR PARA FÁBRICA</h3>
-    <p class="muted">Pedidos APROVADOS${nomeLoja?' — '+escapeHtml(nomeLoja):''}. Leia o código de cada via que vai na caixa, ou marque na lista, uma a uma. As marcadas passam para ENVIADO P/ FÁBRICA.</p>
+    <p class="muted">Leia (ou digite) o código de cada via que vai na caixa${nomeLoja?' — '+escapeHtml(nomeLoja):''}. Ao ler, a via passa na hora para ENVIADO P/ FÁBRICA. Ao terminar, toque em Concluir: as vias que não foram lidas ficam no aviso.</p>
     ${LEITOR_LOTE_HTML('efLeitor')}
-    <div class="muted" style="margin:6px 0;"><b><span id="efQtd">0</span> de ${lista.length}</b> marcados</div>
-    <div style="max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:10px;">
-      ${lista.map(o=>`<label class="chk" style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);"><input type="checkbox" class="efItem" data-id="${o.id}" data-cod="${escapeHtml(String(o.codigoVia||viaTxt(o)||'').toUpperCase().replace(/[^A-Z0-9]/g,''))}"><span style="font-family:var(--mono);font-weight:700;">${escapeHtml(viaTxt(o)||'—')}</span><b>${escapeHtml(o.cliente||'')}</b></label>`).join('')}
-    </div>
-    <div class="modal-actions">
-      <button class="btn btn-ghost" id="efCancel">Cancelar</button>
-      <button class="btn btn-accent" id="efEnviar" disabled>${ico('ferramenta')} ENVIAR</button>
-    </div>`);
-  const itens = ()=>[...document.querySelectorAll('.efItem')];
-  const atualiza = ()=>{ const n = itens().filter(i=>i.checked).length; document.getElementById('efQtd').textContent = n; document.getElementById('efEnviar').disabled = n===0; };
-  itens().forEach(i=>i.addEventListener('change', atualiza));
-  ligarLeitorLote(document.getElementById('efLeitor'), itens, atualiza);
-  document.getElementById('efCancel').addEventListener('click', closeModal);
-  document.getElementById('efEnviar').addEventListener('click', async ()=>{
-    const ids = itens().filter(i=>i.checked).map(i=>i.dataset.id);
-    if(!ids.length) return;
-    { const trT = ids.map(id=> bloqueioTrocaItemOnline(orders.find(x=>x.id===id), 'enviado_fabrica')).find(Boolean); if(trT){ showToast(trT); return; } }   // R-191
-    const btn = document.getElementById('efEnviar'); btn.disabled = true;
-    let n = 0;
-    ids.forEach(id=>{ const o = orders.find(x=>x.id===id); if(o && o.status==='aguardando'){ o.status = 'enviado_fabrica'; o.statusEm = Date.now(); sincronizarLocalPorStatus(o); n++; } });
-    try{ await saveOrders(); }catch(e){ console.error(e); showToast('Não foi possível salvar. Tente de novo.'); btn.disabled = false; return; }
-    closeModal();
-    showToast(n + (n===1 ? ' pedido enviado' : ' pedidos enviados') + ' para a fábrica.');
-    if(aoConcluir) aoConcluir();
+    <div class="muted" style="margin:6px 0;"><b><span id="efQtd">0</span></b> enviada(s) nesta bipagem · faltam <b><span id="efFalta">${viasParaEnviarFabrica(filtroLoja).length}</span></b></div>
+    <div id="efLog" style="max-height:45vh;overflow:auto;border:1px solid var(--line);border-radius:10px;min-height:44px;"></div>
+    <div class="modal-actions"><button class="btn btn-accent" id="efConcluir">Concluir</button></div>`);
+  const leitor = document.getElementById('efLeitor'); let enviadas = 0, ocupado = false;
+  const log = (cod, ok, msg, o)=>{
+    showToast(msg);
+    const box = document.getElementById('efLog');
+    if(box) box.insertAdjacentHTML('afterbegin', `<div class="efLinha" data-ok="${ok?1:0}" style="display:flex;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);${ok?'background:var(--ok-soft);':''}"><b style="font-family:var(--mono);min-width:84px;">${escapeHtml(cod)}</b><span style="flex:1;">${ok ? escapeHtml((o && o.cliente)||'') : escapeHtml(msg)}</span><span style="font-weight:700;">${ok?'✓ ENVIADA':'✕'}</span></div>`);
+    const q = document.getElementById('efQtd'); if(q) q.textContent = enviadas;
+    const fa = document.getElementById('efFalta'); if(fa) fa.textContent = viasParaEnviarFabrica(filtroLoja).length;
+  };
+  const processar = async ()=>{
+    if(ocupado) return;
+    const cod = chave(leitor.value); leitor.value = '';
+    if(!cod) return;
+    ocupado = true;
+    try{
+      const o = orders.find(x=> x && chave(x.codigoVia||viaTxt(x)||'')===cod);
+      if(!o){ log(cod, false, 'A via ' + cod + ' não foi encontrada.'); return; }
+      if(filtroLoja && o.lojaId !== filtroLoja){ log(cod, false, 'A via ' + cod + ' é de outra loja (' + String(nomeLojaOrder(o)||'').toUpperCase() + ').'); return; }
+      if(o.status !== 'aguardando'){ log(cod, false, o.status==='enviado_fabrica' ? 'A via ' + cod + ' já foi enviada para a fábrica.' : 'A via ' + cod + ' está ' + statusLabel(o.status) + ' e não vai para a fábrica por aqui.'); return; }
+      const trava = bloqueioAutorizacao(o, 'enviado_fabrica') || bloqueioTrocaItemOnline(o, 'enviado_fabrica') || (podeMudarStatus('aguardando', 'enviado_fabrica') ? '' : motivoSemMudarStatus('aguardando', 'enviado_fabrica'));
+      if(trava){ log(cod, false, trava); return; }
+      o.status = 'enviado_fabrica'; o.statusEm = Date.now(); o.enviadoFabricaEm = Date.now(); o.enviadoFabricaPor = (currentUser && currentUser.nome) || ''; sincronizarLocalPorStatus(o);
+      addHistorico(o, 'Status: ' + statusLabel('aguardando') + ' → ' + statusLabel('enviado_fabrica') + ' (leitor da loja)');
+      try{ await saveOrders(); }catch(e){ console.error(e); o.status = 'aguardando'; delete o.enviadoFabricaEm; delete o.enviadoFabricaPor; log(cod, false, 'Não foi possível salvar a via ' + cod + '. Leia de novo.'); return; }
+      enviadas++; log(cod, true, 'Via ' + cod + ' → ' + statusLabel('enviado_fabrica') + '.', o);
+      if(aoConcluir) try{ aoConcluir(); }catch(x){}
+    } finally { ocupado = false; try{ leitor.focus(); }catch(x){} }
+  };
+  leitor.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); processar(); } });
+  if(window.Leitor) Leitor.ligar(leitor, processar);
+  document.getElementById('efConcluir').addEventListener('click', ()=>{
+    const ficaram = viasParaEnviarFabrica(filtroLoja).sort((a,b)=> (a.criadoEm||0)-(b.criadoEm||0));
+    if(!enviadas && !ficaram.length){ closeModal(); if(aoConcluir) aoConcluir(); return; }
+    openModal(`
+      <h3>ENVIO PARA A FÁBRICA</h3>
+      <p class="muted"><b id="efResN">${enviadas}</b> ${enviadas===1?'via enviada':'vias enviadas'} nesta bipagem.</p>
+      ${ficaram.length ? `<div class="av-os av-sempag" id="efFicaram"><div class="av-os-t">${ico('alerta',16)} Vias que não foram para a fábrica <span class="av-os-n">${ficaram.length}</span></div><div class="av-os-sub">Estão APROVADAS e não foram lidas. Elas ficam no aviso até serem enviadas.</div><div class="av-sp-lista">${ficaram.map(o=>`<div class="av-sp-linha"><span class="via">${escapeHtml(viaTxt(o)||'—')}</span><span class="av-sp-cli"><b>${escapeHtml(o.cliente||'Sem cliente')}</b><small>${escapeHtml([o.vendedora, haQuantoTempo(o.criadoEm)].filter(Boolean).join(' · '))}</small></span></div>`).join('')}</div></div>` : `<p class="muted" id="efTudoFoi">Nenhuma via aprovada ficou para trás.</p>`}
+      <div class="modal-actions"><button class="btn btn-accent" id="efResFechar">Fechar</button></div>`);
+    document.getElementById('efResFechar').addEventListener('click', ()=>{ closeModal(); if(aoConcluir) aoConcluir(); });
   });
+  setTimeout(()=>{ try{ leitor.focus(); }catch(e){} }, 80);
 }
 /** Lote: vias LIBERADAS PELA FÁBRICA que voltaram da fábrica → PRONTO na loja.
  *  O leitor de código marca via por via, conferindo o que realmente veio na caixa. */

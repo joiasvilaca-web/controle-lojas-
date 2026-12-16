@@ -148,16 +148,6 @@
       });
       nos.push(rn);
     }
-    /* compre on line */
-    var cats = (c.categorias || []).filter(function(x){ return x.ligada !== false; });
-    if(cats.length){
-      var fo = h('div', { class:'fotos' });
-      cats.forEach(function(x){
-        var a = h('a', { class:'ft tap serif' }, [h('span', { class:'foto f-' + x.imagem, role:'img', 'aria-label':x.nome }), h('span', { text:x.nome })]);
-        fo.appendChild(link(a, '#/cat/' + encodeURIComponent(x.id), 'cat-' + x.id));
-      });
-      nos.push(h('section', { class:'sec', id:'compre' }, [h('h2', { class:'serif h2', text:'Compre On Line' }), fo]));
-    }
     /* cinco botões */
     var live = c.live || {}, aoVivo = live.estado === 'ao_vivo';
     var grid = h('div', { class:'btns' });
@@ -173,6 +163,11 @@
     b5('lojas', false, bo('lojas'), 'Nossas lojas', 'Endereços, horários e avaliações', '#/lojas');
     b5('reforma', false, bo('reforma'), 'Reforma Joias', 'Joias reformadas e recuperadas · ouro 18k', '#/reforma');
     nos.push(grid);
+    /* produtos (16/12, Felipe): sem cartões de categoria — as peças vêm soltas, sem ordem, só com um filtro de tipo */
+    var tipos = h('div', { class:'tipos', role:'group', 'aria-label':'Filtrar por tipo' }), gradeP = h('div', { class:'grade' }, [h('div', { class:'msgc', text:'Carregando as joias…' })]);
+    var secP = h('section', { class:'sec', id:'compre' }, [h('h2', { class:'serif h2', text:'Compre On Line' }), tipos, gradeP]);
+    nos.push(secP);
+    produtosHome(tipos, gradeP, secP);
     /* rodapé (tablet/site) */
     var lj = (c.lojas || []).filter(function(l){ return l.ligada !== false; });
     var rod = h('footer', { class:'rod' }, [h('div', { class:'rgrid' }, [
@@ -183,6 +178,36 @@
     nos.push(rod);
     raiz.replaceChildren.apply(raiz, [h('div', { html:DEFS, style:'position:absolute;width:0;height:0' })].concat(nos));
     /* o app mostra a lista de lojas e a live; o site também (rodapé) */
+  }
+
+  /* peças soltas da tela inicial: uma leitura só, embaralhadas; o filtro de tipo é feito aqui mesmo */
+  var PECAS = null;
+  function cartaoPeca(p){
+    var f = seguro(p.foto);
+    return h('div', { class:'prod' }, [
+      h('a', { class:'pf tap', href:'/loja?p=' + encodeURIComponent(p.slug), 'aria-label':p.nome }, [f ? h('img', { src:f, alt:p.nome, loading:'lazy' }) : h('span', { class:'sf', text:'◆' })]),
+      h('a', { class:'pi', href:'/loja?p=' + encodeURIComponent(p.slug), style:'text-decoration:none;color:inherit;display:block' }, [h('div', { class:'pn', text:p.nome }),
+        h('div', { class:'pp' }, [p.precoDe ? h('s', { text:brl(p.precoDe) }) : null, brl(p.preco)]),
+        p.parcela ? h('div', { class:'sub', text:'ou ' + p.parcela.n + 'x de ' + brl(p.parcela.valor) }) : null])
+    ]);
+  }
+  function produtosHome(tipos, grade, sec){
+    function pintar(){
+      var d = PECAS, tipo = produtosHome.tipo || '';
+      if(!d || !d.produtos.length){ sec.style.display = 'none'; return; }
+      sec.style.display = '';
+      var cats = d.categorias.filter(function(c){ return d.produtos.some(function(p){ return p.categoriaSlug === c.slug; }); });
+      if(tipo && !cats.some(function(c){ return c.slug === tipo; })) tipo = produtosHome.tipo = '';
+      tipos.replaceChildren.apply(tipos, cats.length > 1 ? [{ nome:'Tudo', slug:'' }].concat(cats).map(function(c){
+        return h('button', { type:'button', class:'tipo tap' + (c.slug === tipo ? ' on' : ''), 'aria-pressed':c.slug === tipo ? 'true' : 'false', text:c.nome, onclick:function(){ produtosHome.tipo = c.slug; pintar(); } }); }) : []);
+      grade.replaceChildren.apply(grade, d.produtos.filter(function(p){ return !tipo || p.categoriaSlug === tipo; }).map(cartaoPeca));
+    }
+    if(PECAS){ pintar(); return; }
+    api('vitrine', { limit:60 }).then(function(r){
+      var ps = (r && !r.error && r.ligada !== false && r.produtos) || [];
+      for(var i = ps.length - 1; i > 0; i--){ var j = Math.floor(Math.random() * (i + 1)), t = ps[i]; ps[i] = ps[j]; ps[j] = t; }   /* soltas, sem ordem */
+      PECAS = { produtos:ps, categorias:(r && r.categorias) || [] }; pintar();
+    }).catch(function(){ sec.style.display = 'none'; });
   }
 
   /* ---------- categoria ---------- */

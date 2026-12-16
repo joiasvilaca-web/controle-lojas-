@@ -1,6 +1,6 @@
 # Plano R-349 — Via de pedido não pode ficar parada na loja (16/12, Felipe)
 
-> **Status: SÓ PLANO. Nada foi alterado no sistema.** Felipe ainda vai acrescentar itens; tudo sai em uma mudança só.
+> **Status: IMPLEMENTADO em 16/12 (REGRAS.md R-349, testes 113 e 278).** Suposições usadas: digitar o código continua valendo; uma vendedora pode enviar a via de outra da mesma loja; vermelho depois de 1 dia.
 
 ## Problema
 A vendedora lança o pedido, não imprime a via da fábrica e a via fica APROVADA na loja, sem ir para a fábrica.

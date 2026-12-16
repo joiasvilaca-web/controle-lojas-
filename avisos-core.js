@@ -40,6 +40,16 @@
     /* R-082: pendência com Ciente some para todos, menos a Fábrica */
     pendenciaResolvida: function(ob){ return !!(ob && ob.ciente===true); },   // 07/12 (R-185): SÓ o Ciente encerra (recado ao cliente não destrava mais; antes R-149 aceitava o recado)
     pendenciaVisivel: function(o, user){ if(o.status!=='pendencia') return false; var ob = obsOficina(o); return (user && user.nivel==='oficina') || !R.pendenciaResolvida(ob); },
+    /* R-349 (16/12): via APROVADA que não foi para a fábrica. Devolve o motivo ('' = não está parada). ult = ultimoEnvioPorLoja(ordens). */
+    ultimoEnvioPorLoja: function(ordens){ var m = {}; (ordens||[]).forEach(function(o){ var t = Number(o && o.enviadoFabricaEm)||0; if(t && o.lojaId && t > (m[o.lojaId]||0)) m[o.lojaId] = t; }); return m; },
+    viaParadaNaLoja: function(o, ult, agora){
+      if(!o || o.status!=='aguardando' || (o.autorizacao && o.autorizacao.status==='pendente')) return '';
+      var c = Number(o.criadoEm)||0, n = new Date(agora || Date.now());
+      if(c && ult && ult[o.lojaId] && c < ult[o.lojaId]) return 'Ficou para trás no último envio para a fábrica';
+      if(c){ var d = new Date(c); if(new Date(d.getFullYear(), d.getMonth(), d.getDate()) < new Date(n.getFullYear(), n.getMonth(), n.getDate())) return 'Lançada em ' + d.toLocaleDateString('pt-BR') + ' e ainda não enviada'; }
+      if(o.viaFabricaFalhou && !o.viaFabricaImpressaEm) return 'A via da fábrica não foi impressa';
+      return '';
+    },
     osVencida: function(o, hj){ return o.status==='aguardando' && !!o.data && o.data < (hj||hoje()); },
     orcAberto: function(o){ return STATUS_ORC_FECHADOS.indexOf(o.status) < 0 && !o.rascunho && !o.convertidoEm; },
     orcVencido: function(o, hj){ return !!o.validade && o.validade < (hj||hoje()); },
@@ -118,6 +128,7 @@
     var r = await Promise.all([ ler('ordens_servico'), ler('orcamentos'), ler('dp_funcionarios') ]);
     var ordens = r[0], orcs = r[1], fichas = r[2];
 
+    var ultEnvio = R.ultimoEnvioPorLoja(ordens);   // R-349
     // ---------- CAIXA › Pedido ----------
     (ordens||[]).filter(function(o){ return vejoVia(o, true); }).forEach(function(o){
       var base = { modulo:'CAIXA', area:'Pedido', icone:'recibo', abrir:{ alvo:'os', registroId:o.id } };
@@ -127,6 +138,8 @@
         var ob = R.obsOficina(o);
         var motivo = ob ? String(ob.descricao||'').replace(/^\[OFICINA\]\s*/,'').trim() : '';
         add(Object.assign({}, base, { id:'os-pend-'+o.id, grupo:'Vias em pendência', nivel:'danger', titulo:via(o), sub: motivo ? 'Fábrica: '+motivo : sub, tag:'pendência', data:o.data||null, rotuloData:'Pendência', ordem:o, obsId: ob ? ob.id : null }));   // 22/11: ordem/obsId → Ciente e recado ao cliente
+      } else if(!oficina && R.viaParadaNaLoja(o, ultEnvio)){   // R-349: nunca para a Fábrica; nada vai para o cliente
+        add(Object.assign({}, base, { id:'os-parada-'+o.id, grupo:'Vias que não foram para a fábrica', nivel: (Date.now() - (Number(o.criadoEm)||Date.now())) > 86400000 ? 'danger' : 'wait', titulo:via(o), sub:R.viaParadaNaLoja(o, ultEnvio)+' · '+sub, tag:'na loja', data:o.data||null, rotuloData:'Na loja' }));
       } else if(R.osVencida(o, hj)){
         add(Object.assign({}, base, { id:'os-venc-'+o.id, grupo:'Vencidos ainda na fábrica', nivel:'danger', titulo:via(o), sub:sub+' · entrega prevista '+fmt(o.data), tag:plural(diasDesde(o.data),'dia','dias')+' de atraso', data:o.data, rotuloData:'Atrasado' }));
       }   // 29/11: "Prontos sem retirada" não aparece mais na Agenda para ninguém

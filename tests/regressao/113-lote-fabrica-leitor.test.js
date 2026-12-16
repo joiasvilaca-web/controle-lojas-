@@ -6,24 +6,28 @@ const prep = async (p, de, para) => p.evaluate(({ de, para }) => {
   return orders.slice(0, 3).map(o => o.codigoVia);
 }, { de, para });
 module.exports = { casos: [
-  { nome: 'Enviar para fábrica: nada vem marcado, sem "Marcar todos"; o leitor marca; só as marcadas mudam', bug: 'vendedora enviava tudo de uma vez sem conferir', rodar: async ({ t, abrir }) => {
+  /* 16/12 (Felipe, R-349): o ENVIAR mudou — não tem mais lista para marcar: leu o código, a via vai na hora; ao concluir, mostra as que ficaram.
+     (O caso antigo conferia a lista com caixinhas da R-169; a regra do Felipe trocou só o Enviar. O Receber, abaixo, segue igual.) */
+  { nome: 'Enviar para fábrica (R-349): sem lista; o código lido envia na hora; Concluir mostra as vias que ficaram para trás', bug: 'vendedora escolhia na lista o que mandar e a via não lida ficava parada na loja sem ninguém saber', rodar: async ({ t, abrir }) => {
     const p = await abrir('painel-ordens.html'); await p.waitForTimeout(500);
     const cods = await prep(p, 'aguardando'); await p.waitForTimeout(400);
+    t.igual(await p.locator('#contEnviarFab').innerText(), '3', 'bolinha do botão mostra 3 vias para enviar');
     await p.locator('#btnEnviarFabrica').click(); await p.waitForTimeout(400);
-    t.igual(await p.locator('#efTodos').count(), 0, 'sem "Marcar todos"');
-    t.igual(await p.locator('.efItem').count(), 3, 'lista as 3 vias aprovadas');
-    t.igual(await p.locator('.efItem:checked').count(), 0, 'nenhuma vem marcada');
-    t.igual(await p.locator('#efEnviar:disabled').count(), 1, 'ENVIAR travado enquanto nada está marcado');
+    t.igual(await p.locator('.efItem').count(), 0, 'sem lista para marcar'); t.igual(await p.locator('#efEnviar').count(), 0, 'sem botão ENVIAR');
     t.igual(await p.locator('#efLeitor:visible').count(), 1, 'campo do leitor à vista');
-    await p.locator('#efLeitor').fill(cods[0]); await p.locator('#efLeitor').press('Enter'); await p.waitForTimeout(200);
-    t.igual(await p.locator('.efItem:checked').count(), 1, 'ler o código marca a via');
-    await p.locator('#efLeitor').fill('XXX999'); await p.locator('#efLeitor').press('Enter'); await p.waitForTimeout(200);
-    t.igual(await p.locator('.efItem:checked').count(), 1, 'código que não está na lista não marca nada');
-    await p.locator('.efItem').nth(2).check(); await p.waitForTimeout(100);
-    t.igual(await p.locator('#efQtd').innerText(), '2', 'contador mostra 2 de 3');
-    await p.locator('#efEnviar').click(); await p.waitForTimeout(800);
-    const st = await p.evaluate(() => orders.slice(0, 3).map(o => o.status));
-    t.igual(JSON.stringify(st), JSON.stringify(['enviado_fabrica', 'aguardando', 'enviado_fabrica']), 'só as marcadas foram enviadas');
+    await p.locator('#efLeitor').fill(cods[0]); await p.locator('#efLeitor').press('Enter'); await p.waitForTimeout(500);
+    t.igual(await p.evaluate(() => orders[0].status), 'enviado_fabrica', 'ler o código envia na hora');
+    t.ok(await p.evaluate(() => orders[0].enviadoFabricaEm > 0 && /leitor da loja/.test(orders[0].historico.slice(-1)[0].acao)), 'fica registrado quem enviou e quando');
+    await p.locator('#efLeitor').fill('XXX999'); await p.locator('#efLeitor').press('Enter'); await p.waitForTimeout(300);
+    await p.locator('#efLeitor').fill(cods[0]); await p.locator('#efLeitor').press('Enter'); await p.waitForTimeout(300);
+    t.igual(await p.locator('#efQtd').innerText(), '1', 'código inexistente ou repetido não conta'); t.igual(await p.locator('#efFalta').innerText(), '2', 'mostra quantas faltam');
+    await p.evaluate(() => { orders[1].autorizacao = { status: 'pendente' }; }); await p.locator('#efLeitor').fill(cods[1]); await p.locator('#efLeitor').press('Enter'); await p.waitForTimeout(300);
+    t.igual(await p.evaluate(() => orders[1].status), 'aguardando', 'via esperando liberação da Fábrica não vai');
+    await p.locator('#efConcluir').click(); await p.waitForTimeout(400);
+    t.igual(await p.locator('#efResN').innerText(), '1', 'resumo: 1 enviada');
+    t.ok(new RegExp(cods[2]).test(await p.locator('#efFicaram').innerText()), 'resumo lista a via que ficou para trás'); t.ok(!new RegExp(cods[1] + '\\b').test(await p.locator('#efFicaram').innerText()), 'via travada por liberação não entra');
+    await p.locator('#efResFechar').click(); await p.waitForTimeout(400);
+    t.igual(await p.locator('#contEnviarFab').innerText(), '1', 'bolinha atualizada');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
   { nome: 'Receber da fábrica: sem "Marcar todas"; leitor marca via por via; só as marcadas voltam', bug: 'receber da fábrica sem conferir a caixa', rodar: async ({ t, abrir }) => {
