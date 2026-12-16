@@ -137,17 +137,18 @@
     + '.pc-b{min-height:38px;border-radius:8px;border:1px solid #8a98a5;background:#fff;color:#1b1b1b;font-weight:700;padding:0 12px;cursor:pointer;} .pc-b.pri{background:#9b1c1c;border-color:#9b1c1c;color:#fff;} .pc-b:disabled{opacity:.6;}'
     + '.pc-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center;} .pc-box textarea{width:100%;min-height:74px;margin-top:6px;border:1px solid #c9a0a0;border-radius:8px;padding:8px;font:inherit;box-sizing:border-box;}'
     + '.pc-sub{font-size:12.5px;color:var(--ink-faint,#666);} .pc-rod{display:flex;justify-content:space-between;gap:8px;margin-top:10px;flex-wrap:wrap;} .pc-rod>div{display:flex;gap:8px;flex-wrap:wrap;}'
-    + '.pc-motivo{margin:6px 0 2px;padding:6px 8px;border-radius:8px;background:#fff0e0;color:#8a4b00;}';
+    + '.pc-click{cursor:pointer;}.pc-click:hover{outline:2px solid #8a1538;}.pc-motivo{margin:6px 0 2px;padding:6px 8px;border-radius:8px;background:#fff0e0;color:#8a4b00;}';
   function css(){ if(document.getElementById('pcCss')) return; var s = document.createElement('style'); s.id = 'pcCss'; s.textContent = CSS; document.head.appendChild(s); }
   function fechar(){ var o = document.getElementById('pcOv'); if(o) o.remove(); }
 
   function topo(e, status){ return '<div class="pc-top"><span class="pc-via">' + esc(e.via) + '</span><b>' + esc(e.cliente || '') + '</b><span class="pc-st">' + esc(STATUS[status] || status || '') + '</span><span class="pc-sub">' + esc((e.tabela === 'vendas_pdv' ? 'Venda · ' : 'Pedido · ') + (LOJAS[e.lojaId] || e.lojaId || '')) + '</span></div>'; }
   function cardLista(x){
     var e = x.e, a = x.a;
-    var html = '<div class="pc-card">' + topo(e, a.status || e.status);
+    var ehNota = e.tipo === 'nota_sem_numero' && a.etapa === 'corrigir';
+    var html = '<div class="pc-card' + (a.etapa === 'corrigir' ? ' pc-click' : '') + '"' + (ehNota ? ' data-nota="' + esc(e.id) + '|' + esc(e.tabela || 'ordens_servico') + '"' : (a.etapa === 'corrigir' ? ' data-cardir="' + esc(e.id) + '|' + esc(e.tabela || 'ordens_servico') + '"' : '')) + '>' + topo(e, a.status || e.status);
     if(a.etapa === 'corrigir'){
       html += '<ul class="pc-err">' + a.problemas.map(function(t){ return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>';
-      if(e.tipo === 'nota_sem_numero') html += '<div class="pc-sub" style="margin-top:4px;">Abra a venda e informe o número da nota fiscal emitida.</div>';
+      if(e.tipo === 'nota_sem_numero') html += '<div class="pc-sub" style="margin-top:4px;">Toque na linha para digitar o número da nota fiscal emitida.</div>';
       else if(e.tipo === 'pago_a_mais') html += '<div class="pc-sub" style="margin-top:4px;">Abra a via, acerte o valor dos itens ou os pagamentos. Depois explique ao ' + CHEFE + ' o que aconteceu.</div>';
       else html += '<div class="pc-sub" style="margin-top:4px;">Não cobrou: marque CORTESIA ou GARANTIA no item. Cobrou: lance o valor e o pagamento. Sem item: lance o item feito.</div>';
       if(e.entregue) html += '<div class="pc-alr">Esta via já foi ENTREGUE. O cliente pode ter levado a peça sem pagar — depois de corrigir, você vai ter que explicar ao ' + CHEFE + '.</div>';
@@ -177,16 +178,36 @@
   /* 08/12 (R-197): nota fiscal marcada "Sim" sem número, de dia anterior — trava até informar o número */
   function cardNota(x){
     var p = Object.assign({ id:x.id }, x.p);
-    return '<div class="pc-card">' + topo({ via:p.codigoVia, cliente:p.cliente, lojaId:p.lojaId, tabela:x.tabela }, p.status)
-      + '<div class="pc-motivo"><b>Nota fiscal marcada "Sim" e sem o número da nota.</b></div>'
-      + '<div class="pc-sub">Abra a via, informe o número da nota fiscal emitida e salve. Você fica bloqueada até informar.</div>'
-      + '<div class="pc-acoes"><button type="button" class="pc-b" data-ir="' + esc(x.id) + '" data-tab="' + esc(x.tabela || 'ordens_servico') + '">Ir para a via</button></div></div>';
+    return '<div class="pc-card pc-click" data-nota="' + esc(x.id) + '|' + esc(x.tabela || 'ordens_servico') + '" role="button" tabindex="0" title="Toque para informar o número da nota">' + topo({ via:p.codigoVia, cliente:p.cliente, lojaId:p.lojaId, tabela:x.tabela }, p.status)
+      + '<div class="pc-motivo"><b>Nota fiscal marcada "Sim" e sem o número da nota.</b> Toque aqui para digitar o número.</div>'
+      + '<div class="pc-acoes"><button type="button" class="pc-b" data-ir="' + esc(x.id) + '" data-tab="' + esc(x.tabela || 'ordens_servico') + '">Abrir via inteira</button></div></div>';
+  }
+  /* R-362: popup só para digitar o nº da nota (Salvar / Cancelar); salvando, a via sai da pendência */
+  function popupNota(opts, id, tabela, depois){
+    var ov2 = document.createElement('div'); ov2.className = 'pc-ov'; ov2.id = 'pcNotaOv'; ov2.style.zIndex = '2147483600';
+    ov2.innerHTML = '<div class="pc-box" style="max-width:380px;" role="dialog" aria-modal="true"><h2 style="font-size:18px;">Número da nota fiscal</h2>'
+      + '<input id="pcNotaNum" inputmode="numeric" autocomplete="off" placeholder="Só números" style="width:100%;min-height:44px;font-size:18px;font-weight:700;padding:8px 10px;border:2px solid #8a1538;border-radius:10px;">'
+      + '<div class="pc-rod"><div><button type="button" class="pc-b" id="pcNotaCancel">Cancelar</button></div><div><button type="button" class="pc-b pri" id="pcNotaSalvar">Salvar</button></div></div></div>';
+    document.body.appendChild(ov2);
+    var inp = document.getElementById('pcNotaNum'); setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 60);
+    var fechar2 = function(){ ov2.remove(); };
+    document.getElementById('pcNotaCancel').addEventListener('click', fechar2);
+    var salvar = async function(){
+      var n = String(inp.value || '').replace(/\D/g, '');
+      if(!n){ alert('Digite só os números da nota.'); inp.focus(); return; }
+      var b = document.getElementById('pcNotaSalvar'); b.disabled = true;
+      var r = await API.chamar(opts.user, { op:'notaNumero', tabela:tabela, id:id, numero:n });
+      if(!r || !r.ok){ b.disabled = false; alert((r && r.error) || 'Não foi possível salvar. Confira a internet e tente de novo.'); return; }
+      fechar2(); depois();
+    };
+    document.getElementById('pcNotaSalvar').addEventListener('click', salvar);
+    inp.addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); salvar(); } });
   }
 
   function cardEncaixe(x){
     var p = Object.assign({ id:x.id }, x.p), a = p.autorizacao || {}, d = new Date(x.desde);
     var desde = ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2);
-    return '<div class="pc-card">' + topo({ via:p.codigoVia, cliente:p.cliente, lojaId:p.lojaId }, p.status)
+    return '<div class="pc-card pc-click" data-cardir="' + esc(x.id) + '|ordens_servico">' + topo({ via:p.codigoVia, cliente:p.cliente, lojaId:p.lojaId }, p.status)
       + '<div class="pc-motivo"><b>Encaixe pedido em ' + desde + ' e a Fábrica ainda não respondeu.</b>' + (a.motivo ? ' Motivo: ' + esc(a.motivo) : '') + '</div>'
       + '<div class="pc-sub">A via é sua: cobre a Fábrica (ligue, vá até lá) para liberar ou recusar o encaixe. Você fica bloqueada até a Fábrica responder.</div>'
       + '<div class="pc-acoes"><button type="button" class="pc-b" data-ir="' + esc(x.id) + '" data-tab="ordens_servico">Ir para a via</button></div></div>';
@@ -219,7 +240,9 @@
       fechar();
       alert('Liberado 1 lançamento. O ' + CHEFE + ' foi avisado. Lance a via agora e volte para resolver as pendências.');
     });
-    ov.querySelectorAll('[data-ir]').forEach(function(b){ b.addEventListener('click', function(){ fechar(); try{ opts.abrirVia(b.dataset.ir, b.dataset.tab === 'vendas_pdv' ? 'venda' : 'pedido'); }catch(e){ console.error(e); } }); });
+    ov.querySelectorAll('[data-ir]').forEach(function(b){ b.addEventListener('click', function(ev){ ev.stopPropagation(); fechar(); try{ opts.abrirVia(b.dataset.ir, b.dataset.tab === 'vendas_pdv' ? 'venda' : 'pedido'); }catch(e){ console.error(e); } }); });
+    ov.querySelectorAll('[data-nota]').forEach(function(c){ var abrir = function(){ var k = c.dataset.nota.split('|'); popupNota(opts, k[0], k[1], refazer); }; c.addEventListener('click', abrir); c.addEventListener('keydown', function(e){ if(e.key === 'Enter') abrir(); }); });
+    ov.querySelectorAll('[data-cardir]').forEach(function(c){ c.addEventListener('click', function(ev){ if(ev.target.closest('button,textarea,input,a')) return; var k = c.dataset.cardir.split('|'); fechar(); try{ opts.abrirVia(k[0], k[1] === 'vendas_pdv' ? 'venda' : 'pedido'); }catch(e){ console.error(e); } }); });
     ov.querySelectorAll('[data-enviar]').forEach(function(b){ b.addEventListener('click', async function(){
       var x = st.lista.filter(function(y){ return y.e.id === b.dataset.enviar; })[0];
       var ta = ov.querySelector('[data-just="' + b.dataset.enviar + '"]');

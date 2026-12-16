@@ -34,18 +34,19 @@ module.exports = { casos: [
     t.igual(await p.locator('#bolsEnviarFab .bol-loja').count(), 0, 'vendedora: sem bolinha de loja');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
-  { nome: 'Receber da fábrica: sem "Marcar todas"; leitor marca via por via; só as marcadas voltam', bug: 'receber da fábrica sem conferir a caixa', rodar: async ({ t, abrir }) => {
+  /* 16/12 (Felipe, R-362): o RECEBER ficou igual ao ENVIAR — leitor/digitado + duas colunas (para receber × bipadas); sem caixinhas, sem botão RECEBER. */
+  { nome: 'Receber da fábrica (R-362): duas colunas; o código lido recebe na hora e a via passa para a coluna das bipadas', bug: 'receber da fábrica sem conferir a caixa', rodar: async ({ t, abrir }) => {
     const p = await abrir('painel-ordens.html'); await p.waitForTimeout(500);
     const cods = await prep(p, 'oficina_pronto'); await p.waitForTimeout(400);
     await p.locator('#btnReceberFabrica').click(); await p.waitForTimeout(400);
-    t.igual(await p.locator('#rfTodos').count(), 0, 'sem "Marcar todas"');
-    t.igual(await p.locator('.rfItem:checked').count(), 0, 'nenhuma vem marcada');
-    t.igual(await p.locator('#rfReceber:disabled').count(), 1, 'RECEBER travado enquanto nada está marcado');
-    await p.locator('#rfLeitor').fill(cods[1]); await p.locator('#rfLeitor').press('Enter'); await p.waitForTimeout(200);
-    t.igual(await p.locator('.rfItem:checked').count(), 1, 'ler o código marca a via');
-    await p.locator('#rfReceber').click(); await p.waitForTimeout(800);
+    t.igual(await p.locator('.rfItem').count(), 0, 'sem caixinha para marcar'); t.igual(await p.locator('#rfReceber').count(), 0, 'sem botão RECEBER');
+    t.igual(await p.locator('#rfFalta').innerText(), '3', 'coluna "para receber" com as 3 vias');
+    await p.locator('#rfLeitor').fill(cods[1]); await p.locator('#rfLeitor').press('Enter'); await p.waitForTimeout(500);
     const st = await p.evaluate(() => orders.slice(0, 3).map(o => o.status));
-    t.igual(JSON.stringify(st), JSON.stringify(['oficina_pronto', 'pronto', 'oficina_pronto']), 'só a lida virou PRONTO');
+    t.igual(JSON.stringify(st), JSON.stringify(['oficina_pronto', 'pronto', 'oficina_pronto']), 'só a lida virou PRONTO, na hora');
+    t.igual(await p.locator('#rfQtd').innerText(), '1', 'coluna das bipadas com 1'); t.igual(await p.locator('#rfFalta').innerText(), '2', 'a via saiu da coluna "para receber"');
+    await p.locator('#rfLeitor').fill(cods[1]); await p.locator('#rfLeitor').press('Enter'); await p.waitForTimeout(300);
+    t.igual(await p.locator('#rfQtd').innerText(), '1', 'código repetido não conta de novo');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
 ] };

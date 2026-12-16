@@ -780,3 +780,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 16/12 (Felipe) R-361: cartão CANCELAMENTO movido do ADM para o PDV; removidos Cancelar/Excluir/Devolver item de dentro das vias (Pedido, Venda, Orçamento). Testes 76, 86, 110, 279 ajustados.
 
 - 16/12 — R-043: cashback usado quita o "A receber" (vendas.html, painel-ordens.html, dashboard.html; teste 27). Só no TESTE.
+- 16/12 (Felipe) R-362/R-363: Enviar e Receber da fábrica em duas colunas; pendência de nota em popup (pendencias-api op notaNumero); assistência técnica de relógio (PRD008349/PRD008350) com terceirizado por marca. Testes 113, 118 ajustados; 280 novo.

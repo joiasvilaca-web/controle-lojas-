@@ -46,10 +46,12 @@ module.exports = { casos: [
     }); await p.waitForTimeout(400);
     await p.locator('#btnReceberFabrica').click(); await p.waitForTimeout(400);
     await p.locator('#rfLeitor').fill(cod); await p.locator('#rfLeitor').press('Enter'); await p.waitForTimeout(300);
-    t.igual(await p.locator('.rfPesos:visible input').count(), 1, 'ao marcar a via, pede o peso de cada item');
-    await p.locator('#rfReceber').click(); await p.waitForTimeout(300);
+    // 16/12 (R-362): o Receber não tem mais lista com caixinhas — ao bipar, abre a conferência do peso (mesma regra R-175)
+    t.igual(await p.locator('#blPesoBox:visible input').count(), 1, 'ao bipar a via, pede o peso de cada item');
+    await p.locator('#blPesoCancel').click(); await p.waitForTimeout(300);
     t.igual(await p.evaluate(() => orders[0].status), 'oficina_pronto', 'sem o peso conferido não recebe');
-    await p.locator('.rfPesos input').fill('1.90'); await p.locator('#rfReceber').click(); await p.waitForTimeout(800);
+    await p.locator('#rfLeitor').fill(cod); await p.locator('#rfLeitor').press('Enter'); await p.waitForTimeout(300);
+    await p.locator('#blPesoBox input').fill('1.90'); await p.locator('#blPesoOk').click(); await p.waitForTimeout(800);
     const o = await p.evaluate(() => ({ st: orders[0].status, L: orders[0].itens[0].pesoLoja, obs: (orders[0].observacoes || []).map(x => x.descricao + '|' + (x.notificarPara || []).join(',')) }));
     t.igual(o.st, 'pronto', 'com o peso conferido, vira PRONTO');
     t.igual(o.L, 1.9, 'peso conferido na loja gravado na via (o da Fábrica continua valendo)');

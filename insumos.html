@@ -325,15 +325,20 @@ try{ if(window.matchMedia('(max-width:760px)').matches){ document.getElementById
 /* 01/12 (R-144): a ORDEM DE PRODUÇÃO (OP-001…) aparece aqui como uma via. Ela mora na função producao-oficina; o resto (insumos, saldos, movimentos) segue no insumos-api. */
 const OP_URL = SUPABASE_URL + "/functions/v1/producao-oficina";
 const ehViaOP = (op, p) => (op==='viaAtualizar' && /^op_/.test(String(p.id||''))) || (op==='consumoVia' && /^op_/.test(String(p.osId||''))) || (op==='via' && (/^op_/.test(String(p.id||'')) || /^OP-?\d+$/i.test(String(p.codigo||'').trim())));
+/** R-363 (16/12): assistência técnica de relógio (serviços PRD008349/PRD008350) não passa pela Fábrica — a Fábrica não vê essas vias. */
+function ehViaAssistencia(v){ return !!v && (v.itens||[]).some(i=> /SERVI[ÇC]O REL[ÓO]GIO/i.test(String(i.descricao||''))); }
 async function api(op, params){
   params = params || {};
   if(ehViaOP(op, params)) return apiEm(OP_URL, { via:'via', viaAtualizar:'atualizar', consumoVia:'baixa' }[op], params);
   if(op === 'vias'){
     const r = await apiEm(API_URL, 'vias', params);
     try{ const o = await apiEm(OP_URL, 'vias', params); r.vias = (r.vias||[]).concat(o.vias||[]); }catch(e){}   // sem acesso à ordem de produção = só as vias
+    r.vias = (r.vias||[]).filter(v=> !ehViaAssistencia(v));   // R-363
     return r;
   }
-  return apiEm(API_URL, op, params);
+  const rr = await apiEm(API_URL, op, params);
+  if(op === 'via' && rr && ehViaAssistencia(rr.via)) throw new Error('Esta via é assistência técnica de relógio: não passa pela Fábrica.');   // R-363
+  return rr;
 }
 async function apiEm(url, op, params){
   const res = await fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ op, params: params||{}, senha: __senha }) });

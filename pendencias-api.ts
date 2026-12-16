@@ -1,12 +1,4 @@
-// pendencias-api v3 (08/12/2026, Felipe — REGRAS.md R-171/R-172/R-185/R-197). Pendências obrigatórias de quem lançou a via.
-// Ops (POST { senha, op, ... }):
-//   minhas        → { vias:[{e, p}], pendOficina:[{id, p}], pendEncaixe:[{id, p, desde}], pendNota:[{id, tabela, p}], urg:{ usadas, restantes, ativa } }   (lista fixa + pendências da Fábrica sem Ciente + encaixe sem resposta da Fábrica de dia anterior)
-//   urgencia      → libera 1 lançamento de urgência (máx. 2 por dia); fica registrado para a diretoria
-//   consumir      → usa a liberação ativa (chamado ao salvar a venda/pedido)
-//   ciente {id, obId}            → ciente na observação da Oficina
-//   recado {id, obId, recado}    → grava o recado enviado ao cliente
-//   explicar {tabela, id, texto, acoes, alertas, antes} → explicação ao Vilaça (correcaoR171)
-//   diretoria     → tudo (lista fixa com as vias de hoje, urgências) — só diretoria
+// pendencias-api v4 (16/12/2026, Felipe — REGRAS.md R-171/R-172/R-185/R-197/R-362). Pendências obrigatórias de quem lançou a via. v4: op notaNumero.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 
@@ -143,6 +135,23 @@ Deno.serve(async (req: Request) => {
       if (op === "ciente") { if (!ob.ciente) { ob.ciente = true; ob.cienteNome = nome; ob.cienteEm = Date.now(); } }
       else { if (b.recado) ob.recado = b.recado; }
       const { error } = await admin.from("ordens_servico").upsert({ id: row.id, payload: p, updated_at: new Date().toISOString() });
+      if (error) throw error;
+      return json({ ok: true });
+    }
+
+    if (op === "notaNumero") {   // R-362: popup da pendência grava só o nº da nota
+      const t = TABELAS.includes(b.tabela) ? b.tabela : "ordens_servico";
+      const numero = String(b.numero || "").replace(/\D/g, "").slice(0, 20);
+      if (!numero) return json({ ok: false, error: "Informe só números." });
+      const { data: row } = await admin.from(t).select("id,payload").eq("id", String(b.id || "")).maybeSingle();
+      if (!row) return json({ ok: false, error: "via não encontrada" });
+      const p: any = row.payload;
+      if (!minha(p.vendedoraId) && !gestao) return json({ ok: false, error: "via de outra pessoa" }, 403);
+      if (p.emissaoNota !== "sim") return json({ ok: false, error: "A via não está marcada com nota fiscal." });
+      p.numeroNota = numero;
+      p.historico = Array.isArray(p.historico) ? p.historico : [];
+      p.historico.push({ em: new Date().toISOString(), por: nome, acao: "Nº da nota informado: " + numero + " (pendência)" });
+      const { error } = await admin.from(t).upsert({ id: row.id, payload: p, updated_at: new Date().toISOString() });
       if (error) throw error;
       return json({ ok: true });
     }
