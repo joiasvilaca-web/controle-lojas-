@@ -115,9 +115,9 @@ module.exports = { casos: [
     t.igual(page.errosJs.length, 0, 'sem erro de JavaScript: ' + page.errosJs.join(' | '));
     await page.context().close();
   } },
-  { nome: 'Card do PDV com aviso', rodar: async ({ t }) => {
+  { nome: 'Card do ADM com aviso (era do PDV até 16/12)', rodar: async ({ t }) => {
     const i = ler('index.html');
     t.ok(/titulo:'SERVIÇO ON LINE', desc:'Serviço ou fabricação/.test(i), 'card reorganizado');
-    t.ok(/grupo==='pdvg' && sub==='reforma'\) return __badgeReforma/.test(i) && /resumoAvisos/.test(i), 'card mostra quantos pedidos esperam a loja');
+    t.ok(/grupo==='caixa' && sub==='reforma'\) return __badgeReforma/.test(i) && /resumoAvisos/.test(i), 'card mostra quantos pedidos esperam a loja');
   } },
 ] };
