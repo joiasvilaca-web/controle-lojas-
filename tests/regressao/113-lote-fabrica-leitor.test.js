@@ -11,7 +11,8 @@ module.exports = { casos: [
   { nome: 'Enviar para fábrica (R-349): sem lista; o código lido envia na hora; Concluir mostra as vias que ficaram para trás', bug: 'vendedora escolhia na lista o que mandar e a via não lida ficava parada na loja sem ninguém saber', rodar: async ({ t, abrir }) => {
     const p = await abrir('painel-ordens.html'); await p.waitForTimeout(500);
     const cods = await prep(p, 'aguardando'); await p.waitForTimeout(400);
-    t.igual(await p.locator('#contEnviarFab').innerText(), '3', 'bolinha do botão mostra 3 vias para enviar');
+    // 16/12 (Felipe, R-358): diretoria/gerente/adm veem a LOJA no contador (bolinha por loja); a vendedora só o número (caso abaixo)
+    t.igual(await p.locator('#bolsEnviarFab .bol-loja[data-loja="MC"]').getAttribute('data-n'), '3', 'bolinha da loja no botão mostra 3 vias para enviar');
     await p.locator('#btnEnviarFabrica').click(); await p.waitForTimeout(400);
     t.igual(await p.locator('.efItem').count(), 0, 'sem lista para marcar'); t.igual(await p.locator('#efEnviar').count(), 0, 'sem botão ENVIAR');
     t.igual(await p.locator('#efLeitor:visible').count(), 1, 'campo do leitor à vista');
@@ -27,7 +28,10 @@ module.exports = { casos: [
     t.igual(await p.locator('#efResN').innerText(), '1', 'resumo: 1 enviada');
     t.ok(new RegExp(cods[2]).test(await p.locator('#efFicaram').innerText()), 'resumo lista a via que ficou para trás'); t.ok(!new RegExp(cods[1] + '\\b').test(await p.locator('#efFicaram').innerText()), 'via travada por liberação não entra');
     await p.locator('#efResFechar').click(); await p.waitForTimeout(400);
-    t.igual(await p.locator('#contEnviarFab').innerText(), '1', 'bolinha atualizada');
+    t.igual(await p.locator('#bolsEnviarFab .bol-loja[data-loja="MC"]').getAttribute('data-n'), '1', 'bolinha atualizada');
+    await p.evaluate(() => { currentUser.nivel = 'vendedora'; currentUser.lojas = ['loja_mc']; renderView(); }); await p.waitForTimeout(300);
+    t.igual(await p.locator('#contEnviarFab').innerText(), '1', 'vendedora: só o número, sem a loja (R-358)');
+    t.igual(await p.locator('#bolsEnviarFab .bol-loja').count(), 0, 'vendedora: sem bolinha de loja');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
   { nome: 'Receber da fábrica: sem "Marcar todas"; leitor marca via por via; só as marcadas voltam', bug: 'receber da fábrica sem conferir a caixa', rodar: async ({ t, abrir }) => {

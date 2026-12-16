@@ -534,6 +534,22 @@ let orcamentos = [];
 let currentUser = null;
 let currentTab = 'lista';
 /* ── PERMISSÃO POR LOJA ────────────────────────────────────────────────────── */
+/* 16/12 (Felipe, R-359): quem vê qual orçamento na tela (sem filtro): vendedora só os dela; gerente as lojas dela (cadastro);
+   diretoria e administração, todos. */
+function orcEhMeu(o){
+  if(!o || !currentUser) return false;
+  if(currentUser.funcionarioId && o.vendedoraId===currentUser.funcionarioId) return true;
+  const f = (config.funcionarios||[]).find(x=> currentUser.funcionarioId && x.id===currentUser.funcionarioId);
+  if(f && funcionarioBateComNome(f, o.vendedora)) return true;
+  const n = String(currentUser.nome||'').trim().toUpperCase();
+  return !!n && String(o.vendedora||'').trim().toUpperCase()===n;
+}
+function orcNoEscopo(o){
+  if(!currentUser) return false;
+  if(currentUser.nivel==='vendedora') return orcEhMeu(o);
+  if(currentUser.nivel==='gerente' && !(currentUser.permissoes && currentUser.permissoes._perfil==='administrativo')) return (currentUser.lojas||[]).includes(o.lojaId);
+  return true;
+}
 function ehGestaoLoja(){
   return currentUser && (currentUser.nivel==='diretoria' || currentUser.nivel==='gerente');
 }
@@ -2396,7 +2412,7 @@ function renderLista(main){
     ` : ''}
     ${(()=>{ const com = orcamentos.filter(o=>melhoriaDe(o)); if(!com.length) return ''; const novas = com.filter(melhoriaNova).length; return `<div class="aviso ${novas?'aviso-atencao':''}" role="status">${ic('mensagem',18)}<div class="aviso-corpo"><p class="aviso-titulo">${com.length===1?'1 cliente contou':com.length+' clientes contaram'} o que podemos melhorar${novas?' · '+(novas===1?'1 novo':novas+' novos'):''}</p><p class="aviso-texto">Clientes de orçamentos recusados ou vencidos que responderam pelo link. Veja o que pesou na decisão e responda.</p><div class="chips-vendedora"><button type="button" class="chip-vendedora" id="btnRetornosClientes" style="color:var(--accent);">Ver o que os clientes contaram</button></div></div></div>`; })()}
     <div id="bvSecaoOrcs"></div>
-    <div class="filters" role="search">
+    <div class="filters" role="search" style="display:none;"><!-- 16/12 (Felipe, R-359): sem filtro — o quadro já mostra o que é de cada um (vendedora: os dela; gerente: as lojas dela; diretoria e administração: todos). Os campos ficam porque o código ainda os lê. -->
       <div class="busca-campo">${ic('busca')}<input type="text" id="fBusca" placeholder="Filtrar por cliente ou via" aria-label="Buscar cliente ou código da via" value="${escapeHtml(filtrosOrc.busca)}"></div>
       <select id="fLoja" aria-label="Loja"><option value="">Todas as lojas</option>${(config.lojas||[]).map(l=>`<option value="${l.id}">${escapeHtml(l.nome)}</option>`).join('')}</select>
       <select id="fStatus" aria-label="Status">
@@ -2438,6 +2454,8 @@ function renderLista(main){
   { const bm = document.getElementById('btnRetornosClientes'); if(bm) bm.addEventListener('click', abrirRetornosClientes); }
   { const bi = document.getElementById('btnIrBlocos'); if(bi) bi.addEventListener('click', ()=> document.getElementById('blocosAcoes').scrollIntoView({ behavior:'smooth', block:'start' })); }
   function draw(){
+    ['fBusca','fLoja','fStatus','fVendedora','fDe','fAte'].forEach(id=>{ const el = document.getElementById(id); if(el) el.value = ''; });   // R-359: filtros escondidos ficam sempre vazios
+    ['fHoje','fConv'].forEach(id=>{ const el = document.getElementById(id); if(el) el.checked = false; });
     const lojaFiltro = document.getElementById('fLoja').value;
     const statusFiltro = document.getElementById('fStatus').value;
     const vendedoraFiltro = document.getElementById('fVendedora').value;
@@ -2449,12 +2467,13 @@ function renderLista(main){
     const mostrarConv = document.getElementById('fConv').checked;
     filtrosOrc = { busca:document.getElementById('fBusca').value, loja:lojaFiltro, status:statusFiltro, vendedora:vendedoraFiltro, hoje:soHoje, de, ate, conv:mostrarConv };
     // blocos de ações e estatísticas (não dependem de "só hoje" nem de período: o que venceu aparece sempre)
-    const passaBase = o=>{ if(lojaFiltro && o.lojaId!==lojaFiltro) return false; if(vendedoraFiltro && o.vendedora!==vendedoraFiltro) return false; if(busca && !Busca.testa([o.cliente,o.codigoVia].join(' '), busca)) return false; return true; };
+    const passaBase = o=>{ if(!orcNoEscopo(o)) return false; if(lojaFiltro && o.lojaId!==lojaFiltro) return false; if(vendedoraFiltro && o.vendedora!==vendedoraFiltro) return false; if(busca && !Busca.testa([o.cliente,o.codigoVia].join(' '), busca)) return false; return true; };
     drawBlocosAcoes(orcamentos.filter(o=> passaBase(o) && (!statusFiltro || statusFiltro==='__vencido__' || o.status===statusFiltro)));
     drawEstatisticasOrc(orcamentos.filter(passaBase), de, ate);
     const hojeLocal = todayStr();
     const diaCriacao = o=>{ if(o.criadoEm){ const d=new Date(o.criadoEm); if(!isNaN(d)) return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); } return o.data||''; };
     let lista = orcamentos.filter(o=>{
+      if(!orcNoEscopo(o)) return false;   // R-359
       if(!mostrarConv && o.convertidoEm) return false;
       if(soHoje && diaCriacao(o)!==hojeLocal) return false;
       if(de || ate){ const dia = diaCriacao(o); if(!dia || (de && dia<de) || (ate && dia>ate)) return false; }
@@ -2476,6 +2495,7 @@ function renderLista(main){
       const lh = document.getElementById('fHoje'); if(lh && lh.closest('label')) lh.closest('label').style.display = quadroOn ? 'none' : '';
       if(quadroOn){
         const baseQ = orcamentos.filter(o=>{
+          if(!orcNoEscopo(o)) return false;   // R-359
           if(de || ate){ const dia = diaCriacao(o); if(!dia || (de && dia<de) || (ate && dia>ate)) return false; }
           if(lojaFiltro && o.lojaId!==lojaFiltro) return false;
           if(vendedoraFiltro && o.vendedora!==vendedoraFiltro) return false;

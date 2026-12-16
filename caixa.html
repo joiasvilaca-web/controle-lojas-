@@ -39,6 +39,14 @@ input,select,textarea{font-family:inherit;}
 
 /* barra de filtros: período, loja e ações numa faixa só */
 .barra{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;margin-bottom:16px;box-shadow:var(--t-shadow-sm);}
+/* 16/12 (R-360): caixa do dia (vendedora, gerente, administração) */
+.cx-simples > .campo, .cx-simples > .barra-linha, .cx-simples #cx_hoje, .cx-simples #cx_pesquisar{display:none;}
+.cx-simples{margin-top:-6px;}
+.cx-dia{align-items:center;}
+.cx-dia-nav{display:flex;align-items:center;gap:6px;}
+.cx-dia-nav input[type=date]{min-height:44px;font-size:16px;font-weight:700;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);}
+.cx-dia-nav .btn{min-width:44px;min-height:44px;justify-content:center;font-size:16px;}
+.cx-dia-loja{font-weight:700;color:var(--muted);}
 .campo{display:flex;flex-direction:column;gap:4px;min-width:0;}
 .campo > label{font-size:12px;font-weight:600;color:var(--ink-soft);}
 .campo input,.campo select{height:36px;padding:0 10px;font-size:13.5px;min-width:0;}
@@ -484,6 +492,10 @@ function mensagemConfiavel(ev){
   }
   function montarCaixaConteudo(wrap){
     const hj = hoje();
+    /* 16/12 (Felipe, R-360): vendedora, gerente e administração veem UM DIA (começa em hoje, setas ◀ ▶), já com tudo
+       (resumo + todos os detalhes), da loja escolhida no topo do app — sem De/Até, Hoje, Pesquisar, Mostrar e loja aqui.
+       A diretoria continua com a barra completa. */
+    const simples = !!(currentUser && currentUser.nivel !== 'diretoria');
     wrap.innerHTML = `
       <div class="page-head">
         <div>
@@ -491,7 +503,11 @@ function mensagemConfiavel(ev){
           <p class="page-sub">O que entrou e saiu do caixa no período: vendas e O.S. recebidas, contas pagas, cancelamentos e trocas.</p>
         </div>
       </div>
-      <div class="barra" role="search">
+      ${simples ? `<div class="barra cx-dia" role="group" aria-label="Dia do caixa">
+        <div class="cx-dia-nav"><button type="button" class="btn btn-ghost" id="cx_ant" aria-label="Dia anterior" title="Dia anterior">◀</button><input type="date" id="cx_dia" value="${hj}" max="${hj}" aria-label="Dia"><button type="button" class="btn btn-ghost" id="cx_prox" aria-label="Próximo dia" title="Próximo dia">▶</button></div>
+        <span class="cx-dia-loja" id="cx_lojaNome"></span>
+      </div>` : ''}
+      <div class="barra${simples ? ' cx-simples' : ''}" role="search">
         <div class="campo"><label for="cx_de">De</label><input type="date" id="cx_de" value="${hj}"></div>
         <div class="campo"><label for="cx_ate">Até</label><input type="date" id="cx_ate" value="${hj}"></div>
         <div class="campo" style="flex:1 1 200px; max-width:280px;"><label for="cx_loja">Loja</label><select id="cx_loja"><option value="">Todas as lojas</option>${lojaOptionsHtml('')}</select></div>
@@ -557,6 +573,28 @@ function mensagemConfiavel(ev){
       elLoja.disabled = true;
       elLoja.title = 'Filtrando pela loja ativa — pra ver outra loja, troque em "Loja" no menu.';
     }
+    if(simples){   // R-360: um dia por vez, já carregado
+      const elDia = wrap.querySelector('#cx_dia');
+      const lojaTopo = ()=> (window.__lojaAtual && window.__lojaAtual.id) || '';
+      const somaDia = (d, n)=>{ const x = new Date(d+'T12:00:00'); x.setDate(x.getDate()+n); return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0'); };
+      const desenharDia = ()=>{
+        const h = hoje(); if(!elDia.value || elDia.value > h) elDia.value = h;
+        elDe.value = elDia.value; elAte.value = elDia.value;
+        elLoja.value = lojaTopo(); elLoja.disabled = true;
+        const ln = wrap.querySelector('#cx_lojaNome'); if(ln) ln.textContent = (window.__lojaAtual && window.__lojaAtual.nome) ? 'Loja: ' + window.__lojaAtual.nome : '';
+        wrap.querySelector('#cx_prox').disabled = elDia.value >= h;
+        const r0 = wrap.querySelector('input[name="cx_visao"][value="resumo"]'); if(r0) r0.checked = true;
+        wrap.querySelectorAll('.cx_tipo').forEach(c=> c.checked = true);
+        comDadosAtuais(wrap.querySelector('#cx_atualizar'), render);
+      };
+      wrap.querySelector('#cx_ant').addEventListener('click', ()=>{ elDia.value = somaDia(elDia.value || hoje(), -1); desenharDia(); });
+      wrap.querySelector('#cx_prox').addEventListener('click', ()=>{ elDia.value = somaDia(elDia.value || hoje(), 1); desenharDia(); });
+      elDia.addEventListener('change', desenharDia);
+      window.__cxDesenharDia = desenharDia;
+      desenharDia();
+      return;
+    }
+    window.__cxDesenharDia = null;
     // NÃO chama render() automaticamente — lista só carrega via Pesquisar
   }
 
@@ -1223,6 +1261,7 @@ function mensagemConfiavel(ev){
         window.__lojaAtual = { id: ev.data.lojaId||null, cor: ev.data.cor||null, nome: ev.data.nome||null };
         atualizarFaixaLoja();
         // Não reconstrói o mainContent — apenas atualiza o select de loja se já estiver montado
+        if(currentUser && window.__cxDesenharDia){ window.__cxDesenharDia(); return; }   // R-360: caixa do dia acompanha a loja do topo
         if(currentUser){
           const sel = document.getElementById('cx_loja');
           if(sel){

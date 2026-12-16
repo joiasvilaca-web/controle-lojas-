@@ -678,12 +678,12 @@ function funcaoSistema(nivel, nome){ return { id:'fn_'+nivel, nome, nivelBase:ni
  *  pedidos, muda status), em TODAS as lojas, sem métricas (Dashboard, Lançamentos, Marketing, Site). A marca fica em
  *  permissoes._perfil: é o que o shell, os Avisos e o Vilacinha leem para tratar a pessoa como administrativo. */
 const PERFIL_ADM = 'administrativo';
-const MODULOS_FORA_DO_ADM = ['dashboard','lancamentos','marketing','site'];
+/* 16/12 (Felipe, R-355): a função passa a se chamar ADMINISTRAÇÃO e tem o MESMO acesso da Gerente (inclusive Dashboard),
+   só que em TODAS as lojas — escolhe no topo em qual loja trabalha. Continua recebendo os avisos de controle. */
+const VERSAO_FN_ADM = 2;
 function funcaoAdministrativo(){
-  const perm = permissoesPadrao('gerente');
-  MODULOS_FORA_DO_ADM.forEach(m=>{ if(perm[m]) perm[m] = perm[m].abas ? { ativo:false, abas:{} } : { ativo:false }; });
-  return { id:'fn_administrativo', nome:'Administrativo', nivelBase:'gerente', perfil:PERFIL_ADM, sistema:true,
-    descricao:'Administração: edita vias, vendas e pedidos de todas as lojas e recebe os avisos de controle (caixa, fiscal, vias, DP). Sem metas, comissão ou métricas.', permissoes:perm };
+  return { id:'fn_administrativo', nome:'Administração', nivelBase:'gerente', perfil:PERFIL_ADM, sistema:true, v:VERSAO_FN_ADM,
+    descricao:'Mesmo acesso da Gerente, em todas as lojas (escolhe a loja no topo). Recebe também os avisos de controle (caixa, fiscal, vias, DP).', permissoes:permissoesPadrao('gerente') };
 }
 function ehFuncaoAdm(f){ return !!(f && f.perfil===PERFIL_ADM); }
 function todasAsLojasIds(){ return (config.lojas||[]).map(l=>l.id); }
@@ -751,6 +751,8 @@ function garantirFuncoes(){
     config.funcoesAcesso = NIVEIS_BASE.map(([n,l])=>funcaoSistema(n,l)); mudou = true;
   }
   if(!config.funcoesAcesso.some(f=>f.id==='fn_administrativo')){ config.funcoesAcesso.push(funcaoAdministrativo()); mudou = true; }   // 23/11
+  { const i = config.funcoesAcesso.findIndex(f=>f.id==='fn_administrativo');   // 16/12 (R-355): Administrativo (sem métricas) vira Administração (= gerente em todas as lojas)
+    if(i>=0 && (Number(config.funcoesAcesso[i].v)||0) < VERSAO_FN_ADM){ config.funcoesAcesso[i] = funcaoAdministrativo(); reaplicarFuncao(config.funcoesAcesso[i]); mudou = true; } }
   (config.users||[]).forEach(u=>{
     if(!u || u.funcaoId) return;
     const fn = config.funcoesAcesso.find(f=>f.id==='fn_'+u.nivel);

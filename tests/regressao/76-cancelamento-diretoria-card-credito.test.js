@@ -32,7 +32,9 @@ module.exports = { casos: [
     const s = ler('index.html');
     const pdv = s.slice(s.indexOf('const PDV_SUBMODULOS'), s.indexOf('const CAIXA_SUBMODULOS'));
     const adm = s.slice(s.indexOf('const CAIXA_SUBMODULOS'), s.indexOf('let caixaSubAtual'));
-    t.ok(/cancv: +\{ label:'Cancelar venda'/.test(pdv) && /cancp: +\{ label:'Cancelar pedido'/.test(pdv) && !/cancv|cancp/.test(adm), 'submódulos no PDV');
-    t.ok(/if\(ativo\('vendas'\)\) out\.push\('cancv'\);/.test(s) && /if\(ativo\('os'\)\) out\.push\('cancp'\);/.test(s) && /\['pdv','reserva','os','orc','cancv','cancp'\]/.test(s) && /cancelamento:\['pdvg','cancv'\]/.test(s), 'permissão e atalho');
+    t.ok(/cancv: +\{ label:'Cancelar venda'/.test(pdv) && /cancp: +\{ label:'Cancelar pedido'/.test(pdv) && !/cancv:|cancp:/.test(adm), 'submódulos no PDV');
+    t.ok(/if\(ativo\('vendas'\)\) out\.push\('cancv'\);/.test(s) && /if\(ativo\('os'\)\) out\.push\('cancp'\);/.test(s) && /\['pdv','reserva','os','orc','cancv','cancp'\]/.test(s), 'permissão');
+    // 16/12 (Felipe, R-357): o atalho "cancelamento" agora abre o cartão CANCELAMENTO do ADM (os botões Cancelar saíram da Venda e do Pedido)
+    t.ok(/cancelamento:\['caixa','cancel'\]/.test(s) && /cancel: +\{ label:'Cancelamento'/.test(adm), 'atalho abre o cartão CANCELAMENTO no ADM');
   } },
 ] };

@@ -255,6 +255,18 @@ a{color:inherit;}
 .page-title{margin:0 0 2px;color:var(--ink);}  /* fonte e tamanho: tema.css */
 .page-sub{color:var(--ink-soft);font-size:13.5px;margin:0;line-height:1.5;max-width:62ch;}
 .page-acoes{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+/* 16/12 (R-357): vendas com pendência no topo + título da lista do dia */
+.vendas-pend{border:1px solid var(--line);border-left:4px solid var(--wait,#b7791f);border-radius:12px;background:var(--surface);padding:12px 14px;margin:0 0 14px;}
+.vendas-pend-t{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14.5px;}
+.vendas-pend-n{min-width:24px;height:22px;padding:0 7px;border-radius:999px;background:var(--wait,#b7791f);color:#fff;font-size:12px;display:inline-flex;align-items:center;justify-content:center;}
+.vendas-pend-lista{display:flex;flex-direction:column;gap:6px;margin-top:10px;max-height:340px;overflow:auto;}
+.vendas-pend-linha{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;}
+.vendas-pend-linha .via{font-family:var(--mono,ui-monospace,monospace);font-weight:700;}
+.vendas-pend-linha .vp-cli{display:flex;flex-direction:column;min-width:0;flex:1 1 180px;}
+.vendas-pend-linha .vp-cli small{color:var(--muted);font-size:12px;}
+.vendas-pend-linha .vp-mot{display:flex;flex-wrap:wrap;gap:4px;}
+.vendas-pend-vazio{margin-top:6px;color:var(--muted);font-size:13px;}
+.vendas-dia-t{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:6px 0 10px;font-size:15px;}
 .link-voltar{display:inline-flex;align-items:center;gap:6px;margin-bottom:8px;font-size:13px;font-weight:600;color:var(--ink-faint);text-decoration:none;}
 .link-voltar:hover{color:var(--accent);}
 .atalhos{font-size:12px;color:var(--ink-faint);}
@@ -719,7 +731,7 @@ let currentUser = null;
 const MODO_RESERVA = new URLSearchParams(location.search).get('modo')==='reserva';   // card Reservar
 const MODO_CANCEL = new URLSearchParams(location.search).get('modo')==='cancelamento';   // card Cancelamento
 const TIPO_CANC = (()=>{ const t = new URLSearchParams(location.search).get('tipo'); return t==='venda' || t==='pedido' ? t : null; })();   // 01/12 (R-074): botão Cancelar da Venda / do Pedido
-const MOD_SHELL = MODO_RESERVA ? 'reserva' : (MODO_CANCEL ? (TIPO_CANC==='pedido' ? 'cancelamento_pedido' : 'cancelamento_venda') : 'vendas');
+const MOD_SHELL = MODO_RESERVA ? 'reserva' : (MODO_CANCEL ? (TIPO_CANC==='pedido' ? 'cancelamento_pedido' : TIPO_CANC==='venda' ? 'cancelamento_venda' : 'cancelamento') : 'vendas');   // R-357: sem tipo = cartão CANCELAMENTO
 let reservas = []; let __reservaEditando = null; let __conversaoReserva = null; let __reservaPrazoDias = 7;
 let currentTab = 'vendas';
 let modoNovaVenda = false;
@@ -5343,6 +5355,43 @@ function abrirConfigPosVenda(){
     config.posVendaAuto = novo; closeModal(); desenharPosVenda(); showToast(auto ? 'Salvo. Envio automático ligado.' : 'Salvo.');
   });
 }
+/* ── 16/12 (Felipe, R-357) VENDAS COM PENDÊNCIA no topo da Venda ──────────────────────────────
+   Sem pagamento lançado, nota "Sim" sem número (com pagamento) e nota de devolução pendente.
+   Vendedora: só as dela · gerente: as lojas dela (cadastro) · diretoria e administração: todas as lojas. */
+function ehMinhaVenda(v){
+  if(!v || !currentUser) return false;
+  if(currentUser.funcionarioId && v.vendedoraId===currentUser.funcionarioId) return true;
+  const f = (config.funcionarios||[]).find(x=> currentUser.funcionarioId && x.id===currentUser.funcionarioId);
+  if(f && funcionarioBateComNome(f, v.vendedora)) return true;
+  const n = String(currentUser.nome||'').trim().toUpperCase();
+  return !!n && String(v.vendedora||'').trim().toUpperCase()===n;
+}
+function ehAdmVendas(){ return !!(currentUser && currentUser.permissoes && currentUser.permissoes._perfil==='administrativo'); }
+function vendaNoEscopoPendencia(v){
+  if(!currentUser) return false;
+  if(currentUser.nivel==='vendedora') return ehMinhaVenda(v);
+  if(currentUser.nivel==='gerente' && !ehAdmVendas()) return (currentUser.lojas||[]).includes(v.lojaId);
+  return currentUser.nivel==='gerente' || currentUser.nivel==='diretoria';
+}
+function motivosPendenciaVenda(v){
+  if(!v || v.status==='cancelada') return [];
+  const out = [];
+  if(semPagamentoLancado(v)) out.push('Sem pagamento lançado');
+  if(v.emissaoNota==='sim' && !String(v.numeroNota||'').trim() && (v.pagamentos||[]).some(p=> Number(p.valor) > 0)) out.push('Nota fiscal "Sim" sem número');
+  if(pendenciasFiscais(v).length) out.push('Nota de devolução pendente');
+  return out;
+}
+function desenharVendasComPendencia(){
+  const box = document.getElementById('vendasPendBox'); if(!box) return;
+  if(!currentUser || currentUser.nivel==='oficina'){ box.innerHTML = ''; return; }
+  const lojaAbrev = id=>{ const l = (config.lojas||[]).find(x=>x.id===id); return l ? (l.abreviacao||l.nome) : ''; };
+  const lista = (vendas||[]).map(v=>({ v, m: motivosPendenciaVenda(v) })).filter(x=> x.m.length && vendaNoEscopoPendencia(x.v)).sort((a,b)=> (a.v.criadoEm||0)-(b.v.criadoEm||0));
+  box.innerHTML = `<section class="vendas-pend" aria-label="Vendas com pendência"><div class="vendas-pend-t">${ic('alerta',16)} Vendas com pendência <span class="vendas-pend-n">${lista.length}</span></div>`
+    + (lista.length ? `<div class="vendas-pend-lista">${lista.slice(0,80).map(({v,m})=>`<div class="vendas-pend-linha"><span class="via">${escapeHtml(v.codigoVia||'—')}</span><span class="vp-cli"><b>${escapeHtml(v.cliente||'Cliente não identificado')}</b><small>${escapeHtml([fmtDate(v.data), lojaAbrev(v.lojaId), v.vendedora].filter(Boolean).join(' · '))}</small></span><span class="vp-mot">${m.map(x=>`<span class="badge selo-wait">${escapeHtml(x)}</span>`).join('')}</span><button type="button" class="btn btn-ghost btn-sm" data-vp-abrir="${escapeHtml(v.id)}">${ic('lapis',14)} Abrir</button></div>`).join('')}</div>`
+      : `<div class="vendas-pend-vazio">Nenhuma venda com pendência ✔</div>`)
+    + `</section>`;
+  box.querySelectorAll('[data-vp-abrir]').forEach(b=> b.addEventListener('click', ()=>{ const v = vendas.find(x=>x.id===b.dataset.vpAbrir); if(!v) return; if(podeEditarRegistro(v)) abrirEditarVenda(v); else abrirDetalheVenda(v); }));
+}
 function renderVendas(main){
   const ehVG = !!(currentUser && (currentUser.nivel==='vendedora' || currentUser.nivel==='gerente'));   // 01/12 (R-141)
   main.innerHTML = `
@@ -5351,14 +5400,15 @@ function renderVendas(main){
         <h1 class="page-title">Vendas</h1>
         <p class="page-sub">Consulte as vendas lançadas e acompanhe o que já foi recebido.</p>
       </div>
-      <div class="page-acoes">
+      <div class="page-acoes acoes-nova-venda">
         <span class="atalhos" aria-hidden="true"><kbd>F2</kbd></span>
-        <button class="btn btn-danger btn-lg" id="btnCancelarVendaLista" title="Cancelar venda: uma venda inteira ou um item">${ic('cancelar',18)} Cancelar</button>
         <button class="btn btn-accent btn-lg" id="btnNovaVendaLista" title="Nova venda (F2)">${ic('mais',18)} Nova venda</button>
       </div>
     </div>
+    <div id="vendasPendBox"></div>
     <div id="bvSecaoVendas"></div>
-    <div class="filters" role="search">
+    ${ehVG ? `<div class="vendas-dia-t"><b>${currentUser.nivel==='vendedora' ? 'Minhas vendas de hoje' : 'Vendas de hoje'}</b><span class="muted">${escapeHtml((window.__lojaAtual && window.__lojaAtual.nome) || '')}</span></div>` : ''}
+    <div class="filters" role="search" ${ehVG ? 'style="display:none;"' : ''}>
       <div class="campo-busca" ${ehVG ? 'style="display:none;"' : ''}>${ic('busca')}<input type="text" id="filtroBusca" placeholder="Filtrar esta lista por cliente ou vendedora" aria-label="Filtrar esta lista por cliente ou vendedora"></div>
       <select id="filtroLoja" aria-label="Loja"><option value="">Todas as lojas</option>${lojaOptionsHtml('')}</select>
       <input type="date" id="filtroData" aria-label="Data da venda" title="Data da venda">
@@ -5377,11 +5427,10 @@ function renderVendas(main){
   const fSemPagamento = document.getElementById('filtroSemPagamento');
   fData.value = hoje();   // ao abrir: lista as vendas de hoje (Limpar filtros mostra todas)
   document.getElementById('btnNovaVendaLista').addEventListener('click', ()=>{ modoNovaVenda = true; renderView(); });
-  document.getElementById('btnCancelarVendaLista').addEventListener('click', ()=>{ if(EMBEDDED) parent.postMessage({ type:'irParaModulo', alvo:'cancelamento_venda' }, '*'); else showToast('Abra pelo sistema (PDV › Venda) para cancelar.'); });   // 01/12 (R-074)
+  /* 16/12 (Felipe, R-357): o botão Cancelar saiu da Venda para todos — cancelamento só pelo cartão CANCELAMENTO (ADM). */
   BuscaVias.secao(document.getElementById('bvSecaoVendas'), { tipo:'venda', titulo:'Buscar venda', abrirVia:(x, editar)=>{ const v = vendas.find(r=>r.id===x.id) || x.p; if(editar) abrirEditarVenda(v); else abrirDetalheVenda(v); } });
-  /* 01/12 (R-141): vendedora/gerente — Buscar venda e filtros numa seção só */
-  if(ehVG){ const secBv = document.querySelector('#bvSecaoVendas .bv-secao'), flt = document.querySelector('.filters[role="search"]'); if(secBv && flt) secBv.insertBefore(flt, secBv.querySelector('.bv-lista')); }
   desenharPosVenda();
+  desenharVendasComPendencia();   // R-357
 
   function abrevLojaDe(v){
     const l = (config.lojas||[]).find(x=>x.id===v.lojaId);
@@ -5411,6 +5460,10 @@ function renderVendas(main){
 
   function renderTable(){
     let list = [...vendas];
+    if(ehVG){   // 16/12 (Felipe, R-357): sem filtros — só as vendas de HOJE da loja do topo; vendedora vê só as dela
+      const lj = window.__lojaAtual && window.__lojaAtual.id, dia = hoje();
+      list = list.filter(v=> v.data===dia && (!lj || v.lojaId===lj) && (currentUser.nivel!=='vendedora' || ehMinhaVenda(v)));
+    }
     if(fLoja.value) list = list.filter(v=>v.lojaId===fLoja.value);
     if(fData.value) list = list.filter(v=>v.data===fData.value);
     if(fBusca.value.trim()){
@@ -5438,6 +5491,7 @@ function renderVendas(main){
         ? `<div class="estado-vazio">${ic('alerta',32)}<b>Não foi possível carregar as vendas</b>Confira a internet e abra a tela de novo (ou aperte F5).</div>`
         : temFiltro
         ? `<div class="estado-vazio">${ic('busca',32)}<b>Nenhuma venda com esses filtros</b>Mude a busca ou toque em “Limpar filtros”.</div>`
+        : ehVG ? `<div class="estado-vazio">${ic('carrinho',32)}<b>Nenhuma venda hoje</b>Use o botão “Nova venda” (ou a tecla F2). Para achar uma venda de outro dia, use o Buscar venda.</div>`
         : `<div class="estado-vazio">${ic('carrinho',32)}<b>Nenhuma venda lançada ainda</b>Use o botão “Nova venda” (ou a tecla F2) para lançar a primeira.</div>`;
       return;
     }
@@ -5492,8 +5546,6 @@ function renderVendas(main){
                 ${temMais ? `<div class="menu-acoes" role="menu" data-menu="${v.id}">
                   <button type="button" role="menuitem" data-editar="${v.id}">${ic('lapis')} Editar venda</button>
                   <button type="button" role="menuitem" data-devtroca="${v.id}">${ic('devolver')} Devolver / Trocar item</button>
-                  <hr>
-                  <button type="button" role="menuitem" class="perigo" data-cancelar="${v.id}">${ic('cancelar')} Cancelar venda</button>
                 </div>` : ''}
               </td>
             </tr>`;
@@ -5517,7 +5569,6 @@ function renderVendas(main){
     wrap.querySelectorAll('[data-itens]').forEach(b=> b.addEventListener('click', ()=> abrirItensVenda(vendas.find(x=>x.id===b.dataset.itens)) ));
     wrap.querySelectorAll('[data-nota]').forEach(b=> b.addEventListener('click', ()=> abrirNotaVenda(vendas.find(x=>x.id===b.dataset.nota)) ));
     wrap.querySelectorAll('[data-editar]').forEach(b=> b.addEventListener('click', ()=> abrirEditarVenda(vendas.find(x=>x.id===b.dataset.editar)) ));
-    wrap.querySelectorAll('[data-cancelar]').forEach(b=> b.addEventListener('click', ()=> abrirCancelarVenda(vendas.find(x=>x.id===b.dataset.cancelar)) ));
     wrap.querySelectorAll('[data-devtroca]').forEach(b=> b.addEventListener('click', ()=> abrirDevolverOuTrocar(vendas.find(x=>x.id===b.dataset.devtroca)) ));
   }
   [fLoja,fData,fBusca,fSemPagamento].forEach(el=>el.addEventListener('input', renderTable));
