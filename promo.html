@@ -523,6 +523,19 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
       if (s.status === 'entregue' && r.aviso) box.innerHTML = '<p class="muted" style="margin-top:14px">'+esc(r.aviso)+'</p>';
     });
   }
+  // R-365: certificados em formato de cupom (garantia sem valor + ouro, quando a peça é de ouro)
+  function verCertificado(w, c){
+    if (!w) { alert('Libere pop-ups para ver o certificado.'); return; }
+    var par = function(t, v){ return v ? '<div class="c"><small>'+esc(t)+'</small><b>'+esc(v)+'</b></div>' : ''; };
+    var d = new Date(c.emissao || Date.now()), dt = isNaN(d) ? '' : (String(d.getUTCDate()).padStart(2,'0')+'/'+String(d.getUTCMonth()+1).padStart(2,'0')+'/'+d.getUTCFullYear());
+    var topo = '<div class="m">'+esc(String(c.emitente || 'VILAÇA JOIAS').toUpperCase())+'</div>';
+    var base = function(num){ return par('CERTIFICADO Nº', num)+par('PEDIDO Nº', c.numero)+par('NOTA FISCAL Nº', c.nota && c.nota.numero)+par('EMITIDO EM', dt)+par('CLIENTE', c.cliente)+par('PEÇA', c.peca && c.peca.nome); };
+    var g = '<section>'+topo+'<div class="t">CERTIFICADO DE GARANTIA</div>'+base(c.certificados.garantia)+(c.garantia && c.garantia.dias ? par('PRAZO DE GARANTIA', c.garantia.dias+' dias') : '')+'<p class="tx">'+esc(c.garantia && c.garantia.posVenda || '')+'</p><p class="tx">Garantia contra defeito de fabricação, mediante a apresentação deste certificado e da nota fiscal.</p><div class="ass">'+esc(c.emitente || 'Vilaça Joias')+'</div></section>';
+    var o = c.certificados.ouro ? '<section>'+topo+'<div class="t">CERTIFICADO DO OURO</div>'+base(c.certificados.ouro)+par('METAL','OURO')+par('TEOR', c.peca.teor ? 'OURO '+c.peca.teor : '')+par('PESO', c.peca.pesoG ? String(c.peca.pesoG).replace('.',',')+' g' : '')+'<p class="tx">Certificamos que a peça acima é de ouro, conforme o teor indicado, e foi vendida pela '+esc(c.emitente || 'Vilaça Joias')+'.</p><div class="ass">'+esc(c.emitente || 'Vilaça Joias')+'</div></section>' : '';
+    w.document.open();
+    w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Certificado — pedido '+esc(c.numero)+'</title><style>@page{size:80mm auto;margin:0}body{margin:0 auto;max-width:80mm;padding:6mm 5mm;font-family:Arial,Helvetica,sans-serif;color:#000;background:#fff}section{padding:2mm 0 6mm;border-bottom:1px dashed #000;margin-bottom:4mm}.m{text-align:center;font-weight:800;font-size:15px;letter-spacing:1px;margin-bottom:2mm}.t{font-weight:700;font-size:13px;text-align:center;border-bottom:1px solid #000;padding-bottom:2mm;margin-bottom:2mm}.c{margin:2mm 0}.c small{display:block;font-size:10px;font-weight:700}.c b{display:block;font-size:14px;font-weight:600;word-break:break-word}.tx{font-size:12px;line-height:1.4;margin:3mm 0}.ass{margin-top:9mm;border-top:1px solid #000;text-align:center;font-size:11px;padding-top:1mm}.np{text-align:center;margin:12px 0}@media print{.np{display:none}}</style></head><body>'+g+o+'<div class="np"><button onclick="window.print()" style="font-size:16px;padding:10px 18px">Imprimir</button></div></body></html>');
+    w.document.close();
+  }
   // ---------- card do pedido ----------
   function mostrarPedido(token){
     Promise.all([ chamar('status', { token:token }), fetch(window.SUPABASE_URL + '/functions/v1/promo-marcos', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify({ token:token }) }).then(function(r){ return r.json(); }).catch(function(){ return {}; }) ]).then(function(rs){ var s = rs[0]; if (s && !s.error) s.marcos = (rs[1] && rs[1].marcos) || {};
@@ -549,7 +562,10 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
         + (refazivel ? '<div class="card" style="margin:12px 0"><p><b>Ainda dá tempo de garantir.</b> Se a promoção ainda tem peça, é só continuar este mesmo pedido (mesma peça, endereço e frete), sem digitar nada.</p><button class="bt vinho" id="btRefazer" type="button">Continuar meu pedido</button><p class="msg" id="mRefazer" role="alert"></p></div>' : '')
         + '<h3 style="font-family:var(--serif);color:var(--vinho);margin:16px 0 8px">Acompanhe seu pedido</h3><ul class="linha">'+lis+'</ul>'
         + (!correios && e.codigoRetirada ? '<p>Código de retirada: <b style="font-size:22px">'+esc(e.codigoRetirada)+'</b></p>' : '')
+        + (s.notaIncluida && ['pago','conferido','separado','enviado','entregue'].indexOf(s.status) >= 0 ? '<div class="docs" style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px">' + (s.notaArquivo ? '<button type="button" class="bt" id="btVerNota">📄 Ver nota fiscal</button>' : '') + '<button type="button" class="bt" id="btVerCert">🏅 Ver certificado</button></div>' : '')
         + '<div id="devBox"></div><p class="muted" style="margin-top:14px">Guarde este link: a situação se atualiza sozinha.</p></div></div><a class="bt vinho" href="/cliente">Vilaça Joias</a>';
+      if ($('btVerNota')) $('btVerNota').onclick = function(){ var w = window.open('', '_blank'); chamar('notaCliente', { token:token }).then(function(r){ if (r && r.url) { if (w) w.location.href = r.url; else location.href = r.url; } else { if (w) w.close(); alert((r && r.error) || 'Não consegui abrir a nota agora.'); } }).catch(function(){ if (w) w.close(); }); };
+      if ($('btVerCert')) $('btVerCert').onclick = function(){ var w = window.open('', '_blank'); chamar('certificadoCliente', { token:token }).then(function(r){ if (r && r.certificado) verCertificado(w, r.certificado); else { if (w) w.close(); alert((r && r.error) || 'Não consegui abrir o certificado agora.'); } }).catch(function(){ if (w) w.close(); }); };
       if (correios && (s.status === 'entregue' || s.envio)) devolucao(token, s);
       if (window.__pgT) { clearTimeout(window.__pgT); window.__pgT = null; }
       if (pagavel) {

@@ -2405,6 +2405,53 @@ async function pmInformarChave(id, depois){
   if(!pmChaveValida(dig)){ showToast('Chave inválida — confira os 44 números.', 7000); return; }
   try{ const r = await pmApi('admNotaChave', { id, chave:dig }); showToast('Chave ligada — nota '+r.nota+(r.etiquetaAuto?'. Etiqueta sai sozinha em 5 min.':'.'), 8000); if(depois) depois(); }catch(e){ showToast(e.message, 9000); }
 }
+/* R-365 (16/12, Felipe): VER CUPOM do pedido da Promoção — 3 cupons de 80 mm numa impressão só:
+   (1) nota fiscal com todos os dados, (2) certificado de garantia (sem valor), (3) certificado do ouro (só peça de ouro). */
+async function pmVerCupom(id){
+  const w = window.open('', '_blank'); if(!w) return showToast('Libere pop-ups para ver o cupom.');
+  w.document.write('<p style="font-family:sans-serif;padding:20px">Montando o cupom…</p>');
+  try{
+    const c = (await pmApi('admCupom', { id })).cupom, E = t=> escapeHtml(String(t==null?'':t));
+    const R$ = v=> 'R$ '+Number(v||0).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+    const dBR = iso=>{ const m = String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3]+'/'+m[2]+'/'+m[1] : ''; };
+    const cnpj = v=> String(v||'').replace(/\D/g,'').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5');
+    const cpf = v=> String(v||'').replace(/\D/g,'').replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/,'$1.$2.$3-$4');
+    const par = (t,v)=> v ? `<div class="c"><small>${E(t)}</small><b>${E(v)}</b></div>` : '';
+    const hoje = dBR(new Date(Date.now()-3*3600e3).toISOString());
+    let barras = ''; if(c.nota.chave && c.nota.chave.length===44){ try{ const bars = code128C(c.nota.chave).split('').map(Number); let x = 0, on = true; const rects = []; bars.forEach(n=>{ if(on) rects.push(`<rect x="${x}" y="0" width="${n}" height="40"/>`); x += n; on = !on; }); barras = `<svg viewBox="0 0 ${x} 40" preserveAspectRatio="none" style="width:100%;height:11mm;display:block;margin:2mm 0 1mm">${rects.join('')}</svg>`; }catch(_){ barras = ''; } }
+    const pagto = ({ pix:'PIX', cartao:'CARTÃO' })[c.pagamento.metodo] || String(c.pagamento.metodo||'').toUpperCase();
+    const nota = `<section><div class="t">NOTA FISCAL${c.nota.numero?' · Nº '+E(c.nota.numero):''}</div>${barras}${c.nota.chave?`<div class="k">${E(c.nota.chave.replace(/(\d{4})(?=\d)/g,'$1 '))}</div><div class="s">CHAVE DE ACESSO</div>`:''}
+      ${par('EMITENTE', c.emitente.razao)}${par('CNPJ', cnpj(c.emitente.cnpj)+(c.emitente.uf?'  UF '+c.emitente.uf:''))}${par('INSCRIÇÃO ESTADUAL', c.emitente.ie)}${par('ENDEREÇO', c.emitente.endereco)}
+      <div class="l">${par('SÉRIE', c.nota.serie)}${par('NÚMERO', c.nota.numero)}</div>${par('DATA DE EMISSÃO', dBR(c.nota.emissao))}${par('PROTOCOLO DE AUTORIZAÇÃO', c.nota.protocolo)}
+      ${par('DESTINATÁRIO', c.cliente.nome)}${par('CPF', cpf(c.cliente.cpf))}${par('TELEFONE', c.cliente.telefone)}${par('E-MAIL', c.cliente.email)}
+      ${c.entrega.tipo==='correios' ? par('ENTREGA', 'CORREIOS '+(c.entrega.servico||'')+' — '+c.entrega.endereco)+par('RASTREIO', c.entrega.rastreio) : par('ENTREGA','RETIRADA NA LOJA')}
+      <div class="it">${c.itens.map(i=>`<div class="r"><span>${E(i.qtd)} × ${E(i.nome)}</span><b>${R$(i.total)}</b></div>`).join('')}
+        <div class="r"><span>Subtotal</span><span>${R$(c.subtotal)}</span></div>${c.frete?`<div class="r"><span>Frete</span><span>${R$(c.frete)}</span></div>`:''}<div class="r tot"><span>TOTAL</span><b>${R$(c.total)}</b></div></div>
+      ${par('PAGAMENTO', pagto+(c.pagamento.metodo==='cartao' && c.pagamento.parcelas>1 ? ' em '+c.pagamento.parcelas+'x' : ''))}
+      <div class="a">Pedido nº ${E(c.numero)} — ${E(c.emitente.fantasia||c.emitente.razao)}</div></section>`;
+    const topo = `<div class="m">${E((c.emitente.fantasia||'VILAÇA JOIAS').toUpperCase())}</div>`;
+    const garantia = `<section>${topo}<div class="t">CERTIFICADO DE GARANTIA</div>
+      ${par('CERTIFICADO Nº', c.certificados.garantia)}${par('PEDIDO Nº', c.numero)}${par('NOTA FISCAL Nº', c.nota.numero)}${par('EMITIDO EM', hoje)}
+      ${par('CLIENTE', c.cliente.nome)}${par('PEÇA', c.peca.nome)}${c.garantia.dias?par('PRAZO DE GARANTIA', c.garantia.dias+' dias'):''}
+      <p class="tx">${E(c.garantia.posVenda)}</p><p class="tx">Garantia contra defeito de fabricação, mediante a apresentação deste certificado e da nota fiscal.</p>
+      <div class="ass">${E(c.emitente.fantasia||c.emitente.razao)}</div></section>`;
+    const ouro = c.certificados.ouro ? `<section>${topo}<div class="t">CERTIFICADO DO OURO</div>
+      ${par('CERTIFICADO Nº', c.certificados.ouro)}${par('PEDIDO Nº', c.numero)}${par('NOTA FISCAL Nº', c.nota.numero)}${par('EMITIDO EM', hoje)}
+      ${par('CLIENTE', c.cliente.nome)}${par('PEÇA', c.peca.nome)}${par('METAL', 'OURO')}${par('TEOR', c.peca.teor ? 'OURO '+c.peca.teor : '')}${par('PESO', c.peca.pesoG ? String(c.peca.pesoG).replace('.',',')+' g' : '')}
+      <p class="tx">Certificamos que a peça acima é de ouro, conforme o teor indicado, e foi vendida pela ${E(c.emitente.fantasia||c.emitente.razao)}.</p>
+      <div class="ass">${E(c.emitente.fantasia||c.emitente.razao)}</div></section>` : '';
+    w.document.open(); w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Cupom — pedido ${E(c.numero)}</title><style>
+      @page{size:80mm auto;margin:0;} html{background:#fff;} body{margin:0;width:72mm;padding:2mm 4mm;font-family:Arial,Helvetica,sans-serif;color:#000;}
+      section{page-break-after:always;padding:1mm 0 4mm;} section:last-of-type{page-break-after:auto;}
+      .m{text-align:center;font-weight:800;font-size:13px;letter-spacing:1px;margin-bottom:1mm;} .t{font-weight:700;font-size:11px;text-align:center;border-bottom:1px solid #000;padding-bottom:1mm;margin-bottom:1mm;}
+      .k{font-size:10.5px;text-align:center;letter-spacing:.3px;word-break:break-all;} .s{font-size:8px;text-align:center;margin-bottom:2mm;}
+      .c{margin:1.2mm 0;} .c small{display:block;font-size:8px;font-weight:700;} .c b{display:block;font-size:11.5px;font-weight:600;word-break:break-word;} .l{display:flex;gap:6mm;}
+      .it{border-top:1px dashed #000;border-bottom:1px dashed #000;margin:2mm 0;padding:1mm 0;font-size:11px;} .r{display:flex;justify-content:space-between;gap:4mm;margin:.6mm 0;} .tot{font-size:13px;font-weight:700;border-top:1px solid #000;margin-top:1mm;padding-top:1mm;}
+      .a{font-size:9px;margin-top:2mm;border-top:1px dashed #000;padding-top:1mm;} .tx{font-size:10px;line-height:1.35;margin:2mm 0;} .ass{margin-top:7mm;border-top:1px solid #000;text-align:center;font-size:9px;padding-top:1mm;}
+      .np{text-align:center;margin:10px 0;} @media print{.np{display:none;}}</style></head><body>${nota}${garantia}${ouro}<div class="np"><button onclick="window.print()">Imprimir</button></div></body></html>`);
+    w.document.close();
+  }catch(e){ try{ w.close(); }catch(_){} showToast(e.message, 8000); }
+}
 async function pmVerNota(id){
   const w = window.open('', '_blank'); if(w) w.document.write('<p style="font-family:sans-serif">Abrindo a nota…</p>');
   try{ const r = await pmApi('admNotaPdfUrl', { id }); if(w) w.location.href = r.url; else location.href = r.url; }catch(e){ if(w) w.close(); showToast(e.message, 6000); }
@@ -2550,6 +2597,7 @@ async function pmPedidos(soRender){
         ${['pago','conferido'].includes(p.status) ? `<button class="btn ${p.status==='pago'?'btn-accent':'btn-ghost'} btn-sm" data-pmconf="${p.id}" data-nota="${escapeHtml((p.pagamento&&p.pagamento.numeroNota)||'')}" type="button">${p.status==='pago'?'Conferir (nº da nota)':'Corrigir nº da nota'}</button>` : ''}
         ${e.tipo==='correios' && ['pago','conferido','separado'].includes(p.status) && !e.codigoRastreio ? ((p.pagamento&&p.pagamento.chaveNFe) ? (p.pagamento.etiquetaAutoApos ? '' : `<button class="btn btn-accent btn-sm" data-pmet="${p.id}" type="button" title="A etiqueta automática não saiu: tentar de novo">Tentar etiqueta de novo</button>`) : `<span class="muted" style="font-size:12px;color:#b45309;">Etiqueta: sai sozinha depois de anexar a nota fiscal</span>`) : ''}
         ${e.tipo==='correios' && e.codigoRastreio && !['cancelado','expirado'].includes(p.status) ? `<button class="btn btn-accent btn-sm" data-pmimp="${p.id}" data-lay="${pmLayoutRolo()}" type="button" title="Etiqueta para impressora de rolo, uma por folha">Imprimir etiqueta (rolo)</button><button class="btn btn-ghost btn-sm" data-pmimp="${p.id}" data-lay="PADRAO" type="button" title="Folha A4">A4</button><button class="btn btn-ghost btn-sm" data-pmrolo="1" type="button" title="Trocar o tamanho do rolo">Rolo: ${pmLayoutRolo()==='LINEAR_100_80'?'10x8':'10x15'} ⚙</button>` : ''}
+        ${['pago','conferido','separado','enviado','entregue'].includes(p.status) && p.pagamento && (p.pagamento.numeroNota||p.pagamento.notaFiscal||p.pagamento.chaveNFe||p.pagamento.notaPdf) ? `<button class="btn btn-ghost btn-sm" data-pmcupom="${p.id}" type="button" title="Cupom de 80 mm: nota fiscal, certificado de garantia e certificado do ouro">🧾 Ver cupom</button>` : ''}
         ${e.tipo==='correios' && ['pago','conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmend="${p.id}" type="button">Corrigir endereço</button>` : ''}
         ${e.tipo==='correios' && ['pago','conferido','separado'].includes(p.status) && !e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmtel="${p.id}" type="button">Corrigir telefone</button>` : ''}
         ${e.codigoRastreio ? `<button class="btn btn-ghost btn-sm" data-pmras="${p.id}" type="button">Atualizar rastreio</button>` : ''}
@@ -2623,6 +2671,7 @@ async function pmPedidos(soRender){
   box.querySelectorAll('[data-pmconf]').forEach(b=> b.onclick = ()=> pmModalNota(b.dataset.pmconf, b.dataset.nota||'', 'Conferido. Pode embalar e despachar.'));
   box.querySelectorAll('[data-pmnotaanx]').forEach(b=> b.onclick = ()=> pmAnexarNota(b.dataset.pmnotaanx, ()=> pmPedidos()));
   box.querySelectorAll('[data-pmnotaver]').forEach(b=> b.onclick = ()=> pmVerNota(b.dataset.pmnotaver));
+  box.querySelectorAll('[data-pmcupom]').forEach(b=> b.onclick = ()=> pmVerCupom(b.dataset.pmcupom));
   box.querySelectorAll('[data-pmchave]').forEach(b=> b.onclick = ()=> pmInformarChave(b.dataset.pmchave, ()=> pmPedidos()));
   box.querySelectorAll('[data-pmdup]').forEach(b=> b.onclick = ()=>{ const [id, tx] = b.dataset.pmdup.split('|'); if(!confirm('Confirma que a transação '+tx+' já foi estornada no painel da Vindi?')) return; acao(()=> pmApi('admDuplicidadeOk', { id, transacao:tx }), 'Marcado como estornado.'); });
   box.querySelectorAll('[data-pmcan]').forEach(b=> b.onclick = async ()=>{

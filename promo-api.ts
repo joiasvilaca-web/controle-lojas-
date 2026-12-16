@@ -872,8 +872,47 @@ async function opStatus(b: any) {
   dispararLembretes();
   const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
   const env = p.envio || {}; const pg = p.pagamento || {};
-  return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, qtd: qtdDe((p.itens || [])[0]), expiraEm: pg.expiraEm, notaNumero: notaDe(pg) || null, estornado: !!pg.estorno, recusado: !!pg.cartaoRecusado, emAnalise: p.status === "aguardando_pagamento" && pg.metodo === "cartao" && !pg.cartaoRecusado && !!(pg.yapayId || pg.vindiBillId), parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
+  return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, qtd: qtdDe((p.itens || [])[0]), expiraEm: pg.expiraEm, notaNumero: notaDe(pg) || null, notaIncluida: notaIncluida(p) && !pg.estorno, notaArquivo: !!pg.notaPdf, estornado: !!pg.estorno, recusado: !!pg.cartaoRecusado, emAnalise: p.status === "aguardando_pagamento" && pg.metodo === "cartao" && !pg.cartaoRecusado && !!(pg.yapayId || pg.vindiBillId), parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
     envio: { tipo: env.tipo, servico: env.servico, prazoDias: env.prazoDias, codigoRastreio: env.codigoRastreio || null, eventos: env.eventos || [], codigoRetirada: ["pago", "conferido", "separado"].includes(p.status) ? env.codigoRetirada || null : null } };
+}
+
+// ---------- R-365: cupom (nota + certificados) ----------
+// Número do certificado: fixo e derivado do pedido (não precisa gravar nada): G = garantia, O = ouro.
+const numCertificado = (p: any, tipo: "G" | "O") => tipo + "-" + String(p.created_at || new Date().toISOString()).slice(0, 4) + "-" + String(Number(p.numero) || 0).padStart(6, "0");
+const TEXTO_POS_VENDA = "A sua joia chegou e queremos saber: está tudo certo? Se precisar de qualquer ajuste, limpeza ou tiver alguma dúvida, estamos à disposição. Obrigado por escolher a Vilaça Joias!";   // mesmo texto do pós-venda (processarPosVenda)
+async function dadosCupom(p: any): Promise<any> {
+  const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {};
+  const pg = p.pagamento || {}, env = p.envio || {}, cli = p.cliente || {}, it = (p.itens || [])[0] || {}, qtd = qtdDe(it);
+  const ch = so(pg.chaveNFe), nd = pg.notaDados || {};
+  let prod: any = {}; try { if (it.produtoId) { const { data: pr } = await admin.from("produtos_estoque").select("payload").eq("id", it.produtoId).maybeSingle(); prod = (pr && pr.payload) || {}; } } catch (_) { /* sem dados da peça: o certificado sai só com o nome */ }
+  const nome = String(it.nome || prod.nome || "JOIA"); const metal = String(prod.controleMetal || "").toLowerCase() || (/ouro/i.test(nome) ? "ouro" : /prata/i.test(nome) ? "prata" : "");
+  const teorM = (nome + " " + String(prod.nome || "")).match(/(\d{2})\s*K\b/i);
+  const e = env.endereco || {}; const sc = ((await promoConfig()) || {}) as any;
+  return {
+    numero: p.numero, status: p.status, loja: p.loja_id,
+    emitente: { razao: String(nd.razao || l.razaoSocial || l.nome || ""), fantasia: String(l.nomePublico || l.nomeFantasia || l.nome || ""), cnpj: so(nd.cnpj) || so(l.cnpj) || (ch ? ch.slice(6, 20) : ""), ie: String(nd.ie || l.inscricaoEstadual || l.ie || ""), uf: String(l.uf || ""), endereco: [l.endereco, l.numero, l.bairro, l.cidade].filter(Boolean).join(", "), telefone: String(l.telefone || "") },
+    nota: { numero: notaDe(pg) || (ch ? String(Number(ch.slice(25, 34))) : ""), serie: ch ? String(Number(ch.slice(22, 25))) : "", chave: ch, emissao: nd.dhEmi ? String(nd.dhEmi).slice(0, 10) : "", protocolo: String(nd.protocolo || nd.nProt || ""), temArquivo: !!pg.notaPdf },
+    cliente: { nome: String(cli.nome || ""), cpf: so(cli.cpf), telefone: String(cli.telefone || ""), email: String(cli.email || "") },
+    entrega: env.tipo === "correios" ? { tipo: "correios", servico: String(env.servico || ""), rastreio: String(env.codigoRastreio || ""), endereco: [e.logradouro, e.numero, e.complemento, e.bairro, e.cidade, e.uf, e.cep].filter(Boolean).join(", ") } : { tipo: "retirada" },
+    itens: [{ nome, qtd, unitario: r2(num(it.preco)), total: r2(num(it.preco) * qtd) }], subtotal: r2(num(p.subtotal) || num(it.preco) * qtd), frete: r2(num(p.frete)), total: r2(num(pg.totalCobrado) || num(p.total)),
+    pagamento: { metodo: String(pg.metodo || ""), parcelas: Number(pg.parcelas || 1), pagoEm: String(pg.pagoEm || "") },
+    peca: { nome, metal, teor: teorM ? teorM[1] + "K" : "", pesoG: num(prod.peso) || null, codigo: String(prod.codigoInterno || prod.codigo || "") },
+    certificados: { garantia: numCertificado(p, "G"), ouro: metal === "ouro" ? numCertificado(p, "O") : null },
+    garantia: { dias: Number(sc.garantiaDias || cfg.garantiaDias || 0) || null, posVenda: TEXTO_POS_VENDA },
+  };
+}
+// cliente: ver nota e certificado só DEPOIS de a nota entrar (número, arquivo ou chave) e com o pedido pago, não estornado
+function notaIncluida(p: any) { const pg = p.pagamento || {}; return !!(notaDe(pg) || pg.notaPdf || pg.chaveNFe); }
+async function opNotaCliente(b: any) {
+  const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
+  const pg = p.pagamento || {}; if (!notaIncluida(p) || !["pago", "conferido", "separado", "enviado", "entregue"].includes(p.status) || pg.estorno) return { error: "A nota fiscal ainda não foi incluída." };
+  const np = pg.notaPdf; if (!np) return { error: "O arquivo da nota ainda não está disponível. Fale com a loja." };
+  const { data: u, error } = await admin.storage.from("promo-notas").createSignedUrl(np.path, 300); if (error) throw error; return { ok: true, url: u.signedUrl, mime: np.mime };
+}
+async function opCertificadoCliente(b: any) {
+  const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
+  const pg = p.pagamento || {}; if (!notaIncluida(p) || !["pago", "conferido", "separado", "enviado", "entregue"].includes(p.status) || pg.estorno) return { error: "O certificado fica disponível depois que a nota fiscal é incluída." };
+  const d = await dadosCupom(p); return { ok: true, certificado: { numero: p.numero, cliente: d.cliente.nome, peca: d.peca, certificados: d.certificados, garantia: d.garantia, emissao: String(pg.conferidoEm || pg.pagoEm || p.updated_at || "").slice(0, 10), nota: { numero: d.nota.numero }, emitente: d.emitente.fantasia || d.emitente.razao } };
 }
 
 // ---------- gestão ----------
@@ -1158,6 +1197,11 @@ async function opAdm(op: string, b: any, user: any) {
     const { data: a } = await admin.from("site_pedidos").select("pagamento").eq("id", p.id).maybeSingle(); const pa = (a && a.pagamento) || {}; if (pa.notaPdf) await admin.from("site_pedidos").update({ pagamento: { ...pa, notaPdf: { ...pa.notaPdf, chave: so(String(b.chave)) } } }).eq("id", p.id);
     return r;
   }
+  if (op === "admCupom") {   // R-365: dados do cupom (nota + certificados) para imprimir em 80 mm
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "promo").maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    if (!["pago", "conferido", "separado", "enviado", "entregue"].includes(p.status)) return { error: "Só pedido pago tem cupom." };
+    return { ok: true, cupom: await dadosCupom(p) };
+  }
   if (op === "admNotaPdfUrl") {
     const { data: p } = await admin.from("site_pedidos").select("pagamento").eq("id", txt(b.id, 60)).maybeSingle(); const np = p && p.pagamento && p.pagamento.notaPdf; if (!np) return { error: "Este pedido não tem nota anexada." };
     const { data: u, error } = await admin.storage.from("promo-notas").createSignedUrl(np.path, 600); if (error) throw error; return { ok: true, url: u.signedUrl, mime: np.mime };
@@ -1327,6 +1371,8 @@ Deno.serve(async (req: Request) => {
     if (op === "reservar") return json(await opReservar(params));
     if (op === "pagar") return json(await opPagar(params));
     if (op === "status") return json(await opStatus(params));
+    if (op === "notaCliente") return json(await opNotaCliente(params));   // R-365
+    if (op === "certificadoCliente") return json(await opCertificadoCliente(params));   // R-365
     if (op === "refazer") return json(await opRefazer(params));
     if (op.startsWith("adm")) {
       const cfg = await gestaoConfig(); const user = (cfg.users || []).find((u: any) => sessaoValida(u, b.senha));
