@@ -20,4 +20,10 @@ module.exports = { casos: [
     t.ok(h.indexOf('liberarBotoes();', ini) > ini, 'libera depois do init');
     t.ok(/catch\(e\)\{ liberarBotoes\(\);/.test(h), 'libera também no erro do init (a mensagem aparece)');
   } },
+  { nome: 'Marketing: Mala direta mostra "Carregando…" até o loadAll terminar (não parece vazia)', bug: 'o estado "Comece uma mala direta" aparecia durante a carga', rodar: async ({ t, ler }) => {
+    const h = ler('marketing.html');
+    const i = h.indexOf("ev.data.type==='auth'"), j = h.indexOf('await loadAll();', i), k = h.indexOf('Carregando mala direta…', i);
+    t.ok(i > 0 && k > i && k < j, 'texto de carregamento antes do loadAll');
+    t.ok(h.indexOf('renderMalaDirete();', j) > j && h.indexOf('renderMalaDirete();', j) - j < 60, 'renderMalaDirete continua logo depois do loadAll');
+  } },
 ] };
