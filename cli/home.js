@@ -165,13 +165,14 @@
     nos.push(grid);
     /* produtos (16/12, Felipe): sem cartões de categoria — as peças vêm soltas, sem ordem, só com um filtro de tipo */
     var tipos = h('div', { class:'tipos', role:'group', 'aria-label':'Filtrar por tipo' }), gradeP = h('div', { class:'grade' }, [h('div', { class:'msgc', text:'Carregando as joias…' })]);
-    /* 16/12 (Felipe, visual): faixa de confiança no topo da vitrine — só apresenta dados que já vêm da config (nota, avaliações, endereço, horário) */
+    /* 16/12 (Felipe, visual): faixa de avaliações do Google depois de todos os produtos — só apresenta dados que já vêm da config (nota, avaliações, endereço, horário) */
     var ljC = (c.lojas || []).filter(function(l){ return l.ligada !== false; });
     var conf = ljC.length ? h('div', { class:'conf', role:'list', 'aria-label':'Nossas lojas no Google' }, ljC.map(function(l){
       return h('div', { class:'cf', role:'listitem' }, [estrelas(l) || h('span', { class:'nota', text:'Loja física' }), h('b', { text:l.nomePublico || l.nome }), h('span', { text:l.endereco || '' }), h('span', { text:l.horario || '' })]);
     })) : null;
-    var secP = h('section', { class:'sec', id:'compre' }, [h('h2', { class:'serif h2', text:'Compre On Line' }), conf, tipos, gradeP].filter(Boolean));
+    var secP = h('section', { class:'sec', id:'compre' }, [h('h2', { class:'serif h2', text:'Compre On Line' }), tipos, gradeP]);
     nos.push(secP);
+    if(conf) nos.push(h('section', { class:'sec', id:'avaliacoes' }, [conf]));
     produtosHome(tipos, gradeP, secP);
     /* rodapé (tablet/site) */
     var lj = (c.lojas || []).filter(function(l){ return l.ligada !== false; });
