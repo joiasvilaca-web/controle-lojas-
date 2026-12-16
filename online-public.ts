@@ -13,7 +13,7 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 const num = (v: any) => { const n = Number(v); return isFinite(n) ? n : 0; };
 const LOJA_REFORMA = "loja_rj";
 const LOJA_EC = "loja_ec";   // R-322: a quantidade do app é o estoque do Ecommerce
-const CAMPOS = ["site", "nome", "categoriaId", "subcategoriaId", "estoquePorLoja", "fotos", "precoVenda", "numerosAro", "codigoInterno", "vendavel", "promocao", "appDisp"];
+const CAMPOS = ["site", "nome", "categoriaId", "subcategoriaId", "estoquePorLoja", "varLoja", "fotos", "precoVenda", "numerosAro", "codigoInterno", "vendavel", "promocao", "appDisp"];
 const SELECT = "id,updated_at," + CAMPOS.map((c) => `${c}:payload->${c}`).join(",");
 const slugify = (s: string) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 function nomeBonito(s: string) {
