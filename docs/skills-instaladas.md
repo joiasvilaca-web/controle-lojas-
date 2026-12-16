@@ -1,4 +1,4 @@
-# Skills e ferramentas instaladas (atualizado em 13/12/2026)
+# Skills e ferramentas instaladas (atualizado em 16/12/2026)
 
 Branch: `skills/instalar-design-e-ferramentas` (a partir da `main`; **sem merge**). Nenhum código do app foi alterado; o `DESIGN.md` da raiz não foi tocado.
 
@@ -7,10 +7,16 @@ Branch: `skills/instalar-design-e-ferramentas` (a partir da `main`; **sem merge*
 ## Como foi instalado
 Comando base: `npx skills add <repo> --skill '*' -y -a claude-code` (escopo do **projeto**, sem `-g`, para os arquivos entrarem no repo). Arquivos em `.claude/skills/<nome>/`; `skills-lock.json` registra origem e hash. Nenhum login/autenticação foi tentado.
 
+## Divisão de uso: Impeccable × make-interfaces-feel-better (16/12/2026)
+- **Impeccable** = crítica de design e direção visual geral (layout, hierarquia, identidade).
+- **make-interfaces-feel-better** = polimento fino de componentes **já prontos**: raio de borda concêntrico, alinhamento óptico, sombras em camadas no lugar de bordas, animações interrompíveis, micro-interações, suavização de fonte, números tabulares e área mínima de toque.
+- Usar **uma de cada vez**, sem sobrepor na mesma tarefa. Ordem natural: direção com Impeccable → acabamento com make-interfaces-feel-better. Nenhuma das duas altera o `DESIGN.md` sem revisão do Felipe.
+
 ## Instalados (essenciais)
 | Origem | Skills | Observações |
 |---|---|---|
 | pbakaus/impeccable | `impeccable` | Pode propor editar o `DESIGN.md`; não aceitar sem revisão |
+| jakubkrehel/make-interfaces-feel-better (Jakub Krehel, MIT; adicionada em 16/12) | `make-interfaces-feel-better` | Polimento fino de interface (tira a sensação de "app duro/cara de IA"). Para que serve: ver a divisão de uso acima. Modos: `quick` (revisão, tabela Antes/Depois) e completo. **Instalar/reinstalar:** `npx skills add jakubkrehel/make-interfaces-feel-better --skill '*' -y -a claude-code`. **Quando usar:** depois que a tela já funciona e já tem direção visual, para ajustar raio, sombra, tipografia, animação e toque. Primeiro só revisar e listar; aplicar só com aprovação do Felipe |
 | nextlevelbuilder/ui-ux-pro-max-skill | `ui-ux-pro-max` | |
 | anthropics/skills (20) | `frontend-design`, `algorithmic-art`, `brand-guidelines`, `canvas-design`, `doc-coauthoring`, `internal-comms`, `mcp-builder`, `skill-creator`, `slack-gif-creator`, `theme-factory`, `web-artifacts-builder`, `webapp-testing`, `docx`, `pdf`, `pptx`, `xlsx`, `claude-api`, `academy-guide`, `discernment-nudge`, `template-skill` | `template-skill` é modelo vazio |
 | vercel-labs/agent-skills (9) | `web-design-guidelines`, `vercel-react-best-practices`, `vercel-composition-patterns`, `vercel-react-native-skills`, `vercel-react-view-transitions`, `vercel-cli-with-tokens`, `vercel-optimize`, `deploy-to-vercel`, `writing-guidelines` | Os de React são só referência (app é vanilla JS) |
