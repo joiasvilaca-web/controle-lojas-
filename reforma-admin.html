@@ -2407,11 +2407,8 @@ async function pmInformarChave(id, depois){
 }
 /* R-365 (16/12, Felipe): VER CUPOM do pedido da Promoção — 3 cupons de 80 mm numa impressão só:
    (1) nota fiscal com todos os dados, (2) certificado de garantia (sem valor), (3) certificado do ouro (só peça de ouro). */
-async function pmVerCupom(id){
-  const w = window.open('', '_blank'); if(!w) return showToast('Libere pop-ups para ver o cupom.');
-  w.document.write('<p style="font-family:sans-serif;padding:20px">Montando o cupom…</p>');
-  try{
-    const c = (await pmApi('admCupom', { id })).cupom, E = t=> escapeHtml(String(t==null?'':t));
+function pmCupomSecoes(c){
+    const E = t=> escapeHtml(String(t==null?'':t));
     const R$ = v=> 'R$ '+Number(v||0).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+(?!\d))/g,'.');
     const dBR = iso=>{ const m = String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3]+'/'+m[2]+'/'+m[1] : ''; };
     const cnpj = v=> String(v||'').replace(/\D/g,'').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5');
@@ -2440,7 +2437,11 @@ async function pmVerCupom(id){
       ${par('CLIENTE', c.cliente.nome)}${par('PEÇA', c.peca.nome)}${par('METAL', 'OURO')}${par('TEOR', c.peca.teor ? 'OURO '+c.peca.teor : '')}${par('PESO', c.peca.pesoG ? String(c.peca.pesoG).replace('.',',')+' g' : '')}
       <p class="tx">Certificamos que a peça acima é de ouro, conforme o teor indicado, e foi vendida pela ${E(c.emitente.fantasia||c.emitente.razao)}.</p>
       <div class="ass">${E(c.emitente.fantasia||c.emitente.razao)}</div></section>` : '';
-    w.document.open(); w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Cupom — pedido ${E(c.numero)}</title><style>
+    return nota+garantia+ouro;
+}
+function pmCupomPagina(corpo, titulo){
+  const E = t=> escapeHtml(String(t==null?'':t));
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${E(titulo)}</title><style>
       @page{size:80mm auto;margin:0;} html{background:#fff;} body{margin:0;width:72mm;padding:2mm 4mm;font-family:Arial,Helvetica,sans-serif;color:#000;}
       section{page-break-after:always;padding:1mm 0 4mm;} section:last-of-type{page-break-after:auto;}
       .m{text-align:center;font-weight:800;font-size:13px;letter-spacing:1px;margin-bottom:1mm;} .t{font-weight:700;font-size:11px;text-align:center;border-bottom:1px solid #000;padding-bottom:1mm;margin-bottom:1mm;}
@@ -2448,8 +2449,29 @@ async function pmVerCupom(id){
       .c{margin:1.2mm 0;} .c small{display:block;font-size:8px;font-weight:700;} .c b{display:block;font-size:11.5px;font-weight:600;word-break:break-word;} .l{display:flex;gap:6mm;}
       .it{border-top:1px dashed #000;border-bottom:1px dashed #000;margin:2mm 0;padding:1mm 0;font-size:11px;} .r{display:flex;justify-content:space-between;gap:4mm;margin:.6mm 0;} .tot{font-size:13px;font-weight:700;border-top:1px solid #000;margin-top:1mm;padding-top:1mm;}
       .a{font-size:9px;margin-top:2mm;border-top:1px dashed #000;padding-top:1mm;} .tx{font-size:10px;line-height:1.35;margin:2mm 0;} .ass{margin-top:7mm;border-top:1px solid #000;text-align:center;font-size:9px;padding-top:1mm;}
-      .np{text-align:center;margin:10px 0;} @media print{.np{display:none;}}</style></head><body>${nota}${garantia}${ouro}<div class="np"><button onclick="window.print()">Imprimir</button></div></body></html>`);
-    w.document.close();
+      .np{text-align:center;margin:10px 0;} @media print{.np{display:none;}}</style></head><body>${corpo}<div class="np"><button onclick="window.print()">Imprimir</button></div></body></html>`;
+}
+async function pmVerCupom(id){
+  const w = window.open('', '_blank'); if(!w) return showToast('Libere pop-ups para ver o cupom.');
+  w.document.write('<p style="font-family:sans-serif;padding:20px">Montando o cupom…</p>');
+  try{
+    const c = (await pmApi('admCupom', { id })).cupom;
+    w.document.open(); w.document.write(pmCupomPagina(pmCupomSecoes(c), 'Cupom — pedido '+c.numero)); w.document.close();
+  }catch(e){ try{ w.close(); }catch(_){} showToast(e.message, 8000); }
+}
+/* R-366 (17/12, Felipe): CUPONS DE TODOS — um arquivo só com o cupom (nota + garantia + ouro) de cada pedido pago com nota incluída. */
+async function pmVerTodosCupons(){
+  const lista = ((pmUltimoR && pmUltimoR.pedidos) || []).filter(p=> ['pago','conferido','separado','enviado','entregue'].includes(p.status) && p.pagamento && (p.pagamento.numeroNota||p.pagamento.notaFiscal||p.pagamento.chaveNFe||p.pagamento.notaPdf)).sort((a,b)=> Number(a.numero)-Number(b.numero));
+  if(!lista.length) return showToast('Nenhum pedido pago com nota incluída para gerar cupom.');
+  const w = window.open('', '_blank'); if(!w) return showToast('Libere pop-ups para ver os cupons.');
+  const msg = n=> { try{ w.document.body.innerHTML = '<p style="font-family:sans-serif;padding:20px">Montando cupons… '+n+' de '+lista.length+'</p>'; }catch(_){} };
+  w.document.write('<body></body>'); msg(0);
+  try{
+    let corpo = '', ok = 0, falhou = [];
+    for(let i=0;i<lista.length;i++){ msg(i+1); try{ const c = (await pmApi('admCupom', { id: lista[i].id })).cupom; corpo += pmCupomSecoes(c); ok++; }catch(e){ falhou.push('#'+lista[i].numero); } }
+    if(!ok){ try{ w.close(); }catch(_){} return showToast('Não consegui montar nenhum cupom.', 8000); }
+    w.document.open(); w.document.write(pmCupomPagina(corpo, 'Cupons — '+ok+' pedido(s)')); w.document.close();
+    if(falhou.length) showToast('Sem cupom: '+falhou.join(', '), 9000);
   }catch(e){ try{ w.close(); }catch(_){} showToast(e.message, 8000); }
 }
 async function pmVerNota(id){
@@ -2617,11 +2639,12 @@ async function pmPedidos(soRender){
           </div></div>` : ''}
       </div></div>`; };
   const pmFoco = document.activeElement && document.activeElement.id==='pmBuscaIn' ? document.activeElement.selectionStart : null;
-  box.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;"><input id="pmBuscaIn" type="search" class="input" placeholder="🔎 Buscar pedido: nº, nome, CPF, telefone, e-mail, rastreio, nota…" value="${escapeHtml(pmBusca)}" style="flex:1;min-width:240px;padding:9px 12px;border:1px solid #ccc;border-radius:8px;font-size:14px;">${pmTermo?`<span class="muted">${(r.pedidos||[]).length} encontrado(s)</span>`:''}<button class="btn btn-accent btn-sm" id="pmEtiqTodas" type="button" title="Um PDF só com todas as etiquetas dos Correios dos pedidos pagos, ainda não postados">🏷️ Etiquetas de todos</button><button class="btn btn-accent btn-sm" id="pmRelPost" type="button" title="Confere pagamento na adquirente, nota, etiqueta e endereço — só libera o que estiver 100% ok">📦 Relatório de postagem</button>${(!pmTermo&&pmNExp) ? `<button class="btn btn-ghost btn-sm" id="pmTogExp" type="button">${pmVerExp?'Esconder':'Mostrar'} expirados (${pmNExp})</button>` : ''}</div>` + (pmTermo && !(r.pedidos||[]).length ? '<div class="card">Nenhum pedido encontrado para essa busca.</div>' : pmColunas(r.pedidos||[], pmCartao));
+  box.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;"><input id="pmBuscaIn" type="search" class="input" placeholder="🔎 Buscar pedido: nº, nome, CPF, telefone, e-mail, rastreio, nota…" value="${escapeHtml(pmBusca)}" style="flex:1;min-width:240px;padding:9px 12px;border:1px solid #ccc;border-radius:8px;font-size:14px;">${pmTermo?`<span class="muted">${(r.pedidos||[]).length} encontrado(s)</span>`:''}<button class="btn btn-accent btn-sm" id="pmEtiqTodas" type="button" title="Um PDF só com todas as etiquetas dos Correios dos pedidos pagos, ainda não postados">🏷️ Etiquetas de todos</button><button class="btn btn-accent btn-sm" id="pmCuponsTodos" type="button" title="Um arquivo só com o cupom (nota, garantia e ouro) de todos os pedidos pagos com nota incluída">🧾 Cupons de todos</button><button class="btn btn-accent btn-sm" id="pmRelPost" type="button" title="Confere pagamento na adquirente, nota, etiqueta e endereço — só libera o que estiver 100% ok">📦 Relatório de postagem</button>${(!pmTermo&&pmNExp) ? `<button class="btn btn-ghost btn-sm" id="pmTogExp" type="button">${pmVerExp?'Esconder':'Mostrar'} expirados (${pmNExp})</button>` : ''}</div>` + (pmTermo && !(r.pedidos||[]).length ? '<div class="card">Nenhum pedido encontrado para essa busca.</div>' : pmColunas(r.pedidos||[], pmCartao));
   if(pmTermo) box.querySelectorAll('details[data-pmcol]').forEach(d=> d.open = true);
   { const inp = document.getElementById('pmBuscaIn'); let tmr; inp.oninput = ()=>{ clearTimeout(tmr); tmr = setTimeout(()=>{ pmBusca = inp.value; pmPedidos(true); }, 250); };
     if(pmFoco!==null){ inp.focus(); try{ inp.setSelectionRange(pmFoco, pmFoco); }catch(_){} } }
   pmLigarColunas(box, r.pedidos||[]);
+  { const ct = document.getElementById('pmCuponsTodos'); if(ct) ct.onclick = pmVerTodosCupons; }
   const tg = document.getElementById('pmTogExp'); if(tg) tg.onclick = ()=>{ pmVerExp = !pmVerExp; pmPedidos(); };
   { const rb = document.getElementById('pmRelPost'); if(rb) rb.onclick = ()=> pmRelatorioPostagem(); }
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };

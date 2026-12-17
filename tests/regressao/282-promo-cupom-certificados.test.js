@@ -48,4 +48,10 @@ module.exports = { casos: [
     t.ok(/s\.notaIncluida &&/.test(p) && /id="btVerNota"/.test(p) && /id="btVerCert"/.test(p) && /chamar\('notaCliente'/.test(p) && /chamar\('certificadoCliente'/.test(p), 'cliente: botões só com a nota incluída');
     t.ok(/s\.notaArquivo \? '<button type="button" class="bt" id="btVerNota"/.test(p), 'Ver nota fiscal só se houver o arquivo');
   } },
+  { nome: 'Cupons de todos: um arquivo só com o cupom de cada pedido pago com nota (R-366)', bug: 'não havia arquivo único de cupons', rodar: async ({ t, ler }) => {
+    const a = ler('reforma-admin.html');
+    t.ok(/id="pmCuponsTodos"/.test(a) && /pmVerTodosCupons/.test(a) && /function pmCupomSecoes\(c\)/.test(a) && /function pmCupomPagina\(corpo, titulo\)/.test(a), 'botão e funções');
+    t.ok(/for\(let i=0;i<lista\.length;i\+\+\)[^}]*admCupom/.test(a) && /corpo \+= pmCupomSecoes\(c\)/.test(a), 'junta o cupom de cada pedido num só documento');
+    t.ok(/\['pago','conferido','separado','enviado','entregue'\]\.includes\(p\.status\)[^;]*numeroNota/.test(a), 'só pedidos pagos com nota incluída');
+  } },
 ] };
