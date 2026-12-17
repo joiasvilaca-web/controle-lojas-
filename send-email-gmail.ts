@@ -111,8 +111,14 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // seg. 17/12 (R-369): destinatário só e-mail(s) válido(s), sem quebra de linha (antes dava para injetar cabeçalhos)
+    const toStr = String(to);
+    const lista = toStr.split(",").map((x) => x.trim()).filter(Boolean);
+    if (/[\r\n]/.test(toStr) || /[\r\n]/.test(String(subject)) || !lista.length || lista.length > 10 || lista.some((x) => !/^[^@\s<>"',;]+@[^@\s<>"',;]+\.[^@\s<>"',;]+$/.test(x))) {
+      return new Response(JSON.stringify({ error: "destinatário inválido" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
     const accessToken = await getAccessToken();
-    const raw = buildRawMessage(FROM_EMAIL, to, subject, body);
+    const raw = buildRawMessage(FROM_EMAIL, lista.join(", "), String(subject), String(body));
 
     const sendRes = await fetch(
       "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",

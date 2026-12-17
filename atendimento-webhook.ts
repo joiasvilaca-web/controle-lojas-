@@ -1,3 +1,4 @@
+// atendimento-webhook v13 (17/12, R-369): evento da Meta só com assinatura X-Hub-Signature-256 válida (quando IG_APP_SECRET/META_APP_SECRET salvos).
 // atendimento-webhook v12 — v12: CONTEXTO da mensagem (anúncio/"Saiba mais", resposta a story, post/reel compartilhado,
 //     encaminhada, citação) em atendimento_mensagens.contexto (+ atendimento_conversas.contexto_origem quando veio de anúncio),
 //     miniatura salva no bucket (contexto/...). COMENTÁRIOS em tempo real: Instagram field "comments"/"live_comments" e
@@ -47,7 +48,7 @@ let __segredos: Record<string, string> | null = null; let __segredosT = 0;
 async function segredos(): Promise<Record<string, string>> {
   if (__segredos && Date.now() - __segredosT < 60_000) return __segredos;
   const out: Record<string, string> = {};
-  for (const k of ["EVOLUTION_URL", "INSTAGRAM_TOKEN", "INSTAGRAM_IG_ID", "FB_PAGE_TOKEN"]) { const v = Deno.env.get(k); if (v) out[k] = v; }
+  for (const k of ["EVOLUTION_URL", "INSTAGRAM_TOKEN", "INSTAGRAM_IG_ID", "FB_PAGE_TOKEN", "IG_APP_SECRET", "META_APP_SECRET"]) { const v = Deno.env.get(k); if (v) out[k] = v; }
   const { data } = await admin.from("atendimento_segredos").select("chave, valor");
   for (const r of data || []) if (!out[r.chave]) out[r.chave] = r.valor;
   if (out.EVOLUTION_URL) out.EVOLUTION_URL = out.EVOLUTION_URL.replace(/\/+$/, "");
@@ -62,6 +63,18 @@ async function botDoCanal(tipo: string, id: string): Promise<any | null> {
   return (__bots || []).find((b: any) => (b.canais || []).some((c: any) => c.tipo === tipo && String(tipo === "messenger" ? c.page_id : c.ig_id) === String(id))) || null;
 }
 
+// seg. 17/12 (R-369): HMAC-SHA256 do corpo com o segredo do app (header "sha256=<hex>"); aceita qualquer um dos segredos (Instagram ou Facebook)
+async function assinaturaMetaOk(header: string | null, bruto: string, segredosApp: string[]): Promise<boolean> {
+  const rec = String(header || "").replace(/^sha256=/i, "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(rec)) return false;
+  for (const sg of segredosApp) {
+    const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(sg), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(bruto)));
+    const hex = Array.from(mac).map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (mesmoToken(hex, rec)) return true;
+  }
+  return false;
+}
 function json(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }); }
 function numeroDoJid(jid: string): string | null {
   if (!jid) return null;
@@ -489,9 +502,17 @@ Deno.serve(async (req: Request) => {
     return json({ ok: true, servico: "atendimento-webhook" });
   }
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-  let body: any;
-  try { body = await req.json(); } catch { return json({ error: "json inválido" }, 400); }
+  let body: any; let bruto = "";
+  try { bruto = await req.text(); body = JSON.parse(bruto); } catch { return json({ error: "json inválido" }, 400); }
   try {
+    // seg. 17/12 (R-369): evento da Meta (Instagram/Messenger) só com a assinatura X-Hub-Signature-256 certa.
+    // Vale assim que o segredo do app estiver salvo em atendimento_segredos (IG_APP_SECRET / META_APP_SECRET); sem segredo, segue como antes e avisa no log.
+    if (body && (body.object === "instagram" || body.object === "page")) {
+      const s = await segredos();
+      const chaves = [s.IG_APP_SECRET, s.META_APP_SECRET].filter((x) => !!x) as string[];
+      if (chaves.length) { if (!(await assinaturaMetaOk(req.headers.get("x-hub-signature-256"), bruto, chaves))) { console.warn("webhook meta: assinatura inválida"); return json({ error: "assinatura inválida" }, 401); } }
+      else console.warn("webhook meta SEM verificação de assinatura: salve IG_APP_SECRET/META_APP_SECRET em atendimento_segredos");
+    }
     if (body && body.object === "instagram") {
       console.log("ig webhook", JSON.stringify(body).slice(0, 1500));
       await processarInstagram(body);

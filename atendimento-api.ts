@@ -370,9 +370,12 @@ Deno.serve(async (req: Request) => {
     }
     if (op === "midiaUrl") {
       const path = String(body.path || ""); if (!path) return json({ error: "path obrigatório" }, 400);
+      if (path.includes("..") || path.startsWith("/") || path.length > 400) return json({ error: "path inválido" }, 400);   // seg. 17/12 (R-369)
       if (pf.bots || !gestao) { // mídia de conversa: só quem pode ver a conversa
         const { data: mm } = await admin.from("atendimento_mensagens").select("conversa_id").eq("midia_path", path).limit(1).maybeSingle();
-        if (mm) { const cv = await conversaOuErro(mm.conversa_id); if (!podeVerConversa(user, cv)) return json({ error: "sem acesso" }, 403); }
+        // seg. 17/12 (R-369): arquivo que não é de nenhuma mensagem não sai (antes gerava o link de QUALQUER arquivo do bucket)
+        if (!mm) return json({ error: "sem acesso" }, 403);
+        const cv = await conversaOuErro(mm.conversa_id); if (!podeVerConversa(user, cv)) return json({ error: "sem acesso" }, 403);
       }
       const { data, error } = await admin.storage.from(BUCKET).createSignedUrl(path, 60 * 60); if (error) throw error;
       return json({ ok: true, url: data.signedUrl });
