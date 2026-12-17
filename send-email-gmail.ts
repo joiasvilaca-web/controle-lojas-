@@ -22,6 +22,14 @@ const corsHeaders = {
  * conseguia mandar e-mail pela caixa da loja, de graça, sem estar logado (um "relé
  * de e-mail aberto").
  */
+// seg. 17/12: mesma validação de sessão das outras funções (prefixo sess_, validade, bloqueio, várias sessões)
+function sessoesVivas(u: any): any[] { const agora = Date.now(); return (Array.isArray(u.sessoes) ? u.sessoes : []).filter((s: any) => s && s.token && (!s.exp || Number(s.exp) > agora)); }
+function sessaoValida(u: any, senha: string): boolean {
+  if (!u || !senha || typeof senha !== "string" || !senha.startsWith("sess_")) return false;
+  if (u.bloqueado) return false;
+  if (u.senha === senha && (!u.sessaoExpiraEm || Number(u.sessaoExpiraEm) > Date.now())) return true;
+  return sessoesVivas(u).some((s: any) => s.token === senha);
+}
 async function chamadaAutorizada(req: Request, senhaDoCorpo: string | undefined): Promise<boolean> {
   const authHeader = req.headers.get("Authorization") || "";
   if (authHeader === `Bearer ${SERVICE_ROLE_KEY}`) return true;
@@ -29,7 +37,7 @@ async function chamadaAutorizada(req: Request, senhaDoCorpo: string | undefined)
   const { data, error } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle();
   if (error || !data) return false;
   const users = (data.payload && data.payload.users) || [];
-  return users.some((u: any) => u.senha === senhaDoCorpo);
+  return users.some((u: any) => sessaoValida(u, senhaDoCorpo));
 }
 
 async function getAccessToken(): Promise<string> {

@@ -1,3 +1,4 @@
+// db-gateway v72 (17/12/2026, segurança): exclusão só por id (sem apagar em massa); RH (dp_*) fora da gestão só lê/grava/apaga o próprio registro também no selectOne/upsert/delete.
 // db-gateway v71 (14/12/2026, R-339): op versaoTabela (produtos_estoque/clientes_cadastro) — nº de linhas + última alteração, para o app reaproveitar a cópia local da lista.
 // db-gateway v70 (11/12/2026, R-257): REGISTRO DE ACESSO — login/logout/senha errada gravam IP, aparelho (nome curto) e aparelhoId;
 //      1º login de um aparelhoId em cada usuário gera "login_aparelho_novo" (Log > Acessos). op acessosResumo (diretoria): aparelhos novos nos últimos dias.
@@ -108,6 +109,9 @@ const CAMPO_LOJA_POR_TABELA: Record<string, string[]> = {
   envio_diretoria_controle:["lojaId"],
 };
 
+// v72 (seg. 17/12): tabelas de RH — fora da gestão, cada um só mexe no que é dele (payload.funcionarioId)
+const TABELAS_DP=["dp_funcionarios","dp_registros"];
+function dpDoProprio(payload: any, user: any): boolean { const meu=user&&user.funcionarioId; return !!meu && !!payload && payload.funcionarioId===meu; }
 function ehGestao(user: any): boolean {
   return user && (user.nivel==="diretoria" || user.nivel==="gerente");
 }
@@ -696,6 +700,8 @@ Deno.serve(async (req: Request) => {
       if (data&&CAMPO_LOJA_POR_TABELA[table]&&!ehGestao(user)) {
         if (filtrarPorLojaDoUsuario([data],table,user).length===0) return json({data:null});
       }
+      // v72 (seg. 17/12): ficha/registro de RH de outra pessoa não sai (igual selectAll/selectPage)
+      if (data&&TABELAS_DP.includes(table)&&!ehGestao(user)&&!dpDoProprio(data.payload,user)) return json({data:null});
       return json({data});
     }
     if (op==="versaoTabela") {
@@ -776,6 +782,11 @@ Deno.serve(async (req: Request) => {
       if (!podeEscreverRegistro(row.payload, table, user)) {
         return json({error:"sem permissão: este registro é de outra loja"},403);
       }
+      // v72 (seg. 17/12): no RH, quem não é gestão só grava o próprio registro (o enviado e o que já está no banco)
+      if (TABELAS_DP.includes(table)&&!ehGestao(user)) {
+        if (!dpDoProprio(row.payload,user)) return json({error:"sem permissão: registro de RH de outra pessoa"},403);
+        if (row.id!==undefined&&row.id!==null) { const{data:ex}=await admin.from(table).select("payload").eq("id",row.id).maybeSingle(); if (ex&&!dpDoProprio(ex.payload,user)) return json({error:"sem permissão: registro de RH de outra pessoa"},403); }
+      }
       // ...e, se já existir no banco, o que está lá também precisa ser
       if (!(await registroExistentePermitido(table, row.id, user))) {
         return json({error:"sem permissão: este registro é de outra loja"},403);
@@ -801,6 +812,10 @@ Deno.serve(async (req: Request) => {
     if (op==="delete") {
       const{column,value}=params||{};
       if (!column) return json({error:"coluna obrigatória"},400);
+      // v72 (seg. 17/12): exclusão SEMPRE por id e de um registro só (antes, fora das tabelas com loja, dava para apagar em massa por qualquer coluna)
+      if (column!=="id") return json({error:"exclusão permitida apenas por id"},400);
+      if (value===undefined||value===null||typeof value==="object"||String(value).trim()==="") return json({error:"id inválido"},400);
+      if (TABELAS_DP.includes(table)&&!ehGestao(user)) { const{data:ex}=await admin.from(table).select("payload").eq("id",value).maybeSingle(); if (ex&&!dpDoProprio(ex.payload,user)) return json({error:"sem permissão: registro de RH de outra pessoa"},403); }
       // v47: só apaga registro da própria loja
       if (!ehGestao(user) && CAMPO_LOJA_POR_TABELA[table]) {
         if (column !== "id") return json({error:"exclusão permitida apenas por id"},400);

@@ -18,12 +18,20 @@ function json(body: unknown, status = 200) {
   });
 }
 
+// seg. 17/12: mesma validação de sessão das outras funções (prefixo sess_, validade, bloqueio, várias sessões)
+function sessoesVivas(u: any): any[] { const agora = Date.now(); return (Array.isArray(u.sessoes) ? u.sessoes : []).filter((s: any) => s && s.token && (!s.exp || Number(s.exp) > agora)); }
+function sessaoValida(u: any, senha: string): boolean {
+  if (!u || !senha || typeof senha !== "string" || !senha.startsWith("sess_")) return false;
+  if (u.bloqueado) return false;
+  if (u.senha === senha && (!u.sessaoExpiraEm || Number(u.sessaoExpiraEm) > Date.now())) return true;
+  return sessoesVivas(u).some((s: any) => s.token === senha);
+}
 async function usuarioValido(senha: string): Promise<{ ok: boolean; user?: any }> {
   if (!senha) return { ok: false };
   const { data, error } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle();
   if (error || !data) return { ok: false };
   const users = (data.payload && data.payload.users) || [];
-  const u = users.find((u: any) => u.senha === senha);
+  const u = users.find((u: any) => sessaoValida(u, senha));
   if (!u) return { ok: false };
   return { ok: true, user: u };
 }

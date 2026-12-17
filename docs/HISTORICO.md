@@ -787,3 +787,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 17/12 (Felipe) R-366: Promoção — botão Cupons de todos (um arquivo com o cupom de cada pedido pago com nota).
 - 17/12: R-367 — certificado único (garantia + ouro) com o texto do pós-venda (GARANTIA/CORTESIAS/ASSISTÊNCIA); promo-api, reforma-admin, promo.
 - 17/12: R-367 (cont.) — certificado do cliente em cartão nas cores da loja; cupom 80 mm segue com nota e certificado em páginas separadas (corte).
+- 17/12: R-368 — segurança etapa 1: exclusão só por id, RH só o próprio fora da gestão, mensagens entre janelas só da mesma origem, sessão válida no gemini-agente/send-email, código do servidor fora do site.
