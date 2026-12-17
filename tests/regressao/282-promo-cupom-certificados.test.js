@@ -47,6 +47,8 @@ module.exports = { casos: [
     t.ok(/CERTIFICADO DE GARANTIA/.test(a) && /E DO OURO/.test(a) && /c\.garantia\.secoes/.test(a) && /code128C/.test(a) && /size:80mm auto/.test(a), 'admin: cupom 80 mm com nota, garantia e ouro');
     t.ok(/s\.notaIncluida &&/.test(p) && /id="btVerNota"/.test(p) && /id="btVerCert"/.test(p) && /chamar\('notaCliente'/.test(p) && /chamar\('certificadoCliente'/.test(p), 'cliente: botões só com a nota incluída');
     t.ok(/s\.notaArquivo \? '<button type="button" class="bt" id="btVerNota"/.test(p), 'Ver nota fiscal só se houver o arquivo');
+    t.ok(/linear-gradient\(160deg,#5A1633/.test(p) && /Certificado de Garantia/.test(p) && /window\.print\(\)/.test(p), '17/12: certificado do cliente é um cartão nas cores da loja (vinho/ouro/creme), não cupom');
+    t.ok(/section\{page-break-after:always/.test(a), '17/12: no cupom 80 mm a nota e o certificado saem em páginas separadas (a impressora corta entre elas)');
   } },
   { nome: 'Cupons de todos: um arquivo só com o cupom de cada pedido pago com nota (R-366)', bug: 'não havia arquivo único de cupons', rodar: async ({ t, ler }) => {
     const a = ler('reforma-admin.html');
