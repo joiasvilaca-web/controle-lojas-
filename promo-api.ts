@@ -879,7 +879,12 @@ async function opStatus(b: any) {
 // ---------- R-365: cupom (nota + certificados) ----------
 // Número do certificado: fixo e derivado do pedido (não precisa gravar nada): G = garantia, O = ouro.
 const numCertificado = (p: any, tipo: "G" | "O") => tipo + "-" + String(p.created_at || new Date().toISOString()).slice(0, 4) + "-" + String(Number(p.numero) || 0).padStart(6, "0");
-const TEXTO_POS_VENDA = "A sua joia chegou e queremos saber: está tudo certo? Se precisar de qualquer ajuste, limpeza ou tiver alguma dúvida, estamos à disposição. Obrigado por escolher a Vilaça Joias!";   // mesmo texto do pós-venda (processarPosVenda)
+// 17/12 (Felipe): certificado ÚNICO (garantia + ouro) com o MESMO texto do pós-venda enviado ao cliente (modelo pos_venda_garantia_v2, aprovado na Meta)
+const TEXTO_GARANTIA = [
+  { titulo: "GARANTIA", itens: ["90 dias contra defeitos de fabricação (CDC). Compras online: 7 dias para arrependimento.", "Cobre pedras soltas sem impacto e falhas no fecho ou na solda, com reparo e frete por nossa conta.", "Não cobre mau uso (peças amassadas, riscadas, oxidadas ou quebradas por tração ou impacto)."] },
+  { titulo: "CORTESIAS", itens: ["Ajuste de aro de até 3 pontos (1 vez, em até 1 ano) e polimento vitalício. Frete por conta do cliente."] },
+  { titulo: "ASSISTÊNCIA", itens: ["Responda a mensagem de pós-venda (WhatsApp) com foto da joia e da nota."] },
+];
 async function dadosCupom(p: any): Promise<any> {
   const cfg = await gestaoConfig(); const l = (cfg.lojas || []).find((x: any) => x.id === p.loja_id) || {};
   const pg = p.pagamento || {}, env = p.envio || {}, cli = p.cliente || {}, it = (p.itens || [])[0] || {}, qtd = qtdDe(it);
@@ -896,9 +901,9 @@ async function dadosCupom(p: any): Promise<any> {
     entrega: env.tipo === "correios" ? { tipo: "correios", servico: String(env.servico || ""), rastreio: String(env.codigoRastreio || ""), endereco: [e.logradouro, e.numero, e.complemento, e.bairro, e.cidade, e.uf, e.cep].filter(Boolean).join(", ") } : { tipo: "retirada" },
     itens: [{ nome, qtd, unitario: r2(num(it.preco)), total: r2(num(it.preco) * qtd) }], subtotal: r2(num(p.subtotal) || num(it.preco) * qtd), frete: r2(num(p.frete)), total: r2(num(pg.totalCobrado) || num(p.total)),
     pagamento: { metodo: String(pg.metodo || ""), parcelas: Number(pg.parcelas || 1), pagoEm: String(pg.pagoEm || "") },
-    peca: { nome, metal, teor: teorM ? teorM[1] + "K" : "", pesoG: num(prod.peso) || null, codigo: String(prod.codigoInterno || prod.codigo || "") },
-    certificados: { garantia: numCertificado(p, "G"), ouro: metal === "ouro" ? numCertificado(p, "O") : null },
-    garantia: { dias: Number(sc.garantiaDias || cfg.garantiaDias || 0) || null, posVenda: TEXTO_POS_VENDA },
+    peca: { nome, metal, ehOuro: metal === "ouro", teor: teorM ? teorM[1] + "K" : "", pesoG: num(prod.peso) || null, codigo: String(prod.codigoInterno || prod.codigo || "") },
+    certificados: { garantia: numCertificado(p, "G") },   // número ÚNICO (garantia + ouro)
+    garantia: { dias: Number(sc.garantiaDias || cfg.garantiaDias || 0) || null, secoes: TEXTO_GARANTIA },
   };
 }
 // cliente: ver nota e certificado só DEPOIS de a nota entrar (número, arquivo ou chave) e com o pedido pago, não estornado

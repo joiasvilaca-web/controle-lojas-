@@ -785,3 +785,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 16/12 (Felipe) R-364: terceirizado (Voltar, Pagamentos por terceirizado, chaves do banco que escondiam o débito), app do cliente com descrição/observação, Experimentar sem espelho/vídeo/WhatsApp e logo em cor fixa. Teste 281.
 - 16/12 (Felipe) R-365: Promoção — botão Ver cupom (nota fiscal + certificado de garantia + certificado do ouro, 80 mm) nos pedidos; botões Ver nota fiscal / Ver certificado no card do cliente só após a nota entrar (`promo-api` admCupom/notaCliente/certificadoCliente).
 - 17/12 (Felipe) R-366: Promoção — botão Cupons de todos (um arquivo com o cupom de cada pedido pago com nota).
+- 17/12: R-367 — certificado único (garantia + ouro) com o texto do pós-venda (GARANTIA/CORTESIAS/ASSISTÊNCIA); promo-api, reforma-admin, promo.
