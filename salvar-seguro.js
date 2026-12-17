@@ -50,7 +50,7 @@
     var val = Number(r.valorTotal) ? ' · R$ ' + Number(r.valorTotal).toFixed(2).replace('.', ',') : '';
     return (NOMES[p.body.table] || p.body.table) + ' ' + nome + cli + val;
   }
-  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]; }); }
+  function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
 
   async function enviarTodos(){
     if(enviando || !bruto) return;

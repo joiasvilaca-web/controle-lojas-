@@ -789,3 +789,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 17/12: R-367 (cont.) — certificado do cliente em cartão nas cores da loja; cupom 80 mm segue com nota e certificado em páginas separadas (corte).
 - 17/12: R-368 — segurança etapa 1: exclusão só por id, RH só o próprio fora da gestão, mensagens entre janelas só da mesma origem, sessão válida no gemini-agente/send-email, código do servidor fora do site.
 - 17/12: R-369 — segurança etapa 2: assinatura da Meta no webhook Instagram/Messenger (ativa ao salvar o segredo do app), link de mídia só de mensagem visível, e-mail só para destinatário válido.
+- 17/12: R-370 — segurança etapa 3: escape da aspa simples em 9 telas, sessão (auth) só da mesma origem em 7 telas, busca de cliente sem caracteres que mudam o filtro do banco.

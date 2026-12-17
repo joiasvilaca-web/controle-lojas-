@@ -356,7 +356,7 @@ Deno.serve(async (req: Request) => {
       if (body.canal) q = q.eq("canal", body.canal);
       if (body.botId) q = q.eq("bot_id", body.botId);
       if (body.departamentoId) q = q.eq("departamento_id", body.departamentoId);
-      if (body.busca) { const b = String(body.busca).replace(/[%,]/g, " ").trim(); if (b) q = q.or(`contato_nome.ilike.%${b}%,contato_id.ilike.%${b}%`); }
+      if (body.busca) { const b = String(body.busca).replace(/[%,()"\\:]/g, " ").trim().slice(0, 80); if (b) q = q.or(`contato_nome.ilike.%${b}%,contato_id.ilike.%${b}%`); }
       const { data, error } = await q; if (error) throw error;
       return json({ ok: true, data: data || [] });
     }

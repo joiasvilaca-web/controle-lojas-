@@ -1,3 +1,4 @@
+// db-gateway v73 (17/12/2026, R-370): searchClients limpa vírgula, parênteses, aspas, barra e dois-pontos do termo (não muda o filtro do banco).
 // db-gateway v72 (17/12/2026, segurança): exclusão só por id (sem apagar em massa); RH (dp_*) fora da gestão só lê/grava/apaga o próprio registro também no selectOne/upsert/delete.
 // db-gateway v71 (14/12/2026, R-339): op versaoTabela (produtos_estoque/clientes_cadastro) — nº de linhas + última alteração, para o app reaproveitar a cópia local da lista.
 // db-gateway v70 (11/12/2026, R-257): REGISTRO DE ACESSO — login/logout/senha errada gravam IP, aparelho (nome curto) e aparelhoId;
@@ -568,7 +569,7 @@ Deno.serve(async (req: Request) => {
       const termoBruto=String((params&&params.termo)||"")
         .trim();
       if (termoBruto.length<2) return json({data:[]});
-      const termo=termoBruto.replace(/,/g," ").slice(0,60);
+      const termo=termoBruto.replace(/[,()"\\:]/g," ").slice(0,60);   // R-370: nada que mude o filtro do PostgREST
       const{data,error}=await admin.from("clientes_cadastro").select("id, payload").or(`payload->>nome.ilike.%${termo}%,payload->>telefone.ilike.%${termo}%,payload->>cpf.ilike.%${termo}%`).limit(10);
       if (error) throw error;
       return json({data:(data||[]).map((r: any)=>r.payload)});

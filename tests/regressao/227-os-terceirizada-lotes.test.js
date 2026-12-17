@@ -41,7 +41,7 @@ module.exports = { casos: [
      await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(out) });
    });
    await page.goto('http://terc.test/os-terceirizada.html', { waitUntil: 'domcontentloaded' });
-   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'auth', user: { senha: 'sess_x' } } })));
+   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { origin: location.origin, data: { type: 'auth', user: { senha: 'sess_x' } } })));
    await page.waitForTimeout(300);
    t.ok(await page.locator('#btnTerc').isVisible(), 'diretoria vê TERCEIRIZADOS');
    page.on('dialog', d => d.accept());

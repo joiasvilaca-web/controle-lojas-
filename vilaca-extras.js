@@ -54,7 +54,7 @@
     var resto = r2(soma - ouro);
     return { ex: ex, ok: ouro > 0 && resto <= (Number(total) || 0) + 0.009 };
   }
-  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' })[c]; }); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]; }); }
   /* Bloco "Nota de entrada (ouro)": só aparece com ouro no pagamento. Apertar Emitir é obrigatório; o número é opcional. */
   function renderNota(el, holder, config, quem){
     if(!el) return;
