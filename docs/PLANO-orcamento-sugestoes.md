@@ -59,7 +59,7 @@ Continua valendo o aceite por peça de hoje (conserto/serviço) — as duas cois
 - **R-287** (código da venda): precisa de uma letra para a venda que veio do orçamento.
 - Nova regra **R-368** registrando tudo isso.
 
-## Decisões do Felipe (padrão sugerido entre parênteses)
+## Decisões do Felipe — APROVADAS em 17/12 ("sim" aos padrões)
 1. De qual estoque pode sair a peça? (**qualquer loja com saldo**; o Pix cai na conta Yapay daquela loja)
 2. Quanto tempo a peça fica reservada depois que a cliente clica em Pagar? (**24 horas**; Pix vence junto)
 3. Código da venda: (**ECOR123V** — loja + OR de Orçamento + nº + V)
