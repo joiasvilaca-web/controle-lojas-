@@ -801,3 +801,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 18/12: R-378 — confirmações do Felipe: cartão +20%, venda em VILAÇA ON LINE, só Ecommerce cobra por ora, teste no primeiro pedido real.
 - 18/12: R-379 — compra repetida (mesmo CPF e mesma peça em 24 h): o site avisa e pede confirmação antes de cobrar de novo, pedido em aberto continua nele, e o painel marca "Possível compra repetida" até a loja falar com a cliente.
 - 18/12: R-380 — auditoria cruzada: RH em lote, falha de consulta não libera, caixa e estoque de outra loja, IA só com dados da própria loja, e-mail auditado com limite, Meta e WhatsApp oficial só com assinatura, imagem só de https público, meus-dados com origem, .mcp.json fora do site.
+- 18/12: R-381 — termo de ouro e compra de ouro só nas lojas da pessoa; gasto de ouro não sobrescreve outro gasto; tokens do agendador de lembretes e do setup do assistente fora do código; 5 funções do Supabase trazidas para o repositório.
