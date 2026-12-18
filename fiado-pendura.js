@@ -1,5 +1,7 @@
 /* R-384 (18/12, Felipe) — FIADO / PENDURA com autorização da gerência ou diretoria, à distância.
  *  - FiadoPendura.pedir({ gateway, registroId, lojaId, viaTipo:'venda'|'pedido', viaCodigo, valor, valorFixo, cliente, telefone, vendedora, formas })
+ *      R-385: + totalVenda; a vendedora escolhe QUEM libera (lista do servidor: op fiadoAprovadores) e só essa pessoa recebe o pedido
+ *      (na tela dela e no WhatsApp). Gerente/diretora da loja não escolhe: o pedido dela já sai liberado.
  *      Abre a tela: valor, forma de pagamento prevista, nº de parcelas e 1º vencimento. "Solicitar autorização" manda o pedido
  *      (op fiadoAutPedir); a tela espera a resposta. Sim → resolve { id, respondidoPor, plano }. Não → null (o fiado não passa).
  *      Sem resposta em 15 min o pedido vence: "Pedir de novo".
@@ -59,18 +61,19 @@
     var formas = (o.formas || []).filter(Boolean);
     if(!formas.length) formas = ['Dinheiro','Pix','Cartão'];
     return new Promise(function(resolve){
-      var fundo = null, timer = null, encerrado = false;
+      var fundo = null, timer = null, encerrado = false, aprovadorEscolhido = '', aprovadorNome = '', listaAprov = null;
       function fim(v){ if(encerrado) return; encerrado = true; if(timer) clearTimeout(timer); if(fundo) fundo.remove(); resolve(v); }
       function formulario(msgErro){
         if(fundo) fundo.remove();
         var primeiro = maisDias(hojeISO(), 30);
         fundo = abrirCaixa('<h3>' + (o.viaTipo==='pedido' ? 'Pendurar saldo — autorização' : 'Fiado — autorização') + '</h3>'
-          + '<p>' + esc(o.cliente||'Cliente') + (o.viaCodigo ? ' · ' + esc(o.viaCodigo) : '') + '. O fiado só passa se a gerência ou a diretoria responder <b>Sim</b> na tela dela. O cliente recebe aviso no WhatsApp no dia de cada parcela.</p>'
+          + '<p>' + esc(o.cliente||'Cliente') + (o.viaCodigo ? ' · ' + esc(o.viaCodigo) : '') + '. O fiado só passa se a gerência ou a diretoria responder <b>Sim</b> (na tela dela ou no WhatsApp). O cliente recebe aviso no WhatsApp no dia de cada parcela.</p>'
           + '<div class="fp-grade">'
           + '<label>Valor que fica em aberto<input type="number" step="0.01" min="0.01" class="fp-valor" value="' + r2(o.valor).toFixed(2) + '"' + (o.valorFixo ? ' readonly' : '') + '></label>'
           + '<label>Parcelas<select class="fp-n">' + [1,2,3,4,5,6,7,8,9,10,11,12].map(function(n){ return '<option value="'+n+'">'+n+'x</option>'; }).join('') + '</select></label>'
           + '<label>Forma de pagamento prevista<select class="fp-forma">' + formas.map(function(f){ return '<option>' + esc(f) + '</option>'; }).join('') + '</select></label>'
           + '<label>1º vencimento<input type="date" class="fp-venc" min="' + hojeISO() + '" value="' + primeiro + '"></label>'
+          + '<label class="fp-aprov-l" style="grid-column:1/-1">Quem vai liberar<select class="fp-aprov"><option value="">Carregando…</option></select></label>'
           + '</div><div class="fp-parcelas" aria-live="polite"></div><div class="fp-erro" role="alert">' + esc(msgErro||'') + '</div>'
           + '<div class="fp-acoes"><button type="button" class="fp-sair">Voltar</button><button type="button" class="fp-ok">Solicitar autorização</button></div>', 'Autorização de fiado');
         var $ = function(c){ return fundo.querySelector(c); };
@@ -81,6 +84,16 @@
         }
         ['.fp-valor','.fp-n','.fp-venc'].forEach(function(c){ $(c).addEventListener('input', desenhar); $(c).addEventListener('change', desenhar); });
         desenhar();
+        function montarAprov(r){
+          var sel = $('.fp-aprov'); if(!sel) return;
+          if(r && r.auto){ $('.fp-aprov-l').style.display = 'none'; return; }
+          var lst = (r && r.data) || [];
+          if(!lst.length){ sel.innerHTML = '<option value="">' + esc((r && r.error) || 'Nenhum aprovador cadastrado') + '</option>'; return; }
+          sel.innerHTML = '<option value="">Escolha…</option>' + lst.map(function(a){ return '<option value="' + esc(a.id) + '">' + esc(a.nome) + ' — ' + (a.nivel==='diretoria' ? 'Diretoria' : 'Gerência') + '</option>'; }).join('');
+          if(aprovadorEscolhido) sel.value = aprovadorEscolhido;
+        }
+        if(listaAprov) montarAprov(listaAprov);
+        else Promise.resolve(o.gateway({ op:'fiadoAprovadores', params:{ lojaId:o.lojaId||'' } })).then(function(r){ if(r && r.ok) listaAprov = r; montarAprov(r); }, function(){ montarAprov({ error:'Sem conexão' }); });
         $('.fp-sair').onclick = function(){ fim(null); };
         fundo.addEventListener('keydown', function(e){ if(e.key==='Escape') fim(null); });
         $('.fp-ok').onclick = async function(){
@@ -89,19 +102,24 @@
           if(!(v>0)){ erro.textContent = 'Informe o valor.'; return; }
           if(o.valorMax && v > r2(o.valorMax)+0.009){ erro.textContent = 'O valor passa do que falta pagar (' + brl(o.valorMax) + ').'; return; }
           if(!d || d < hojeISO()){ erro.textContent = 'O 1º vencimento não pode ser antes de hoje.'; return; }
+          var selA = $('.fp-aprov'), precisaAprov = !(listaAprov && listaAprov.auto);
+          if(precisaAprov && !(selA && selA.value)){ erro.textContent = 'Escolha quem vai liberar.'; return; }
+          aprovadorEscolhido = precisaAprov ? selA.value : ''; aprovadorNome = precisaAprov ? String(selA.options[selA.selectedIndex].text).split(' — ')[0] : '';
           var parcelas = plano(v, n, d);
           this.disabled = true; this.textContent = 'Enviando…'; erro.textContent = '';
           var r = null;
-          try{ r = await o.gateway({ op:'fiadoAutPedir', params:{ registroId:o.registroId, lojaId:o.lojaId||'', viaTipo:o.viaTipo||'venda', viaCodigo:o.viaCodigo||'', valor:v, forma:f, parcelas:parcelas, cliente:o.cliente||'', telefone:o.telefone||'', vendedora:o.vendedora||'' } }); }catch(e){ r = { error:'Sem conexão.' }; }
+          try{ r = await o.gateway({ op:'fiadoAutPedir', params:{ registroId:o.registroId, lojaId:o.lojaId||'', viaTipo:o.viaTipo||'venda', viaCodigo:o.viaCodigo||'', valor:v, forma:f, parcelas:parcelas, cliente:o.cliente||'', telefone:o.telefone||'', vendedora:o.vendedora||'', totalVenda:r2(o.totalVenda)||0, aprovadorId:aprovadorEscolhido } }); }catch(e){ r = { error:'Sem conexão.' }; }
           if(!r || r.error || !r.ok){ this.disabled = false; this.textContent = 'Solicitar autorização'; erro.textContent = (r && r.error) || 'Não foi possível pedir agora.'; return; }
           var pl = { valor:v, forma:f, parcelas:parcelas };
           if(r.status==='aprovada'){ fim({ id:r.id, respondidoPor:r.respondidoPor||'', plano:pl }); return; }
-          esperar(r.id, r.expiraEm, pl);
+          esperar(r.id, r.expiraEm, pl, r);
         };
       }
-      function esperar(id, expiraEm, pl){
+      function esperar(id, expiraEm, pl, rp){
         if(fundo) fundo.remove();
-        fundo = abrirCaixa('<h3>Aguardando autorização</h3><p>O pedido apareceu na tela da gerência e da diretoria. Esta tela fecha sozinha quando responderem.</p>'
+        var quem = (rp && rp.aprovador) || aprovadorNome || 'a gerência';
+        var onde = rp && rp.whatsapp ? 'na tela e no WhatsApp de <b>' + esc(quem) + '</b>' : 'na tela de <b>' + esc(quem) + '</b>' + (rp && rp.whatsappErro ? ' (o WhatsApp não saiu agora: ' + esc(rp.whatsappErro) + ')' : '');
+        fundo = abrirCaixa('<h3>Aguardando autorização</h3><p>O pedido apareceu ' + onde + '. Esta tela fecha sozinha quando responderem.</p>'
           + '<div class="fp-espera"><span class="fp-ponto" aria-hidden="true"></span><span class="fp-txt">Esperando resposta…</span></div>'
           + '<div class="fp-acoes"><button type="button" class="fp-sair">Desistir</button></div>', 'Aguardando autorização');
         fundo.querySelector('.fp-sair').onclick = function(){ fim(null); };

@@ -416,6 +416,55 @@ function planoFiadoValido(d: any): string {
   if (String((d&&d.telefone)||"").replace(/\D/g,"").length<10) return "o cliente precisa ter telefone (WhatsApp) para receber o aviso das parcelas";
   return "";
 }
+/* R-385: quem pode liberar (tabela autorizacao_aprovadores: telefone do WhatsApp) e o aviso no WhatsApp de quem a vendedora escolheu. */
+async function aprovadoresDaLoja(config: any, lojaId: string): Promise<any[]> {
+  const { data } = await admin.from("autorizacao_aprovadores").select("user_id,nome,telefone").eq("ativo", true);
+  const users: any[] = Array.isArray(config && config.users) ? config.users : [];
+  const out: any[] = [];
+  for (const a of data || []) {
+    const u = users.find((x: any)=>x && String(x.id)===String(a.user_id));
+    if (u && gestaoDaLoja(u, lojaId)) out.push({ id: String(a.user_id), nome: a.nome, nivel: u.nivel, telefone: String(a.telefone||"") });
+  }
+  return out.sort((x,y)=> (x.nivel===y.nivel ? 0 : x.nivel==="diretoria" ? 1 : -1) || String(x.nome).localeCompare(String(y.nome)));
+}
+async function hmacLiberar(dado: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("fiado-liberar|" + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(dado)));
+  return Array.from(sig).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 20);
+}
+const brlTxt = (n: any) => "R$ " + r2(n).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dataTxt = (iso: string) => String(iso||"").split("-").reverse().join("/");
+function foneTxt(t: string) { const d = String(t||"").replace(/\D/g,"").replace(/^55(?=\d{10,11}$)/,""); return d.length===11 ? `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}` : d.length===10 ? `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}` : d; }
+function waNumero(t: string): string | null { let d = String(t||"").replace(/\D/g,""); if (d.length===13 && d.startsWith("55")) d = d.slice(2); if (d.length!==11 && d.length!==10) return null; return "55"+d; }
+async function avisarAprovadorWhatsapp(reg: any, aprovador: any, config: any): Promise<string> {
+  try {
+    const { data: ml } = await admin.from("meta_modelos").select("status,nome_template").eq("chave","fiado_liberacao").maybeSingle();
+    if (!ml || ml.status==="NAO_ENVIADO" || ml.status==="REJECTED") return "modelo do WhatsApp ainda não aprovado pela Meta";   // PENDING: tenta mesmo assim (a tabela pode estar atrasada; a Meta recusa se ainda não aprovou)
+    const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), pid = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
+    if (!tk || !pid) return "WhatsApp oficial sem chave no servidor";
+    const numero = waNumero(aprovador.telefone); if (!numero) return "telefone do aprovador inválido";
+    const d = reg.detalhe || {};
+    const loja = ((config && config.lojas) || []).find((l: any)=>l && l.id===reg.loja_id);
+    const ps = Array.isArray(d.parcelas) ? d.parcelas : [];
+    const iguais = ps.every((p: any)=>Math.abs(r2(p.valor)-r2(ps[0]&&ps[0].valor))<0.02);
+    const parcTxt = ps.length===1 ? `1x de ${brlTxt(ps[0].valor)} em ${dataTxt(ps[0].vence)}` : `${ps.length}x de ${brlTxt(ps[0].valor)}${iguais?"":" (última "+brlTxt(ps[ps.length-1].valor)+")"} · 1ª em ${dataTxt(ps[0].vence)} · última em ${dataTxt(ps[ps.length-1].vence)}`;
+    const total = r2(d.totalVenda) > 0 ? r2(d.totalVenda) : r2(d.valor);
+    const limpa = (x: any) => String(x||"—").replace(/[\r\n\t]+/g," ").replace(/\s{2,}/g," ").trim().slice(0,120) || "—";
+    const vars = [d.vendedora||reg.solicitante_nome, loja ? (loja.nomePublico||loja.nomeFantasia||loja.nome) : reg.loja_id, (d.viaTipo==="pedido"?"Pedido ":"Venda ")+(d.viaCodigo||"(sem código)"),
+      d.cliente + (d.telefone ? " · " + foneTxt(d.telefone) : ""), brlTxt(total), brlTxt(Math.max(0, total - r2(d.valor))), brlTxt(d.valor), parcTxt, d.forma].map(limpa);
+    const token = reg.id + "." + await hmacLiberar(reg.id + "|" + aprovador.id);
+    const r = await fetch(`https://graph.facebook.com/v21.0/${pid}/messages`, { method:"POST", headers:{ Authorization:`Bearer ${tk}`, "Content-Type":"application/json" }, signal: AbortSignal.timeout(12000),
+      body: JSON.stringify({ messaging_product:"whatsapp", to:numero, type:"template", template:{ name:ml.nome_template, language:{ code:"pt_BR" }, components:[
+        { type:"body", parameters: vars.map((x)=>({ type:"text", text:x })) },
+        { type:"button", sub_type:"url", index:"0", parameters:[{ type:"text", text:token }] },
+        { type:"button", sub_type:"url", index:"1", parameters:[{ type:"text", text:token }] }] } }) });
+    const j: any = await r.json().catch(()=>({}));
+    if (!(r.ok && j && j.messages && j.messages[0])) { const e = j && j.error; return "Meta: " + (e ? String(e.code||"")+" "+String(e.message||"").slice(0,140) : String(r.status)); }
+    if (ml.status!=="APPROVED") { try { await admin.from("meta_modelos").update({ status:"APPROVED", atualizado_em:new Date().toISOString() }).eq("chave","fiado_liberacao"); } catch (_) {} }
+    try { await admin.from("disparo_envios").insert({ fone8: numero.slice(-8), telefone: numero, loja_id: reg.loja_id||null, vendedora: reg.solicitante_nome||null, tipo:"fiado_liberacao", registro_id: reg.id, origem:"cloud_api", modelo: ml.nome_template, categoria:"UTILITY" }); } catch (_) {}
+    return "";
+  } catch (e) { return "falha ao enviar: " + String(e).slice(0,120); }
+}
 /** Confere a autorização antes de gravar a via. Retorna erro (texto) ou a autorização a marcar como usada. */
 async function conferirAutFiado(table: string, row: any, antes: any, user: any): Promise<{ erro?: string; aut?: any; aumento: number }> {
   if (table!=="vendas_pdv" && table!=="ordens_servico") return { aumento: 0 };
@@ -850,18 +899,33 @@ Deno.serve(async (req: Request) => {
       const inval = planoFiadoValido(det);
       if (inval) return json({error:inval},400);
       if (!det.cliente) return json({error:"informe o cliente"},400);
-      await admin.from("autorizacoes_remotas").update({ status:"substituida" }).eq("acao","fiado").eq("registro_id",registroId).eq("solicitante_id",String(user.id||user.nome)).eq("status","pendente");
       const auto = gestaoDaLoja(user, lojaId);
+      let aprovador: any = null;
+      if (!auto) {   // R-385: a vendedora escolhe quem libera; só essa pessoa recebe (app e WhatsApp)
+        const lista = await aprovadoresDaLoja(config, lojaId);
+        aprovador = lista.find((a: any)=>a.id===String(p.aprovadorId||""));
+        if (!aprovador) return json({error: lista.length ? "escolha quem vai liberar o fiado" : "nenhum aprovador com WhatsApp cadastrado para esta loja"},400);
+      }
+      (det as any).totalVenda = r2(p.totalVenda) > 0 ? r2(p.totalVenda) : null;
+      await admin.from("autorizacoes_remotas").update({ status:"substituida" }).eq("acao","fiado").eq("registro_id",registroId).eq("solicitante_id",String(user.id||user.nome)).eq("status","pendente");
       const agora = new Date();
       const reg: any = { id: "aut_" + Date.now().toString(36) + Math.random().toString(36).slice(2,8), acao: "fiado", loja_id: lojaId||null, registro_id: registroId,
         solicitante_id: String(user.id||user.nome), solicitante_nome: user.nome||null,
         resumo: `Fiado de R$ ${det.valor.toFixed(2).replace(".",",")} — ${det.cliente} (${det.viaTipo==="pedido"?"Pedido":"Venda"}${det.viaCodigo?" "+det.viaCodigo:""}) em ${det.parcelas.length}x, ${det.forma}`,
         detalhe: det, status: auto?"aprovada":"pendente", expira_em: new Date(agora.getTime()+AUT_FIADO_MIN*60000).toISOString() };
       if (auto) { reg.respondido_por = user.nome||null; reg.respondido_por_id = String(user.id||user.nome); reg.respondido_em = agora.toISOString(); }
+      if (aprovador) { reg.aprovador_id = aprovador.id; reg.aprovador_nome = aprovador.nome; }
       const { error } = await admin.from("autorizacoes_remotas").insert(reg);
       if (error) throw error;
+      let waErro = "";
+      if (aprovador) { waErro = await avisarAprovadorWhatsapp(reg, aprovador, config); await admin.from("autorizacoes_remotas").update(waErro ? { wa_erro: waErro } : { wa_enviado_em: new Date().toISOString() }).eq("id", reg.id); }
       await auditar(userBase,senha,{acao:auto?"fiado_autorizado":"fiado_pedido",modulo:"Autorização",tabela:det.viaTipo==="pedido"?"ordens_servico":"vendas_pdv",registro_id:registroId,resumo:(auto?"Fiado liberado pela própria gestão: ":"Pediu autorização de fiado: ")+reg.resumo,detalhe:det},req);
-      return json({ok:true,id:reg.id,status:reg.status,expiraEm:reg.expira_em,respondidoPor:reg.respondido_por||null});
+      return json({ok:true,id:reg.id,status:reg.status,expiraEm:reg.expira_em,respondidoPor:reg.respondido_por||null,aprovador:aprovador?aprovador.nome:null,whatsapp:!!aprovador&&!waErro,whatsappErro:waErro||null});
+    }
+    if (op==="fiadoAprovadores") {
+      const lojaId = String((params&&params.lojaId)||"");
+      if (gestaoDaLoja(user, lojaId)) return json({ok:true,auto:true,data:[]});
+      return json({ok:true,auto:false,data:(await aprovadoresDaLoja(config, lojaId)).map((a: any)=>({ id:a.id, nome:a.nome, nivel:a.nivel }))});
     }
     if (op==="fiadoAutStatus") {
       const id = String((params&&params.id)||"");
@@ -875,16 +939,17 @@ Deno.serve(async (req: Request) => {
     }
     if (op==="fiadoAutPendentes") {
       if (!ehGestao(user)) return json({ok:true,data:[]});
-      const { data, error } = await admin.from("autorizacoes_remotas").select("id,acao,loja_id,registro_id,solicitante_nome,resumo,detalhe,criado_em,expira_em").eq("status","pendente").gt("expira_em",new Date().toISOString()).order("criado_em",{ascending:true}).limit(20);
+      const { data, error } = await admin.from("autorizacoes_remotas").select("id,acao,loja_id,registro_id,solicitante_nome,resumo,detalhe,criado_em,expira_em,aprovador_id").eq("status","pendente").gt("expira_em",new Date().toISOString()).order("criado_em",{ascending:true}).limit(20);
       if (error) throw error;
-      return json({ok:true,data:(data||[]).filter((a: any)=>gestaoDaLoja(user,a.loja_id||""))});
+      return json({ok:true,data:(data||[]).filter((a: any)=>gestaoDaLoja(user,a.loja_id||"") && (!a.aprovador_id || String(a.aprovador_id)===String(user.id)))});
     }
     if (op==="fiadoAutResponder") {
       if (!ehGestao(user)) return json({error:"só a gerência ou a diretoria libera fiado"},403);
       const id = String((params&&params.id)||""), sim = (params&&params.sim)===true;
-      const { data: a } = await admin.from("autorizacoes_remotas").select("id,loja_id,resumo,registro_id,detalhe").eq("id",id).maybeSingle();
+      const { data: a } = await admin.from("autorizacoes_remotas").select("id,loja_id,resumo,registro_id,detalhe,aprovador_id,aprovador_nome").eq("id",id).maybeSingle();
       if (!a) return json({error:"pedido não encontrado"},404);
       if (!gestaoDaLoja(user,a.loja_id||"")) return json({error:"sem permissão: loja de outra gerência"},403);
+      if (a.aprovador_id && String(a.aprovador_id)!==String(user.id)) return json({error:"este pedido foi enviado para "+(a.aprovador_nome||"outra pessoa")+" liberar"},403);
       const { data: upd, error } = await admin.from("autorizacoes_remotas").update({ status: sim?"aprovada":"recusada", respondido_por: user.nome||null, respondido_por_id: String(user.id||user.nome), respondido_em: new Date().toISOString() })
         .eq("id",id).eq("status","pendente").gt("expira_em",new Date().toISOString()).select("id");
       if (error) throw error;

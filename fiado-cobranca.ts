@@ -2,7 +2,7 @@
 // Regra (Felipe): o cliente recebe mensagem no DIA do vencimento de cada parcela; se não pagar, depois de 2 dias passa a
 // receber todo dia a mesma mensagem, até pagar. Pagamento é lançado em Cadastro › Clientes › Fiado (valorPago do débito).
 // Só envia com o modelo "fiado_cobranca" APROVADO pela Meta (tela Modelos WhatsApp). Exceção (10) do AGENTS.md.
-// Ops: cartao {t} (público, link assinado do cliente → fiado.html) | enviar {} (cron, x-cron-token) | criar_modelo {} (cron token: manda o modelo à Meta) | status {} (cron token: o que sairia hoje, sem enviar).
+// Ops: liberacao_ver {t} / liberacao_responder {t, sim} (públicos, R-385: link assinado do aprovador → liberar.html) | cartao {t} (público, link assinado do cliente → fiado.html) | enviar {} (cron, x-cron-token) | criar_modelo {} (cron token: manda o modelo à Meta) | status {} (cron token: o que sairia hoje, sem enviar).
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-token", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -131,13 +131,52 @@ async function sincronizaLinha() {
   return m;
 }
 /** R-384: envia o modelo (texto da tela Modelos WhatsApp) para a Meta aprovar, uma vez. */
-async function criarModelo() {
+/* R-385: pedido de liberação de fiado — o aprovador escolhido recebe o modelo fiado_liberacao no WhatsApp; os botões abrem
+   liberar.html?r=s|n&t=<autId>.<hmac20("fiado-liberar|"+SRK, autId|aprovadorId)>, que mostra o cartão e grava a resposta aqui. */
+async function hmacLib(dado: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("fiado-liberar|" + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(dado)));
+  return Array.from(sig).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 20);
+}
+async function autDoToken(t: string): Promise<any> {
+  const m = /^(aut_[a-z0-9]{6,30})\.([0-9a-f]{20})$/.exec(String(t || ""));
+  if (!m) return null;
+  const { data: a } = await admin.from("autorizacoes_remotas").select("*").eq("id", m[1]).eq("acao", "fiado").maybeSingle();
+  if (!a || !a.aprovador_id) return null;
+  if (await hmacLib(a.id + "|" + a.aprovador_id) !== m[2]) return null;
+  return a;
+}
+function foneFmt(t: string) { const d = String(t || "").replace(/[^0-9]/g, "").replace(/^55(?=[0-9]{10,11}$)/, ""); return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : d; }
+async function liberacaoVer(t: string) {
+  let a = await autDoToken(t);
+  if (!a) return { ok: false, erro: "Link inválido." };
+  if (a.status === "pendente" && new Date(a.expira_em).getTime() < Date.now()) { await admin.from("autorizacoes_remotas").update({ status: "vencida" }).eq("id", a.id).eq("status", "pendente"); a = { ...a, status: "vencida" }; }
+  const d = a.detalhe || {};
+  let loja = "";
+  try { const { data: cf } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const l = ((cf && cf.payload && cf.payload.lojas) || []).find((x: any) => x && x.id === a.loja_id); loja = l ? String(l.nomePublico || l.nomeFantasia || l.nome || "") : ""; } catch (_) {}
+  const total = r2(d.totalVenda) > 0 ? r2(d.totalVenda) : r2(d.valor);
+  return { ok: true, status: a.status, aprovador: a.aprovador_nome || "", respondidoPor: a.respondido_por || null, respondidoEm: a.respondido_em || null, expiraEm: a.expira_em, criadoEm: a.criado_em,
+    vendedora: d.vendedora || a.solicitante_nome || "", loja, viaTipo: d.viaTipo === "pedido" ? "Pedido" : "Venda", via: d.viaCodigo || "", cliente: d.cliente || "", telefone: foneFmt(d.telefone || ""),
+    total, pago: r2(Math.max(0, total - r2(d.valor))), valor: r2(d.valor), forma: d.forma || "", parcelas: Array.isArray(d.parcelas) ? d.parcelas : [] };
+}
+async function liberacaoResponder(t: string, sim: boolean, req: Request) {
+  const a = await autDoToken(t);
+  if (!a) return { ok: false, erro: "Link inválido." };
+  const { data: up } = await admin.from("autorizacoes_remotas").update({ status: sim ? "aprovada" : "recusada", respondido_por: a.aprovador_nome || null, respondido_por_id: String(a.aprovador_id), respondido_em: new Date().toISOString() })
+    .eq("id", a.id).eq("status", "pendente").gt("expira_em", new Date().toISOString()).select("id");
+  if (!up || !up.length) { const v = await liberacaoVer(t); return { ...v, ok: false, erro: "Este pedido já não está mais aberto." }; }
+  try { await admin.from("auditoria_log").insert({ usuario_id: String(a.aprovador_id), usuario_nome: a.aprovador_nome || null, acao: sim ? "fiado_autorizado" : "fiado_recusado", modulo: "Autorização", tabela: (a.detalhe && a.detalhe.viaTipo) === "pedido" ? "ordens_servico" : "vendas_pdv", registro_id: a.registro_id, resumo: (sim ? "Liberou fiado pelo WhatsApp: " : "Recusou fiado pelo WhatsApp: ") + (a.resumo || ""), detalhe: { autorizacaoId: a.id, via: "whatsapp" }, agente: String(req.headers.get("user-agent") || "").slice(0, 160) }); } catch (_) {}
+  return { ...(await liberacaoVer(t)), ok: true };
+}
+const MODELOS_PERMITIDOS = [CHAVE, "fiado_liberacao"];
+async function criarModelo(chave: string = CHAVE) {
+  if (!MODELOS_PERMITIDOS.includes(chave)) return { ok: false, erro: "Modelo não permitido." };
   const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), waba = Deno.env.get("WHATSAPP_WABA_ID");
   if (!tk || !waba) return { ok: false, erro: "Faltam as chaves da Meta no servidor." };
-  const { data: m } = await admin.from("meta_modelos").select("*").eq("chave", CHAVE).maybeSingle();
+  const { data: m } = await admin.from("meta_modelos").select("*").eq("chave", chave).maybeSingle();
   if (!m) return { ok: false, erro: "Modelo não encontrado." };
   const ja = await metaStatus(m.nome_template);
-  if (ja && ja.status !== "NAO_EXISTE") { await sincronizaLinha(); return { ok: true, jaExistia: true, meta: ja }; }
+  if (ja && ja.status !== "NAO_EXISTE") { if (chave === CHAVE) await sincronizaLinha(); else await admin.from("meta_modelos").update({ status: ja.status, atualizado_em: new Date().toISOString() }).eq("chave", chave); return { ok: true, jaExistia: true, meta: ja }; }
   const components: any[] = [{ type: "BODY", text: m.corpo, example: { body_text: [m.exemplos] } }];
   for (const c of Array.isArray(m.extras) ? m.extras : []) {
     if (c && c.type === "FOOTER") components.push({ type: "FOOTER", text: c.text });
@@ -146,7 +185,7 @@ async function criarModelo() {
   const r = await fetch(`${G}/${waba}/message_templates`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: m.nome_template, language: "pt_BR", category: "UTILITY", components }), signal: AbortSignal.timeout(25000) });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok || !j.id) { const e = j && j.error; return { ok: false, erro: "A Meta recusou: " + String((e && (e.error_user_msg || e.error_user_title || e.message)) || r.status).slice(0, 400) }; }
-  await admin.from("meta_modelos").update({ status: String(j.status || "PENDING"), categoria: String(j.category || "UTILITY"), atualizado_em: new Date().toISOString() }).eq("chave", CHAVE);
+  await admin.from("meta_modelos").update({ status: String(j.status || "PENDING"), categoria: String(j.category || "UTILITY"), atualizado_em: new Date().toISOString() }).eq("chave", chave);
   return { ok: true, meta: { status: j.status || "PENDING", categoria: j.category || "UTILITY" } };
 }
 /** Monta a fila do dia: quem recebe e com qual texto. Também fecha penduras quitadas ou canceladas. */
@@ -207,10 +246,12 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const op = String(body.op || "");
     if (op === "cartao") return json(await cartao(String(body.t || "")));
+    if (op === "liberacao_ver") return json(await liberacaoVer(String(body.t || "")));
+    if (op === "liberacao_responder") return json(await liberacaoResponder(String(body.t || ""), body.sim === true, req));
     const { data: sg } = await admin.from("atendimento_segredos").select("valor").eq("chave", "MARKETING_CRON_TOKEN").maybeSingle();
     if (!sg || !sg.valor || req.headers.get("x-cron-token") !== sg.valor) return json({ error: "não autorizado" }, 401);
     if (op === "enviar") return json(await enviar());
-    if (op === "criar_modelo") return json(await criarModelo());
+    if (op === "criar_modelo") return json(await criarModelo(String(body.chave || CHAVE)));
     if (op === "status") {
       const { data: ml } = await admin.from("meta_modelos").select("status,nome_template").eq("chave", CHAVE).maybeSingle();
       const f = await fila(hoje(), false);

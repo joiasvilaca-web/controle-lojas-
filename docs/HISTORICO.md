@@ -807,3 +807,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 18/12: R-383 — saída no Caixa lançada nas 3 vendas da Promoção estornadas em 11/12 (EC86V, EC87V, EC88V; backup bkp_20261218_vendas_estorno_caixa).
 - 18/12: R-384 — fiado na Venda e saldo pendurado no Pedido só com autorização da gerência/diretoria pedida pela tela (Sim/Não, vence em 15 min); fiado no preço à vista; cobrança diária no WhatsApp pelo modelo oficial (aguarda aprovação da Meta); aviso de atraso para vendedora e quem liberou.
 - 18/12: R-384 — cartão do fiado para o cliente (fiado.html: total da compra, parcelas pagas e que faltam, com datas); mensagem de cobrança ganha o botão Ver minhas parcelas (modelo fiado_cobranca_v2 na Meta).
+- 18/12: R-385 — pedido de liberação do fiado vai só para quem a vendedora escolher (Felipe, Camila ou Larissa), na tela e no WhatsApp (modelo fiado_liberacao com todos os dados da venda); Sim/Não pelo cartão liberar.html.
