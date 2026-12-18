@@ -30,15 +30,18 @@ function sessaoValida(u: any, senha: string): boolean {
   if (u.senha === senha && (!u.sessaoExpiraEm || Number(u.sessaoExpiraEm) > Date.now())) return true;
   return sessoesVivas(u).some((s: any) => s.token === senha);
 }
-async function chamadaAutorizada(req: Request, senhaDoCorpo: string | undefined): Promise<boolean> {
+// R-380: devolve QUEM chamou (para registrar na auditoria e limitar envios), não só sim/não
+async function chamadaAutorizada(req: Request, senhaDoCorpo: string | undefined): Promise<any> {
   const authHeader = req.headers.get("Authorization") || "";
-  if (authHeader === `Bearer ${SERVICE_ROLE_KEY}`) return true;
-  if (!senhaDoCorpo) return false;
+  if (authHeader === `Bearer ${SERVICE_ROLE_KEY}`) return { sistema: true, nome: "SISTEMA", nivel: "sistema" };
+  if (!senhaDoCorpo) return null;
   const { data, error } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle();
-  if (error || !data) return false;
+  if (error || !data) return null;
   const users = (data.payload && data.payload.users) || [];
-  return users.some((u: any) => sessaoValida(u, senhaDoCorpo));
+  return users.find((u: any) => sessaoValida(u, senhaDoCorpo)) || null;
 }
+// R-380: limite por pessoa e por hora — campanha do Marketing manda em lote, então é folgado (a própria conta Gmail limita ~2000/dia)
+const limiteEmailsHora = (u: any) => (u && (u.nivel === "diretoria" || u.nivel === "gerente")) ? 1500 : 300;
 
 async function getAccessToken(): Promise<string> {
   const clientId = Deno.env.get("GOOGLE_OAUTH_CLIENT_ID");
@@ -98,7 +101,8 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { to, subject, body, senha } = await req.json();
-    if (!(await chamadaAutorizada(req, senha))) {
+    const quem = await chamadaAutorizada(req, senha);
+    if (!quem) {
       return new Response(JSON.stringify({ error: "não autorizado" }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -116,6 +120,11 @@ Deno.serve(async (req: Request) => {
     const lista = toStr.split(",").map((x) => x.trim()).filter(Boolean);
     if (/[\r\n]/.test(toStr) || /[\r\n]/.test(String(subject)) || !lista.length || lista.length > 10 || lista.some((x) => !/^[^@\s<>"',;]+@[^@\s<>"',;]+\.[^@\s<>"',;]+$/.test(x))) {
       return new Response(JSON.stringify({ error: "destinatário inválido" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+    // R-380: limite por pessoa e registro na auditoria de todo e-mail enviado pela conta da loja
+    if (!quem.sistema) {
+      const { count } = await admin.from("auditoria_log").select("id", { count: "exact", head: true }).eq("acao", "email_enviado").eq("usuario_id", String(quem.id || "")).gte("em", new Date(Date.now() - 3600e3).toISOString());
+      if ((count || 0) >= limiteEmailsHora(quem)) return new Response(JSON.stringify({ error: "Limite de e-mails por hora atingido. Tente de novo mais tarde." }), { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
     const accessToken = await getAccessToken();
     const raw = buildRawMessage(FROM_EMAIL, lista.join(", "), String(subject), String(body));
@@ -136,6 +145,7 @@ Deno.serve(async (req: Request) => {
       throw new Error("Falha ao enviar e-mail: " + JSON.stringify(sendData));
     }
 
+    try { await admin.from("auditoria_log").insert({ usuario_id: quem.sistema ? null : String(quem.id || ""), usuario_nome: quem.nome || "", nivel: quem.nivel || "", acao: "email_enviado", modulo: "E-mail", tabela: "", registro_id: String(sendData.id), resumo: `Enviou e-mail para ${lista.length} destinatário(s): ${String(subject).slice(0, 120)}`, detalhe: { para: lista, assunto: String(subject).slice(0, 200) } }); } catch (_) { /* auditoria não trava o envio */ }
     return new Response(JSON.stringify({ success: true, messageId: sendData.id }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

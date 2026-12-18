@@ -178,14 +178,25 @@ function limparCtx(c: any): any | null {
   return o;
 }
 // miniaturas de anúncio/story vêm de CDN com URL temporária → copia pro bucket (até 5 MB, só imagem)
+// R-380: imagem de anúncio só de endereço público (https, sem IP solto, localhost ou rede interna) — evita usar o servidor para sondar rede interna
+function urlExternaSegura(u: string): boolean {
+  try {
+    const x = new URL(u); const h = x.hostname.toLowerCase();
+    if (x.protocol !== "https:" || x.username || x.password || (x.port && x.port !== "443")) return false;
+    if (!h.includes(".") || h === "localhost" || /\.(local|internal|localhost|lan)$/.test(h)) return false;
+    if (/^[0-9.]+$/.test(h) || h.includes(":") || h.startsWith("[")) return false;
+    return true;
+  } catch { return false; }
+}
 async function guardarImagemCtx(ctx: any, chave: string, base64: string | null) {
   try {
     let bin: Uint8Array | null = null; let mime = "image/jpeg";
     if (base64 && typeof base64 === "string" && base64.length > 100 && base64.length < 7_000_000) bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    else if (ctx.imagem && /^https?:\/\//.test(ctx.imagem)) {
+    else if (ctx.imagem && urlExternaSegura(String(ctx.imagem))) {
       const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 8000);
       try {
         const res = await fetch(ctx.imagem, { signal: ac.signal });
+        if (res.url && !urlExternaSegura(res.url)) { try { await res.body?.cancel(); } catch { /* */ } return; }
         const ct = (res.headers.get("content-type") || "").split(";")[0];
         if (!res.ok || !ct.startsWith("image/")) { try { await res.body?.cancel(); } catch { /* */ } return; }
         const buf = new Uint8Array(await res.arrayBuffer()); if (buf.length > 5_000_000) return;
@@ -510,6 +521,8 @@ Deno.serve(async (req: Request) => {
     if (body && (body.object === "instagram" || body.object === "page")) {
       const s = await segredos();
       const chaves = [s.IG_APP_SECRET, s.META_APP_SECRET].filter((x) => !!x) as string[];
+      // R-380: sem segredo salvo, RECUSA (antes aceitava sem conferir). Instagram/Messenger não tem mensagem gravada no sistema até hoje.
+      if (!chaves.length) { console.warn("webhook meta recusado: salve IG_APP_SECRET/META_APP_SECRET em atendimento_segredos para ativar"); return json({ error: "assinatura não configurada" }, 401); }
       if (chaves.length) { if (!(await assinaturaMetaOk(req.headers.get("x-hub-signature-256"), bruto, chaves))) { console.warn("webhook meta: assinatura inválida"); return json({ error: "assinatura inválida" }, 401); } }
       else console.warn("webhook meta SEM verificação de assinatura: salve IG_APP_SECRET/META_APP_SECRET em atendimento_segredos");
     }

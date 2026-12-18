@@ -172,8 +172,28 @@ async function registroExistentePermitido(table: string, id: any, user: any): Pr
   if (!CAMPO_LOJA_POR_TABELA[table]) return true;
   if (id === undefined || id === null) return true;
   const { data, error } = await admin.from(table).select("payload").eq("id", id).maybeSingle();
-  if (error || !data) return true; // registro novo
+  if (error) return false; // R-380: se a consulta falhar, NÃO libera (antes liberava como se fosse registro novo)
+  if (!data) return true; // registro novo
   return podeEscreverRegistro(data.payload, table, user);
+}
+
+/** R-380: estoque de loja que não é da pessoa (fora da gestão). Antes aceitava qualquer loja vinda do navegador.
+ *  Continua livre o que o balcão faz de verdade: cadastro de produto (módulo config), baixa de venda nova
+ *  (venda que tira peça de outra loja) e movimento ligado a uma venda/transferência de que a pessoa participa. */
+async function movimentoEmOutraLojaPermitido(user: any, lojaId: string, tipo: string, qtd: number, refId: any): Promise<boolean> {
+  if (ehGestao(user)) return true;
+  if ((Array.isArray(user.lojas)?user.lojas:[]).includes(lojaId)) return true;
+  if ((tipo==="AJUSTE_INVENTARIO"||tipo==="CRIACAO_INICIAL") && moduloAtivoParaUsuario(user,"config")) return true;
+  if (tipo==="VENDA" && qtd<0) return true;
+  if (!refId) return false;
+  const tabela = tipo.startsWith("TRANSF_") ? "transferencias_controle" : (tipo==="VENDA"||tipo==="CANCELAMENTO_VENDA") ? "vendas_pdv" : "";
+  if (!tabela) return false;
+  const { data, error } = await admin.from(tabela).select("payload").eq("id", String(refId)).maybeSingle();
+  if (error || !data || !data.payload) return false;
+  const p = data.payload;
+  const lojasDoRegistro = [p.lojaId, p.estoqueLojaId, p.lojaSaidaId, p.lojaOrigemId, p.lojaDestinoId, p.dadosNota && p.dadosNota.lojaSaidaId].filter(Boolean);
+  if (!lojasDoRegistro.includes(lojaId) && !JSON.stringify(p.trocas||[]).includes(lojaId)) return false;
+  return podeEscreverRegistro(p, tabela, user);
 }
 
 let __cfgCache: { t: number; v: any } | null = null;
@@ -596,6 +616,7 @@ Deno.serve(async (req: Request) => {
       if (!TIPOS_MOVIMENTO_VALIDOS.includes(tipoMovimento)) return json({error:"tipoMovimento inválido"},400);
       const qtd=Number(quantidade);
       if (!Number.isFinite(qtd)||qtd===0) return json({error:"quantidade precisa ser um número diferente de zero"},400);
+      if (!(await movimentoEmOutraLojaPermitido(user,lojaId,tipoMovimento,qtd,referenciaId))) return json({error:"sem permissão: estoque de outra loja sem venda/transferência que envolva você"},403);
       const{data,error}=await admin.rpc("registrar_movimento_estoque",{p_produto_id:produtoId,p_loja_id:lojaId,p_tipo_movimento:tipoMovimento,p_quantidade:qtd,p_usuario:user.nome||"",p_referencia_id:referenciaId||null,p_observacao:observacao||null});
       if (error) throw error;
       let nomeProd = ""; try { const { data: pr } = await admin.from("produtos_estoque").select("payload").eq("id",produtoId).maybeSingle(); nomeProd = nomeDoRegistro(pr&&pr.payload,produtoId); } catch {}
@@ -729,6 +750,9 @@ Deno.serve(async (req: Request) => {
       if (!chave) return json({error:"chave obrigatória"},400);
       // R-372: reabrir caixa FECHADO fora da gestão só com a senha da gerência conferida no servidor (autorizar-gestor, uso único)
       if (table==="painel_ordens_kv" && /^caixa_fech:/.test(String(chave)) && !ehGestao(user)) {
+        // R-380: fora da gestão, só fecha/grava o caixa das próprias lojas (chave caixa_fech:<loja>:<data>)
+        const lojaDaChave = String(chave).split(":")[1]||"";
+        if (!(Array.isArray(user.lojas)?user.lojas:[]).includes(lojaDaChave)) return json({error:"sem permissão: caixa de outra loja"},403);
         const { data: atualKv } = await admin.from(table).select("value").eq("key",chave).maybeSingle();
         const estavaFechado = !!(atualKv && atualKv.value && atualKv.value.fechado===true);
         const novo = params && params.value;
@@ -883,6 +907,12 @@ Deno.serve(async (req: Request) => {
       const ids=params&&params.ids;
       if (!Array.isArray(ids)||ids.length===0) return json({error:"lista de ids obrigatória"},400);
       if (ids.length>500) return json({error:"no máximo 500 por vez"},400);
+      // R-380: RH fora da gestão — no lote vale a mesma regra do delete (só o que é da própria pessoa)
+      if (TABELAS_DP.includes(table)&&!ehGestao(user)) {
+        const{data:exs,error:eDp}=await admin.from(table).select("payload").in("id",ids);
+        if (eDp) throw eDp;
+        if ((exs||[]).some((ex:any)=>!dpDoProprio(ex.payload,user))) return json({error:"sem permissão: registro de RH de outra pessoa"},403);
+      }
       // v47: confere cada id antes de apagar em lote
       if (!ehGestao(user) && CAMPO_LOJA_POR_TABELA[table]) {
         for (const id of ids) {
