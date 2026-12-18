@@ -1,3 +1,4 @@
+// db-gateway v76 (18/12/2026, R-373): links de troca de senha (tokenConvite/tokenCadastro) fora do getConfig e protegidos no saveConfig; fora da diretoria o saveConfig não troca o funcionarioId do usuário.
 // db-gateway v75 (18/12/2026, R-372): reabrir caixa fechado fora da gestão exige autorização da gerência conferida no servidor (uso único, 15 min).
 // db-gateway v74 (18/12/2026, R-371): login sem bloqueio permanente (pausa de 15 min após 6 erros; 30 erros por IP em 15 min); resposta única para usuário inexistente/sem senha/bloqueado/senha errada.
 // db-gateway v73 (17/12/2026, R-370): searchClients limpa vírgula, parênteses, aspas, barra e dois-pontos do termo (não muda o filtro do banco).
@@ -74,7 +75,7 @@ const MAX_TENTATIVAS_OUTRA_LOJA = 5;
 // tabelas que entram na auditoria de gravação/exclusão (kv de autosave e memória da IA ficam de fora: só geram ruído)
 const AUDITAR_TABELAS = ["vendas_pdv","ordens_servico","orcamentos","produtos_estoque","clientes_cadastro","gastos","gastos_fixos","dp_funcionarios","dp_registros","transferencias_controle","reposicao_controle","envio_diretoria_controle","gravacoes_pedidos","marketing_mensagens"];
 const CAMPOS_ACESSO_USER = ["nivel","lojas","permissoes","funcaoId","ajustes"];
-const CAMPOS_PROTEGIDOS_USER = ["primeiroAcesso","hashPadrao","senha","senhaHash","sessaoExpiraEm","sessoes","tentativasFalhas","bloqueado","bloqueadoEm","tentativasOutraLoja","termos","pausaAte"];
+const CAMPOS_PROTEGIDOS_USER = ["primeiroAcesso","hashPadrao","senha","senhaHash","sessaoExpiraEm","sessoes","tentativasFalhas","bloqueado","bloqueadoEm","tentativasOutraLoja","termos","pausaAte","tokenConvite","tokenExpiraEm","tokenCadastro","tokenCadastroExpiraEm"];   // R-373: links de senha só pela função funcionario-acesso
 const SENHA_MIN = 6;
 
 const CORS_HEADERS = {
@@ -491,7 +492,7 @@ Deno.serve(async (req: Request) => {
 
     if (op==="getConfig") {
       const out = JSON.parse(JSON.stringify(config));
-      if (Array.isArray(out.users)) out.users=out.users.map((u: any)=>{const{senha:_s,senhaHash:_h,sessaoExpiraEm:_e,sessoes:_ss,hashPadrao:_hp,...resto}=u;return resto;});
+      if (Array.isArray(out.users)) out.users=out.users.map((u: any)=>{const{senha:_s,senhaHash:_h,sessaoExpiraEm:_e,sessoes:_ss,hashPadrao:_hp,tokenConvite:_tc,tokenCadastro:_tk,...resto}=u;return resto;});
       if (Array.isArray(out.funcionarios)) out.funcionarios=out.funcionarios.map((f: any)=>{const{senha:_s,senhaHash:_h,...resto}=f;return resto;});
       return json({data:out});
     }
@@ -534,7 +535,7 @@ Deno.serve(async (req: Request) => {
       const novoLojas=Array.isArray(payload.lojas)?payload.lojas:[];
       if (atualUsers.length>0&&novoUsers.length===0) return json({error:"salvamento bloqueado: a configuração enviada apagaria os usuários. Recarregue a página e tente de novo."},409);
       if (atualLojas.length>0&&novoLojas.length===0) return json({error:"salvamento bloqueado: a configuração enviada apagaria as lojas. Recarregue a página e tente de novo."},409);
-      if (novoUsers.length>0) payload.users=novoUsers.map((u: any)=>{if(!u)return u;const atual=atualUsers.find((a: any)=>a.id===u.id);const saida: any={...u};for(const campo of CAMPOS_PROTEGIDOS_USER){if(atual&&campo in atual)saida[campo]=atual[campo];else delete saida[campo];}if(!ehDiretoria){for(const campo of CAMPOS_ACESSO_USER){if(atual&&campo in atual)saida[campo]=atual[campo];else delete saida[campo];}if(!atual)saida.nivel="vendedora";}if(!atual){const ini=String(u.senhaInicial||"");if(ini.length>=SENHA_MIN){saida.senhaHash=bcrypt.hashSync(ini,10);saida.status="ativo";}else{saida.senhaHash=null;}}delete saida.senhaInicial;return saida;});
+      if (novoUsers.length>0) payload.users=novoUsers.map((u: any)=>{if(!u)return u;const atual=atualUsers.find((a: any)=>a.id===u.id);const saida: any={...u};for(const campo of CAMPOS_PROTEGIDOS_USER){if(atual&&campo in atual)saida[campo]=atual[campo];else delete saida[campo];}if(!ehDiretoria){for(const campo of CAMPOS_ACESSO_USER){if(atual&&campo in atual)saida[campo]=atual[campo];else delete saida[campo];}if(!atual)saida.nivel="vendedora";if(atual){if("funcionarioId" in atual)saida.funcionarioId=atual.funcionarioId;else delete saida.funcionarioId;}else if(saida.funcionarioId&&atualUsers.some((x: any)=>x&&x.funcionarioId===saida.funcionarioId))delete saida.funcionarioId;}if(!atual){const ini=String(u.senhaInicial||"");if(ini.length>=SENHA_MIN){saida.senhaHash=bcrypt.hashSync(ini,10);saida.status="ativo";}else{saida.senhaHash=null;}}delete saida.senhaInicial;return saida;});
       if (!ehDiretoria) payload.funcoesAcesso=config.funcoesAcesso;
       if (Array.isArray(payload.funcionarios)) payload.funcionarios=payload.funcionarios.map((f: any)=>{if(!f)return f;const{senha:_s,senhaHash:_h,...resto}=f;return resto;});
       for (const k of ["atendimentoInstancias"]) if (config[k]!==undefined&&payload[k]===undefined) payload[k]=config[k];

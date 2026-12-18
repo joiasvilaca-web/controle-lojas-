@@ -57,7 +57,7 @@ module.exports = { casos: [
   e.ip['login:ip:1.2.3.4'] = 30; const r = await login('FELIPE', 'certa');
   t.ok(r.ok === false && r.pausa === true, 'IP com 30 erros fica em pausa');
   const g = ler('db-gateway.ts');
-  t.ok(/"termos","pausaAte"\]/.test(g), 'pausaAte é campo protegido (saveConfig não mexe)');
+  t.ok(/^const CAMPOS_PROTEGIDOS_USER = \[[^\]]*"pausaAte"/m.test(g), 'pausaAte é campo protegido (saveConfig não mexe)');
   t.ok(/\["login_falha","login_bloqueado","login_pausa"\]/.test(g), 'resumo de acessos conta a pausa');
   const i = ler('index.html'); t.ok((i.match(/if\(r && r\.motivo\)/g) || []).length >= 2, 'tela de login e troca de usuário mostram a mensagem do servidor');
 } } ] };
