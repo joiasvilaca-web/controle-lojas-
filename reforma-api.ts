@@ -17,7 +17,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  *     (entrada e saída), postagem com rastreio, envio de WhatsApp pela Evolution API
  *     (mesmos segredos do módulo Atendimento). Pedidos da v1 são convertidos ao abrir.
  *
- * Ops PÚBLICAS (reforma.html): publicInit, publicCriar, publicConsultar, publicAceitar, publicMensagem (R-376)
+ * Ops PÚBLICAS (reforma.html): publicInit, publicCriar, publicConsultar, publicAceitar, publicMensagem (R-376), publicEscolher (R-377)
  * Ops INTERNAS (reforma-admin.html, `senha` = token de sessão): init, listar, obter, criarBalcao, salvarSugestao, excluirSugestao, enviarSugestoes (R-375), responder, marcarLido (R-376),
  *   orcar, calcularFrete, aceitePresencial, anotar, sugerirData, gerarOS, checkin, checkout,
  *   postar, entregar, cancelar, enviarWhatsApp, listarInstancias, preCalcular, buscarClientes, cadastrarCliente,
@@ -39,6 +39,11 @@ const MAX_FOTOS_ITEM = 6;
 const MAX_SUGESTOES = 20;                      // R-375: modelos que a loja sugere num pedido
 const MAX_MSG_CHARS = 1000;                     // R-376: conversa no card
 const LIMITE_MSG_CLIENTE_24H = 30;
+
+/** R-377: modelo enviado vale 10 dias (como o orçamento, CDC art. 40), contados do envio. */
+function validadeSugestao(s: any): string | null { return s && s.enviadaEm ? addDias(new Date(Number(s.enviadaEm) - 3 * 3600 * 1000).toISOString().slice(0, 10), VALIDADE_ORCAMENTO_DIAS) : null; }
+/** R-377: pedido que a cliente aprovou só escolhendo modelo (sem aceite de peça) não pede Ciente: segue para a cobrança (etapa 4). */
+function soModelo(p: any) { return !!(p && p.escolha && !p.aceite); }
 const MAX_FOTO_BYTES = 3 * 1024 * 1024;
 const LIMITE_PEDIDOS_TEL_24H = 5;
 const LIMITE_PEDIDOS_IP_24H = 25;
@@ -215,6 +220,11 @@ async function assinarSugestoes(sugs: any[]) {
 function conversaPublica(p: any) {
   return (Array.isArray(p.conversa) ? p.conversa : []).map((m: any) => ({ id: m.id, de: m.de === "loja" ? "loja" : "cliente", nome: m.de === "loja" ? String(m.por || "").trim().split(/\s+/)[0] : "", texto: m.texto || "", em: m.em }));
 }
+function podeEscolherModelo(p: any) {
+  if (!p || p.cobranca || ![STATUS.NOVO, STATUS.ORCADO, STATUS.RECUSADO, STATUS.APROVADO].includes(p.status)) return false;
+  if (p.status === STATUS.APROVADO && !soModelo(p)) return false;   // já aprovou peça: segue o fluxo de sempre
+  return (p.sugestoes || []).some((s: any) => s.enviadaEm && (validadeSugestao(s) || "") >= hojeBR());
+}
 function novaMensagem(p: any, de: "cliente" | "loja", por: string, textoIn: unknown) {
   const texto = String(textoIn || "").replace(/\r/g, "").trim().slice(0, MAX_MSG_CHARS);
   if (!texto) return null;
@@ -293,8 +303,11 @@ async function visaoCliente(row: any, config: any, rcfg: any) {
     itens,
     sugestoes: (await assinarSugestoes((p.sugestoes || []).filter((s: any) => s && s.enviadaEm))).map((s: any) => ({
       id: s.id, itemId: s.itemId || "", titulo: s.titulo || "", descricao: s.descricao || "", valor: Number(s.valor) || 0, enviadaEm: s.enviadaEm,
+      validadeAte: validadeSugestao(s), escolhida: s.escolhida === true,
       fotos: (s.fotos || []).filter((f: any) => f.url).map((f: any) => ({ id: f.id, url: f.url })) })),
     conversa: conversaPublica(p),
+    escolha: p.escolha ? { em: p.escolha.em, sugestoes: p.escolha.sugestoes || [], total: p.escolha.total } : null,
+    podeEscolher: podeEscolherModelo(p),
     orcamento: o ? { prazoDias: o.prazoDias, validadeAte: o.validadeAte, cotacaoOuroG: o.cotacaoOuroG || null, obsGeral: o.obsGeral || "", em: o.em,
       frete: { ida: o.frete?.ida || null, volta: o.frete?.volta || null, gratis: !!o.frete?.gratis, gratisAcima: o.frete?.gratisAcima ?? null, reembolsarIda: !!o.frete?.reembolsarIda } } : null,
     totais: o ? calcularTotais(p, p.status === STATUS.ORCADO ? (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel) : itensAprovados(p)) : null,
@@ -657,6 +670,24 @@ Deno.serve(async (req: Request) => {
       await salvarPedido(row, p);
       return json({ ok: true, conversa: conversaPublica(p) });
     }
+    if (op === "publicEscolher") {   // R-377: a cliente escolhe um ou mais modelos enviados pela loja
+      const row = await getPedidoPorToken(String(params.token || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
+      const p = row.payload;
+      if (!podeEscolherModelo(p)) return json({ error: "Este pedido não está aguardando a escolha de modelo. Fale com a loja." }, 400);
+      const ids = new Set((Array.isArray(params.sugestoes) ? params.sugestoes : []).map(String));
+      const validas = (p.sugestoes || []).filter((s: any) => s.enviadaEm && (validadeSugestao(s) || "") >= hojeBR());
+      const escolhidas = validas.filter((s: any) => ids.has(s.id));
+      if (!escolhidas.length || escolhidas.length !== ids.size) return json({ error: "Escolha pelo menos um modelo da lista (modelos vencidos não valem)." }, 400);
+      for (const s of p.sugestoes || []) s.escolhida = s.enviadaEm ? ids.has(s.id) : s.escolhida ?? null;
+      const total = round2(escolhidas.reduce((a: number, s: any) => a + (Number(s.valor) || 0), 0));
+      p.escolha = { em: Date.now(), ip, ua: String(params.ua || "").slice(0, 200), sugestoes: escolhidas.map((s: any) => ({ id: s.id, titulo: s.titulo, valor: s.valor })), total };
+      // Peças orçadas ainda esperando resposta continuam abertas para aprovar; senão o pedido fica aprovado pelo modelo.
+      const pecasPendentes = p.status === STATUS.ORCADO && !p.aceite && (p.itens || []).some((it: any) => it.orcamento && !it.orcamento.inviavel);
+      if (!pecasPendentes && p.status !== STATUS.APROVADO) { p.status = STATUS.APROVADO; p.recusa = null; }
+      evento(p, "modelo_escolhido", "CLIENTE", `${escolhidas.map((s: any) => `${s.titulo} ${fmtMoney(s.valor)}`).join(" · ")} · total ${fmtMoney(total)}`.slice(0, 400));
+      await salvarPedido(row, p);
+      return json({ ok: true, pedido: await visaoCliente({ ...row, payload: p }, config, rcfg) });
+    }
     if (op === "publicAceitar") {
       const row = await getPedidoPorToken(String(params.token || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
       const p = row.payload;
@@ -665,7 +696,10 @@ Deno.serve(async (req: Request) => {
       const ids = new Set(Array.isArray(params.itensAprovados) ? params.itensAprovados.map(String) : []);
       for (const it of p.itens) it.aprovado = ids.has(it.id) && !!it.orcamento && !it.orcamento.inviavel && Number(it.orcamento.valor) > 0;
       const aprov = itensAprovados(p);
-      if (!aprov.length) {
+      if (!aprov.length && p.escolha) {   // R-377: recusou as peças, mas já escolheu modelo — segue aprovado pelo modelo
+        p.status = STATUS.APROVADO; p.aceite = null; p.recusa = null;
+        evento(p, "pecas_recusadas", "CLIENTE", "Nenhuma peça aprovada; vale o modelo escolhido");
+      } else if (!aprov.length) {
         p.status = STATUS.RECUSADO; p.aceite = null;
         p.recusa = { em: Date.now(), motivo: String(params.motivo || "").slice(0, 300) };
         evento(p, "recusado", "CLIENTE", p.recusa.motivo || "Nenhuma peça aprovada");
@@ -712,7 +746,7 @@ Deno.serve(async (req: Request) => {
         const p = r.payload || {}; const aprov = itensAprovados(p);
         const valor = p.aceite?.totais?.total ?? (p.orcamento ? calcularTotais(p, (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel)).total : null);
         return { id: r.id, codigo: codigoDe(r.numero, p), status: orcamentoExpirado(p) ? "expirado" : r.status, lojaId: r.loja_id, criadoEm: p.criadoEm, cliente: p.cliente,
-          tipo: ehFab(p) ? "fabricacao" : "servico", responsavel: p.responsavel?.nome || "", aguardaCiente: r.status === STATUS.APROVADO && !p.os, faltaEnvio: faltaEnvioCliente(p),
+          tipo: ehFab(p) ? "fabricacao" : "servico", responsavel: p.responsavel?.nome || "", aguardaCiente: r.status === STATUS.APROVADO && !p.os && !soModelo(p), modeloEscolhido: !!p.escolha, faltaEnvio: faltaEnvioCliente(p),
           resumo: (p.itens || []).map((it: any) => it.servicoNome || it.servico).join(", "), nItens: (p.itens || []).length, nAprovados: aprov.length, valor, validadeAte: p.orcamento?.validadeAte || null,
           entrega: p.entrega?.modo, devolucao: p.devolucao?.modo, os: p.os ? { codigoVia: p.os.codigoVia, data: p.os.data } : null, origem: p.origem, rastreio: p.postagem?.rastreio || null, msgNova: !!p.msgNaoLidaLoja };
       });
@@ -724,7 +758,7 @@ Deno.serve(async (req: Request) => {
       for (const r of (data || []).filter((x: any) => podeVerLoja(x.loja_id))) {
         const p = normalizar(r.payload) || {}; const k = ehFab(p) ? "fabricacao" : "servico";
         if (r.status === STATUS.NOVO) out[k].novos++;
-        if (r.status === STATUS.APROVADO && !p.os) out[k].ciente++;
+        if (r.status === STATUS.APROVADO && !p.os && !soModelo(p)) out[k].ciente++;
         if (faltaEnvioCliente(p)) out[k].envio++;
       }
       out.total = out.servico.novos + out.servico.ciente + out.servico.envio + out.fabricacao.novos + out.fabricacao.ciente + out.fabricacao.envio;
@@ -758,6 +792,7 @@ Deno.serve(async (req: Request) => {
         const itemId = inp.itemId && (p.itens || []).some((it: any) => it.id === String(inp.itemId)) ? String(inp.itemId) : "";
         let s = inp.id ? p.sugestoes.find((x: any) => x.id === String(inp.id)) : null;
         if (inp.id && !s) return json({ error: "Modelo não encontrado." }, 404);
+        if (s && s.escolhida === true) return json({ error: "A cliente já escolheu este modelo; não dá para editar." }, 400);
         if (!s && p.sugestoes.length >= MAX_SUGESTOES) return json({ error: `No máximo ${MAX_SUGESTOES} modelos por pedido.` }, 400);
         const manter = new Set(Array.isArray(inp.manterFotos) ? inp.manterFotos.map(String) : []);
         const antigas: any[] = s ? (s.fotos || []) : [];

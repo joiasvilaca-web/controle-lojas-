@@ -129,11 +129,13 @@ Deno.serve(async (req: Request) => {
     const por = user.nome; const lojasUser: string[] = lojasDaSessao(user, senha);
     const podeVerLoja = (lojaId: string) => gestaoTotal(user) || !lojasUser.length || lojasUser.includes(lojaId) || lojaId === LOJA_ENVIO;
     if (op === "resumoAvisos") {   // R-188: badge do PDV / aviso da tela on line — Ciente só para Correios (ou fabricação)
-      const { data, error } = await admin.from("reforma_pedidos").select("id,status,loja_id,payload").in("status", [STATUS.NOVO, STATUS.APROVADO, STATUS.OS_GERADA]).limit(500); if (error) throw error;
+      const { data, error } = await admin.from("reforma_pedidos").select("id,numero,status,loja_id,payload").in("status", [STATUS.NOVO, STATUS.APROVADO, STATUS.OS_GERADA]).limit(500); if (error) throw error;
+      const modelos: any[] = [];   // R-377
       const out: any = { servico: { novos: 0, ciente: 0, envio: 0, chegada: 0 }, fabricacao: { novos: 0, ciente: 0, envio: 0, chegada: 0 } };
       for (const r of (data || []).filter((x: any) => podeVerLoja(x.loja_id))) {
         const p = normalizar(r.payload) || {}; const k = ehFab(p) ? "fabricacao" : "servico";
         if (r.status === STATUS.NOVO) out[k].novos++;
+        if (r.status === STATUS.APROVADO && !p.os && p.escolha && !p.aceite) { if (!p.cobranca) modelos.push({ id: r.id, codigo: codigoDe(r.numero, p), cliente: String(p.cliente?.nome || "").trim().split(/\s+/)[0], em: p.escolha.em || null, total: p.escolha.total || 0 }); continue; }   // R-377: aprovado só pelo modelo: falta liberar o pagamento, não o Ciente
         if (r.status === STATUS.APROVADO && !p.os) { if (pedeCienteAgora(p)) out[k].ciente++; else out[k].chegada++; }
         if (faltaEnvioCliente(p)) out[k].envio++;
       }
@@ -141,7 +143,8 @@ Deno.serve(async (req: Request) => {
       const { data: comMsg } = await admin.from("reforma_pedidos").select("id,numero,loja_id,payload").eq("payload->>msgNaoLidaLoja", "true").limit(100);
       out.mensagens = (comMsg || []).filter((x: any) => podeVerLoja(x.loja_id)).map((x: any) => { const p = x.payload || {}; const ult = (p.conversa || []).filter((m: any) => m.de === "cliente").slice(-1)[0];
         return { id: x.id, codigo: codigoDe(x.numero, p), cliente: String(p.cliente?.nome || "").trim().split(/\s+/)[0], em: ult ? ult.em : null }; }).sort((a: any, b: any) => (a.em || 0) - (b.em || 0));
-      out.total = out.servico.novos + out.servico.ciente + out.servico.envio + out.fabricacao.novos + out.fabricacao.ciente + out.fabricacao.envio + out.mensagens.length;
+      out.modelos = modelos.sort((a: any, b: any) => (a.em || 0) - (b.em || 0));
+      out.total = out.servico.novos + out.servico.ciente + out.servico.envio + out.fabricacao.novos + out.fabricacao.ciente + out.fabricacao.envio + out.mensagens.length + out.modelos.length;
       return json({ ok: true, ...out });
     }
     if (op === "abertosDoCliente") {   // v8 (R-186): orçamentos on line do cliente que está na loja (Pedido/Venda perguntam se vai converter)

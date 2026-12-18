@@ -469,15 +469,40 @@ function renderAcomp(p){
   if(p.status==='orcado' && !selecionados.size) (p.itens||[]).forEach(it=>{ if(it.orcamento && !it.orcamento.inviavel) selecionados.add(it.id); });
   renderSugestoes(); renderItensAcomp(); renderOrcamento(); renderConversa(); renderDetalhes(); show('telaAcomp'); iniciarAtualizacaoConversa();
 }
-/* R-375: modelos enviados pela loja (só leitura nesta etapa; a escolha vem na próxima) */
+/* R-375: modelos enviados pela loja. R-377: a cliente escolhe um ou mais e confirma. */
+let sgSel = null;
 function renderSugestoes(){
   const p = pedidoAtual; const box = document.getElementById('acSugestoes'); const sg = Array.isArray(p.sugestoes) ? p.sugestoes : [];
   box.classList.toggle('hide', !sg.length); if(!sg.length){ box.innerHTML=''; return; }
+  const hoje = new Date(Date.now() - 3*3600*1000).toISOString().slice(0,10);
+  const pode = !!p.podeEscolher;
+  if(!sgSel) sgSel = new Set(sg.filter(s=>s.escolhida).map(s=>s.id));
   const pecaDe = id=>{ const i=(p.itens||[]).findIndex(it=>it.id===id); return i<0 ? '' : 'Para a peça '+(i+1); };
-  box.innerHTML = `<h2 class="sec">Modelos que separamos para você <span class="muted" style="font-weight:600;">(${sg.length})</span></h2><p class="sec-sub">Arraste as fotos para o lado para ver mais. Gostou de algum? Fale com a loja.</p>`
-    + sg.map(s=>`<div class="it-card"><div class="it-top"><div><div class="nm">${esc(s.titulo)}</div>${s.itemId&&pecaDe(s.itemId)?`<div class="muted">${pecaDe(s.itemId)}</div>`:''}</div><div class="it-val">${fmtMoney(s.valor)}</div></div>
+  const totalSel = ()=> sg.filter(s=>sgSel.has(s.id)).reduce((a,s)=>a+(Number(s.valor)||0),0);
+  const esc1 = p.escolha;
+  box.innerHTML = `<h2 class="sec">Modelos que separamos para você <span class="muted" style="font-weight:600;">(${sg.length})</span></h2>
+    ${esc1?`<div class="alert alert-ok" role="status">Você escolheu ${esc1.sugestoes.map(x=>esc(x.titulo)).join(', ')} — total ${fmtMoney(esc1.total)}. A loja vai confirmar e liberar o pagamento aqui neste link.${pode?' Ainda dá para mudar a escolha.':''}</div>`:''}
+    <p class="sec-sub">${pode?'Arraste as fotos para o lado. Marque o modelo que você quer e toque em Escolher.':'Arraste as fotos para o lado para ver mais.'}</p>`
+    + sg.map(s=>{ const vencido = s.validadeAte && s.validadeAte < hoje; const sel = sgSel.has(s.id);
+      return `<div class="it-card ${pode&&sel?'sel':''}"><div class="it-top"><div><div class="nm">${esc(s.titulo)}</div>${s.itemId&&pecaDe(s.itemId)?`<div class="muted">${pecaDe(s.itemId)}</div>`:''}</div><div class="it-val">${fmtMoney(s.valor)}</div></div>
       ${s.descricao?`<div style="font-size:14px;margin-top:6px;">${esc(s.descricao)}</div>`:''}
-      ${s.fotos&&s.fotos.length?`<div class="sg-fotos">${s.fotos.map((f,i)=>`<img src="${esc(f.url)}" alt="${esc(s.titulo)} — foto ${i+1}" loading="lazy">`).join('')}</div>`:''}</div>`).join('');
+      ${s.fotos&&s.fotos.length?`<div class="sg-fotos">${s.fotos.map((f,i)=>`<img src="${esc(f.url)}" alt="${esc(s.titulo)} — foto ${i+1}" loading="lazy">`).join('')}</div>`:''}
+      ${s.escolhida&&!pode?'<span class="tag tag-ok">Escolhido</span>':''}
+      ${s.validadeAte?`<div class="muted" style="font-size:12.5px;margin-top:6px;">${vencido?'Vencido em ':'Válido até '}${fmtDataISO(s.validadeAte)}</div>`:''}
+      ${pode&&!vencido?`<label class="aprov"><input type="checkbox" data-sg-sel="${esc(s.id)}" ${sel?'checked':''}> Quero este modelo</label>`:''}</div>`; }).join('')
+    + (pode ? `<div class="tot"><div class="kv grand"><span>Total escolhido</span><b id="sgTotal">${fmtMoney(totalSel())}</b></div></div>
+      <div style="margin-top:10px;"><button type="button" class="btn btn-accent" id="sgEscolher">${esc1?'Alterar escolha':'Escolher'}</button></div>` : '');
+  box.querySelectorAll('[data-sg-sel]').forEach(cb=>cb.addEventListener('change', ()=>{ if(cb.checked) sgSel.add(cb.dataset.sgSel); else sgSel.delete(cb.dataset.sgSel); cb.closest('.it-card').classList.toggle('sel', cb.checked); document.getElementById('sgTotal').textContent = fmtMoney(totalSel()); }));
+  const bt = document.getElementById('sgEscolher');
+  if(bt) bt.onclick = async ()=>{
+    if(!sgSel.size) return dialogo({ titulo:'Escolha um modelo', texto:'Marque "Quero este modelo" no modelo que você quer.', okTxt:'Entendi', soAviso:true });
+    const nomes = sg.filter(s=>sgSel.has(s.id)).map(s=>s.titulo).join(', ');
+    const ok = await dialogo({ titulo:'Confirmar a escolha?', texto:`${nomes} — total ${fmtMoney(totalSel())}. A loja confirma e libera o pagamento neste link.`, okTxt:'Confirmar', okClasse:'btn-ok' });
+    if(!ok || !ok.ok) return;
+    bt.disabled = true;
+    try{ const r = await api('publicEscolher', { token: tokenAtual, sugestoes: Array.from(sgSel), ua: navigator.userAgent }); sgSel = null; selecionados = new Set(); renderAcomp(r.pedido); }
+    catch(e){ bt.disabled = false; await dialogo({ titulo:'Não foi possível confirmar', texto:e.message, okTxt:'Entendi', soAviso:true }); }
+  };
 }
 /* R-376: conversa com a loja (não é chat ao vivo: atualiza ao abrir e a cada 30 s com a tela aberta) */
 function conversaItens(lista){

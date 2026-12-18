@@ -796,3 +796,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 18/12: R-374 — segurança etapas 7/8: id do DP com parte aleatória forte; demais itens da auditoria analisados e mantidos (motivos na regra).
 - 18/12: R-375 — Orçamento On Line, etapa 1: a loja cadastra e envia modelos (fotos + valor) e a cliente vê no link do pedido.
 - 18/12: R-376 — Orçamento On Line, etapa 2: conversa no card (cliente escreve no link, loja responde no pedido; aviso de mensagem nova no card e no Início; sem disparo automático).
+- 18/12: R-377 — Orçamento On Line, etapa 3: a cliente escolhe o(s) modelo(s) no link (validade de 10 dias); pedido aprovado só pelo modelo não pede Ciente e aparece em Modelos escolhidos.

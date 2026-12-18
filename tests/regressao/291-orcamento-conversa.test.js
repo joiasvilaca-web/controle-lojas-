@@ -18,7 +18,7 @@ module.exports = { casos: [
   t.ok(/conversa: conversaPublica\(p\)/.test(s) && /split\(\/\\s\+\/\)\[0\]/.test(s.slice(s.indexOf('function conversaPublica'), s.indexOf('function novaMensagem'))), 'cliente vê só o 1º nome de quem respondeu');
   t.ok(/msgNova: !!p\.msgNaoLidaLoja/.test(s), 'lista marca pedido com mensagem nova');
   const v = ler('reforma-vinculo.ts');
-  t.ok(/eq\("payload->>msgNaoLidaLoja", "true"\)/.test(v) && /\+ out\.mensagens\.length;/.test(v), 'aviso do card do PDV soma mensagens não lidas');
+  t.ok(/eq\("payload->>msgNaoLidaLoja", "true"\)/.test(v) && /out\.total = [^;]*\+ out\.mensagens\.length[ ;]/.test(v), 'aviso do card do PDV soma mensagens não lidas');
 } },
 { nome: 'R-376 link da cliente: vê a conversa e envia mensagem', rodar: async ({ t, browser }) => {
   const env = [];
