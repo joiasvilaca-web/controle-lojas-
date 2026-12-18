@@ -791,3 +791,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 17/12: R-369 — segurança etapa 2: assinatura da Meta no webhook Instagram/Messenger (ativa ao salvar o segredo do app), link de mídia só de mensagem visível, e-mail só para destinatário válido.
 - 17/12: R-370 — segurança etapa 3: escape da aspa simples em 9 telas, sessão (auth) só da mesma origem em 7 telas, busca de cliente sem caracteres que mudam o filtro do banco.
 - 18/12: R-371 — segurança etapa 4: login com pausa de 15 min após 6 erros (sem bloqueio permanente), limite de 30 erros por IP, mensagem única de erro.
+- 18/12: R-372 — segurança etapa 5a: reabrir caixa fechado (fora da gestão) só com autorização da gerência conferida no servidor, uso único em 15 min.

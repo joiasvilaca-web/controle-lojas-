@@ -1,3 +1,4 @@
+// db-gateway v75 (18/12/2026, R-372): reabrir caixa fechado fora da gestão exige autorização da gerência conferida no servidor (uso único, 15 min).
 // db-gateway v74 (18/12/2026, R-371): login sem bloqueio permanente (pausa de 15 min após 6 erros; 30 erros por IP em 15 min); resposta única para usuário inexistente/sem senha/bloqueado/senha errada.
 // db-gateway v73 (17/12/2026, R-370): searchClients limpa vírgula, parênteses, aspas, barra e dois-pontos do termo (não muda o filtro do banco).
 // db-gateway v72 (17/12/2026, segurança): exclusão só por id (sem apagar em massa); RH (dp_*) fora da gestão só lê/grava/apaga o próprio registro também no selectOne/upsert/delete.
@@ -338,6 +339,21 @@ async function auditar(userBase: any, senha: string|null, reg: any, req?: Reques
     });
     if (error) console.error("auditoria_log", error);
   } catch (e) { console.error("auditoria_log", e); }
+}
+// R-372: autorização da gerência conferida no servidor. A função autorizar-gestor grava "autorizacao_gerencial" no Log
+// (quem pediu, ação, registro); aqui ela vale UMA vez, por 15 min, para a mesma pessoa, ação e registro.
+async function consumirAutorizacao(user: any, acao: string, registroId: string): Promise<any> {
+  const quem = String(user.id||user.nome);
+  const desde = new Date(Date.now()-15*60000).toISOString();
+  const { data: auts } = await admin.from("auditoria_log").select("id,detalhe").eq("acao","autorizacao_gerencial").eq("usuario_id",quem).eq("registro_id",registroId).gte("em",desde).order("id",{ascending:false}).limit(10);
+  const candidatas = (auts||[]).filter((a: any)=>a&&a.detalhe&&a.detalhe.acao===acao);
+  if (!candidatas.length) return null;
+  const { data: usadas } = await admin.from("auditoria_log").select("detalhe").eq("acao","autorizacao_usada").eq("registro_id",registroId).gte("em",desde).limit(50);
+  const jaUsadas = new Set((usadas||[]).map((u: any)=>String(u&&u.detalhe&&u.detalhe.autorizacaoId)));
+  const livre = candidatas.find((a: any)=>!jaUsadas.has(String(a.id)));
+  if (!livre) return null;
+  await admin.from("auditoria_log").insert({ usuario_id: quem, usuario_nome: user.nome||null, nivel: user.nivel||null, acao:"autorizacao_usada", modulo:"Autorização", registro_id: registroId, resumo: "Autorização da gerência usada: "+acao, detalhe:{ acao, autorizacaoId: livre.id, autorizadoPor: livre.detalhe.autorizadoPor||livre.detalhe.autorizador||null } });
+  return livre;
 }
 function userPublico(user: any, senha?: string) {
   return { id:user.id, nome:user.nome, nivel:user.nivel, permissoes:user.permissoes||null, funcionarioId:user.funcionarioId||null, lojas:Array.isArray(user.lojas)?user.lojas:[], lojaExtra:lojaExtraDaSessao(user,senha) };
@@ -710,6 +726,16 @@ Deno.serve(async (req: Request) => {
     if (op==="kvSet") {
       const chave=params&&params.key;
       if (!chave) return json({error:"chave obrigatória"},400);
+      // R-372: reabrir caixa FECHADO fora da gestão só com a senha da gerência conferida no servidor (autorizar-gestor, uso único)
+      if (table==="painel_ordens_kv" && /^caixa_fech:/.test(String(chave)) && !ehGestao(user)) {
+        const { data: atualKv } = await admin.from(table).select("value").eq("key",chave).maybeSingle();
+        const estavaFechado = !!(atualKv && atualKv.value && atualKv.value.fechado===true);
+        const novo = params && params.value;
+        if (estavaFechado && !(novo && novo.fechado===true)) {
+          const aut = await consumirAutorizacao(user, "reabrir_caixa", String(chave).slice("caixa_fech:".length));
+          if (!aut) return json({error:"Reabrir o caixa precisa da senha de um gerente ou da diretoria."},403);
+        }
+      }
       const{error}=await admin.from(table).upsert({key:chave,value:params&&params.value,updated_at:new Date().toISOString()});
       if (error) throw error;
       return json({ok:true});
