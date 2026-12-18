@@ -63,6 +63,7 @@ async function sha256(s: string): Promise<string> {
   const b = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
 }
+const LINK_TERMO_DIAS = 30;   // R-383
 const tokenDe = async (id: string) => id + "." + (await hmac("termo-ouro-cartao", id)).slice(0, 20);
 function igual(a: string, b: string) { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
 
@@ -350,6 +351,8 @@ Deno.serve(async (req: Request) => {
       if (!/^[A-Za-z0-9_.-]{10,120}$/.test(tkn)) return json({ error: "link inválido" }, 400);
       const { data: t } = await admin.from("termos_ouro").select("*").eq("token", tkn).maybeSingle();
       if (!t) return json({ error: "link inválido ou vencido" }, 404);
+      // R-383: o link do cliente vence (mostra CPF, endereço e telefone): cancelado não abre; os demais abrem por LINK_TERMO_DIAS desde o envio
+      if ((t as any).status === "cancelado" || Date.now() - new Date((t as any).criado_em).getTime() > LINK_TERMO_DIAS * 864e5) return json({ error: "link inválido ou vencido" }, 404);
       const d = (t as any).dados || {};
       if (op === "cartao") {
         const a = (t as any).aceite || {};
