@@ -17,8 +17,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  *     (entrada e saída), postagem com rastreio, envio de WhatsApp pela Evolution API
  *     (mesmos segredos do módulo Atendimento). Pedidos da v1 são convertidos ao abrir.
  *
- * Ops PÚBLICAS (reforma.html): publicInit, publicCriar, publicConsultar, publicAceitar, publicMensagem (R-376), publicEscolher (R-377)
- * Ops INTERNAS (reforma-admin.html, `senha` = token de sessão): init, listar, obter, criarBalcao, salvarSugestao, excluirSugestao, enviarSugestoes (R-375), responder, marcarLido (R-376),
+ * Ops PÚBLICAS (reforma.html): publicInit, publicCriar, publicConsultar, publicAceitar, publicMensagem (R-376), publicEscolher (R-377), publicFreteOrc, publicPagar (R-378)
+ * Ops INTERNAS (reforma-admin.html, `senha` = token de sessão): init, listar, obter, criarBalcao, salvarSugestao, excluirSugestao, enviarSugestoes (R-375), responder, marcarLido (R-376), buscarProdutoOrc, liberarPagamento, cancelarPagamento (R-378),
  *   orcar, calcularFrete, aceitePresencial, anotar, sugerirData, gerarOS, checkin, checkout,
  *   postar, entregar, cancelar, enviarWhatsApp, listarInstancias, preCalcular, buscarClientes, cadastrarCliente,
  *   enviarEstimativa, salvarEstimativa, listarEstimativas, obterEstimativa, registrarPesoReal, excluirEstimativa,
@@ -235,6 +235,57 @@ function novaMensagem(p: any, de: "cliente" | "loja", por: string, textoIn: unkn
   return m;
 }
 
+// ---------- R-378: cobrança Pix/cartão do modelo escolhido (a cobrança é feita pelo online-checkout) ----------
+const FATOR_CARTAO_ONLINE = 1.2;                    // igual ao FATOR_CARTAO do online-checkout (cartão +20%)
+const LOJAS_SEM_RETIRADA = ["loja_ec", "loja_rj"];  // igual ao retiradaOk do online-checkout
+const DESCONTO_LIVRE = 0.10;                        // R-378: até 10% abaixo da etiqueta a vendedora libera; acima, senha da gerência/diretoria
+const PAGOS_ONLINE = ["pago", "conferido", "separado", "enviado", "entregue"];
+async function chamarCheckout(op: string, corpo: any): Promise<any> {
+  const { data } = await admin.from("site_segredos").select("valor").eq("chave", "online_cron_token").maybeSingle();
+  const tk = data && data.valor; if (!tk) return { error: "Pagamento on line ainda não configurado." };
+  try {
+    const r = await fetch(SUPABASE_URL + "/functions/v1/online-checkout", { method: "POST", headers: { "Content-Type": "application/json", "x-cron-token": tk, Authorization: "Bearer " + SERVICE_ROLE_KEY, apikey: SERVICE_ROLE_KEY }, body: JSON.stringify({ op, ...corpo }), signal: AbortSignal.timeout(45000) });
+    return await r.json().catch(() => ({ error: "Sem resposta do pagamento. Tente de novo." }));
+  } catch (_e) { return { error: "Pagamento indisponível agora. Tente de novo em instantes." }; }
+}
+/** R-372/R-378: autorização da gerência gravada pelo autorizar-gestor (15 min, uso único) — mesma conferência do db-gateway. */
+async function consumirAutorizacao(user: any, acao: string, registroId: string): Promise<any> {
+  const quem = String(user.id || user.nome); const desde = new Date(Date.now() - 15 * 60000).toISOString();
+  const { data: auts } = await admin.from("auditoria_log").select("id,detalhe").eq("acao", "autorizacao_gerencial").eq("usuario_id", quem).eq("registro_id", registroId).gte("em", desde).order("id", { ascending: false }).limit(10);
+  const candidatas = (auts || []).filter((a: any) => a && a.detalhe && a.detalhe.acao === acao); if (!candidatas.length) return null;
+  const { data: usadas } = await admin.from("auditoria_log").select("detalhe").eq("acao", "autorizacao_usada").eq("registro_id", registroId).gte("em", desde).limit(50);
+  const jaUsadas = new Set((usadas || []).map((u: any) => String(u && u.detalhe && u.detalhe.autorizacaoId)));
+  const livre = candidatas.find((a: any) => !jaUsadas.has(String(a.id))); if (!livre) return null;
+  await admin.from("auditoria_log").insert({ usuario_id: quem, usuario_nome: user.nome || null, nivel: user.nivel || null, acao: "autorizacao_usada", modulo: "Autorização", registro_id: registroId, resumo: "Autorização da gerência usada: " + acao, detalhe: { autorizacaoId: livre.id, acao } });
+  return livre;
+}
+/** R-378: confere no online-checkout se a reserva do pagamento foi paga ou venceu. Devolve true se mudou o pedido. */
+async function sincronizarCobranca(p: any): Promise<boolean> {
+  const c = p && p.cobranca; if (!c || !c.reserva || c.pagoEm) return false;
+  const toks = (c.reserva.pedidos || []).map((x: any) => x.token).filter(Boolean); if (!toks.length) return false;
+  const { data } = await admin.from("site_pedidos").select("token,numero,status,pagamento,total").in("token", toks);
+  const rows: any[] = data || [];
+  if (rows.length === toks.length && rows.every((r) => PAGOS_ONLINE.includes(r.status))) {
+    c.pagos = rows.map((r) => { const pg = r.pagamento || {}; return { numero: r.numero, codigoVia: pg.codigoVia || "", metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: Number(pg.totalCobrado) || Number(r.total) || 0, em: pg.pagoEm || new Date().toISOString() }; });
+    c.pagoEm = Date.now();
+    evento(p, "pago", "YAPAY", `Pago — venda ${c.pagos.map((x: any) => x.codigoVia || "#" + x.numero).join(", ")} · ${c.pagos.map((x: any) => x.metodo === "cartao" ? "cartão " + x.parcelas + "x" : "Pix").join(", ")} · ${fmtMoney(c.pagos.reduce((a: number, x: any) => a + x.valor, 0))}`);
+    return true;
+  }
+  if (rows.length && !rows.some((r) => PAGOS_ONLINE.includes(r.status)) && rows.some((r) => ["expirado", "cancelado"].includes(r.status))) {
+    c.reservasAnteriores = [...(c.reservasAnteriores || []), { ...c.reserva, fim: rows.map((r) => r.status).join(",") }].slice(-10); c.reserva = null;
+    evento(p, "reserva_vencida", "SISTEMA", "O prazo para pagar acabou; a peça voltou ao estoque. A cliente pode pagar de novo pelo link.");
+    return true;
+  }
+  return false;
+}
+function cobrancaPublica(p: any, config: any) {
+  const c = p && p.cobranca; if (!c) return null; const l = lojaDe(config, c.lojaId) || {};
+  return { itens: (c.itens || []).map((i: any) => ({ titulo: i.titulo, valor: i.valor })), total: c.total, totalCartao: round2(c.total * FATOR_CARTAO_ONLINE), lojaNome: l.nomePublico || l.nome || "",
+    retiradaOk: !LOJAS_SEM_RETIRADA.includes(c.lojaId), parcelasMax: c.parcelasMax || 1,
+    reserva: c.reserva ? { tokens: (c.reserva.pedidos || []).map((x: any) => x.token), expiraEm: c.reserva.expiraEm, total: c.reserva.total, totalCartao: c.reserva.totalCartao, retirada: !!c.reserva.retirada, metodo: c.reserva.metodo } : null,
+    pagoEm: c.pagoEm || null, pagos: (c.pagos || []).map((x: any) => ({ metodo: x.metodo, parcelas: x.parcelas, valor: x.valor, em: x.em })) };
+}
+
 // ---------- modelo ----------
 async function getPedido(id: string) { const { data, error } = await admin.from("reforma_pedidos").select("*").eq("id", id).maybeSingle(); if (error) throw error; if (data) normalizar(data.payload); return data; }
 async function getPedidoPorToken(token: string) { const { data, error } = await admin.from("reforma_pedidos").select("*").eq("token", token).maybeSingle(); if (error) throw error; if (data) normalizar(data.payload); return data; }
@@ -308,6 +359,7 @@ async function visaoCliente(row: any, config: any, rcfg: any) {
     conversa: conversaPublica(p),
     escolha: p.escolha ? { em: p.escolha.em, sugestoes: p.escolha.sugestoes || [], total: p.escolha.total } : null,
     podeEscolher: podeEscolherModelo(p),
+    cobranca: cobrancaPublica(p, config),   // R-378
     orcamento: o ? { prazoDias: o.prazoDias, validadeAte: o.validadeAte, cotacaoOuroG: o.cotacaoOuroG || null, obsGeral: o.obsGeral || "", em: o.em,
       frete: { ida: o.frete?.ida || null, volta: o.frete?.volta || null, gratis: !!o.frete?.gratis, gratisAcima: o.frete?.gratisAcima ?? null, reembolsarIda: !!o.frete?.reembolsarIda } } : null,
     totais: o ? calcularTotais(p, p.status === STATUS.ORCADO ? (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel) : itensAprovados(p)) : null,
@@ -656,6 +708,7 @@ Deno.serve(async (req: Request) => {
     }
     if (op === "publicConsultar") {
       const row = await getPedidoPorToken(String(params.token || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
+      if (await sincronizarCobranca(row.payload)) await salvarPedido(row, row.payload);   // R-378
       return json({ ok: true, pedido: await visaoCliente(row, config, rcfg) });
     }
     if (op === "publicMensagem") {   // R-376: a cliente escreve no card (não instantâneo; a loja vê ao abrir)
@@ -687,6 +740,34 @@ Deno.serve(async (req: Request) => {
       evento(p, "modelo_escolhido", "CLIENTE", `${escolhidas.map((s: any) => `${s.titulo} ${fmtMoney(s.valor)}`).join(" · ")} · total ${fmtMoney(total)}`.slice(0, 400));
       await salvarPedido(row, p);
       return json({ ok: true, pedido: await visaoCliente({ ...row, payload: p }, config, rcfg) });
+    }
+    if (op === "publicFreteOrc" || op === "publicPagar") {   // R-378: a cliente paga o modelo escolhido (Pix ou cartão) pelo link do orçamento
+      const row = await getPedidoPorToken(String(params.token || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
+      const p = row.payload; if (await sincronizarCobranca(p)) await salvarPedido(row, p);
+      const c = p.cobranca;
+      if (!c || p.status === STATUS.CANCELADO) return json({ error: "O pagamento deste pedido ainda não foi liberado pela loja." }, 400);
+      if (c.pagoEm) return json({ error: "Este pedido já está pago." }, 400);
+      const itens = (c.itens || []).map((i: any) => ({ produtoId: i.produtoId, lojaId: c.lojaId, variacao: i.variacao || "", valor: i.valor }));
+      if (op === "publicFreteOrc") {
+        const r = await chamarCheckout("orcFrete", { itens, cep: onlyDigits(params.cep) });
+        if (r.error || !r.ok) return json({ error: r.error || "Não foi possível calcular o frete agora." }, 400);
+        return json({ ok: true, servicos: ((r.grupos || [])[0] || {}).servicos || [] });
+      }
+      if (c.reserva) {
+        if (params.refazer !== true) return json({ ok: true, reserva: cobrancaPublica(p, config)!.reserva });
+        const r = await chamarCheckout("orcCancelar", { tokens: (c.reserva.pedidos || []).map((x: any) => x.token) });
+        if (r.pago) { await sincronizarCobranca(p); await salvarPedido(row, p); return json({ error: "Este pedido acabou de ser pago." }, 400); }
+        if (!r.ok) return json({ error: r.erro || r.error || "Não foi possível trocar a forma de pagamento agora." }, 400);
+        c.reservasAnteriores = [...(c.reservasAnteriores || []), { ...c.reserva, fim: "refeito pela cliente" }].slice(-10); c.reserva = null;
+      }
+      const metodo = params.metodo === "cartao" ? "cartao" : "pix"; const en = params.entrega || {};
+      const r = await chamarCheckout("orcReservar", { itens, metodo, cliente: params.cliente || {}, endereco: params.endereco || {}, entregas: { [c.lojaId]: { tipo: en.tipo === "retirada" ? "retirada" : "correios", codigo: String(en.codigo || "") } },
+        orc: { id: row.id, codigo: codigoDe(row.numero, p), por: c.por || "" } });
+      if (r.error || !r.ok) { if (params.refazer === true) await salvarPedido(row, p); return json({ error: r.error || "Não foi possível reservar agora. Tente de novo." }, 400); }
+      c.reserva = { grupo: r.grupo, expiraEm: r.expiraEm, metodo, retirada: en.tipo === "retirada", total: r.total, totalCartao: r.totalCartao, em: Date.now(), pedidos: (r.pedidos || []).map((x: any) => ({ token: x.token, numero: x.numero, lojaId: x.lojaId, total: x.total, totalCartao: x.totalCartao })) };
+      evento(p, "pagamento_reservado", "CLIENTE", `Peça reservada por 24 h para pagar (${metodo === "cartao" ? "cartão" : "Pix"}${en.tipo === "retirada" ? ", retirada na loja" : ", Correios"}) · pedido do site #${c.reserva.pedidos.map((x: any) => x.numero).join(", #")} · ${fmtMoney(metodo === "cartao" ? r.totalCartao : r.total)}`);
+      await salvarPedido(row, p);
+      return json({ ok: true, reserva: cobrancaPublica(p, config)!.reserva });
     }
     if (op === "publicAceitar") {
       const row = await getPedidoPorToken(String(params.token || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
@@ -736,6 +817,9 @@ Deno.serve(async (req: Request) => {
       if (params.de) q = q.gte("created_at", params.de + "T00:00:00-03:00");
       if (params.ate) q = q.lte("created_at", params.ate + "T23:59:59-03:00");
       const { data, error } = await q; if (error) throw error;
+      for (const r of (data || []).filter((x: any) => x.payload && x.payload.cobranca && x.payload.cobranca.reserva && !x.payload.cobranca.pagoEm).slice(0, 20)) {   // R-378: pago/vencido aparece no card
+        try { if (await sincronizarCobranca(r.payload)) await salvarPedido(r, r.payload); } catch (e) { console.error("sincronizarCobranca", e); }
+      }
       const busca = String(params.busca || "").trim().toUpperCase(); const bd = onlyDigits(busca);
       const tipoF = params.tipo === "fabricacao" || params.tipo === "servico" ? String(params.tipo) : "";
       const lista = (data || []).filter((r: any) => podeVerLoja(r.loja_id)).map((r: any) => { normalizar(r.payload); return r; }).filter((r: any) => !tipoF || (ehFab(r.payload) ? "fabricacao" : "servico") === tipoF).filter((r: any) => {
@@ -748,7 +832,8 @@ Deno.serve(async (req: Request) => {
         return { id: r.id, codigo: codigoDe(r.numero, p), status: orcamentoExpirado(p) ? "expirado" : r.status, lojaId: r.loja_id, criadoEm: p.criadoEm, cliente: p.cliente,
           tipo: ehFab(p) ? "fabricacao" : "servico", responsavel: p.responsavel?.nome || "", aguardaCiente: r.status === STATUS.APROVADO && !p.os && !soModelo(p), modeloEscolhido: !!p.escolha, faltaEnvio: faltaEnvioCliente(p),
           resumo: (p.itens || []).map((it: any) => it.servicoNome || it.servico).join(", "), nItens: (p.itens || []).length, nAprovados: aprov.length, valor, validadeAte: p.orcamento?.validadeAte || null,
-          entrega: p.entrega?.modo, devolucao: p.devolucao?.modo, os: p.os ? { codigoVia: p.os.codigoVia, data: p.os.data } : null, origem: p.origem, rastreio: p.postagem?.rastreio || null, msgNova: !!p.msgNaoLidaLoja };
+          entrega: p.entrega?.modo, devolucao: p.devolucao?.modo, os: p.os ? { codigoVia: p.os.codigoVia, data: p.os.data } : null, origem: p.origem, rastreio: p.postagem?.rastreio || null, msgNova: !!p.msgNaoLidaLoja,
+          cobranca: p.cobranca ? (p.cobranca.pagoEm ? "pago" : p.cobranca.reserva ? "reservado" : "liberado") : null };   // R-378
       });
       return json({ ok: true, pedidos: lista });
     }
@@ -768,6 +853,7 @@ Deno.serve(async (req: Request) => {
       const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
       if (!podeVerLoja(row.loja_id)) return json({ error: "Pedido de outra loja." }, 403);
       const p = row.payload;
+      if (await sincronizarCobranca(p)) await salvarPedido(row, p);   // R-378
       const out: any = { ...p, tipo: ehFab(p) ? "fabricacao" : "servico", faltaEnvio: faltaEnvioCliente(p), codigo: codigoDe(row.numero, p), numero: row.numero, statusCalc: orcamentoExpirado(p) ? "expirado" : p.status, itens: await assinarItens(p.itens || []) };
       out.sugestoes = await assinarSugestoes(p.sugestoes || []);
       if (out.custodia?.fotosPacote) out.custodia = { ...out.custodia, fotosPacote: await assinarFotos(out.custodia.fotosPacote) };
@@ -827,6 +913,62 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, enviadas: alvo.length });
     }
     // ---------- R-376: conversa no card ----------
+    // ---------- R-378: cobrança do modelo escolhido ----------
+    if (op === "buscarProdutoOrc") {
+      const r = await chamarCheckout("orcBuscar", { q: String(params.q || "") });
+      if (r.error || !r.ok) return json({ error: r.error || "Não foi possível buscar agora." }, 400);
+      return json({ ok: true, produtos: r.produtos || [], lojasPagamento: r.lojasPagamento || [] });
+    }
+    if (op === "liberarPagamento" || op === "cancelarPagamento") {
+      const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
+      if (!podeVerLoja(row.loja_id)) return json({ error: "Pedido de outra loja." }, 403);
+      const p = row.payload; if (await sincronizarCobranca(p)) await salvarPedido(row, p);
+      if (op === "cancelarPagamento") {
+        if (!p.cobranca) return json({ error: "Não há pagamento liberado." }, 400);
+        if (p.cobranca.pagoEm) return json({ error: "Já foi pago. Para desfazer, cancele a venda pela Loja On Line." }, 400);
+        if (p.cobranca.reserva) {
+          const r = await chamarCheckout("orcCancelar", { tokens: (p.cobranca.reserva.pedidos || []).map((x: any) => x.token) });
+          if (r.pago) { await sincronizarCobranca(p); await salvarPedido(row, p); return json({ error: "A cliente acabou de pagar; não dá para cancelar a liberação." }, 400); }
+          if (!r.ok) return json({ error: r.erro || r.error || "Não foi possível cancelar a cobrança agora." }, 400);
+        }
+        p.cobrancasAnteriores = [...(p.cobrancasAnteriores || []), { ...p.cobranca, canceladaEm: Date.now(), canceladaPor: por }].slice(-10); p.cobranca = null;
+        evento(p, "pagamento_cancelado", por, "Liberação do pagamento desfeita (a cliente pode escolher de novo)");
+        await salvarPedido(row, p); return json({ ok: true });
+      }
+      if (!p.escolha) return json({ error: "A cliente ainda não escolheu modelo." }, 400);
+      if ([STATUS.CANCELADO, STATUS.ENTREGUE].includes(p.status)) return json({ error: "Pedido encerrado." }, 400);
+      if (p.cobranca) return json({ error: p.cobranca.pagoEm ? "Já foi pago." : "O pagamento já está liberado. Para mudar, cancele a liberação antes." }, 400);
+      const escolhidas = (p.sugestoes || []).filter((s: any) => s.escolhida === true);
+      const inp: any[] = Array.isArray(params.itens) ? params.itens : [];
+      if (!escolhidas.length) return json({ error: "Nenhum modelo escolhido." }, 400);
+      if (inp.length !== escolhidas.length || escolhidas.some((s: any) => !inp.find((i: any) => String(i.sugestaoId) === s.id))) return json({ error: "Escolha a peça do estoque para cada modelo." }, 400);
+      const lojas = [...new Set(inp.map((i: any) => String(i.lojaId || "")))];
+      if (lojas.length !== 1 || !lojas[0]) return json({ error: "Todos os modelos precisam sair da mesma loja (um pagamento só). Se precisar, transfira a peça antes." }, 400);
+      const ids = [...new Set(inp.map((i: any) => String(i.produtoId || "")))];
+      const { data: prods } = await admin.from("produtos_estoque").select("id,nome:payload->>nome,codigo:payload->>codigoInterno,precoVenda:payload->precoVenda").in("id", ids);
+      let precisaAut = false; const itens: any[] = [];
+      for (const s of escolhidas) {
+        const i = inp.find((x: any) => String(x.sugestaoId) === s.id); const pr: any = (prods || []).find((x: any) => x.id === String(i.produtoId));
+        if (!pr) return json({ error: `Peça do estoque não encontrada para "${s.titulo}".` }, 400);
+        const valor = round2(num(i.valor)); if (!(valor > 0)) return json({ error: `Informe o valor de "${s.titulo}".` }, 400);
+        const etiqueta = Number(pr.precoVenda) || 0;
+        if (etiqueta > 0 && valor < round2(etiqueta * (1 - DESCONTO_LIVRE)) - 0.001) precisaAut = true;
+        itens.push({ sugestaoId: s.id, titulo: s.titulo, produtoId: pr.id, produtoNome: pr.nome || "", codigo: pr.codigo || "", variacao: String(i.variacao || "").slice(0, 80), valor, precoEtiqueta: etiqueta });
+      }
+      let autorizadoPor: string | null = null;
+      if (precisaAut) {
+        if (gestaoTotal(user)) autorizadoPor = por;
+        else { const a = await consumirAutorizacao(user, "desconto_orcamento", row.id); if (!a) return json({ error: "Desconto acima de 10% da etiqueta: precisa da senha de um gerente ou da diretoria.", precisaAutorizacao: true }, 403); autorizadoPor = (a.detalhe && a.detalhe.autorizadoPor) || "gerência"; }
+      }
+      const { data: pcRow } = await admin.from("site_config").select("payload").eq("id", "promocao").maybeSingle();
+      const parcelasMax = Math.max(1, Math.min(12, Math.floor(Number(((pcRow && pcRow.payload) || {}).parcelasMax)) || 1));
+      const total = round2(itens.reduce((a, i) => a + i.valor, 0));
+      p.cobranca = { itens, lojaId: lojas[0], total, parcelasMax, liberadaEm: Date.now(), por, porId: user.id || null, autorizadoPor, reserva: null, pagos: [] };
+      const lj = lojaDe(config, lojas[0]) || {};
+      evento(p, "pagamento_liberado", por, `${itens.map((i) => `${i.titulo} → ${i.codigo || i.produtoNome} ${fmtMoney(i.valor)}${i.precoEtiqueta ? " (etiqueta " + fmtMoney(i.precoEtiqueta) + ")" : ""}`).join(" · ")} · loja ${lj.nome || lojas[0]} · total ${fmtMoney(total)}${autorizadoPor ? " · desconto autorizado por " + autorizadoPor : ""}`.slice(0, 600));
+      await salvarPedido(row, p);
+      return json({ ok: true });
+    }
     if (op === "responder" || op === "marcarLido") {
       const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
       if (!podeVerLoja(row.loja_id)) return json({ error: "Pedido de outra loja." }, 403);

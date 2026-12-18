@@ -230,6 +230,7 @@
   <div id="telaAcomp" class="hide">
     <section class="card"><div class="rotulo-c">Pedido</div><div class="codigo" id="acCodigo">—</div><div id="acStatusBox"></div><ol class="steps" id="acSteps"></ol></section>
     <section class="card hide" id="acSugestoes"></section>
+    <section class="card hide" id="acPagar"></section>
     <section class="card" id="acItens"></section>
     <section class="card hide" id="acConversa"></section>
     <section class="card hide" id="acOrcamento"></section>
@@ -467,7 +468,7 @@ function renderAcomp(p){
   const lista = etapas(p); const idx = fim ? -1 : indiceEtapa(p, lista);
   document.getElementById('acSteps').innerHTML = lista.map((e,i)=>`<li class="${i<idx?'feito':(i===idx?'agora':'')}"${i===idx?' aria-current="step"':''}><span class="dot ${i<idx?'done':(i===idx?'now':'')}">${i<idx?ico('check',14):(i+1)}</span><div><div class="t">${e.t}</div><div class="s">${e.s}</div></div></li>`).join('');
   if(p.status==='orcado' && !selecionados.size) (p.itens||[]).forEach(it=>{ if(it.orcamento && !it.orcamento.inviavel) selecionados.add(it.id); });
-  renderSugestoes(); renderItensAcomp(); renderOrcamento(); renderConversa(); renderDetalhes(); show('telaAcomp'); iniciarAtualizacaoConversa();
+  renderSugestoes(); renderPagamento(); renderItensAcomp(); renderOrcamento(); renderConversa(); renderDetalhes(); show('telaAcomp'); iniciarAtualizacaoConversa();
 }
 /* R-375: modelos enviados pela loja. R-377: a cliente escolhe um ou mais e confirma. */
 let sgSel = null;
@@ -503,6 +504,124 @@ function renderSugestoes(){
     try{ const r = await api('publicEscolher', { token: tokenAtual, sugestoes: Array.from(sgSel), ua: navigator.userAgent }); sgSel = null; selecionados = new Set(); renderAcomp(r.pedido); }
     catch(e){ bt.disabled = false; await dialogo({ titulo:'Não foi possível confirmar', texto:e.message, okTxt:'Entendi', soAviso:true }); }
   };
+}
+/* R-378: pagamento do modelo escolhido (Pix ou cartão) — a cobrança é do online-checkout; a peça fica reservada 24 h */
+const CHECKOUT_URL = SUPABASE_URL + "/functions/v1/online-checkout";
+async function checkout(op, dados){
+  const r = await fetch(CHECKOUT_URL, { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify(Object.assign({ op }, dados||{})) });
+  const j = await r.json().catch(()=>null); if(!j) throw new Error('Sem conexão. Tente de novo.'); return j;
+}
+let pagView = null, pagTimer = null, pagServicos = [], fpCarregado = false;
+function carregarFp(){ if(fpCarregado) return; fpCarregado = true; const sc = document.createElement('script'); sc.src = 'https://static.traycheckout.com.br/js/finger_print.js'; sc.onload = ()=>{ try{ if(window.yapay && window.yapay.FingerPrint) window.yapay.FingerPrint({}); }catch(x){} }; document.head.appendChild(sc); }
+function fingerprint(){ try{ const e = document.querySelector('[name="finger_print"],#finger_print,[name="transaction[finger_print]"]'); return e ? e.value : ''; }catch(x){ return ''; } }
+function bandeira(n){ n = String(n).replace(/\D/g,''); if(/^4/.test(n)) return 'visa'; if(/^(5[1-5]|2[2-7])/.test(n)) return 'mastercard'; if(/^3[47]/.test(n)) return 'american_express'; if(/^(4011|4312|4389|4514|4576|5041|5066|5067|509|6277|6362|6363|650|6516|6550)/.test(n)) return 'elo'; if(/^(606282|3841)/.test(n)) return 'hipercard'; return ''; }
+function pararPag(){ if(pagTimer){ clearInterval(pagTimer); pagTimer = null; } }
+function renderPagamento(){
+  const p = pedidoAtual; const box = document.getElementById('acPagar'); const c = p.cobranca;
+  box.classList.toggle('hide', !c); if(!c){ box.innerHTML=''; pararPag(); return; }
+  const itensHtml = (c.itens||[]).map(i=>`<div class="kv"><span>${esc(i.titulo)}</span><b>${fmtMoney(i.valor)}</b></div>`).join('');
+  if(c.pagoEm){ pararPag(); box.innerHTML = `<h2 class="sec">Pagamento</h2>${itensHtml}<div class="alert alert-ok" role="status" id="pgPago">Pagamento confirmado${(c.pagos||[]).length?' ('+c.pagos.map(x=>x.metodo==='cartao'?'cartão '+(x.parcelas||1)+'x':'Pix').join(', ')+')':''}. Obrigado! A loja vai separar a sua joia e avisar por aqui.</div>`; return; }
+  if(c.reserva && pagView!=='form'){ return renderPagReserva(); }
+  pararPag();
+  const cli = p.cliente||{}; const sv = id=>{ const e=document.getElementById(id); return e?e.value:''; };
+  box.innerHTML = `<h2 class="sec">Pagamento</h2><p class="sec-sub">A loja liberou o pagamento do modelo que você escolheu.</p>${itensHtml}
+    <div class="tot"><div class="kv grand"><span>Total no Pix</span><b>${fmtMoney(c.total)}</b></div><div class="kv"><span>No cartão (até ${c.parcelasMax}x)</span><b>${fmtMoney(c.totalCartao)}</b></div></div>
+    <label class="label" for="pgNome">Nome completo</label><input class="input" id="pgNome" maxlength="80" autocomplete="name" value="${esc(cli.nome||'')}">
+    <div class="row"><div><label class="label" for="pgCpf">CPF</label><input class="input" id="pgCpf" inputmode="numeric" maxlength="14" autocomplete="off"></div><div><label class="label" for="pgTel">Celular com DDD</label><input class="input" id="pgTel" inputmode="tel" maxlength="15" autocomplete="tel" value="${esc(cli.telefone||'')}"></div></div>
+    <label class="label" for="pgMail">E-mail</label><input class="input" id="pgMail" inputmode="email" autocomplete="email" maxlength="120">
+    <div class="label">Como você quer receber</div>
+    <div class="radios" id="pgEntrega">${c.retiradaOk?`<label class="radio"><input type="radio" name="pgEnt" value="retirada"> Retirar na loja ${esc(c.lojaNome)}</label>`:''}<label class="radio"><input type="radio" name="pgEnt" value="correios"> Receber pelos Correios</label></div>
+    <div id="pgEnd" class="hide">
+      <label class="label" for="pgCep">CEP</label><input class="input" id="pgCep" inputmode="numeric" maxlength="9" placeholder="00000-000" autocomplete="postal-code">
+      <div class="row"><div style="flex:3;"><label class="label" for="pgRua">Rua</label><input class="input" id="pgRua" maxlength="120" autocomplete="address-line1"></div><div><label class="label" for="pgNum">Número</label><input class="input" id="pgNum" maxlength="20"></div></div>
+      <label class="label" for="pgCompl">Complemento <span class="muted">(opcional)</span></label><input class="input" id="pgCompl" maxlength="60">
+      <div class="row"><div><label class="label" for="pgBairro">Bairro</label><input class="input" id="pgBairro" maxlength="80"></div><div><label class="label" for="pgCidade">Cidade</label><input class="input" id="pgCidade" maxlength="80"></div><div style="flex:.5;"><label class="label" for="pgUf">UF</label><input class="input" id="pgUf" maxlength="2"></div></div>
+      <button type="button" class="btn btn-ghost" id="pgFreteBt" style="margin-top:10px;">Calcular o frete</button><div id="pgFrete" class="radios" style="margin-top:8px;"></div>
+    </div>
+    <div class="label">Forma de pagamento</div>
+    <div class="radios" id="pgMetodo"><label class="radio"><input type="radio" name="pgMet" value="pix" checked> Pix</label><label class="radio" id="pgMetCartao"><input type="radio" name="pgMet" value="cartao"> Cartão em até ${c.parcelasMax}x</label></div>
+    <div id="pgCartao" class="hide">
+      <label class="label" for="pgkNum">Número do cartão</label><input class="input" id="pgkNum" inputmode="numeric" maxlength="23" autocomplete="cc-number">
+      <label class="label" for="pgkNome">Nome impresso no cartão</label><input class="input" id="pgkNome" maxlength="60" autocomplete="cc-name">
+      <div class="row"><div><label class="label" for="pgkVal">Validade (MM/AAAA)</label><input class="input" id="pgkVal" inputmode="numeric" maxlength="7" placeholder="MM/AAAA" autocomplete="cc-exp"></div><div><label class="label" for="pgkCvv">CVV</label><input class="input" id="pgkCvv" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>
+      <label class="label" for="pgkParc">Parcelas</label><select class="input" id="pgkParc">${Array.from({length:c.parcelasMax},(_,i)=>`<option value="${i+1}">${i+1}x</option>`).join('')}</select>
+    </div>
+    <p class="muted" id="pgResumo" style="margin-top:10px;"></p>
+    <p class="muted">Retirada na loja é só com Pix; o cartão é para entrega pelos Correios. A peça fica reservada por 24 horas para você pagar.</p>
+    <button type="button" class="btn btn-accent" id="pgPagar" style="margin-top:6px;">Pagar</button>
+    ${c.reserva?'<button type="button" class="btn btn-ghost" id="pgVoltar" style="margin-top:8px;">Voltar ao pagamento em aberto</button>':''}`;
+  const val = n=>{ const e = box.querySelector('input[name="'+n+'"]:checked'); return e ? e.value : ''; };
+  const atualizar = ()=>{
+    const ent = val('pgEnt'); const ret = ent==='retirada';
+    document.getElementById('pgEnd').classList.toggle('hide', ent!=='correios');
+    const mc = box.querySelector('input[name="pgMet"][value="cartao"]'); mc.disabled = ret; if(ret && mc.checked) box.querySelector('input[name="pgMet"][value="pix"]').checked = true;
+    document.getElementById('pgMetCartao').classList.toggle('hide', ret);
+    const met = val('pgMet'); document.getElementById('pgCartao').classList.toggle('hide', met!=='cartao'); if(met==='cartao') carregarFp();
+    const sel = pagServicos.find(x=>String(x.codigo)===val('pgSv')); const frete = ent==='correios' ? (sel?Number(sel.valor)||0:null) : 0;
+    box.querySelectorAll('.radio').forEach(l=>{ const i=l.querySelector('input'); l.classList.toggle('on', !!(i&&i.checked)); });
+    document.getElementById('pgResumo').textContent = !ent ? 'Escolha como quer receber.' : frete==null ? 'Calcule o frete para ver o total.' : 'Total a pagar: '+fmtMoney((met==='cartao'?c.totalCartao:c.total)+frete)+(frete?' (com frete de '+fmtMoney(frete)+')':'')+'.';
+  };
+  box.querySelectorAll('input[name="pgEnt"],input[name="pgMet"]').forEach(i=>i.addEventListener('change', atualizar));
+  document.getElementById('pgCep').addEventListener('blur', async e=>{ const d = e.target.value.replace(/\D/g,''); if(d.length!==8) return;
+    try{ const r = await fetch(`https://viacep.com.br/ws/${d}/json/`); const j = await r.json(); if(j && !j.erro){ const set=(id,v)=>{ const el=document.getElementById(id); if(!el.value) el.value=v||''; }; set('pgRua', j.logradouro); set('pgBairro', j.bairro); set('pgCidade', j.localidade); set('pgUf', j.uf); } }catch(x){} });
+  document.getElementById('pgFreteBt').onclick = async ()=>{
+    const fb = document.getElementById('pgFrete'); fb.innerHTML = '<span class="muted">Calculando…</span>';
+    try{ const r = await api('publicFreteOrc', { token: tokenAtual, cep: sv('pgCep') }); pagServicos = r.servicos||[];
+      fb.innerHTML = pagServicos.length ? pagServicos.map(x=>`<label class="radio"><input type="radio" name="pgSv" value="${esc(x.codigo)}"> ${esc(x.servico)} · ${fmtMoney(x.valor)}${x.prazoDias?' · '+esc(x.prazoDias)+' dia(s) úteis':''}</label>`).join('') : '<span class="muted">Sem opção de frete para este CEP.</span>';
+      fb.querySelectorAll('input').forEach(i=>i.addEventListener('change', atualizar)); atualizar(); }
+    catch(e){ fb.innerHTML = `<span class="muted">${esc(e.message)}</span>`; }
+  };
+  const vt = document.getElementById('pgVoltar'); if(vt) vt.onclick = ()=>{ pagView = null; renderPagamento(); };
+  document.getElementById('pgPagar').onclick = ()=>pagar(c, sv, val);
+  atualizar();
+}
+async function pagar(c, sv, val){
+  const bt = document.getElementById('pgPagar'); const ent = val('pgEnt'); const met = val('pgMet');
+  const aviso = t=>dialogo({ titulo:'Confira os dados', texto:t, okTxt:'Entendi', soAviso:true });
+  if(!ent) return aviso('Escolha como você quer receber.');
+  if(ent==='correios' && !val('pgSv')) return aviso('Calcule o frete e escolha a forma de envio.');
+  let cartao = null;
+  if(met==='cartao'){
+    let v = sv('pgkVal').replace(/\s/g,''); const m = v.match(/^(\d{1,2})\/(\d{2}|\d{4})$/); if(!m) return aviso('Validade do cartão no formato MM/AAAA.');
+    v = m[1].padStart(2,'0') + '/' + (m[2].length===2 ? '20'+m[2] : m[2]);
+    cartao = { numero: sv('pgkNum'), nome: sv('pgkNome'), validade: v, cvv: sv('pgkCvv'), bandeira: bandeira(sv('pgkNum')) };
+  }
+  bt.disabled = true; bt.textContent = 'Processando…';
+  try{
+    const r = await api('publicPagar', { token: tokenAtual, refazer: !!c.reserva, metodo: met,
+      cliente: { nome: sv('pgNome'), cpf: sv('pgCpf'), email: sv('pgMail'), telefone: sv('pgTel') },
+      endereco: ent==='correios' ? { cep: sv('pgCep'), logradouro: sv('pgRua'), numero: sv('pgNum'), complemento: sv('pgCompl'), bairro: sv('pgBairro'), cidade: sv('pgCidade'), uf: sv('pgUf') } : {},
+      entrega: { tipo: ent, codigo: val('pgSv') } });
+    const pg = await checkout('pagarOrc', { tokens: r.reserva.tokens, metodo: met, parcelas: Number(sv('pgkParc')||1), cartao, fingerprint: fingerprint() });
+    const res = (pg.resultados||[])[0] || {};
+    pagView = null; const novo = await api('publicConsultar', { token: tokenAtual }); renderAcomp(novo.pedido);
+    if(res.error && !res.pago) await dialogo({ titulo:'Pagamento não concluído', texto: res.error, okTxt:'Entendi', soAviso:true });
+  }catch(e){ bt.disabled = false; bt.textContent = 'Pagar'; await dialogo({ titulo:'Não foi possível continuar', texto:e.message, okTxt:'Entendi', soAviso:true }); }
+}
+async function renderPagReserva(){
+  const p = pedidoAtual; const c = p.cobranca; const box = document.getElementById('acPagar');
+  box.innerHTML = `<h2 class="sec">Pagamento</h2><div id="pgReserva" class="muted">Conferindo o pagamento…</div>`;
+  let st = null; try{ st = await checkout('status', { tokens: c.reserva.tokens }); }catch(e){}
+  const ped = st && (st.pedidos||[])[0];
+  if(ped && ped.pago){ pararPag(); const r = await api('publicConsultar', { token: tokenAtual }).catch(()=>null); if(r) renderAcomp(r.pedido); return; }
+  const alvo = document.getElementById('pgReserva'); if(!alvo) return;
+  const ate = c.reserva.expiraEm ? fmtDataHora(c.reserva.expiraEm) : '';
+  if(ped && ped.pix && (ped.pix.copiaCola || ped.pix.qrImagem)){
+    alvo.className = ''; alvo.innerHTML = `<p class="sec-sub">Pague o Pix de <b>${fmtMoney(ped.total)}</b>${ate?' até '+esc(ate):''}. Assim que o banco confirmar, esta tela muda sozinha.</p>
+      ${ped.pix.qrImagem?`<div style="text-align:center;"><img id="pgQr" src="${esc(ped.pix.qrImagem)}" alt="QR Code do Pix" style="width:220px;max-width:100%;"></div>`:''}
+      ${ped.pix.copiaCola?`<label class="label" for="pgCopia">Pix copia e cola</label><textarea class="input" id="pgCopia" readonly style="min-height:90px;">${esc(ped.pix.copiaCola)}</textarea><button type="button" class="btn btn-accent" id="pgCopiar" style="margin-top:8px;">Copiar código Pix</button>`:''}
+      <button type="button" class="btn btn-ghost" id="pgTrocar" style="margin-top:8px;">Trocar a forma de pagamento</button>`;
+    const cp = document.getElementById('pgCopiar'); if(cp) cp.onclick = async ()=>{ try{ await navigator.clipboard.writeText(ped.pix.copiaCola); cp.textContent='Copiado!'; }catch(e){ document.getElementById('pgCopia').select(); } };
+  } else {
+    alvo.className = ''; alvo.innerHTML = `<div class="alert ${ped&&ped.emAnalise?'alert-wait':'alert-wait'}" role="status">${ped&&ped.emAnalise?'Seu cartão está em análise pela operadora. Aguarde: esta tela muda sozinha quando confirmar — não pague de novo.':ped&&ped.recusado?'O cartão foi recusado. Tente outro cartão ou o Pix.':'A sua peça está reservada'+(ate?' até '+esc(ate):'')+'. Falta concluir o pagamento.'}</div>
+      ${ped&&ped.emAnalise?'':'<button type="button" class="btn btn-accent" id="pgTrocar" style="margin-top:8px;">Pagar agora</button>'}`;
+  }
+  const tr = document.getElementById('pgTrocar'); if(tr) tr.onclick = ()=>{ pararPag(); pagView = 'form'; renderPagamento(); };
+  if(!pagTimer && ped && (ped.pix || ped.emAnalise)) pagTimer = setInterval(async ()=>{
+    if(document.hidden || !pedidoAtual || !pedidoAtual.cobranca || !pedidoAtual.cobranca.reserva) return;
+    try{ const s2 = await checkout('status', { tokens: pedidoAtual.cobranca.reserva.tokens }); const p2 = (s2.pedidos||[])[0];
+      if(p2 && (p2.pago || ['expirado','cancelado'].includes(p2.status))){ pararPag(); const r = await api('publicConsultar', { token: tokenAtual }); renderAcomp(r.pedido); } }catch(e){}
+  }, 8000);
 }
 /* R-376: conversa com a loja (não é chat ao vivo: atualiza ao abrir e a cada 30 s com a tela aberta) */
 function conversaItens(lista){

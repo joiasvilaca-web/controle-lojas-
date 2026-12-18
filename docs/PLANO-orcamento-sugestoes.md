@@ -50,6 +50,11 @@ Continua valendo o aceite por peça de hoje (conserto/serviço) — as duas cois
 4. **Link**: o link é o próprio link do orçamento que a cliente já tem; a loja ganha "Copiar link de pagamento"
    e o botão de WhatsApp já existente.
 
+**Feito em 18/12 (R-378).** Ajustes na execução: todos os modelos de um pedido saem da **mesma loja** (um pagamento só);
+o orçamento **continua Aprovado** depois de pago (a venda segue pela Loja On Line: separar/enviar/retirar) — a linha do tempo
+mostra "Pago — venda ECOR…V"; cartão com os mesmos **+20%** da loja on line; a venda nasce em nome de "VILAÇA ON LINE"
+(como a sacola), com quem liberou o pagamento no histórico.
+
 ---
 
 ## Regras que mudam (avisar antes — sempre vale a última palavra do Felipe)

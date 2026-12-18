@@ -1,3 +1,4 @@
+// R-378 (18/12/2026): Orçamento On Line — ops internas orcBuscar/orcFrete/orcReservar/orcCancelar (token interno) e pública pagarOrc; venda ECOR<nº>V.
 // online-checkout v1 (12/12/2026, R-269) — Vilaça On Line, bloco 4: SACOLA e PAGAMENTO com várias peças. Público (sem login).
 // Atrás da chave site_config 'online'.ligada (desligada = recusa tudo, menos status e aviso da adquirente).
 // "Cada loja cobra a sua": a sacola vira UM pedido por loja (site_pedidos origem 'online', mesmo `grupo`), cada um com cobrança, frete e nota próprios.
@@ -225,6 +226,65 @@ async function montarLinhas(itens: any[], pc: any, habil: string[], daFila = fal
   }
   return { linhas, erros, problemas };
 }
+// R-378: Orçamento On Line — peça do ESTOQUE escolhida pela loja para o modelo que a cliente aprovou; vale o PREÇO COMBINADO no orçamento (não o da vitrine).
+async function linhasOrcamento(itens: any[], habil: string[]) {
+  const erros: string[] = []; const linhas: any[] = [];
+  if (!Array.isArray(itens) || !itens.length || itens.length > MAX_LINHAS) return { linhas, erros: ["Pagamento do orçamento sem peças. Fale com a loja."] };
+  const ids = [...new Set(itens.map((i: any) => txt(i.produtoId, 80)))];
+  const { data: prods } = await admin.from("produtos_estoque").select("id,nome:payload->nome,estoquePorLoja:payload->estoquePorLoja,varLoja:payload->varLoja,precoVenda:payload->precoVenda,vendavel:payload->vendavel").in("id", ids);
+  const { data: res } = await admin.from("estoque_reservas").select("produto_id,loja_id,quantidade").eq("status", "ativa").in("produto_id", ids);
+  const usados: Record<string, number> = {};
+  for (const i of itens) {
+    const id = txt(i.produtoId, 80); const loja = txt(i.lojaId, 40); const valor = r2(num(i.valor));
+    const r: any = (prods || []).find((x: any) => x.id === id); const nome = String((r && r.nome) || "Peça");
+    if (!r || r.vendavel === false) { erros.push("Uma das peças não está mais disponível. Fale com a loja."); continue; }
+    if (!habil.includes(loja)) { erros.push("O pagamento on line desta loja ainda não está configurado. Fale com a loja."); continue; }
+    if (!(valor > 0)) { erros.push("\"" + nome + "\" está sem valor. Fale com a loja."); continue; }
+    const reservado = (res || []).filter((x: any) => x.produto_id === id && x.loja_id === loja).reduce((a: number, x: any) => a + num(x.quantidade), 0);
+    if (Math.floor(num((r.estoquePorLoja || {})[loja])) - reservado - (usados[id + "|" + loja] || 0) < 1) { erros.push("\"" + nome + "\" não tem mais saldo na loja. Fale com a loja."); continue; }
+    const vs: any[] = Array.isArray((r.varLoja || {})[loja]) ? r.varLoja[loja].filter((v: any) => v && v.nome) : [];
+    let variacao = "";
+    if (vs.length) {
+      variacao = txt(i.variacao, 80); const v = vs.find((x: any) => x.nome === variacao);
+      const jaVar = usados[id + "|" + loja + "|" + variacao] || 0;
+      if (!v || Math.floor(num(v.qtd)) - jaVar < 1) { erros.push("\"" + nome + "\"" + (variacao ? " (" + variacao + ")" : "") + " não tem mais saldo na loja. Fale com a loja."); continue; }
+      usados[id + "|" + loja + "|" + variacao] = jaVar + 1;
+    }
+    usados[id + "|" + loja] = (usados[id + "|" + loja] || 0) + 1;
+    linhas.push({ produtoId: id, nome, foto: null, preco: valor, precoCheio: num(r.precoVenda) > valor ? num(r.precoVenda) : 0, quantidade: 1, lojaId: loja, entrega: "estoque", ...(variacao ? { variacao } : {}) });
+  }
+  return { linhas, erros };
+}
+// R-378: busca de peça do estoque para o orçamento (só lojas que cobram on line; saldo livre = estoque − reservas)
+async function opOrcBuscar(b: any) {
+  const q = String(b.q || "").replace(/[,()*%"\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60); if (q.length < 2) return { ok: true, produtos: [] };
+  const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
+  const sel = "id,nome:payload->>nome,codigo:payload->>codigoInterno,estoquePorLoja:payload->estoquePorLoja,varLoja:payload->varLoja,precoVenda:payload->precoVenda,vendavel:payload->vendavel,inativo:payload->inativo";
+  const { data: prods } = await admin.from("produtos_estoque").select(sel).or(`id.eq."${q}",payload->>codigoInterno.ilike."*${q}*",payload->>nome.ilike."*${q}*"`).limit(30);
+  const ids = (prods || []).map((x: any) => x.id);
+  const { data: res } = ids.length ? await admin.from("estoque_reservas").select("produto_id,loja_id,quantidade").eq("status", "ativa").in("produto_id", ids) : { data: [] };
+  const out = (prods || []).filter((r: any) => r.vendavel !== false && !r.inativo).map((r: any) => ({ id: r.id, nome: r.nome || "", codigo: r.codigo || "", precoEtiqueta: num(r.precoVenda),
+    lojas: habil.map((l) => { const reservado = (res || []).filter((x: any) => x.produto_id === r.id && x.loja_id === l).reduce((a: number, x: any) => a + num(x.quantidade), 0);
+      const vs: any[] = Array.isArray((r.varLoja || {})[l]) ? r.varLoja[l].filter((v: any) => v && v.nome && Math.floor(num(v.qtd)) > 0).map((v: any) => ({ nome: v.nome, qtd: Math.floor(num(v.qtd)) })) : [];
+      return { lojaId: l, lojaNome: lojaNome(cfg, l), livre: Math.floor(num((r.estoquePorLoja || {})[l])) - reservado, variacoes: vs }; }).filter((x: any) => x.livre > 0) }));
+  return { ok: true, produtos: out.slice(0, 20), lojasPagamento: habil.map((l) => ({ lojaId: l, lojaNome: lojaNome(cfg, l) })) };
+}
+// R-378: a loja desfaz um pagamento de orçamento ainda não pago (cancela o Pix/cartão pendente na adquirente e solta a peça)
+async function opOrcCancelar(b: any) {
+  const tokens: string[] = (Array.isArray(b.tokens) ? b.tokens : []).map((t: any) => txt(t, 64)).filter(Boolean).slice(0, 10); const pc = await promoConfig(); const out: any[] = [];
+  for (const tk of tokens) {
+    const p = await pedidoPorToken(tk); if (!p || !(p.envio || {}).orcamento) { out.push({ token: tk, erro: "Pedido não encontrado." }); continue; }
+    if (PAGOS.includes(p.status)) { out.push({ token: tk, pago: true }); continue; }
+    if (!["reservado", "aguardando_pagamento"].includes(p.status)) { out.push({ token: tk, ok: true }); continue; }
+    if ((p.pagamento || {}).yapayId) {
+      let c: any = { ok: false }; try { c = await cancelarCobrancaPendente(pc, p); } catch (_e) { /* abaixo */ }
+      if (c.aprovado) { await confirmarPago(p.id, "pagamento achado ao cancelar o orçamento"); out.push({ token: tk, pago: true }); continue; }
+      if (!c.ok) { out.push({ token: tk, erro: "Não consegui confirmar na adquirente que a cobrança foi cancelada. Tente de novo em instantes." }); continue; }
+    }
+    await admin.rpc("online_liberar", { p_pedido: p.id, p_status: "cancelado" }); out.push({ token: tk, ok: true });
+  }
+  return { ok: out.every((x) => x.ok || x.pago), pago: out.some((x) => x.pago), resultados: out, erro: (out.find((x) => x.erro) || {}).erro || null };
+}
 // um pedido por loja; peça de produção vai em pedido à parte (2 fretes) a não ser que a cliente peça para juntar
 function agrupar(linhas: any[], misto: string) {
   const m = new Map<string, any>();
@@ -251,10 +311,10 @@ async function opSacola(b: any) {
   const filaMsg = erroFila(linhas); if (filaMsg) { erros.push(filaMsg); problemas.push({ id: (linhas.find((l: any) => l.fila) || {}).produtoId || "", erro: filaMsg }); }
   return { ok: erros.length === 0, fila: linhas.some((l: any) => l.fila), erros, problemas, grupos, subtotal, parcelasMax: Math.max(1, Math.min(12, Math.floor(num(pc.parcelasMax)) || 12)), misto: grupos.some((g) => g.producao) && grupos.some((g) => !g.producao && g.lojaId === (grupos.find((x) => x.producao) || {} as any).lojaId) };
 }
-async function opFrete(b: any) {
+async function opFrete(b: any, orc = false) {
   const cep = so(b.cep); if (cep.length !== 8) return { error: "CEP inválido." };
   const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
-  const { linhas, erros } = await montarLinhas(b.itens, pc, habil); if (erros.length) return { error: erros[0], erros };
+  const { linhas, erros } = orc ? await linhasOrcamento(b.itens, habil) : await montarLinhas(b.itens, pc, habil);   // R-378 if (erros.length) return { error: erros[0], erros };
   const out: any[] = [];
   for (const g of agrupar(linhas, String(b.misto || "separar"))) {
     const origem = await cepDaLoja(g.lojaId); if (!origem) return { error: "Loja sem CEP cadastrado." };
@@ -286,10 +346,10 @@ async function indicacaoValida(bruta: any, cfg: any): Promise<string> {
     return lista.some((p) => ((cont[p.base] > 1 || RES.includes(p.base)) && p.abrev ? `${p.base}-${p.abrev}` : p.base) === m[1]) ? "cartao:" + m[1] : "";
   } catch (_e) { return ""; }
 }
-async function opReservar(b: any, daFila = false) {
+async function opReservar(b: any, daFila = false, orc: any = null) {   // R-378: orc = { id, codigo, por } quando vem do Orçamento On Line
   const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
   const metodo = b.metodo === "cartao" ? "cartao" : "pix"; const misto = String(b.misto || "separar");
-  const { linhas, erros } = await montarLinhas(b.itens, pc, habil, daFila); if (erros.length) return { error: erros[0], erros };
+  const { linhas, erros } = orc ? await linhasOrcamento(b.itens, habil) : await montarLinhas(b.itens, pc, habil, daFila); if (erros.length) return { error: erros[0], erros };
   const filaMsg = erroFila(linhas); if (filaMsg) return { error: filaMsg };
   const naFila = !daFila && linhas.some((l: any) => l.fila);
   if (naFila && metodo !== "pix") return { error: "Na fila da live o pagamento é só por Pix." };
@@ -314,13 +374,14 @@ async function opReservar(b: any, daFila = false) {
       frete = sv.valor; envio = { tipo: "correios", servico: sv.servico, codigoServico: sv.codigo, prazoDias: sv.prazoDias, endereco: end };
     }
     if (g.producao) envio.producao = true;
+    if (orc) envio.orcamento = { id: txt(orc.id, 60), codigo: txt(orc.codigo, 20), por: txt(orc.por, 80) };   // R-378
     pedidos.push({ loja_id: g.lojaId, itens: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, campanhaItemId: l.campanhaItemId || null, prazoMinDias: l.prazoMinDias || null, variacao: l.variacao || "" })),
       subtotal: g.subtotal, frete, total: r2(g.subtotal + frete), envio });
   }
   if (naFila) return await entrarNaFila(linhas[0].campanhaItemId, { itens: b.itens, misto, cliente: cli, endereco: end, entregas, metodo: "pix", indicacao: String(b.indicacao || "").slice(0, 60) });
   // tempo para pagar: o menor entre as campanhas da sacola (live 5 min, promoção 15) e o padrão
   const reservaMin = Math.max(5, Math.floor(num(pc.reservaMin)) || 15);
-  let minutos = reservaMin;
+  let minutos = orc ? 24 * 60 : reservaMin;   // R-378: orçamento reserva a peça por 24 h (o Pix vence junto)
   for (const l of linhas) if (l.campanhaItemId) { const { data: ci } = await admin.from("campanha_itens").select("campanha_id").eq("id", l.campanhaItemId).maybeSingle(); const { data: ca } = ci ? await admin.from("campanhas").select("reserva_min").eq("id", ci.campanha_id).maybeSingle() : { data: null }; if (ca && num(ca.reserva_min) > 0) minutos = Math.min(minutos, num(ca.reserva_min)); }
   await expirarVencidos();
   const grupo = crypto.randomUUID();
@@ -415,12 +476,12 @@ async function opLive(_b: any) {
 }
 async function pedidoPorToken(token: string) { const { data } = await admin.from("site_pedidos").select("*").eq("token", String(token || "")).eq("origem", "online").maybeSingle(); return data; }
 
-async function opPagar(b: any) {
+async function opPagar(b: any, soOrc = false) {   // R-378: soOrc = só pedidos do Orçamento On Line (não depende da loja on line ligada)
   const tokens: string[] = (Array.isArray(b.tokens) ? b.tokens : []).map((t: any) => txt(t, 64)).filter(Boolean).slice(0, 10);
   if (!tokens.length) return { error: "Pedido não encontrado." };
   const pc = await promoConfig(); const metodo = b.metodo === "cartao" ? "cartao" : "pix"; const resultados: any[] = [];
   for (const tk of tokens) {
-    const p = await pedidoPorToken(tk); if (!p) { resultados.push({ token: tk, error: "Pedido não encontrado." }); continue; }
+    const p = await pedidoPorToken(tk); if (!p || (soOrc && !(p.envio || {}).orcamento)) { resultados.push({ token: tk, error: "Pedido não encontrado." }); continue; }
     let r: any;
     if (PAGOS.includes(p.status)) r = { ok: true, pago: true };
     else if (!["reservado", "aguardando_pagamento"].includes(p.status)) r = { error: "Este pedido não pode mais ser pago (" + p.status + "). Faça a sacola de novo." };
@@ -512,11 +573,13 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const adquirente = "Yapay"; const valorPago = num(pg.totalCobrado) || num(p.total); let vendaId = "", codigoVia = "";
   if (prontas.length) {
     const ab = String(loja.abreviacao || "EC").toUpperCase();
-    codigoVia = codigoOnline(ab, "ON", p.numero, "V"); vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
+    const orc = env.orcamento || null;   // R-378: venda que veio do Orçamento On Line = loja + OR + nº + V
+    codigoVia = codigoOnline(ab, "ON", p.numero, "V");
+    if (orc) codigoVia = codigoOnline(ab, "OR", p.numero, "V"); vendaId = "venda_" + crypto.randomUUID().replace(/-/g, "").slice(0, 13);
     const formaId = pg.metodo === "pix" ? "pt_pix" : ((cfg.formasPagamento || []).find((f: any) => /^CART/i.test(f.nome || "")) || {}).id || "pt_ms62v6266b21r";
     const itens: any[] = []; const consumido: Record<string, number> = {}; let primeiro = true;
     for (const it of prontas) for (let k = 0; k < qtdDe(it); k++) {
-      itens.push({ id: "it_" + vendaId.slice(6) + "_" + itens.length, produto: it.nome, produtoEstoqueId: it.produtoId, ...(it.variacao ? { variacao: it.variacao } : {}), quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + (primeiro ? num(p.frete) : 0)), avulso: false, observacaoItem: "VILAÇA ON LINE #" + p.numero, estoqueConsumidoItem: { [it.produtoId]: 1 } });
+      itens.push({ id: "it_" + vendaId.slice(6) + "_" + itens.length, produto: it.nome, produtoEstoqueId: it.produtoId, ...(it.variacao ? { variacao: it.variacao } : {}), quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + (primeiro ? num(p.frete) : 0)), avulso: false, observacaoItem: orc ? "ORÇAMENTO ON LINE " + orc.codigo + " #" + p.numero : "VILAÇA ON LINE #" + p.numero, estoqueConsumidoItem: { [it.produtoId]: 1 } });
       { const kc = it.produtoId + (it.variacao ? "@@" + it.variacao : ""); consumido[kc] = (consumido[kc] || 0) + 1; } primeiro = false;
     }
     const cartao = pg.metodo === "cartao"; const totalVenda = cartao ? valorPago : r2(prontas.reduce((a: number, i: any) => a + num(i.preco) * qtdDe(i), 0) + num(p.frete));
@@ -527,7 +590,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
       emissaoNota: "sim", lojaNotaId: p.loja_id, numeroNota: "", onlinePedidoId: p.id, observacoes: [{ id: "obs_adq", nome: "ADQUIRENTE", descricao: obsAdquirente(p, adquirente).toUpperCase(), criadoEm: Date.now(), notificarPara: [], fotos: [], travada: true }], infoInterna: obsAdquirente(p, adquirente).toUpperCase(),
       ...(env.tipo === "correios" && env.endereco ? { enderecoEntrega: { ...env.endereco, servico: env.servico || "" } } : {}),
       pgConfirmado: { em: new Date().toISOString(), adquirente, metodo: pg.metodo || "", parcelas: pg.parcelas || 1, valor: valorPago, transacao: String(pg.yapayId || "") },
-      historico: [{ em: new Date().toISOString(), por: "VILAÇA ON LINE", acao: `Venda criada pela sacola on line (pedido #${p.numero}, ${origem}) — via ${codigoVia}` },
+      historico: [{ em: new Date().toISOString(), por: "VILAÇA ON LINE", acao: orc ? `Venda criada pelo Orçamento On Line ${orc.codigo} (pedido #${p.numero}, ${origem}; pagamento liberado por ${orc.por || "—"}) — via ${codigoVia}` : `Venda criada pela sacola on line (pedido #${p.numero}, ${origem}) — via ${codigoVia}` },
         { em: new Date().toISOString(), por: "YAPAY", acao: `PG — Pagamento confirmado pela adquirente: ${pg.metodo === "cartao" ? "cartão " + (pg.parcelas || 1) + "x" : "Pix"} — R$ ${valorPago.toFixed(2).replace(".", ",")}${pg.yapayId ? " — transação " + pg.yapayId : ""}` }] };
     const { error: ev } = await admin.from("vendas_pdv").insert({ id: vendaId, payload }); if (ev) throw ev;
     for (const [chave, q] of Object.entries(consumido)) { const [pid, vr] = String(chave).split("@@"); await admin.rpc("registrar_movimento_estoque", { p_produto_id: pid, p_loja_id: p.loja_id, p_tipo_movimento: "venda", p_quantidade: -q, p_usuario: "VILAÇA ON LINE", p_referencia_id: vendaId, p_observacao: (vr ? "@@VAR:" + vr + "@@" : "") + "Sacola on line #" + p.numero }); }
@@ -688,6 +751,7 @@ async function lembretesAbandono(): Promise<number> {
   let n = 0;
   for (const p of lista || []) {
     const pg = p.pagamento || {}; if (pg.abandono) continue; const cli = p.cliente || {}; if (!cli.email) continue;
+    if ((p.envio || {}).orcamento) continue;   // R-378: pagamento do Orçamento On Line não é sacola abandonada (nenhum e-mail)
     const idade = (Date.now() - new Date(p.created_at).getTime()) / 60000; if (idade < 30 || idade > 1440) continue;
     if (p.status !== "expirado" && !(pg.expiraEm && new Date(pg.expiraEm).getTime() < Date.now())) continue;   // ainda dentro do prazo de pagar: não incomoda
     const cpf = String(cli.cpf || "").replace(/\D/g, ""); const { data: outros } = await admin.from("site_pedidos").select("id,status,cliente").eq("origem", "online").in("status", PAGOS).gte("created_at", p.created_at).limit(50);
@@ -761,14 +825,20 @@ Deno.serve(async (req) => {
       return json(await avisoYapay(tt));
     }
     const b = await req.json().catch(() => ({})); const op = String(b.op || "");
-    if (op === "cron" || op === "confAoVivo" || op === "cancelarPago") {   // R-272: só o online-api / pg_cron chamam, com o token interno (guardado no banco, nunca no repositório)
+    if (op === "cron" || op === "confAoVivo" || op === "cancelarPago" || op === "orcBuscar" || op === "orcFrete" || op === "orcReservar" || op === "orcCancelar") {   // R-272: só o online-api / pg_cron chamam, com o token interno (guardado no banco, nunca no repositório)
       const tk = await segredo("online_cron_token"); if (!tk || req.headers.get("x-cron-token") !== tk) return json({ error: "não autorizado" }, 401);
       if (op === "cron") { const e = await expirarVencidos().catch(() => 0); const f = await tentarFabrica().catch(() => 0); await avancarFila().catch(() => 0); const es = await conferirEstornos().catch(() => 0); const ab2 = await lembretesAbandono().catch(() => 0); return json({ ok: true, expirados: e, fabrica: f, estornos: es }); }
       if (op === "cancelarPago") return json(await cancelarPagoOnline(b));
+      // R-378: Orçamento On Line — só o reforma-api chama (token interno); a cliente paga pelo link do orçamento
+      if (op === "orcBuscar") return json(await opOrcBuscar(b));
+      if (op === "orcFrete") return json(await opFrete(b, true));
+      if (op === "orcReservar") return json(await opReservar(b, false, b.orc || {}));
+      if (op === "orcCancelar") return json(await opOrcCancelar(b));
       const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "online").maybeSingle(); if (!p) return json({ ok: false, bloqueio: "Pedido não encontrado." });
       return json({ ok: true, bloqueio: await conferirAoVivo(p) });
     }
     if (op === "status") return json(await opStatus(b));
+    if (op === "pagarOrc") return json(await opPagar(b, true));   // R-378: pagamento do Orçamento On Line (só pedidos com envio.orcamento)
     if (!(await onlineLigado())) return json({ ligada: false, error: "A loja on line ainda não está aberta." }, 403);
     if (op === "sacola") return json(await opSacola(b));
     if (op === "frete") return json(await opFrete(b));
