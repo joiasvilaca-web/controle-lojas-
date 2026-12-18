@@ -1,3 +1,4 @@
+// db-gateway v74 (18/12/2026, R-371): login sem bloqueio permanente (pausa de 15 min após 6 erros; 30 erros por IP em 15 min); resposta única para usuário inexistente/sem senha/bloqueado/senha errada.
 // db-gateway v73 (17/12/2026, R-370): searchClients limpa vírgula, parênteses, aspas, barra e dois-pontos do termo (não muda o filtro do banco).
 // db-gateway v72 (17/12/2026, segurança): exclusão só por id (sem apagar em massa); RH (dp_*) fora da gestão só lê/grava/apaga o próprio registro também no selectOne/upsert/delete.
 // db-gateway v71 (14/12/2026, R-339): op versaoTabela (produtos_estoque/clientes_cadastro) — nº de linhas + última alteração, para o app reaproveitar a cópia local da lista.
@@ -55,6 +56,14 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
 
 const MAX_TENTATIVAS = 6;
+// R-371: login sem bloqueio permanente — pausa de 15 min; limite por IP; mensagem única
+const LOGIN_PAUSA_MIN = 15;
+const LOGIN_MAX_IP = 30;
+const LOGIN_NUNCA_BLOQUEIA = 1000000;
+const LOGIN_MSG_ERRO = "Usuário ou senha incorretos. Se ainda não tem senha ou não consegue entrar, fale com a diretoria.";
+function horaBrasilia(ms: number): string { return new Date(ms).toLocaleTimeString("pt-BR",{ timeZone:"America/Sao_Paulo", hour:"2-digit", minute:"2-digit" }); }
+async function rlLoginAtual(chave: string): Promise<number> { try { const { data } = await admin.rpc("rl_gerencial_atual",{ p_chave: chave, p_janela_seg: LOGIN_PAUSA_MIN*60 }); return Number(data)||0; } catch { return 0; } }
+async function rlLoginFalha(chave: string) { try { await admin.rpc("rl_gerencial_falha",{ p_chave: chave, p_janela_seg: LOGIN_PAUSA_MIN*60 }); } catch (_) { /* nunca trava o login */ } }
 const SESSAO_HORAS = 12;
 const SESSOES_MAX = 5;
 const PAGINA_MAX = 5000;
@@ -64,7 +73,7 @@ const MAX_TENTATIVAS_OUTRA_LOJA = 5;
 // tabelas que entram na auditoria de gravação/exclusão (kv de autosave e memória da IA ficam de fora: só geram ruído)
 const AUDITAR_TABELAS = ["vendas_pdv","ordens_servico","orcamentos","produtos_estoque","clientes_cadastro","gastos","gastos_fixos","dp_funcionarios","dp_registros","transferencias_controle","reposicao_controle","envio_diretoria_controle","gravacoes_pedidos","marketing_mensagens"];
 const CAMPOS_ACESSO_USER = ["nivel","lojas","permissoes","funcaoId","ajustes"];
-const CAMPOS_PROTEGIDOS_USER = ["primeiroAcesso","hashPadrao","senha","senhaHash","sessaoExpiraEm","sessoes","tentativasFalhas","bloqueado","bloqueadoEm","tentativasOutraLoja","termos"];
+const CAMPOS_PROTEGIDOS_USER = ["primeiroAcesso","hashPadrao","senha","senhaHash","sessaoExpiraEm","sessoes","tentativasFalhas","bloqueado","bloqueadoEm","tentativasOutraLoja","termos","pausaAte"];
 const SENHA_MIN = 6;
 
 const CORS_HEADERS = {
@@ -356,20 +365,32 @@ Deno.serve(async (req: Request) => {
     if (op==="login") {
       const usuario = body.usuario;
       if (!usuario||!senha) return json({ok:false,motivo:"informe usuário e senha"});
+      // R-371 (18/12): resposta igual para usuário inexistente, sem senha, bloqueado ou senha errada (não revela quem existe);
+      // 6 erros seguidos = PAUSA de 15 min (não bloqueia mais para sempre); 30 erros do mesmo IP em 15 min = pausa do IP.
+      const chaveIp = "login:ip:"+(ipDe(req) || "sem-ip");
+      if (await rlLoginAtual(chaveIp) >= LOGIN_MAX_IP) return json({ok:false,pausa:true,motivo:"Muitas tentativas erradas deste aparelho. Aguarde 15 minutos e tente de novo."});
       const candidatos = usuariosPorNome(config,usuario);
-      if (candidatos.length===0) return json({ok:false});
-      if (candidatos.every((u: any)=>u.bloqueado)) return json({ok:false,bloqueado:true});
+      const agora = Date.now();
+      const emPausa = (u: any)=>Number(u&&u.pausaAte)>agora;
+      const testaveis = candidatos.filter((u: any)=>!u.bloqueado&&u.senhaHash&&!emPrimeiroAcesso(u));
+      const livres = testaveis.filter((u: any)=>!emPausa(u));
+      if (testaveis.length>0 && livres.length===0) {
+        const ate = Math.min(...testaveis.map((u: any)=>Number(u.pausaAte)));
+        return json({ok:false,pausa:true,motivo:"Muitas senhas erradas. Tente de novo às "+horaBrasilia(ate)+"."});
+      }
       let achado: any = null;
       // v64: hash de "primeiro acesso" (aleatório) nunca confere com senha nenhuma — sem senha padrão
-      for (const u of candidatos) { if (u.bloqueado||!u.senhaHash||emPrimeiroAcesso(u)) continue; if (bcrypt.compareSync(String(senha),u.senhaHash)){achado=u;break;} }
+      for (const u of livres) { if (bcrypt.compareSync(String(senha),u.senhaHash)){achado=u;break;} }
       if (!achado) {
-        const semSenha = candidatos.filter((u: any)=>!u.bloqueado).every((u: any)=>!u.senhaHash||emPrimeiroAcesso(u));
-        if (semSenha) return json({ok:false,semSenha:true,motivo:"Este usuário ainda não tem senha. Peça à diretoria para criar a sua senha inicial no DP."});
-        const res: any[] = (await rpcConfig("cfg_login_falhou",{ p_user_ids: candidatos.filter((u: any)=>!u.bloqueado&&u.senhaHash&&!emPrimeiroAcesso(u)).map((u: any)=>String(u.id)), p_max: MAX_TENTATIVAS })) || [];
-        const maiorTentativas = res.reduce((m: number, x: any)=>Math.max(m, Number(x&&x.tentativasFalhas)||0), 0);
-        const bloqueado = res.some((x: any)=>x&&x.bloqueado);
-        await auditar(null,null,{acao:bloqueado?"login_bloqueado":"login_falha",modulo:"Acesso",usuario_nome:String(usuario).slice(0,80),resumo:(bloqueado?"Usuário bloqueado após senhas erradas":"Senha incorreta no login")+" · "+aparelhoDe(req.headers.get("user-agent")||"")+(ipDe(req)?" · IP "+ipDe(req):""),detalhe:{ ip: ipDe(req), aparelho: aparelhoDe(req.headers.get("user-agent")||""), aparelhoId: String(body.aparelhoId||"").slice(0,64) || null }},req);
-        return json({ok:false,bloqueado,tentativasRestantes:bloqueado?0:Math.max(0,MAX_TENTATIVAS-maiorTentativas)});
+        await rlLoginFalha(chaveIp);
+        const res: any[] = livres.length ? ((await rpcConfig("cfg_login_falhou",{ p_user_ids: livres.map((u: any)=>String(u.id)), p_max: LOGIN_NUNCA_BLOQUEIA })) || []) : [];
+        let pausou = false;
+        for (const x of res) {
+          if (x && Number(x.tentativasFalhas)>=MAX_TENTATIVAS) { pausou = true; await rpcConfig("cfg_usuario_patch",{ p_user_id: String(x.id), p_patch: { tentativasFalhas:0, pausaAte: agora+LOGIN_PAUSA_MIN*60000 } }); }
+        }
+        await auditar(null,null,{acao:pausou?"login_pausa":"login_falha",modulo:"Acesso",usuario_nome:String(usuario).slice(0,80),resumo:(pausou?"Login em pausa de "+LOGIN_PAUSA_MIN+" min após "+MAX_TENTATIVAS+" senhas erradas":(candidatos.length?"Senha incorreta no login":"Login com usuário inexistente"))+" · "+aparelhoDe(req.headers.get("user-agent")||"")+(ipDe(req)?" · IP "+ipDe(req):""),detalhe:{ ip: ipDe(req), aparelho: aparelhoDe(req.headers.get("user-agent")||""), aparelhoId: String(body.aparelhoId||"").slice(0,64) || null }},req);
+        if (pausou) return json({ok:false,pausa:true,motivo:"Muitas senhas erradas. Tente de novo às "+horaBrasilia(agora+LOGIN_PAUSA_MIN*60000)+"."});
+        return json({ok:false,motivo:LOGIN_MSG_ERRO});
       }
       const agente = req.headers.get("user-agent");
       const s = { token: gerarTokenSessao(), exp: Date.now()+SESSAO_HORAS*60*60*1000, criadoEm: new Date().toISOString(), agente: agente?String(agente).slice(0,120):null };
@@ -462,7 +483,7 @@ Deno.serve(async (req: Request) => {
       if (userBase.nivel!=="diretoria") return json({error:"só a Diretoria consulta o log"},403);
       const dias = Math.min(Math.max(Number((params||{}).dias)||7,1),90); const desde = new Date(Date.now()-dias*86400e3).toISOString();
       const { data: novos } = await admin.from("auditoria_log").select("id,em,usuario_nome,resumo,detalhe").eq("acao","login_aparelho_novo").gte("em",desde).order("id",{ascending:false}).limit(100);
-      const { data: falhas } = await admin.from("auditoria_log").select("id,em,usuario_nome,resumo,detalhe").in("acao",["login_falha","login_bloqueado"]).gte("em",desde).order("id",{ascending:false}).limit(200);
+      const { data: falhas } = await admin.from("auditoria_log").select("id,em,usuario_nome,resumo,detalhe").in("acao",["login_falha","login_bloqueado","login_pausa"]).gte("em",desde).order("id",{ascending:false}).limit(200);
       const porIp: Record<string,number> = {}; for (const f of falhas||[]) { const ip = (f.detalhe&&f.detalhe.ip)||"?"; porIp[ip]=(porIp[ip]||0)+1; }
       return json({ok:true,dias,aparelhosNovos:novos||[],falhas:(falhas||[]).length,falhasPorIp:Object.entries(porIp).sort((a,b)=>b[1]-a[1]).slice(0,10)});
     }

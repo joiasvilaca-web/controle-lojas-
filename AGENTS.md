@@ -93,7 +93,7 @@ Sistema web de gestão multimódulo para a rede de joalherias **Grupo Vilaça Jo
 - Login por **apelido** (ou nome completo se sem apelido) + senha bcrypt
 - Servidor gera token de sessão → guardado em `users[].sessoes[]` (até 5 simultâneas)
 - Sessão: 12h no servidor, 8h no app (localStorage)
-- 6 tentativas erradas → bloqueia usuário (`users[].bloqueado`)
+- 6 tentativas erradas no login → pausa de 15 min (`users[].pausaAte`, R-371); 30 erros por IP em 15 min → pausa do IP. `users[].bloqueado` só pela diretoria (desligamento) ou pela troca de loja
 - Desbloquear: botão no DP (só Diretoria)
 - Níveis de acesso: `Diretoria` / `Gerente` / `Vendedora` / `Oficina`
 
