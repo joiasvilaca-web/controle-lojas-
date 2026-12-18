@@ -277,6 +277,21 @@ async function viaDoPedido(p: any): Promise<any> {
 }
 const VIA_NA_FABRICA = ["aguardando", "enviado_fabrica", "em_producao", "pendencia"];
 const dmy = (iso: string) => String(iso || "").split("-").reverse().join("/");
+// R-379: para o painel — marca o pedido pago que tem outro pedido pago do mesmo CPF com a mesma peça (Loja On Line ou Promoção, até 24 h de diferença)
+const prodIdsRep = (itens: any[]) => [...new Set((itens || []).map((i: any) => String((i && i.produtoId) || "")).filter(Boolean))];
+async function marcarRepetidas(peds: any[]) {
+  try {
+    const alvo = peds.filter((p: any) => PAGOS.includes(p.status) && so((p.cliente || {}).cpf).length === 11); if (!alvo.length) return;
+    const cpfs = [...new Set(alvo.map((p: any) => so(p.cliente.cpf)))];
+    const { data } = await sb.from("site_pedidos").select("id,numero,origem,status,cliente,itens,created_at").in("cliente->>cpf", cpfs).in("origem", ["promo", "online"]).in("status", PAGOS).limit(1000);
+    for (const p of alvo) {
+      const pr = prodIdsRep(p.itens); const t = new Date(p.created_at).getTime();
+      const outros = (data || []).filter((o: any) => String(o.id) !== String(p.id) && so((o.cliente || {}).cpf) === so(p.cliente.cpf) && Math.abs(new Date(o.created_at).getTime() - t) <= 24 * 3600e3 && prodIdsRep(o.itens).some((x) => pr.includes(x)));
+      if (outros.length) p.repetida = { com: outros.map((o: any) => ({ numero: o.numero, origem: o.origem })), confirmadaPelaCliente: !!((p.envio || {}).repeticaoConfirmada), ok: (p.pagamento || {}).repeticaoOk || null };
+    }
+  } catch (e) { console.error("repetidas", String((e as any)?.message || e).slice(0, 80)); }
+}
+const numsRep = (r: any) => ((r && r.com) || []).map((o: any) => "#" + o.numero + (o.origem === "promo" ? " (Promoção)" : "")).join(", ");
 function situacaoPed(p: any, via: any): { cod: string; texto: string } {
   const pg = p.pagamento || {}; const env = p.envio || {};
   if (pg.alertaAdquirente) return { cod: "alerta", texto: "ALERTA da adquirente — diretoria precisa resolver" };
@@ -284,6 +299,7 @@ function situacaoPed(p: any, via: any): { cod: string; texto: string } {
   if (p.status === "cancelado") return pg.alertaNota ? { cod: "nota_cancelar", texto: "CANCELADO e estornado — cancele a NF-e nº " + (pg.alertaNota.numero || "") + " no emissor" } : { cod: "cancelado", texto: "Cancelado e estornado" };
   if (p.status === "entregue") return { cod: "recebido", texto: env.tipo === "retirada" ? "Retirado na loja" : "Recebido pela cliente" };
   if (p.status === "enviado") return { cod: "postado", texto: "Postado nos Correios" + (env.codigoRastreio ? " — " + env.codigoRastreio : "") };
+  if (p.repetida && !pg.repeticaoOk && !env.repeticaoConfirmada) return { cod: "alerta", texto: "Possível compra repetida: mesmo CPF e mesma peça no " + numsRep(p.repetida) + " — fale com a cliente antes de enviar" };   // R-379
   if (pg.aguardaFabrica) return { cod: "agenda", texto: "Aguardando vaga na agenda da fábrica" };
   if (via && via.status === "cancelado") return { cod: "cancelada", texto: "Via da fábrica cancelada" };
   if (via && VIA_NA_FABRICA.includes(via.status)) return { cod: "fabrica", texto: "Na fábrica — previsão " + dmy(via.data) };
@@ -423,7 +439,8 @@ async function danfeDe(p: any): Promise<any> {
 async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Response> {
   if (op === "painel_fila") {   // R-273: fila única — só o que espera ação, já filtrado pelas lojas de quem pede
     const cont: Record<string, number> = { alerta: 0, agenda: 0, nota: 0, etiqueta: 0, postar: 0, retirada: 0, fabrica: 0, nota_cancelar: 0 }; const itens: any[] = [];
-    for (const p of await pedidosVisiveis(ac)) {
+    const visiveis = await pedidosVisiveis(ac); await marcarRepetidas(visiveis);   // R-379
+    for (const p of visiveis) {
       if (p.status === "entregue" || p.status === "enviado" || (p.status === "cancelado" && !(p.pagamento || {}).alertaNota)) continue;
       const via = await viaDoPedido(p); const sit = situacaoPed(p, via);
       const chave = sit.cod === "etiqueta_falta" ? "etiqueta" : sit.cod === "etiqueta" ? "postar" : sit.cod; if (chave in cont) cont[chave]++;
@@ -440,12 +457,14 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
   }
   if (op === "ped_listar") {
     const soPend = b.somentePendentes !== false; const out: any[] = []; const contadores: Record<string, number> = {};
-    for (const p of await pedidosVisiveis(ac)) { const via = await viaDoPedido(p); const pg = p.pagamento || {}; const env = p.envio || {}; const sit = situacaoPed(p, via);
+    const visiveis = await pedidosVisiveis(ac); await marcarRepetidas(visiveis);   // R-379
+    for (const p of visiveis) { const via = await viaDoPedido(p); const pg = p.pagamento || {}; const env = p.envio || {}; const sit = situacaoPed(p, via);
       contadores[sit.cod] = (contadores[sit.cod] || 0) + 1;   // R-287: painel geral (conta tudo, antes do filtro)
       if (soPend && ["recebido", "postado", "cancelado"].includes(sit.cod)) continue;
       out.push({ id: p.id, numero: p.numero, codigo: pg.codigoVia || null, telefone: ((p.cliente || {}).telefone || ""), cpf: ((p.cliente || {}).cpf || ""), rastreio: env.codigoRastreio || null, adq: pg.yapayId || null, pagoEm: pg.pagoEm || null, metodo: pg.metodo || null, cod: sit.cod, indicacao: indicacaoDe(p), status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
         itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null },
-        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe, cancelar: !!pg.alertaNota }, estornoPendente: !!pg.estornoPendente, danfeNaEtiqueta: !!env.danfeNaEtiqueta, xml: !!(pg.notaDados && pg.notaDados.protocolo), pagoEmCartao: pg.metodo === "cartao", via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit }); }
+        nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe, cancelar: !!pg.alertaNota }, estornoPendente: !!pg.estornoPendente, danfeNaEtiqueta: !!env.danfeNaEtiqueta, xml: !!(pg.notaDados && pg.notaDados.protocolo), pagoEmCartao: pg.metodo === "cartao", via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit,
+        repetida: p.repetida ? { texto: numsRep(p.repetida), confirmadaPelaCliente: !!env.repeticaoConfirmada, ok: pg.repeticaoOk || null } : null }); }
     return json({ ok: true, pedidos: out, contadores, gestao: ac.gestao });
   }
   // R-281: conferência da entrega nos Correios (fila única Loja On Line + Promoção). O OK só registra; NÃO muda o status e NÃO avisa a cliente.
@@ -536,6 +555,11 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
     if (ac.lojas !== null) return json({ error: "Só a diretoria cancela pedido pago." }, 403);
     const r = await chamarCheckout("cancelarPago", { id: p.id, por: quem, motivo: String(b.motivo || "").slice(0, 200), estornadoManual: b.estornadoManual === true, postadoCiente: b.postadoCiente === true });
     return json(r.ok ? r : { error: r.erro || r.error || "Falha ao cancelar.", precisaManual: !!r.precisaManual }, r.ok ? 200 : 409);
+  }
+  if (op === "ped_repeticao_ok") {   // R-379: a loja falou com a cliente — a compra repetida está certa (ou já foi resolvida); some o alerta
+    const ag = new Date().toISOString(); const obs = txt(b.obs, 200);
+    await sb.from("site_pedidos").update({ pagamento: { ...(p.pagamento || {}), repeticaoOk: { em: ag, por: quem, obs } }, historico: [...(p.historico || []), { em: ag, por: quem, acao: "Compra repetida conferida com a cliente" + (obs ? ": " + obs : "") }], updated_at: ag }).eq("id", p.id);
+    return json({ ok: true });
   }
   if (op === "ped_nota_cancelada") {   // a diretoria/gerência marca que cancelou a NF-e no emissor
     const pg = p.pagamento || {}; if (!pg.alertaNota) return json({ ok: true });

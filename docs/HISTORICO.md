@@ -799,3 +799,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 18/12: R-377 — Orçamento On Line, etapa 3: a cliente escolhe o(s) modelo(s) no link (validade de 10 dias); pedido aprovado só pelo modelo não pede Ciente e aparece em Modelos escolhidos.
 - 18/12: R-378 — Orçamento On Line, etapa 4: a loja libera o pagamento do modelo (peça do estoque + valor; >10% abaixo da etiqueta com senha da gerência); a cliente paga Pix ou cartão pelo link (reserva 24 h); venda ECOR<nº>V no PDV com baixa de estoque.
 - 18/12: R-378 — confirmações do Felipe: cartão +20%, venda em VILAÇA ON LINE, só Ecommerce cobra por ora, teste no primeiro pedido real.
+- 18/12: R-379 — compra repetida (mesmo CPF e mesma peça em 24 h): o site avisa e pede confirmação antes de cobrar de novo, pedido em aberto continua nele, e o painel marca "Possível compra repetida" até a loja falar com a cliente.

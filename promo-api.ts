@@ -737,6 +737,53 @@ function cpfOk(c: string) { if (c.length !== 11 || /^(\d)\1+$/.test(c)) return f
 const notaDe = (pg: any) => String((pg && (pg.numeroNota || pg.notaFiscal)) || "");
 const endSan = (e: any) => ({ cep: so(e && e.cep), logradouro: txt(e && e.logradouro, 120), numero: txt(e && e.numero, 20), complemento: txt(e && e.complemento, 60), bairro: txt(e && e.bairro, 80), cidade: txt(e && e.cidade, 80), uf: txt(e && e.uf, 2).toUpperCase() });
 const mesmoEnd = (a: any, b: any) => !!a && !!b && so(a.cep) === so(b.cep) && String(a.numero || "").trim() === String(b.numero || "").trim() && String(a.complemento || "").trim().toUpperCase() === String(b.complemento || "").trim().toUpperCase();
+// R-379: COMPRA REPETIDA — outro pedido do mesmo CPF com a mesma peça (Promoção ou Loja On Line) nas últimas 24 h.
+// O site avisa antes de reservar (pedido em aberto → continua nele; já pago → pede confirmação) e o painel marca "Possível compra repetida".
+const prodIdsRep = (itens: any[]) => [...new Set((itens || []).map((i: any) => String((i && i.produtoId) || "")).filter(Boolean))];
+const contatoRep = (a: any, b: any) => { const ea = String((a && a.email) || "").toLowerCase().trim(), eb = String((b && b.email) || "").toLowerCase().trim(); const ta = so(a && a.telefone).slice(-9), tb = so(b && b.telefone).slice(-9); return (!!ea && ea === eb) || (ta.length === 9 && ta === tb); };
+async function comprasRepetidas(cli: any, produtos: string[], semId: any = null) {
+  const out = { pagos: [] as any[], abertos: [] as any[] }; const cpf = so(cli && cli.cpf);
+  if (cpf.length !== 11 || !produtos.length) return out;
+  const { data } = await admin.from("site_pedidos").select("id,numero,token,origem,status,cliente,itens,pagamento,created_at").eq("cliente->>cpf", cpf).in("origem", ["promo", "online"]).gte("created_at", new Date(Date.now() - 24 * 3600e3).toISOString()).not("status", "in", "(expirado,cancelado)").order("created_at", { ascending: false }).limit(20);
+  for (const p of data || []) {
+    if (semId && String(p.id) === String(semId)) continue;
+    if (!prodIdsRep(p.itens).some((x) => produtos.includes(x))) continue;
+    const pg = p.pagamento || {}; const meu = contatoRep(cli, p.cliente);   // o link do outro pedido só volta se o e-mail ou o celular também batem
+    const base = { id: p.id, numero: p.numero, origem: p.origem, token: meu ? p.token : null };
+    if (PAGOS.includes(p.status)) out.pagos.push({ ...base, pagoEm: pg.pagoEm || p.created_at });
+    else if (["reservado", "aguardando_pagamento"].includes(p.status)) {
+      const analise = pg.metodo === "cartao" && !pg.cartaoRecusado && (pg.yapayId || pg.vindiBillId);
+      if (!(pg.expiraEm && new Date(pg.expiraEm).getTime() < Date.now() && !analise)) out.abertos.push({ ...base, expiraEm: pg.expiraEm || null });
+    }
+  }
+  return out;
+}
+// R-379: a cliente pediu "fazer um pedido novo" — o pedido em aberto da Promoção é fechado ANTES (nunca duas cobranças vivas). Se já tinha sido pago, confirma.
+async function encerrarAbertoPromo(pc: any, id: any): Promise<{ ok: boolean; pago?: boolean; erro?: string }> {
+  const { data: p } = await admin.from("site_pedidos").select("*").eq("id", id).maybeSingle();
+  if (!p || !["reservado", "aguardando_pagamento"].includes(p.status)) return { ok: true, pago: !!p && PAGOS.includes(p.status) };
+  const pg = p.pagamento || {};
+  if (pg.yapayId || pg.vindiBillId) {
+    let c: any = { ok: false }; try { c = await cancelarCobrancaPendente(pc, p); } catch (_e) { /* abaixo */ }
+    if (c.aprovado) { await confirmarPago(p.id, "pagamento achado ao abrir pedido novo"); return { ok: false, pago: true }; }
+    if (!c.ok) return { ok: false, erro: "O pagamento do pedido #" + p.numero + " ainda está sendo confirmado pelo banco. Espere a resposta antes de fazer outro pedido." };
+  }
+  const ag = new Date().toISOString();
+  const { data: got } = await admin.from("site_pedidos").update({ status: "cancelado", pagamento: { ...pg, cobrancaEncerrada: (pg.yapayId || pg.vindiBillId) ? ag : (pg.cobrancaEncerrada || null) }, historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: "Cancelado: a cliente preferiu fazer um pedido novo (R-379)" }], updated_at: ag }).eq("id", p.id).in("status", ["reservado", "aguardando_pagamento"]).select("id");
+  if (got && got.length) await admin.from("estoque_reservas").update({ status: "liberada", updated_at: ag }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
+  return { ok: true };
+}
+// R-379: para o painel — marca os pedidos pagos que têm outro pedido pago do mesmo CPF com a mesma peça (até 24 h de diferença)
+async function marcarRepetidas(peds: any[]) {
+  const alvo = peds.filter((p: any) => PAGOS.includes(p.status) && so((p.cliente || {}).cpf).length === 11); if (!alvo.length) return;
+  const cpfs = [...new Set(alvo.map((p: any) => so(p.cliente.cpf)))];
+  const { data } = await admin.from("site_pedidos").select("id,numero,origem,status,cliente,itens,created_at").in("cliente->>cpf", cpfs).in("origem", ["promo", "online"]).in("status", PAGOS).limit(1000);
+  for (const p of alvo) {
+    const pr = prodIdsRep(p.itens); const t = new Date(p.created_at).getTime();
+    const outros = (data || []).filter((o: any) => String(o.id) !== String(p.id) && so((o.cliente || {}).cpf) === so(p.cliente.cpf) && Math.abs(new Date(o.created_at).getTime() - t) <= 24 * 3600e3 && prodIdsRep(o.itens).some((x) => pr.includes(x)));
+    if (outros.length) p.repetida = { com: outros.map((o: any) => ({ numero: o.numero, origem: o.origem })), confirmadaPelaCliente: !!((p.envio || {}).repeticaoConfirmada), ok: (p.pagamento || {}).repeticaoOk || null };
+  }
+}
 async function opReservar(b: any) {
   const pc = await promoConfig(); const promo = await promoAtiva(); if (!promo) return { error: "A promoção não está ativa." };
   const c = b.cliente || {}; const telD = so(c.telefone); const telN = ((telD.length === 12 || telD.length === 13) && telD.startsWith("55")) ? telD.slice(2) : telD;   // R-256: "+55" digitado não vai para a adquirente
@@ -747,6 +794,14 @@ async function opReservar(b: any) {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cliente.email)) return { error: "E-mail inválido." };
   const qtd = Math.floor(num(b.qtd)) || 1; if (qtd < 1 || qtd > MAX_PECAS_PEDIDO) return { error: "Quantidade inválida (de 1 a " + MAX_PECAS_PEDIDO + " peças)." };
   const limCpf = Math.max(0, Math.floor(num(pc.limitePorCpf))); if (limCpf > 0 && qtd > limCpf) return { error: "O limite é de " + limCpf + " peça(s) por CPF." };
+  // R-379: compra repetida — pago nas últimas 24 h pede confirmação; pedido em aberto continua nele (ou é fechado antes do novo)
+  let repConf: any = null;
+  { const rep = await comprasRepetidas(cliente, [String(promo.produto_id)]);
+    if (rep.pagos.length && !b.confirmarRepeticao) return { repetida: { tipo: "pago", numero: rep.pagos[0].numero, token: rep.pagos[0].token, pagoEm: rep.pagos[0].pagoEm, origem: rep.pagos[0].origem } };
+    const abertos = rep.abertos.filter((x: any) => x.origem === "promo");
+    if (abertos.length && !b.novoPedido) return { repetida: { tipo: "aberto", numero: abertos[0].numero, token: abertos[0].token, expiraEm: abertos[0].expiraEm, origem: "promo" } };
+    for (const a of abertos) { const r = await encerrarAbertoPromo(pc, a.id); if (r.pago) return { repetida: { tipo: "pago", numero: a.numero, token: a.token, pagoEm: new Date().toISOString(), origem: "promo" } }; if (!r.ok) return { error: r.erro || "Não foi possível fechar o pedido em aberto." }; }
+    if (rep.pagos.length) repConf = { em: new Date().toISOString(), pedidos: rep.pagos.map((x: any) => x.numero) }; }
   const indic = String(b.indicacao || ""); const cfgInd = await gestaoConfig(); const listaInd = indicacoesLista(cfgInd);
   const indOpc = indic ? listaInd.find((x) => x.id === indic) : { id: "sem", nome: "Não informado" };   // a página nova sempre pergunta; página antiga (em cache) segue comprando
   if (!indOpc) return { error: "Escolha qual loja indicou o link (ou Instagram)." };
@@ -767,6 +822,7 @@ async function opReservar(b: any) {
       endereco: { cep, logradouro: txt(e.logradouro, 120), numero: txt(e.numero, 20), complemento: txt(e.complemento, 60), bairro: txt(e.bairro, 80), cidade: txt(e.cidade, 80), uf: txt(e.uf, 2).toUpperCase() } };
     if (!envio.endereco.logradouro || !envio.endereco.numero || !envio.endereco.cidade || envio.endereco.uf.length !== 2) return { error: "Endereço incompleto." };
   }
+  if (repConf) envio.repeticaoConfirmada = repConf;   // R-379: a cliente confirmou que quer comprar de novo
   const { data: prod } = await admin.from("produtos_estoque").select("payload").eq("id", promo.produto_id).maybeSingle();
   const preco = num(promo.preco_promo);
   const subtotal = r2(preco * qtd);
@@ -1089,6 +1145,7 @@ async function opAdm(op: string, b: any, user: any) {
       if (n && pg.vendaId) { const { data: v } = await admin.from("vendas_pdv").select("payload").eq("id", pg.vendaId).maybeSingle(); if (v && String(v.payload.numeroNota || "") !== n) await admin.from("vendas_pdv").update({ payload: { ...v.payload, numeroNota: n, historico: [...(v.payload.historico || []), { em: new Date().toISOString(), por: "SISTEMA", acao: "Nota fiscal nº " + n + " sincronizada do pedido da Promoção" }] } }).eq("id", pg.vendaId); }
       peds.push({ ...p, pagamento: pg, cadastro: cad[pg.clienteId] || null });
     }
+    try { await marcarRepetidas(peds); } catch (e) { console.error("repetidas", String((e as any)?.message || e).slice(0, 80)); }   // R-379
     return { ok: true, pedidos: peds };
   }
   if (op === "admEtiqueta") {
@@ -1237,6 +1294,12 @@ async function opAdm(op: string, b: any, user: any) {
     const ag = new Date().toISOString(); const conf = { em: ag, por: user.nome, rastreio: env.codigoRastreio, nota: notaDe(pg) };
     await admin.from("site_pedidos").update({ pagamento: { ...((p2 && p2.pagamento) || pg), conferenciaPostagem: conf }, historico: [...((p2 && p2.historico) || []), { em: ag, por: user.nome, acao: "Conferência para postagem OK: peça e quantidade conferidas, etiqueta " + env.codigoRastreio + " colada, nota " + notaDe(pg) + " na caixa (pagamento reconferido na adquirente)" }], updated_at: ag }).eq("id", p.id);
     return { ok: true, conferencia: conf };
+  }
+  if (op === "admRepeticaoOk") {   // R-379: a loja falou com a cliente — a compra repetida está certa (ou já foi resolvida); some o alerta
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).eq("origem", "promo").maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    const ag = new Date().toISOString(); const obs = txt(b.obs, 200);
+    await admin.from("site_pedidos").update({ pagamento: { ...(p.pagamento || {}), repeticaoOk: { em: ag, por: user.nome, obs } }, historico: [...(p.historico || []), { em: ag, por: user.nome, acao: "Compra repetida conferida com a cliente" + (obs ? ": " + obs : "") }], updated_at: ag }).eq("id", p.id);
+    return { ok: true };
   }
   if (op === "admDuplicidadeOk") {   // R-260: diretoria marca que já estornou no painel da Vindi a cobrança em dobro
     if (!diretoria) return { error: "Só a diretoria marca o estorno." };

@@ -142,7 +142,9 @@
       if(st.metodo === 'cartao' && (!v('kNum') || !v('kNome') || !v('kVal') || !v('kCvv'))){ erro('Confira os dados do cartão.'); return; }
       st.ocupado = true; var bt = document.getElementById('btFim'); bt.disabled = true; bt.textContent = 'Reservando suas peças…';
       var ent = {}; Object.keys(st.entregas).forEach(function(k){ ent[k] = { tipo:st.entregas[k].tipo, codigo:st.entregas[k].codigo }; });
-      chamar('reservar', { itens:itensReq(), misto:st.misto, cliente:cli, endereco:st.end, entregas:ent, metodo:st.metodo, indicacao:indicacao() }).then(function(r){
+      var rep0 = document.getElementById('sacRep'); if(rep0) rep0.remove();
+      chamar('reservar', Object.assign({ itens:itensReq(), misto:st.misto, cliente:cli, endereco:st.end, entregas:ent, metodo:st.metodo, indicacao:indicacao() }, st.rep || {})).then(function(r){
+        if(r.repetida){ st.ocupado = false; bt.disabled = false; bt.textContent = st.rotulo; avisoRepetida(r.repetida); return; }   /* R-379 */
         if(r.error){ st.ocupado = false; bt.disabled = false; bt.textContent = st.rotulo; erro(r.error); return; }
         if(r.fila){ st.ocupado = false; try { S.limpar(); } catch(e){} esperarVez(r.filaToken); return; }
         st.reserva = r; bt.textContent = 'Processando o pagamento…';
@@ -153,6 +155,19 @@
       }).catch(function(){ st.ocupado = false; var b2 = document.getElementById('btFim'); if(b2){ b2.disabled = false; b2.textContent = st.rotulo; } erro('Não foi possível agora. Se o pagamento foi iniciado, confira "Meus pedidos" antes de tentar de novo.'); });
     }
 
+    /* R-379: compra repetida — mesmo CPF e mesma peça nas últimas 24 h. Pedido em aberto: continua nele. Já pago: só segue se a cliente confirmar. */
+    function avisoRepetida(x){
+      var alvo = document.getElementById('sacErro'); if(!alvo) return; var n = String(x.numero);
+      var link = x.origem === 'online' ? '/conta?pedido=' + encodeURIComponent(x.numero) : (x.token ? '/promocao?pedido=' + encodeURIComponent(x.token) : '');
+      var hora = x.pagoEm ? new Date(x.pagoEm).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
+      var pago = x.tipo === 'pago';
+      var box = h('div', { class:'aviso rep', id:'sacRep', role:'alert' }, [
+        h('b', { text: pago ? 'Você já comprou esta peça' + (hora ? ' em ' + hora : '') + ' (pedido #' + n + ').' : 'Você já tem o pedido #' + n + ' com esta peça esperando pagamento.' }),
+        h('div', { text: pago ? 'O pagamento foi aprovado. Não precisa pagar de novo.' : 'Continue por ele para não pagar duas vezes.' + (link ? '' : ' Use o link que você recebeu.') }),
+        link ? h('a', { class:'bt', href:link, text: pago ? 'Ver meu pedido #' + n : 'Continuar o pedido #' + n }) : null,
+        h('button', { type:'button', class:'bt sec', text: pago ? 'Quero comprar outra peça' : 'Fazer um pedido novo (o #' + n + ' será cancelado)', onclick:function(){ var k = {}; k[pago ? 'confirmarRepeticao' : 'novoPedido'] = true; st.rep = Object.assign({}, st.rep, k); box.remove(); finalizar(); } }) ].filter(Boolean));
+      alvo.parentNode.insertBefore(box, alvo); box.scrollIntoView({ block:'center' });
+    }
     function resultado(r, pg){
       try { localStorage.setItem('vilaca_pedidos_v1', JSON.stringify(r.pedidos.map(function(p){ return p.token; }))); } catch(e){}
       acompanhar(r.pedidos.map(function(p){ return p.token; }), pg);

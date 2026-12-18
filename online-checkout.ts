@@ -346,6 +346,41 @@ async function indicacaoValida(bruta: any, cfg: any): Promise<string> {
     return lista.some((p) => ((cont[p.base] > 1 || RES.includes(p.base)) && p.abrev ? `${p.base}-${p.abrev}` : p.base) === m[1]) ? "cartao:" + m[1] : "";
   } catch (_e) { return ""; }
 }
+// R-379: COMPRA REPETIDA — outro pedido do mesmo CPF com a mesma peça (Loja On Line ou Promoção) nas últimas 24 h.
+const prodIdsRep = (itens: any[]) => [...new Set((itens || []).map((i: any) => String((i && i.produtoId) || "")).filter(Boolean))];
+const contatoRep = (a: any, b: any) => { const ea = String((a && a.email) || "").toLowerCase().trim(), eb = String((b && b.email) || "").toLowerCase().trim(); const ta = so(a && a.telefone).slice(-9), tb = so(b && b.telefone).slice(-9); return (!!ea && ea === eb) || (ta.length === 9 && ta === tb); };
+async function comprasRepetidas(cli: any, produtos: string[], semId: any = null) {
+  const out = { pagos: [] as any[], abertos: [] as any[] }; const cpf = so(cli && cli.cpf);
+  if (cpf.length !== 11 || !produtos.length) return out;
+  const { data } = await admin.from("site_pedidos").select("id,numero,token,grupo,origem,status,cliente,itens,pagamento,envio,created_at").eq("cliente->>cpf", cpf).in("origem", ["promo", "online"]).gte("created_at", new Date(Date.now() - 24 * 3600e3).toISOString()).not("status", "in", "(expirado,cancelado)").order("created_at", { ascending: false }).limit(20);
+  for (const p of data || []) {
+    if (semId && String(p.id) === String(semId)) continue;
+    if ((p.envio || {}).orcamento) continue;   // pedido do Orçamento On Line tem fluxo próprio (R-378)
+    if (!prodIdsRep(p.itens).some((x) => produtos.includes(x))) continue;
+    const pg = p.pagamento || {}; const meu = contatoRep(cli, p.cliente);   // o link do outro pedido só volta se o e-mail ou o celular também batem
+    const base = { id: p.id, numero: p.numero, origem: p.origem, grupo: p.grupo, token: meu ? p.token : null };
+    if (PAGOS.includes(p.status)) out.pagos.push({ ...base, pagoEm: pg.pagoEm || p.created_at });
+    else if (["reservado", "aguardando_pagamento"].includes(p.status)) {
+      const analise = pg.metodo === "cartao" && !pg.cartaoRecusado && pg.yapayId;
+      if (!(pg.expiraEm && new Date(pg.expiraEm).getTime() < Date.now() && !analise)) out.abertos.push({ ...base, expiraEm: pg.expiraEm || null });
+    }
+  }
+  return out;
+}
+// R-379: "fazer um pedido novo" — o pedido em aberto da Loja On Line é fechado ANTES (nunca duas cobranças vivas). Se já tinha sido pago, confirma.
+async function encerrarAbertoOnline(pc: any, id: any): Promise<{ ok: boolean; pago?: boolean; erro?: string }> {
+  const { data: p } = await admin.from("site_pedidos").select("*").eq("id", id).eq("origem", "online").maybeSingle();
+  if (!p || !["reservado", "aguardando_pagamento"].includes(p.status)) return { ok: true, pago: !!p && PAGOS.includes(p.status) };
+  if ((p.pagamento || {}).yapayId) {
+    let c: any = { ok: false }; try { c = await cancelarCobrancaPendente(pc, p); } catch (_e) { /* abaixo */ }
+    if (c.aprovado) { await confirmarPago(p.id, "pagamento achado ao abrir pedido novo"); return { ok: false, pago: true }; }
+    if (!c.ok) return { ok: false, erro: "O pagamento do pedido #" + p.numero + " ainda está sendo confirmado pelo banco. Espere a resposta antes de fazer outro pedido." };
+  }
+  await admin.rpc("online_liberar", { p_pedido: p.id, p_status: "cancelado" });
+  const { data: d } = await admin.from("site_pedidos").select("historico").eq("id", p.id).maybeSingle();
+  await admin.from("site_pedidos").update({ historico: [...((d && d.historico) || []), { em: new Date().toISOString(), por: "SISTEMA", acao: "Cancelado: a cliente preferiu fazer um pedido novo (R-379)" }] }).eq("id", p.id);
+  return { ok: true };
+}
 async function opReservar(b: any, daFila = false, orc: any = null) {   // R-378: orc = { id, codigo, por } quando vem do Orçamento On Line
   const pc = await promoConfig(); const habil = await lojasHabilitadas(pc); const cfg = await gestaoConfig();
   const metodo = b.metodo === "cartao" ? "cartao" : "pix"; const misto = String(b.misto || "separar");
@@ -358,6 +393,16 @@ async function opReservar(b: any, daFila = false, orc: any = null) {   // R-378:
   if (!cpfOk(cli.cpf)) return { error: "CPF inválido." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cli.email)) return { error: "E-mail inválido." };
   if (cli.telefone.length !== 11 || cli.telefone[2] !== "9") return { error: "Celular inválido: informe o DDD e o número com o 9 (11 números), ex.: (32) 99999-9999." };   // R-291
+  // R-379: compra repetida — pago nas últimas 24 h pede confirmação; pedido em aberto continua nele (ou é fechado antes do novo)
+  let repConf: any = null;
+  if (!orc && !daFila) {
+    const rep = await comprasRepetidas(cli, [...new Set(linhas.map((l: any) => String(l.produtoId || "")).filter(Boolean))]);
+    if (rep.pagos.length && !b.confirmarRepeticao) return { repetida: { tipo: "pago", numero: rep.pagos[0].numero, token: rep.pagos[0].token, pagoEm: rep.pagos[0].pagoEm, origem: rep.pagos[0].origem } };
+    const abertos = rep.abertos.filter((x: any) => x.origem === "online");
+    if (abertos.length && !b.novoPedido) return { repetida: { tipo: "aberto", numero: abertos[0].numero, token: abertos[0].token, expiraEm: abertos[0].expiraEm, origem: "online" } };
+    for (const a of abertos) { const r = await encerrarAbertoOnline(pc, a.id); if (r.pago) return { repetida: { tipo: "pago", numero: a.numero, token: a.token, pagoEm: new Date().toISOString(), origem: "online" } }; if (!r.ok) return { error: r.erro || "Não foi possível fechar o pedido em aberto." }; }
+    if (rep.pagos.length) repConf = { em: new Date().toISOString(), pedidos: rep.pagos.map((x: any) => x.numero) };
+  }
   const e = b.endereco || {}; const end = { cep: so(e.cep), logradouro: txt(e.logradouro, 120), numero: txt(e.numero, 20), complemento: txt(e.complemento, 60), bairro: txt(e.bairro, 80), cidade: txt(e.cidade, 80), uf: txt(e.uf, 2).toUpperCase() };
   const grupos = agrupar(linhas, misto); const entregas = b.entregas || {}; const pedidos: any[] = [];
   for (const g of grupos) {
@@ -374,6 +419,7 @@ async function opReservar(b: any, daFila = false, orc: any = null) {   // R-378:
       frete = sv.valor; envio = { tipo: "correios", servico: sv.servico, codigoServico: sv.codigo, prazoDias: sv.prazoDias, endereco: end };
     }
     if (g.producao) envio.producao = true;
+    if (repConf) envio.repeticaoConfirmada = repConf;   // R-379: a cliente confirmou que quer comprar de novo
     if (orc) envio.orcamento = { id: txt(orc.id, 60), codigo: txt(orc.codigo, 20), por: txt(orc.por, 80) };   // R-378
     pedidos.push({ loja_id: g.lojaId, itens: g.linhas.map((l: any) => ({ produtoId: l.produtoId, nome: l.nome, preco: l.preco, precoCheio: l.precoCheio, quantidade: l.quantidade, entrega: l.entrega, campanhaItemId: l.campanhaItemId || null, prazoMinDias: l.prazoMinDias || null, variacao: l.variacao || "" })),
       subtotal: g.subtotal, frete, total: r2(g.subtotal + frete), envio });

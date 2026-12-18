@@ -35,6 +35,7 @@
   .bt:hover,.bt:focus-visible{background:var(--esmeralda);color:#fff;outline:none} .bt[disabled]{opacity:.5;cursor:not-allowed}
   .card{background:#fff;border:1px solid var(--linha);border-radius:16px;padding:16px;margin:12px 0}
   .card h2{font-family:var(--serif);font-size:24px;margin:0 0 8px;color:var(--vinho)}
+  .rep-aviso{background:#FBF3E1;border:1px solid var(--ouro);border-left:5px solid var(--vinho);border-radius:12px;padding:12px 14px;margin:10px 0;color:var(--vinho-esc)} .rep-aviso p{margin:4px 0 0}   /* R-379 */
   label{display:block;font-size:14px;font-weight:500;margin:10px 0 4px;color:var(--suave)} input,select{width:100%;padding:12px;border:1px solid var(--linha);border-radius:10px;font:16px var(--sans);background:#fff}
   .dupla{display:grid;grid-template-columns:1fr 1fr;gap:8px} .opc{display:flex;gap:10px;align-items:center;border:1px solid var(--linha);border-radius:12px;padding:12px;margin:8px 0;cursor:pointer}
   .opc input{width:auto} .opc.sel{border-color:var(--vinho);background:#FBF3E1;box-shadow:0 0 0 1px var(--vinho) inset}
@@ -268,6 +269,7 @@ var VC = (function(){
       + '<div class="restam'+(P.esgotado?' zero':'')+'">' + (P.esgotado ? 'ESGOTADO' : (P.restam === 1 ? 'Resta 1 peça!' : 'Restam '+P.restam+' peças')) + '</div>'
       + (p.fim ? '<div class="muted" id="contagem"></div>' : '')
       + (p.tipo ? '<a class="bt ouro" href="/provador?promo='+encodeURIComponent(p.id)+'">Experimentar</a>' : '')
+      + (function(){ var c = compraRecente(); if (!c) return ''; var hr = new Date(c.em).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }); return '<div class="rep-aviso" role="status"><b>Você já comprou esta peça neste aparelho em ' + esc(hr) + (c.numero ? ' (pedido #' + esc(String(c.numero)) + ')' : '') + '.</b><p>Não precisa pagar de novo.</p><a class="bt vinho" href="/promocao?pedido=' + encodeURIComponent(c.token) + '">Ver meu pedido</a></div>'; })()   /* R-379 */
       + (P.esgotado ? '' : '<button class="bt vinho" id="btComprar" type="button">Comprar</button>' + '<div class="comofunc" aria-label="Como funciona"><div><b>1</b>Seus dados e a entrega</div><div><b>2</b>Pague no Pix ou cartão</div><div><b>3</b>Acompanhe pelo link</div></div><p class="seguro">🔒 Pagamento seguro pela intermediadora · a peça fica reservada enquanto você paga</p>')
       + '<div id="checkout"></div>';
     $('app').innerHTML = h;
@@ -376,12 +378,31 @@ function passoDados(){
     if (receber.tipo === 'correios' && st.mesmo == null) { $('mDados').textContent = 'Responda se o endereço de entrega é o mesmo de correspondência (Sim ou Não).'; return; }
     if (receber.tipo === 'correios' && !st.servico) { $('mDados').textContent = 'Informe o CEP e espere o frete aparecer.'; return; }
     $('btReservar').disabled = true; $('mDados').textContent = '';
-    chamar('reservar', { cliente:cliente, receber:receber, qtd:st.qtd, indicacao:indic }).then(function(r){
+    if ($('repAviso')) $('repAviso').remove();
+    chamar('reservar', Object.assign({ cliente:cliente, receber:receber, qtd:st.qtd, indicacao:indic }, st.rep || {})).then(function(r){
       $('btReservar').disabled = false;
+      if (r && r.repetida) { avisoRepetida(r.repetida); return; }   /* R-379 */
       if (!r || r.error) { $('mDados').textContent = (r && r.error) || 'Não foi possível continuar.'; return; }
-      st.token = r.token; passoPagar(r);
+      st.token = r.token; st.numero = r.numero; passoPagar(r);
     });
   }
+  /* R-379: compra repetida — mesmo CPF e mesma peça nas últimas 24 h. Pedido em aberto: continua nele. Já pago: só segue se a cliente confirmar. */
+  function linkPedido(x){ return x.origem === 'online' ? '/conta?pedido=' + encodeURIComponent(x.numero) : (x.token ? '/promocao?pedido=' + encodeURIComponent(x.token) : ''); }
+  function avisoRepetida(x){
+    var box = $('repAviso'); if (!box) { box = document.createElement('div'); box.id = 'repAviso'; box.className = 'rep-aviso'; box.setAttribute('role', 'alert'); $('mDados').parentNode.insertBefore(box, $('mDados')); }
+    var hora = x.pagoEm ? new Date(x.pagoEm).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '', link = linkPedido(x), n = esc(String(x.numero));
+    if (x.tipo === 'pago') box.innerHTML = '<b>Você já comprou esta peça' + (hora ? ' em ' + esc(hora) : '') + ' (pedido #' + n + ').</b><p>O pagamento foi aprovado. Não precisa pagar de novo.</p>'
+      + (link ? '<a class="bt vinho" href="' + link + '">Ver meu pedido #' + n + '</a>' : '') + '<button class="bt ouro" type="button" id="btRepSim">Quero comprar outra peça</button>';
+    else box.innerHTML = '<b>Você já tem o pedido #' + n + ' desta peça esperando pagamento.</b><p>Continue por ele para não pagar duas vezes.' + (link ? '' : ' Use o link que você recebeu.') + '</p>'
+      + (link ? '<a class="bt vinho" href="' + link + '">Continuar o pedido #' + n + '</a>' : '') + '<button class="bt ouro" type="button" id="btRepNovo">Fazer um pedido novo (o #' + n + ' será cancelado)</button>';
+    if ($('btRepSim')) $('btRepSim').onclick = function(){ st.rep = Object.assign({}, st.rep, { confirmarRepeticao:true }); reservar(); };
+    if ($('btRepNovo')) $('btRepNovo').onclick = function(){ st.rep = Object.assign({}, st.rep, { novoPedido:true }); reservar(); };
+    box.scrollIntoView({ block:'center' });
+  }
+  /* R-379: o aparelho lembra a compra paga (a vitrine avisa "você já comprou esta peça hoje") */
+  function guardarCompra(){ try { var l = JSON.parse(localStorage.getItem('vilaca_compras_v1') || '[]').filter(function(x){ return x && Date.now() - x.em < 864e5; }); l.push({ promo:P.promo.id, token:st.token, numero:st.numero || '', em:Date.now() }); localStorage.setItem('vilaca_compras_v1', JSON.stringify(l.slice(-10))); } catch(e){} }
+  function irPedidoPago(){ guardarCompra(); location.href = '/promocao?pedido=' + encodeURIComponent(st.token); }
+  function compraRecente(){ try { return JSON.parse(localStorage.getItem('vilaca_compras_v1') || '[]').filter(function(x){ return x && P && P.promo && x.promo === P.promo.id && Date.now() - x.em < 864e5; }).pop() || null; } catch(e){ return null; } }
 
   // ---------- passo 2: pagar ----------
   function passoPagar(r){
@@ -437,13 +458,13 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
     var go = (st.metodo === 'cartao' && P.gateway === 'yapay') ? chamar('pagar', { token:st.token, metodo:'cartao', parcelas:Number($('cParc').value), fingerprint:fp(), cartao:{ nome:$('cNome').value.trim(), numero:$('cNum').value.replace(/\D/g,''), validade:validadeCartao($('cVal').value), cvv:$('cCvv').value.trim(), bandeira:bandeira($('cNum').value) } }) : st.metodo === 'cartao' ? tokenizar().then(function(tk){ return chamar('pagar', { token:st.token, metodo:'cartao', gatewayToken:tk, parcelas:Number($('cParc').value) }); }) : chamar('pagar', { token:st.token, metodo:'pix', fingerprint:fp() });
     go.then(function(r){
       if (!r || r.error) { $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); if ($('gerando')) $('gerando').textContent = ''; $('mPag').textContent = (r && r.error) || 'Não foi possível pagar.'; return; }
-      if (r.pago) { location.href = '/promocao?pedido=' + encodeURIComponent(st.token); return; }
+      if (r.pago) { irPedidoPago(); return; }
       if (st.metodo === 'cartao') {   // R-255: cartão em análise no banco — não é Pix: avisa, espera e, se o banco recusar, deixa tentar outro cartão
         $('btPagar').classList.add('oculto'); st.analise = true;
         $('boxPix').innerHTML = '<div class="pix"><p class="ok" id="aguarda">Estamos confirmando o pagamento com o banco… não feche esta tela.</p><p class="muted">Se preferir, escolha o Pix acima: a tentativa no cartão é cancelada.</p></div>';
         if (st.poll) clearInterval(st.poll);
         st.poll = setInterval(function(){ chamar('status', { token:st.token }).then(function(s){
-          if (s && s.status === 'pago') { clearInterval(st.poll); st.analise = false; location.href = '/promocao?pedido=' + encodeURIComponent(st.token); }
+          if (s && s.status === 'pago') { clearInterval(st.poll); st.analise = false; irPedidoPago(); }
           else if (s && s.status === 'reservado' && s.recusado) { clearInterval(st.poll); st.analise = false; $('boxPix').innerHTML = ''; $('btPagar').disabled = false; $('btPagar').classList.remove('oculto'); $('mPag').textContent = 'O banco não aprovou este cartão. Confira os dados e tente de novo, use outro cartão ou escolha o Pix.'; }
           else if (s && (s.status === 'expirado' || s.status === 'cancelado')) { clearInterval(st.poll); st.analise = false; $('boxPix').innerHTML = ''; $('mPag').innerHTML = 'O tempo da reserva acabou. <a href="/promocao?pedido=' + encodeURIComponent(st.token) + '">Continuar meu pedido</a>'; }
         }); }, 4000);
@@ -456,7 +477,7 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
         + '<p class="ok" id="aguarda">Aguardando o pagamento… esta tela atualiza sozinha.</p></div>';
       if ($('btCopiar')) $('btCopiar').onclick = function(){ navigator.clipboard.writeText(px.copiaCola).then(function(){ $('btCopiar').textContent = 'Copiado!'; }); };
       if (st.poll) clearInterval(st.poll);
-      st.poll = setInterval(function(){ chamar('status', { token:st.token }).then(function(s){ if (s && s.status === 'pago') { clearInterval(st.poll); location.href = '/promocao?pedido=' + encodeURIComponent(st.token); } if (s && (s.status === 'expirado' || s.status === 'cancelado')) { clearInterval(st.poll); $('aguarda').textContent = 'O tempo para pagar acabou. Volte e faça de novo.'; } }); }, 5000);
+      st.poll = setInterval(function(){ chamar('status', { token:st.token }).then(function(s){ if (s && s.status === 'pago') { clearInterval(st.poll); irPedidoPago(); } if (s && (s.status === 'expirado' || s.status === 'cancelado')) { clearInterval(st.poll); $('aguarda').textContent = 'O tempo para pagar acabou. Volte e faça de novo.'; } }); }, 5000);
     }).catch(function(e){ $('btPagar').disabled = false; $('mPag').textContent = e.message; });
   }
 
@@ -564,7 +585,7 @@ if (st.metodo === 'cartao') { $('boxPix').innerHTML = ''; if (st.poll) clearInte
       var lis = passos.map(function(p, i){ var ok = !!p[1] && !cancel || (!!p[1] && i < 2); var cls = ok ? 'ok' : 'pend'; if (!ok && !achou && !cancel) { cls += ' agora'; achou = true; }
         var extra = (i === 4 && correios && ev.length && ok) || (i === 4 && correios && ev.length) ? '<ul>' + ev.map(function(v){ return '<li><b style="font-size:14px">'+esc(v.descricao)+'</b><span class="quando">'+dh(v.em)+(v.local?' · '+esc(v.local):'')+'</span></li>'; }).join('') + '</ul>' : '';
         return '<li class="'+cls+'"><i></i><b>'+esc(p[0])+'</b>'+(p[1] && ok ? '<span class="quando">'+dh(p[1])+'</span>' : '')+extra+'</li>'; }).join('');
-      $('app').innerHTML = '<div class="pcard"><div class="pcab"><small>VILAÇA JOIAS</small><h2>Pedido nº '+esc(s.numero)+'</h2><p>'+(s.qtd > 1 ? esc(s.qtd)+'x ' : '')+esc(s.item)+'</p><span class="psit">'+esc(nomes[s.status]||s.status)+'</span></div><div class="pcorpo">'
+      $('app').innerHTML = '<div class="pcard"><div class="pcab"><small>VILAÇA JOIAS</small><h2>Pedido nº '+esc(s.numero)+'</h2><p>'+(s.qtd > 1 ? esc(s.qtd)+'x ' : '')+esc(s.item)+'</p><span class="psit">'+esc(nomes[s.status]||s.status)+'</span></div><div class="pcorpo">' + (['pago','conferido','separado','enviado','entregue'].indexOf(s.status) >= 0 ? '<p class="rep-aviso" role="status"><b>✓ Pagamento aprovado.</b> Não precisa pagar de novo: guarde este link para acompanhar.</p>' : '')   /* R-379 */
         + '<div class="resumo"><span>Total'+(s.pagoComo==='cartao' ? ' no cartão ('+(s.parcelas||1)+'x)' : (s.pagoComo==='pix' ? ' no Pix' : ''))+'</span><b>'+moeda(s.totalPago||s.total)+'</b></div>'
         + (correios ? '<div class="resumo"><span>Envio</span><span>'+esc(e.servico||'Correios')+(e.prazoDias ? ' · até '+e.prazoDias+' dias úteis' : '')+'</span></div>' : '')
         + (s.estornado ? '<p class="muted">O valor foi devolvido no seu meio de pagamento (o prazo para aparecer depende do banco/cartão).</p>' : '')
