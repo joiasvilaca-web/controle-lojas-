@@ -1,0 +1,139 @@
+// fiado-cobranca v1 (18/12/2026, R-384): aviso diário no WhatsApp das parcelas de fiado/pendura liberadas com autorização.
+// Regra (Felipe): o cliente recebe mensagem no DIA do vencimento de cada parcela; se não pagar, depois de 2 dias passa a
+// receber todo dia a mesma mensagem, até pagar. Pagamento é lançado em Cadastro › Clientes › Fiado (valorPago do débito).
+// Só envia com o modelo "fiado_cobranca" APROVADO pela Meta (tela Modelos WhatsApp). Exceção (10) do AGENTS.md.
+// Ops: enviar {} (cron, x-cron-token) | status {} (cron token: o que sairia hoje, sem enviar).
+import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-token", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+const G = "https://graph.facebook.com/v21.0";
+const CHAVE = "fiado_cobranca";
+const TIPO = "fiado_cobranca";
+const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+const brl = (n: number) => "R$ " + r2(n).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtData = (iso: string) => String(iso || "").split("-").reverse().join("/");
+const fone8 = (t: string) => String(t || "").replace(/[^0-9]/g, "").slice(-8);
+const fmtBR = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
+const hoje = () => fmtBR.format(new Date());
+function difDias(a: string, b: string) { const f = (s: string) => { const [y, m, d] = s.split("-").map(Number); return Date.UTC(y, m - 1, d); }; return Math.round((f(b) - f(a)) / 86400000); }
+function primeiroNome(n: string) { const p = String(n || "").trim().split(/\s+/)[0] || ""; return p ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : ""; }
+function normalizaTelefone(t: string): string | null {
+  let d = String(t || "").replace(/[^0-9]/g, "");
+  if (d.length === 13 && d.startsWith("55")) d = d.slice(2);
+  if (d.length !== 11) return null;
+  if (Number(d.slice(0, 2)) < 11 || d[2] !== "9") return null;
+  return "55" + d;
+}
+/** Mesma conta do db-gateway (situacaoPendura): o pago do débito quita as parcelas em ordem. */
+function situacao(pd: any, debito: any, dia: string) {
+  const valor = r2(pd.valor);
+  const aberto = Math.min(valor, debito ? Math.max(0, r2((Number(debito.valor) || 0) - (Number(debito.valorPago) || 0))) : 0);
+  let pago = r2(valor - aberto);
+  let atrasoDesde: string | null = null, venceHoje: any = null, primeiraAberta: any = null;
+  for (const p of (Array.isArray(pd.parcelas) ? pd.parcelas : [])) {
+    const v = r2(p.valor);
+    if (pago >= v - 0.009) { pago = r2(pago - v); continue; }
+    const falta = r2(v - pago); pago = 0;
+    const ve = String(p.vence);
+    if (!primeiraAberta) primeiraAberta = { valor: falta, vence: ve };
+    if (ve < dia && !atrasoDesde) atrasoDesde = ve;
+    if (ve === dia && !venceHoje) venceHoje = { valor: falta, vence: ve };
+  }
+  return { aberto, atrasoDesde, venceHoje, primeiraAberta, quitada: aberto <= 0.009 };
+}
+async function debitoDe(pd: any): Promise<{ cli: any; debito: any } | null> {
+  if (!pd.fiado_debito_id) return null;
+  const { data } = await admin.from("clientes_cadastro").select("id,payload").contains("payload", { fiadoDebitos: [{ id: pd.fiado_debito_id }] }).limit(1);
+  const c = data && data[0];
+  if (!c) return null;
+  return { cli: c, debito: (c.payload.fiadoDebitos || []).find((x: any) => x && x.id === pd.fiado_debito_id) || null };
+}
+async function viaCancelada(pd: any): Promise<boolean> {
+  const t = pd.via_tipo === "pedido" ? "ordens_servico" : "vendas_pdv";
+  const { data } = await admin.from(t).select("payload").eq("id", pd.via_id).maybeSingle();
+  if (!data) return true;
+  const p = data.payload || {};
+  return p.cancelada === true || /cancel/i.test(String(p.status || ""));
+}
+async function enviaMensagem(modelo: string, numero: string, vars: string[]) {
+  const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), pid = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
+  if (!tk || !pid) return { ok: false, erro: "API oficial sem token/ID", parar: true };
+  try {
+    const r = await fetch(`${G}/${pid}/messages`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ messaging_product: "whatsapp", to: numero, type: "template", template: { name: modelo, language: { code: "pt_BR" }, components: [
+        { type: "body", parameters: vars.map((x) => ({ type: "text", text: x })) }] } }) });
+    const j: any = await r.json().catch(() => ({}));
+    const ok = r.ok && !!(j && j.messages && j.messages[0]);
+    const e = j && j.error;
+    return { ok, erro: ok ? "" : `Meta: ${e ? (String(e.code || "") + " " + String(e.message || "").slice(0, 160)) : r.status}`, parar: r.status === 401 || (e && e.code === 190) };
+  } catch (_) { return { ok: false, erro: "Falha de conexão com a Meta" }; }
+}
+/** Monta a fila do dia: quem recebe e com qual texto. Também fecha penduras quitadas ou canceladas. */
+async function fila(dia: string, gravar: boolean) {
+  const out: any[] = [];
+  let quitadas = 0, canceladas = 0;
+  const { data } = await admin.from("fiado_penduras").select("*").eq("status", "ativa").order("criado_em").limit(2000);
+  for (const pd of data || []) {
+    const dd = await debitoDe(pd);
+    if (!dd || !dd.debito || await viaCancelada(pd)) {
+      if (gravar) await admin.from("fiado_penduras").update({ status: "cancelada", atualizado_em: new Date().toISOString() }).eq("id", pd.id).eq("status", "ativa");
+      canceladas++; continue;
+    }
+    const s = situacao(pd, dd.debito, dia);
+    if (s.quitada) {
+      if (gravar) await admin.from("fiado_penduras").update({ status: "quitada", atualizado_em: new Date().toISOString() }).eq("id", pd.id).eq("status", "ativa");
+      quitadas++; continue;
+    }
+    let texto = "", parcela: any = null;
+    if (s.atrasoDesde && difDias(s.atrasoDesde, dia) >= 2) { parcela = s.primeiraAberta; texto = `Ela está em atraso desde ${fmtData(s.atrasoDesde)}.`; }
+    else if (s.venceHoje) { parcela = s.venceHoje; texto = "Ela vence hoje."; }
+    if (!parcela) continue;
+    out.push({ pd, cli: dd.cli, valor: parcela.valor, vence: parcela.vence, texto });
+  }
+  return { lista: out, quitadas, canceladas };
+}
+async function enviar() {
+  const { data: ml } = await admin.from("meta_modelos").select("status,nome_template,categoria").eq("chave", CHAVE).maybeSingle();
+  const dia = hoje();
+  if (!ml || ml.status !== "APPROVED") {
+    const f = await fila(dia, true);   // mesmo sem modelo aprovado, fecha as quitadas/canceladas
+    return { ok: true, enviados: 0, aguardando: "Modelo na Meta: " + (ml ? ml.status : "não criado"), naFila: f.lista.length, quitadas: f.quitadas, canceladas: f.canceladas };
+  }
+  const f = await fila(dia, true);
+  const ini = Date.now(); let enviados = 0, falhas = 0, semFone = 0, ja = 0, parou = "";
+  for (const x of f.lista) {
+    if (Date.now() - ini > 45000) { parou = "tempo"; break; }
+    const reg = `${x.pd.id}:${dia}`;
+    const { data: jaEnv } = await admin.from("disparo_envios").select("id").eq("tipo", TIPO).eq("registro_id", reg).limit(1);
+    if (jaEnv && jaEnv.length) { ja++; continue; }
+    const numero = normalizaTelefone(x.pd.telefone || (x.cli.payload && x.cli.payload.telefone));
+    if (!numero) { semFone++; continue; }
+    const r: any = await enviaMensagem(ml.nome_template, numero, [primeiroNome(x.pd.cliente_nome || x.cli.payload.nome) || "cliente", brl(x.valor), fmtData(x.vence), x.texto]);
+    if (r.ok) {
+      enviados++;
+      try { await admin.from("disparo_envios").insert({ fone8: fone8(numero), telefone: numero, loja_id: x.pd.loja_id || null, vendedora: x.pd.vendedora || null, tipo: TIPO, registro_id: reg, origem: "cloud_api", modelo: ml.nome_template, categoria: ml.categoria || "UTILITY" }); } catch (_) {}
+      await admin.from("fiado_penduras").update({ ultimo_envio: dia, atualizado_em: new Date().toISOString() }).eq("id", x.pd.id);
+    } else { falhas++; if (r.parar) { parou = r.erro; break; } if (falhas >= 5) { parou = "5 falhas: " + r.erro; break; } }
+    await espera(1100);
+  }
+  return { ok: true, dia, naFila: f.lista.length, enviados, falhas, semFone, ja, quitadas: f.quitadas, canceladas: f.canceladas, parou };
+}
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  try {
+    const body = await req.json().catch(() => ({}));
+    const op = String(body.op || "");
+    const { data: sg } = await admin.from("atendimento_segredos").select("valor").eq("chave", "MARKETING_CRON_TOKEN").maybeSingle();
+    if (!sg || !sg.valor || req.headers.get("x-cron-token") !== sg.valor) return json({ error: "não autorizado" }, 401);
+    if (op === "enviar") return json(await enviar());
+    if (op === "status") {
+      const { data: ml } = await admin.from("meta_modelos").select("status,nome_template").eq("chave", CHAVE).maybeSingle();
+      const f = await fila(hoje(), false);
+      return json({ ok: true, modelo: ml, naFila: f.lista.length, quitadas: f.quitadas, canceladas: f.canceladas });
+    }
+    return json({ error: "operação desconhecida" }, 400);
+  } catch (e) { console.error("fiado-cobranca", e); return json({ ok: false, erro: String(e) }, 200); }
+});

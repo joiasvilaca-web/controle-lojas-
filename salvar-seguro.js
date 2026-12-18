@@ -38,6 +38,7 @@
       if(esperas[i]) await dorme(esperas[i]);
       ultimo = await tentar(b, fn);
       if(ultimo && !ultimo.error){ liberar(b); return ultimo; }
+      if(ultimo && ultimo.fiadoAutorizacao){ liberar(b); return ultimo; }   // R-384: fiado sem autorização é recusa definitiva — não guarda para reenviar
     }
     desenhar();
     return { error: (ultimo && ultimo.error) || 'Não foi possível salvar.' };

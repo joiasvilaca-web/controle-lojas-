@@ -56,6 +56,7 @@
 </script>
 <script src="foto-produto.js"></script>
 <script src="autorizacao.js"></script>
+<script src="fiado-pendura.js"></script>
 <script src="orcamento-online.js"></script>
 <script src="caixa-regras.js"></script>
 <script src="pendencias-correcao.js"></script>
@@ -1006,12 +1007,18 @@ function addHistorico(obj, acao){
   obj.historico = obj.historico || [];
   obj.historico.push({ em: new Date().toISOString(), por: (currentUser && currentUser.nome) || '', acao });
 }
+/* R-384: pede a autorização do fiado (tela fiado-pendura.js) — resolve { id, respondidoPor } ou null */
+async function pedirAutorizacaoFiado(o){
+  if(!window.FiadoPendura){ showToast('Atualize a página (Ctrl+F5) para pedir autorização de fiado.'); return null; }
+  const formas = (config.formasPagamento||config.paymentTypes||[]).map(f=>String(f.nome||f.label||'').trim()).filter(n=>n && !/^__/.test(n));
+  return FiadoPendura.pedir({ gateway: gatewayCall, viaTipo:'venda', valorFixo:true, formas, ...o });
+}
 async function vendaSalvar(venda){
   try{
     const { error } = await supabaseClient.from('vendas_pdv').upsert({ id: venda.id, payload: venda, updated_at: new Date().toISOString() });
     if(error) throw error;
     return true;
-  }catch(e){ console.error('erro ao salvar venda', e); showToast('NÃO chegou ao servidor, mas a venda ficou guardada neste aparelho. Toque em ENVIAR AGORA na faixa vermelha — não refaça a venda.'); return false; }
+  }catch(e){ console.error('erro ao salvar venda', e); if(/fiado|Pendurar/i.test(String((e&&e.message)||e))){ showToast(String((e&&e.message)||e)); return false; } showToast('NÃO chegou ao servidor, mas a venda ficou guardada neste aparelho. Toque em ENVIAR AGORA na faixa vermelha — não refaça a venda.'); return false; }
 }
 
 let produtosEstoque = [];
@@ -2103,7 +2110,7 @@ function produtoReservavel(p){
   return nome.startsWith('9') || /REL[OÓ]GIO/i.test(nome) || p.tipoVenda==='relogio';
 }
 function mountPagamentos(container, holder, getLojaVendaId){
-  CondPag.fiadoPrazo = true;   // Fiado segue o preço do cartão (Felipe, 02/nov)
+  CondPag.fiadoPrazo = false;   // R-384 (18/12, Felipe): Fiado segue o preço À VISTA (antes, 02/nov: preço do cartão)
   const _onCred = ()=>{ holder.__abatPerguntado = false; if(container.isConnected && container.querySelector('#pagRows')) drawRows(); else document.removeEventListener('credito-cliente', _onCred); };
   document.addEventListener('credito-cliente', _onCred);
   if(!holder.pagamentos) holder.pagamentos = [];
@@ -4362,6 +4369,16 @@ function renderNovaVenda(main){
       // 12/11: parte do crédito que veio de sobra de ouro — entra no caixa/comissão agora (no uso)
       if(totalCredito>0 && window.CreditoOuro){ venda.creditoOuroUsado = CreditoOuro.distribuir(venda.pagamentos, CreditoOuro.parteOuro(clienteCadastro, totalCredito)); }
     }
+    if(totalFiado > 0.009){   // R-384 (18/12, Felipe): todo fiado só com autorização da gerência/diretoria (pedida à distância)
+      const _fa = tempPagHolder.__fiadoAut;
+      if(_fa && Math.abs(_fa.valor - totalFiado) < 0.01 && _fa.lojaId === venda.lojaId){ venda.id = _fa.registroId; venda.fiadoAutorizacaoId = _fa.id; }
+      else {
+        const _a = await pedirAutorizacaoFiado({ registroId: venda.id, lojaId: venda.lojaId, valor: totalFiado, cliente: venda.cliente, telefone: venda.telefone, vendedora: venda.vendedora, viaCodigo: venda.codigoVia });
+        if(!_a){ tempPagHolder.codigoViaReservado = venda.codigoVia; showToast('Venda não lançada: o fiado precisa de autorização da gerência ou diretoria.'); return; }
+        venda.fiadoAutorizacaoId = _a.id; venda.fiadoLiberadoPor = _a.respondidoPor || '';
+        tempPagHolder.__fiadoAut = { id: _a.id, registroId: venda.id, valor: totalFiado, lojaId: venda.lojaId };
+      }
+    }
     const ok = await vendaSalvar(venda);
     if(ok){
       if(venda.cashback){ const _cb = await cashbackProcessar(venda, 'Venda', (venda.valorAVista ?? venda.valorTotal), 'gravar', null, venda.cashback.clienteId); if(!_cb.ok) showToast('Venda lançada, mas o cashback não foi gravado: '+_cb.erro); }
@@ -5906,6 +5923,16 @@ function abrirFormularioEdicaoCompleta(v){
           }
           if(disp < credSim - 0.001){ showToast(`Crédito insuficiente: o cliente tem ${fmtMoeda(disp)}.`); return; }
         }
+      }
+    }
+
+    { /* R-384: fiado que AUMENTOU na edição também precisa de autorização — pedida ANTES de desfazer qualquer coisa */
+      const _fiNovo = (pagHolder.pagamentos||[]).filter(p=>p.formaId==='__fiado').reduce((a,p)=>a+(Number(p.valor)||0),0);
+      const _fiAnt = (v.cancelada || /cancel/i.test(String(v.status||''))) ? 0 : (v.pagamentos||[]).filter(p=>p.formaId==='__fiado').reduce((a,p)=>a+(Number(p.valor)||0),0);
+      if(_fiNovo - _fiAnt > 0.009){
+        const _a = await pedirAutorizacaoFiado({ registroId: v.id, lojaId, valor: Math.round((_fiNovo-_fiAnt)*100)/100, cliente, telefone, vendedora, viaCodigo: v.codigoVia||'' });
+        if(!_a){ showToast('Edição não salva: o fiado a mais precisa de autorização da gerência ou diretoria.'); return; }
+        v.fiadoAutorizacaoId = _a.id; v.fiadoLiberadoPor = _a.respondidoPor || '';
       }
     }
 
