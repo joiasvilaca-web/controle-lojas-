@@ -793,3 +793,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 18/12: R-371 — segurança etapa 4: login com pausa de 15 min após 6 erros (sem bloqueio permanente), limite de 30 erros por IP, mensagem única de erro.
 - 18/12: R-372 — segurança etapa 5a: reabrir caixa fechado (fora da gestão) só com autorização da gerência conferida no servidor, uso único em 15 min.
 - 18/12: R-373 — segurança etapa 6: links de troca de senha fora do getConfig e protegidos no saveConfig; funcionarioId do usuário só pela diretoria.
+- 18/12: R-374 — segurança etapas 7/8: id do DP com parte aleatória forte; demais itens da auditoria analisados e mantidos (motivos na regra).
