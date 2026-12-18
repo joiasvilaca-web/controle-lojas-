@@ -2,7 +2,7 @@
 // Regra (Felipe): o cliente recebe mensagem no DIA do vencimento de cada parcela; se não pagar, depois de 2 dias passa a
 // receber todo dia a mesma mensagem, até pagar. Pagamento é lançado em Cadastro › Clientes › Fiado (valorPago do débito).
 // Só envia com o modelo "fiado_cobranca" APROVADO pela Meta (tela Modelos WhatsApp). Exceção (10) do AGENTS.md.
-// Ops: enviar {} (cron, x-cron-token) | status {} (cron token: o que sairia hoje, sem enviar).
+// Ops: enviar {} (cron, x-cron-token) | criar_modelo {} (cron token: manda o modelo à Meta) | status {} (cron token: o que sairia hoje, sem enviar).
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-token", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -70,6 +70,40 @@ async function enviaMensagem(modelo: string, numero: string, vars: string[]) {
     return { ok, erro: ok ? "" : `Meta: ${e ? (String(e.code || "") + " " + String(e.message || "").slice(0, 160)) : r.status}`, parar: r.status === 401 || (e && e.code === 190) };
   } catch (_) { return { ok: false, erro: "Falha de conexão com a Meta" }; }
 }
+/** Status do modelo na Meta (pelo nome ativo em meta_modelos) e acerto da linha. */
+async function metaStatus(nome: string): Promise<{ status: string; categoria: string; motivo: string } | null> {
+  const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), waba = Deno.env.get("WHATSAPP_WABA_ID");
+  if (!tk || !waba) return null;
+  try {
+    const r = await fetch(`${G}/${waba}/message_templates?name=${nome}&fields=name,status,category,rejected_reason`, { headers: { Authorization: `Bearer ${tk}` }, signal: AbortSignal.timeout(20000) });
+    const j: any = await r.json().catch(() => ({}));
+    const t = r.ok && Array.isArray(j.data) ? j.data.find((x: any) => x.name === nome) : null;
+    return t ? { status: String(t.status), categoria: String(t.category || ""), motivo: String(t.rejected_reason || "") } : { status: "NAO_EXISTE", categoria: "", motivo: "" };
+  } catch (_) { return null; }
+}
+async function sincronizaLinha() {
+  const { data: ml } = await admin.from("meta_modelos").select("nome_template,status").eq("chave", CHAVE).maybeSingle();
+  if (!ml) return null;
+  const m = await metaStatus(ml.nome_template);
+  if (m && m.status !== "NAO_EXISTE" && m.status !== ml.status) await admin.from("meta_modelos").update({ status: m.status, ...(m.categoria ? { categoria: m.categoria } : {}), atualizado_em: new Date().toISOString() }).eq("chave", CHAVE);
+  return m;
+}
+/** R-384: envia o modelo (texto da tela Modelos WhatsApp) para a Meta aprovar, uma vez. */
+async function criarModelo() {
+  const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), waba = Deno.env.get("WHATSAPP_WABA_ID");
+  if (!tk || !waba) return { ok: false, erro: "Faltam as chaves da Meta no servidor." };
+  const { data: m } = await admin.from("meta_modelos").select("*").eq("chave", CHAVE).maybeSingle();
+  if (!m) return { ok: false, erro: "Modelo não encontrado." };
+  const ja = await metaStatus(m.nome_template);
+  if (ja && ja.status !== "NAO_EXISTE") { await sincronizaLinha(); return { ok: true, jaExistia: true, meta: ja }; }
+  const components: any[] = [{ type: "BODY", text: m.corpo, example: { body_text: [m.exemplos] } }];
+  for (const c of Array.isArray(m.extras) ? m.extras : []) if (c && c.type === "FOOTER") components.push({ type: "FOOTER", text: c.text });
+  const r = await fetch(`${G}/${waba}/message_templates`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: m.nome_template, language: "pt_BR", category: "UTILITY", components }), signal: AbortSignal.timeout(25000) });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok || !j.id) { const e = j && j.error; return { ok: false, erro: "A Meta recusou: " + String((e && (e.error_user_msg || e.error_user_title || e.message)) || r.status).slice(0, 400) }; }
+  await admin.from("meta_modelos").update({ status: String(j.status || "PENDING"), categoria: String(j.category || "UTILITY"), atualizado_em: new Date().toISOString() }).eq("chave", CHAVE);
+  return { ok: true, meta: { status: j.status || "PENDING", categoria: j.category || "UTILITY" } };
+}
 /** Monta a fila do dia: quem recebe e com qual texto. Também fecha penduras quitadas ou canceladas. */
 async function fila(dia: string, gravar: boolean) {
   const out: any[] = [];
@@ -95,6 +129,7 @@ async function fila(dia: string, gravar: boolean) {
   return { lista: out, quitadas, canceladas };
 }
 async function enviar() {
+  await sincronizaLinha();   // aprovação da Meta chega aqui sozinha
   const { data: ml } = await admin.from("meta_modelos").select("status,nome_template,categoria").eq("chave", CHAVE).maybeSingle();
   const dia = hoje();
   if (!ml || ml.status !== "APPROVED") {
@@ -129,6 +164,7 @@ Deno.serve(async (req: Request) => {
     const { data: sg } = await admin.from("atendimento_segredos").select("valor").eq("chave", "MARKETING_CRON_TOKEN").maybeSingle();
     if (!sg || !sg.valor || req.headers.get("x-cron-token") !== sg.valor) return json({ error: "não autorizado" }, 401);
     if (op === "enviar") return json(await enviar());
+    if (op === "criar_modelo") return json(await criarModelo());
     if (op === "status") {
       const { data: ml } = await admin.from("meta_modelos").select("status,nome_template").eq("chave", CHAVE).maybeSingle();
       const f = await fila(hoje(), false);
