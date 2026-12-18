@@ -18,7 +18,7 @@ Princípio: **reaproveitar** o que existe. Nada de tabela nova, nada de custo no
 
 **API** (`reforma-api.ts`, ops internas novas):
 - `salvarSugestao` (cria/edita, sobe fotos com `subirFotos`), `excluirSugestao` (só se não enviada).
-- `enviarSugestoes` — marca enviadas; se o pedido está `novo`, passa para `orcado` (validade de 10 dias, igual hoje).
+- `enviarSugestoes` — marca enviadas. (18/12, feito na R-375: o status do pedido **não muda** na etapa 1, porque o "orçado" de hoje exige valor por peça e prazo; a mudança de status vem com a escolha, na etapa 3.)
   Envio pode ser **uma por vez** ou **todas de uma vez** (o botão manda as que ainda não foram).
 
 **Tela da loja** (`reforma-admin.html`, no detalhe do pedido): bloco "Sugestões da loja" com
@@ -57,7 +57,7 @@ Continua valendo o aceite por peça de hoje (conserto/serviço) — as duas cois
   Com o pagamento on-line a troca pelo "nome padrão" da R-191 já fica feita (o produto vem do estoque).
 - **R-269 / R-330** (checkout): nova origem "orçamento" com preço combinado.
 - **R-287** (código da venda): precisa de uma letra para a venda que veio do orçamento.
-- Nova regra **R-368** registrando tudo isso.
+- Regras novas a partir da **R-375** (a R-368 já foi usada pela segurança). Etapa 1 = R-375.
 
 ## Decisões do Felipe — APROVADAS em 17/12 ("sim" aos padrões)
 1. De qual estoque pode sair a peça? (**qualquer loja com saldo**; o Pix cai na conta Yapay daquela loja)

@@ -18,7 +18,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  *     (mesmos segredos do módulo Atendimento). Pedidos da v1 são convertidos ao abrir.
  *
  * Ops PÚBLICAS (reforma.html): publicInit, publicCriar, publicConsultar, publicAceitar
- * Ops INTERNAS (reforma-admin.html, `senha` = token de sessão): init, listar, obter, criarBalcao,
+ * Ops INTERNAS (reforma-admin.html, `senha` = token de sessão): init, listar, obter, criarBalcao, salvarSugestao, excluirSugestao, enviarSugestoes (R-375),
  *   orcar, calcularFrete, aceitePresencial, anotar, sugerirData, gerarOS, checkin, checkout,
  *   postar, entregar, cancelar, enviarWhatsApp, listarInstancias, preCalcular, buscarClientes, cadastrarCliente,
  *   enviarEstimativa, salvarEstimativa, listarEstimativas, obterEstimativa, registrarPesoReal, excluirEstimativa,
@@ -36,6 +36,7 @@ const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
 const BUCKET = "reforma-fotos";
 const MAX_ITENS = 10;
 const MAX_FOTOS_ITEM = 6;
+const MAX_SUGESTOES = 20;                      // R-375: modelos que a loja sugere num pedido
 const MAX_FOTO_BYTES = 3 * 1024 * 1024;
 const LIMITE_PEDIDOS_TEL_24H = 5;
 const LIMITE_PEDIDOS_IP_24H = 25;
@@ -201,6 +202,13 @@ async function assinarItens(itens: any[]) {
   return out;
 }
 
+/** R-375: modelos sugeridos pela loja, com as fotos assinadas. */
+async function assinarSugestoes(sugs: any[]) {
+  const out: any[] = [];
+  for (const s of Array.isArray(sugs) ? sugs : []) out.push({ ...s, fotos: await assinarFotos(s.fotos || []) });
+  return out;
+}
+
 // ---------- modelo ----------
 async function getPedido(id: string) { const { data, error } = await admin.from("reforma_pedidos").select("*").eq("id", id).maybeSingle(); if (error) throw error; if (data) normalizar(data.payload); return data; }
 async function getPedidoPorToken(token: string) { const { data, error } = await admin.from("reforma_pedidos").select("*").eq("token", token).maybeSingle(); if (error) throw error; if (data) normalizar(data.payload); return data; }
@@ -267,6 +275,9 @@ async function visaoCliente(row: any, config: any, rcfg: any) {
     entrega: { modo: p.entrega?.modo || "loja", loja: p.entrega?.modo === "loja" ? lojaPub(p.entrega.lojaId) : null, destino: p.entrega?.modo === "correios" ? lojaPub(p.lojaId) : null },
     devolucao: { modo: p.devolucao?.modo || "retirar", loja: p.devolucao?.modo === "retirar" ? lojaPub(p.devolucao.lojaId) : null, cep: p.endereco?.cep || "" },
     itens,
+    sugestoes: (await assinarSugestoes((p.sugestoes || []).filter((s: any) => s && s.enviadaEm))).map((s: any) => ({
+      id: s.id, itemId: s.itemId || "", titulo: s.titulo || "", descricao: s.descricao || "", valor: Number(s.valor) || 0, enviadaEm: s.enviadaEm,
+      fotos: (s.fotos || []).filter((f: any) => f.url).map((f: any) => ({ id: f.id, url: f.url })) })),
     orcamento: o ? { prazoDias: o.prazoDias, validadeAte: o.validadeAte, cotacaoOuroG: o.cotacaoOuroG || null, obsGeral: o.obsGeral || "", em: o.em,
       frete: { ida: o.frete?.ida || null, volta: o.frete?.volta || null, gratis: !!o.frete?.gratis, gratisAcima: o.frete?.gratisAcima ?? null, reembolsarIda: !!o.frete?.reembolsarIda } } : null,
     totais: o ? calcularTotais(p, p.status === STATUS.ORCADO ? (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel) : itensAprovados(p)) : null,
@@ -695,10 +706,61 @@ Deno.serve(async (req: Request) => {
       if (!podeVerLoja(row.loja_id)) return json({ error: "Pedido de outra loja." }, 403);
       const p = row.payload;
       const out: any = { ...p, tipo: ehFab(p) ? "fabricacao" : "servico", faltaEnvio: faltaEnvioCliente(p), codigo: codigoDe(row.numero, p), numero: row.numero, statusCalc: orcamentoExpirado(p) ? "expirado" : p.status, itens: await assinarItens(p.itens || []) };
+      out.sugestoes = await assinarSugestoes(p.sugestoes || []);
       if (out.custodia?.fotosPacote) out.custodia = { ...out.custodia, fotosPacote: await assinarFotos(out.custodia.fotosPacote) };
       if (out.postagem?.fotos) out.postagem = { ...out.postagem, fotos: await assinarFotos(out.postagem.fotos) };
       out.totaisPrevia = p.orcamento ? calcularTotais(p, p.aceite ? itensAprovados(p) : (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel)) : null;
       return json({ ok: true, pedido: out });
+    }
+    // ---------- R-375: sugestões da loja (modelos com fotos e valor) ----------
+    if (op === "salvarSugestao" || op === "excluirSugestao" || op === "enviarSugestoes") {
+      const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
+      if (!podeVerLoja(row.loja_id)) return json({ error: "Pedido de outra loja." }, 403);
+      const p = row.payload;
+      if (![STATUS.NOVO, STATUS.ORCADO, STATUS.RECUSADO].includes(p.status)) return json({ error: "Este pedido já passou da fase de orçamento." }, 400);
+      p.sugestoes = Array.isArray(p.sugestoes) ? p.sugestoes : [];
+      if (op === "salvarSugestao") {
+        const inp = params.sugestao || {};
+        const titulo = String(inp.titulo || "").trim().slice(0, 120);
+        const descricao = String(inp.descricao || "").trim().slice(0, 600);
+        const valor = num(inp.valor);
+        if (!titulo) return json({ error: "Dê um nome ao modelo." }, 400);
+        if (!(valor > 0)) return json({ error: "Informe o valor do modelo." }, 400);
+        const itemId = inp.itemId && (p.itens || []).some((it: any) => it.id === String(inp.itemId)) ? String(inp.itemId) : "";
+        let s = inp.id ? p.sugestoes.find((x: any) => x.id === String(inp.id)) : null;
+        if (inp.id && !s) return json({ error: "Modelo não encontrado." }, 404);
+        if (!s && p.sugestoes.length >= MAX_SUGESTOES) return json({ error: `No máximo ${MAX_SUGESTOES} modelos por pedido.` }, 400);
+        const manter = new Set(Array.isArray(inp.manterFotos) ? inp.manterFotos.map(String) : []);
+        const antigas: any[] = s ? (s.fotos || []) : [];
+        const ficam = antigas.filter((f: any) => manter.has(f.id));
+        const saem = antigas.filter((f: any) => !manter.has(f.id));
+        const novas = Array.isArray(inp.fotos) ? inp.fotos : [];
+        if (!ficam.length && !novas.length) return json({ error: "Coloque pelo menos uma foto do modelo." }, 400);
+        const subidas = await subirFotos(row.id, "sugestao", novas, por, Math.max(0, MAX_FOTOS_ITEM - ficam.length));
+        if (!s) { s = { id: uid("sg"), criadaEm: Date.now(), por, enviadaEm: null, escolhida: null }; p.sugestoes.push(s); }
+        Object.assign(s, { titulo, descricao, valor: round2(valor), itemId, fotos: [...ficam, ...subidas], editadaEm: Date.now(), editadaPor: por });
+        await salvarPedido(row, p);
+        if (saem.length) { try { await admin.storage.from(BUCKET).remove(saem.map((f: any) => f.path).filter(Boolean)); } catch (e) { console.error("fotos sugestão", e); } }
+        return json({ ok: true, sugestaoId: s.id });
+      }
+      if (op === "excluirSugestao") {
+        const s = p.sugestoes.find((x: any) => x.id === String(params.sugestaoId || ""));
+        if (!s) return json({ error: "Modelo não encontrado." }, 404);
+        if (s.enviadaEm) return json({ error: "Este modelo já foi enviado à cliente; não dá para excluir." }, 400);
+        p.sugestoes = p.sugestoes.filter((x: any) => x !== s);
+        await salvarPedido(row, p);
+        if ((s.fotos || []).length) { try { await admin.storage.from(BUCKET).remove(s.fotos.map((f: any) => f.path).filter(Boolean)); } catch (e) { console.error("fotos sugestão", e); } }
+        return json({ ok: true });
+      }
+      // enviarSugestoes: as escolhidas (ou todas as que ainda não foram)
+      const ids = Array.isArray(params.sugestaoIds) && params.sugestaoIds.length ? new Set(params.sugestaoIds.map(String)) : null;
+      const alvo = p.sugestoes.filter((x: any) => !x.enviadaEm && (!ids || ids.has(x.id)));
+      if (!alvo.length) return json({ error: "Nenhum modelo novo para enviar." }, 400);
+      const agora = Date.now();
+      for (const x of alvo) { x.enviadaEm = agora; x.enviadaPor = por; }
+      evento(p, "sugestoes", por, `${alvo.length} modelo(s) enviado(s) à cliente: ${alvo.map((x: any) => `${x.titulo} ${fmtMoney(x.valor)}`).join(" · ").slice(0, 400)}`);
+      await salvarPedido(row, p);
+      return json({ ok: true, enviadas: alvo.length });
     }
     if (op === "criarBalcao") { const r = await criarPedido(params, config, rcfg, "balcao", por, ip); return json({ ok: true, ...r }); }
     if (op === "calcularFrete") {

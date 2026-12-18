@@ -775,6 +775,7 @@ function renderPedido(){
       ${galeria(it.fotos)}
       ${ic2.entrada?`<div class="kv" style="margin-top:8px;"><span>Entrada</span><b>${fmtPeso(ic2.entrada.peso)} · ${escapeHtml(ic2.entrada.teor)}${ic2.entrada.teorObs?' ('+escapeHtml(ic2.entrada.teorObs)+')':''} · lacre <span style="color:var(--accent)">${escapeHtml(ic2.entrada.lacre)}</span>${ic2.entrada.observacoes?' · '+escapeHtml(ic2.entrada.observacoes):''}</b></div>${galeria(ic2.entrada.fotos)}`:''}
       ${ic2.saida?`<div class="kv"><span>Saída</span><b>${fmtPeso(ic2.saida.peso)}${ic2.saida.lacre?' · lacre '+escapeHtml(ic2.saida.lacre):''} · <span style="color:${Math.abs(dif)>0.05?'var(--wait)':'var(--ok)'}">diferença ${dif>=0?'+':''}${fmtPeso(dif,3)}</span>${ic2.saida.observacoes?' · '+escapeHtml(ic2.saida.observacoes):''}</b></div>${galeria(ic2.saida.fotos)}`:''}</div>`; }).join('')}</div>
+    ${sugestoesHtml(p, podeOrcar)}
     ${o ? `<div class="det-sec"><h4>${ic('dinheiro')} Orçamento</h4><div class="sub-box" style="margin-top:0;">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:6px;"><div><span class="valor-big">${tot?fmtMoney(tot.total):''}</span> <span class="muted">· ${o.prazoDias!=null&&o.prazoDias!==''?o.prazoDias+' dia(s) de prazo':'prazo a definir'} · válido até ${fmtDataISO(o.validadeAte)}${o.cotacaoOuroG?' · ouro '+fmtMoney(o.cotacaoOuroG)+'/g':''}</span></div>
         ${p.aceite?`<span class="badge st-aprovado">${ic('check',12)} Aceito ${fmtDataHora(p.aceite.em)} (${p.aceite.modo==='online'?'link':'presencial'}) · ${itensAprov(p).length}/${p.itens.length} peça(s)</span>`:(p.recusa?`<span class="badge st-recusado">Recusado ${fmtDataHora(p.recusa.em)}</span>`:'')}</div>
@@ -794,6 +795,7 @@ function renderPedido(){
   { const at = document.querySelector('#modalBox .etapas li.atual'); if(at) at.parentElement.scrollLeft = Math.max(0, at.offsetLeft - at.parentElement.clientWidth/2); }
   const on = (id, fn)=>{ const el=document.getElementById(id); if(el) el.addEventListener('click', fn); };
   on('mFechar', closeModal); on('mWa', ()=>formWhatsApp(tipoMsgPadrao(p))); on('mWaHist', ()=>formWhatsApp(tipoMsgPadrao(p))); on('mOrcar', formOrcar); on('mCheckin', formCheckin); on('mGerarOS', formGerarOS); on('mCheckout', formCheckout); on('mPostar', formPostar); on('mEntregar', formEntregar);
+  ligarSugestoes(p);
   on('mRecibo', ()=>imprimirRecibo(p)); on('mAnotar', formAnotar); on('mCancelar', formCancelar); on('mAceitePres', formAceitePresencial);
   on('mCopiarLink', async ()=>{ try{ await navigator.clipboard.writeText(linkCliente(p)); showToast('Link copiado.'); }catch(e){ prompt('Link do cliente:', linkCliente(p)); } });
   on('mAbrirOS', ()=>{ parent.postMessage({ type:'irParaModulo', alvo:'os', registroId: p.os.id }, '*'); });
@@ -815,6 +817,49 @@ function formWhatsApp(tipo){
   document.getElementById('wTexto').addEventListener('input', ev=>{ document.getElementById('wAbrir').href = waLink(p.cliente.telefone, ev.target.value); });
   document.getElementById('wCanc').onclick = ()=>{ document.getElementById('mForm').innerHTML=''; };
   document.getElementById('wEnviar').onclick = async ()=>{ if(!(await MarketingOff.permitir({ telefone:p.cliente.telefone, nome:p.cliente.nome }))) return; const b=document.getElementById('wEnviar'); b.disabled=true; try{ await acao('enviarWhatsApp', { id:p.id, tipo:document.getElementById('wTipo').value, texto:document.getElementById('wTexto').value }, 'Link do pedido enviado pelo número oficial.'); } catch(e){ showToast('Não enviou: '+e.message+' — use “Abrir no meu WhatsApp”.', 6000); } finally{ b.disabled=false; } };
+  rolarForm();
+}
+/* ---------- R-375: sugestões da loja (modelos com fotos e valor) ---------- */
+function sugestoesHtml(p, podeEditar){
+  const sg = Array.isArray(p.sugestoes) ? p.sugestoes : [];
+  if(!sg.length && !podeEditar) return '';
+  const naoEnv = sg.filter(s=>!s.enviadaEm).length;
+  const pecaDe = id=>{ const i=(p.itens||[]).findIndex(it=>it.id===id); return i<0 ? '' : `Peça ${i+1} · ${escapeHtml(p.itens[i].servicoNome||p.itens[i].servico||'')}`; };
+  return `<div class="det-sec" id="mSugSec"><h4>${ic('brilho')} Modelos para a cliente (${sg.length})</h4>
+    <div class="dica">Mande opções com fotos e valor. A cliente vê no link do pedido só os modelos <b>enviados</b>.</div>
+    ${sg.map(s=>`<div class="item-box" data-sg="${escapeHtml(s.id)}"><div class="item-head"><div>${escapeHtml(s.titulo)} · <b>${fmtMoney(s.valor)}</b>${s.enviadaEm?`<span class="badge st-aprovado">Enviado ${fmtDataHora(s.enviadaEm)}</span>`:'<span class="badge st-novo">Não enviado</span>'}${s.escolhida===true?'<span class="badge st-aprovado">Escolhido</span>':''}</div></div>
+      ${s.itemId&&pecaDe(s.itemId)?`<div class="dica">Para: ${pecaDe(s.itemId)}</div>`:''}${s.descricao?`<div class="item-desc">${escapeHtml(s.descricao)}</div>`:''}
+      ${galeria(s.fotos)}
+      ${podeEditar?`<div class="acoes"><button type="button" class="btn btn-ghost btn-sm" data-sg-ed="${escapeHtml(s.id)}">${ic('lapis',14)} Editar</button>${s.enviadaEm?'':`<button type="button" class="btn btn-wa btn-sm" data-sg-env="${escapeHtml(s.id)}">${ic('enviar',14)} Enviar à cliente</button><button type="button" class="btn btn-ghost btn-sm txt-perigo" data-sg-ex="${escapeHtml(s.id)}">${ic('lixeira',14)} Excluir</button>`}</div>`:''}</div>`).join('')}
+    ${podeEditar?`<div class="acoes"><button type="button" class="btn btn-ghost" id="mSugAdd">${ic('camera')} Adicionar modelo</button>${naoEnv>1?`<button type="button" class="btn btn-wa" id="mSugEnvTodos">${ic('enviar')} Enviar os ${naoEnv} à cliente</button>`:''}</div>`:''}</div>`;
+}
+function ligarSugestoes(p){
+  const sec = document.getElementById('mSugSec'); if(!sec) return;
+  const add = document.getElementById('mSugAdd'); if(add) add.onclick = ()=>formSugestao(null);
+  sec.querySelectorAll('[data-sg-ed]').forEach(b=>b.onclick = ()=>formSugestao((p.sugestoes||[]).find(s=>s.id===b.dataset.sgEd)||null));
+  sec.querySelectorAll('[data-sg-ex]').forEach(b=>b.onclick = ()=>{ if(!confirm('Excluir este modelo?')) return; acao('excluirSugestao', { id:p.id, sugestaoId:b.dataset.sgEx }, 'Modelo excluído.').catch(()=>{}); });
+  sec.querySelectorAll('[data-sg-env]').forEach(b=>b.onclick = ()=>{ b.disabled=true; acao('enviarSugestoes', { id:p.id, sugestaoIds:[b.dataset.sgEnv] }, 'Modelo enviado. A cliente vê no link do pedido.').catch(()=>{ b.disabled=false; }); });
+  const todos = document.getElementById('mSugEnvTodos'); if(todos) todos.onclick = ()=>{ todos.disabled=true; acao('enviarSugestoes', { id:p.id }, 'Modelos enviados. A cliente vê no link do pedido.').catch(()=>{ todos.disabled=false; }); };
+}
+function formSugestao(s){
+  const p = pedidoAberto; const ed = s || {}; const novas = []; const manter = new Set((ed.fotos||[]).map(f=>f.id));
+  document.getElementById('mForm').innerHTML = `<div class="sub-box form"><div class="section-label">${s?'Editar modelo':'Novo modelo para a cliente'}</div>
+    ${(p.itens||[]).length>1?`<label class="f" for="sgItem">Para qual peça</label><select class="inp" id="sgItem"><option value="">Pedido todo</option>${p.itens.map((it,i)=>`<option value="${escapeHtml(it.id)}" ${ed.itemId===it.id?'selected':''}>Peça ${i+1} · ${escapeHtml(it.servicoNome||it.servico||'')}</option>`).join('')}</select>`:''}
+    <div class="grid g3"><div style="grid-column:span 2;"><label class="f" for="sgTit">Nome do modelo</label><input class="inp" id="sgTit" maxlength="120" placeholder="Ex.: Anel solitário ouro 18k" value="${escapeHtml(ed.titulo||'')}"></div><div><label class="f" for="sgVal">Valor (R$)</label><input class="inp" id="sgVal" inputmode="decimal" placeholder="0,00" value="${ed.valor!=null?escapeHtml(String(ed.valor).replace('.',',')):''}"></div></div>
+    <label class="f" for="sgDesc">Descrição para a cliente <span class="muted">(opcional)</span></label><textarea class="inp" id="sgDesc" maxlength="600">${escapeHtml(ed.descricao||'')}</textarea>
+    ${(ed.fotos||[]).length?`<div class="dica">Fotos atuais (toque no X para tirar):</div><div class="fotos-prev" id="sgAtuais">${ed.fotos.filter(f=>f.url).map(f=>`<div class="ft" data-ft="${escapeHtml(f.id)}"><img src="${escapeHtml(f.url)}" alt="Foto do modelo"><button type="button" class="rm-foto" data-rmft="${escapeHtml(f.id)}" title="Tirar foto" aria-label="Tirar foto">${ic('x',14)}</button></div>`).join('')}</div>`:''}
+    <div class="fotos-prev" id="sgPrev"></div><label class="add-foto">${ic('camera')} Fotos do modelo (até 6)<input type="file" id="sgFotos" accept="image/*" multiple></label>
+    <div class="acoes"><button class="btn btn-accent" id="sgSalvar">${ic('salvar')} Salvar</button><button class="btn btn-ghost" id="sgCanc">Voltar</button></div></div>`;
+  ligarFotos(document.getElementById('sgFotos'), document.getElementById('sgPrev'), novas);
+  document.querySelectorAll('#sgAtuais [data-rmft]').forEach(b=>b.onclick = ()=>{ manter.delete(b.dataset.rmft); b.closest('.ft').remove(); });
+  document.getElementById('sgCanc').onclick = ()=>{ document.getElementById('mForm').innerHTML=''; };
+  document.getElementById('sgSalvar').onclick = async ()=>{
+    if(manter.size + novas.length > 6) return showToast('No máximo 6 fotos por modelo.');
+    const b=document.getElementById('sgSalvar'); b.disabled=true;
+    const itemEl = document.getElementById('sgItem');
+    try{ await acao('salvarSugestao', { id:p.id, sugestao:{ id:ed.id||'', itemId:itemEl?itemEl.value:'', titulo:document.getElementById('sgTit').value, valor:document.getElementById('sgVal').value, descricao:document.getElementById('sgDesc').value, manterFotos:[...manter], fotos:novas.map(f=>f.dataUrl) } }, 'Modelo salvo. Envie à cliente quando quiser.'); }
+    catch(e){ b.disabled=false; }
+  };
   rolarForm();
 }
 function formOrcar(){
