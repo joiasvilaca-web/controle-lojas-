@@ -804,3 +804,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 18/12: R-381 — termo de ouro e compra de ouro só nas lojas da pessoa; gasto de ouro não sobrescreve outro gasto; tokens do agendador de lembretes e do setup do assistente fora do código; 5 funções do Supabase trazidas para o repositório.
 - 18/12: R-382 — prévias da Vercel e teste.vilaca.app pedem login na Vercel; CSP de verdade nas telas internas da equipe; páginas de pagamento seguem só em observação por causa do antifraude.
 - 18/12: R-383 — estorno online sai do Caixa como cancelamento normal; botão de devoluções em destaque com balão; links do termo (30 dias) e do cashback (45 dias) vencem; voto de cores limitado; site-fundo desligado; CodeQL ligado.
+- 18/12: R-383 — saída no Caixa lançada nas 3 vendas da Promoção estornadas em 11/12 (EC86V, EC87V, EC88V; backup bkp_20261218_vendas_estorno_caixa).
