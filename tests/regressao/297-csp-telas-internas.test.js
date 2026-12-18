@@ -9,9 +9,15 @@ module.exports = { casos: [
   t.ok(geral && /object-src 'none'/.test(geral.value) && /base-uri 'self'/.test(geral.value) && /frame-ancestors 'self'/.test(geral.value) && !/script-src/.test(geral.value), 'site todo: object/base/frame travados, sem trava de script');
   const ro = doSrc('/(.*)').find(h => h.key === 'Content-Security-Policy-Report-Only');
   t.ok(ro && /k-analytix/.test(ro.value) && /clearsale/.test(ro.value) && /brasilapi/.test(ro.value), 'observação lista antifraude e BrasilAPI');
-  const r = hs.find(h => /^\/\(\|gestao\|\(/.test(h.source));
+  // 2 regras (a Vercel recusa alternativa vazia "(|...)" e grupo dentro de grupo): "/" e "/(gestao|x\.html|...)".
+  const raiz = hs.find(h => h.source === '/');
+  t.ok(!!raiz && raiz.headers.some(h => h.key === 'Content-Security-Policy' && /script-src 'self'/.test(h.value)), 'regra da raiz "/" existe com trava');
+  const r = hs.find(h => /^\/\(gestao\|/.test(h.source));
   t.ok(!!r, 'regra das telas internas existe');
-  const re = new RegExp('^' + r.source.replace(/\\\\/g, '\\') + '$');
+  t.ok(!/\(\|/.test(r.source) && !/\([^)]*\(/.test(r.source.slice(1)), 'sem alternativa vazia nem grupo dentro de grupo (Vercel recusa)');
+  t.ok(raiz.headers.find(h => h.key === 'Content-Security-Policy').value === r.headers.find(h => h.key === 'Content-Security-Policy').value, 'raiz e telas internas com a mesma regra');
+  const reI = new RegExp('^' + r.source.replace(/\\\\/g, '\\') + '$');
+  const re = { test: (p) => p === '/' || reI.test(p) };
   for (const p of ['/', '/gestao', '/vendas.html', '/painel-ordens.html', '/caixa.html', '/dp.html', '/meus-dados.html', '/index.html', '/reforma-admin.html']) t.ok(re.test(p), 'trava em ' + p);
   for (const p of ['/promo.html', '/loja.html', '/reforma.html', '/live.html', '/provador.html', '/cartao.html', '/home.html', '/promo', '/loja', '/cliente']) t.ok(!re.test(p), 'sem trava de script em ' + p);
   const c = r.headers.find(h => h.key === 'Content-Security-Policy').value;
