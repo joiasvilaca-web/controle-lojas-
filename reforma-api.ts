@@ -17,8 +17,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
  *     (entrada e saída), postagem com rastreio, envio de WhatsApp pela Evolution API
  *     (mesmos segredos do módulo Atendimento). Pedidos da v1 são convertidos ao abrir.
  *
- * Ops PÚBLICAS (reforma.html): publicInit, publicCriar, publicConsultar, publicAceitar
- * Ops INTERNAS (reforma-admin.html, `senha` = token de sessão): init, listar, obter, criarBalcao, salvarSugestao, excluirSugestao, enviarSugestoes (R-375),
+ * Ops PÚBLICAS (reforma.html): publicInit, publicCriar, publicConsultar, publicAceitar, publicMensagem (R-376)
+ * Ops INTERNAS (reforma-admin.html, `senha` = token de sessão): init, listar, obter, criarBalcao, salvarSugestao, excluirSugestao, enviarSugestoes (R-375), responder, marcarLido (R-376),
  *   orcar, calcularFrete, aceitePresencial, anotar, sugerirData, gerarOS, checkin, checkout,
  *   postar, entregar, cancelar, enviarWhatsApp, listarInstancias, preCalcular, buscarClientes, cadastrarCliente,
  *   enviarEstimativa, salvarEstimativa, listarEstimativas, obterEstimativa, registrarPesoReal, excluirEstimativa,
@@ -37,6 +37,8 @@ const BUCKET = "reforma-fotos";
 const MAX_ITENS = 10;
 const MAX_FOTOS_ITEM = 6;
 const MAX_SUGESTOES = 20;                      // R-375: modelos que a loja sugere num pedido
+const MAX_MSG_CHARS = 1000;                     // R-376: conversa no card
+const LIMITE_MSG_CLIENTE_24H = 30;
 const MAX_FOTO_BYTES = 3 * 1024 * 1024;
 const LIMITE_PEDIDOS_TEL_24H = 5;
 const LIMITE_PEDIDOS_IP_24H = 25;
@@ -209,6 +211,20 @@ async function assinarSugestoes(sugs: any[]) {
   return out;
 }
 
+/** R-376: conversa do card como a cliente vê (só o 1º nome de quem respondeu pela loja). */
+function conversaPublica(p: any) {
+  return (Array.isArray(p.conversa) ? p.conversa : []).map((m: any) => ({ id: m.id, de: m.de === "loja" ? "loja" : "cliente", nome: m.de === "loja" ? String(m.por || "").trim().split(/\s+/)[0] : "", texto: m.texto || "", em: m.em }));
+}
+function novaMensagem(p: any, de: "cliente" | "loja", por: string, textoIn: unknown) {
+  const texto = String(textoIn || "").replace(/\r/g, "").trim().slice(0, MAX_MSG_CHARS);
+  if (!texto) return null;
+  p.conversa = Array.isArray(p.conversa) ? p.conversa : [];
+  const m = { id: uid("msg"), de, por, texto, em: Date.now() };
+  p.conversa.push(m);
+  if (de === "cliente") p.msgNaoLidaLoja = true; else { p.msgNaoLidaLoja = false; p.lidoLojaEm = m.em; }
+  return m;
+}
+
 // ---------- modelo ----------
 async function getPedido(id: string) { const { data, error } = await admin.from("reforma_pedidos").select("*").eq("id", id).maybeSingle(); if (error) throw error; if (data) normalizar(data.payload); return data; }
 async function getPedidoPorToken(token: string) { const { data, error } = await admin.from("reforma_pedidos").select("*").eq("token", token).maybeSingle(); if (error) throw error; if (data) normalizar(data.payload); return data; }
@@ -278,6 +294,7 @@ async function visaoCliente(row: any, config: any, rcfg: any) {
     sugestoes: (await assinarSugestoes((p.sugestoes || []).filter((s: any) => s && s.enviadaEm))).map((s: any) => ({
       id: s.id, itemId: s.itemId || "", titulo: s.titulo || "", descricao: s.descricao || "", valor: Number(s.valor) || 0, enviadaEm: s.enviadaEm,
       fotos: (s.fotos || []).filter((f: any) => f.url).map((f: any) => ({ id: f.id, url: f.url })) })),
+    conversa: conversaPublica(p),
     orcamento: o ? { prazoDias: o.prazoDias, validadeAte: o.validadeAte, cotacaoOuroG: o.cotacaoOuroG || null, obsGeral: o.obsGeral || "", em: o.em,
       frete: { ida: o.frete?.ida || null, volta: o.frete?.volta || null, gratis: !!o.frete?.gratis, gratisAcima: o.frete?.gratisAcima ?? null, reembolsarIda: !!o.frete?.reembolsarIda } } : null,
     totais: o ? calcularTotais(p, p.status === STATUS.ORCADO ? (p.itens || []).filter((it: any) => it.orcamento && !it.orcamento.inviavel) : itensAprovados(p)) : null,
@@ -628,6 +645,18 @@ Deno.serve(async (req: Request) => {
       const row = await getPedidoPorToken(String(params.token || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
       return json({ ok: true, pedido: await visaoCliente(row, config, rcfg) });
     }
+    if (op === "publicMensagem") {   // R-376: a cliente escreve no card (não instantâneo; a loja vê ao abrir)
+      const row = await getPedidoPorToken(String(params.token || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
+      const p = row.payload;
+      if (p.status === STATUS.CANCELADO) return json({ error: "Este pedido foi cancelado. Fale com a loja pelo WhatsApp." }, 400);
+      const desde = Date.now() - 24 * 3600 * 1000;
+      if ((p.conversa || []).filter((m: any) => m.de === "cliente" && m.em > desde).length >= LIMITE_MSG_CLIENTE_24H) return json({ error: "Limite de mensagens por hoje. A loja vai responder; se for urgente, chame no WhatsApp." }, 429);
+      const m = novaMensagem(p, "cliente", "CLIENTE", params.texto);
+      if (!m) return json({ error: "Escreva a mensagem." }, 400);
+      p.lidoClienteEm = m.em;
+      await salvarPedido(row, p);
+      return json({ ok: true, conversa: conversaPublica(p) });
+    }
     if (op === "publicAceitar") {
       const row = await getPedidoPorToken(String(params.token || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
       const p = row.payload;
@@ -685,7 +714,7 @@ Deno.serve(async (req: Request) => {
         return { id: r.id, codigo: codigoDe(r.numero, p), status: orcamentoExpirado(p) ? "expirado" : r.status, lojaId: r.loja_id, criadoEm: p.criadoEm, cliente: p.cliente,
           tipo: ehFab(p) ? "fabricacao" : "servico", responsavel: p.responsavel?.nome || "", aguardaCiente: r.status === STATUS.APROVADO && !p.os, faltaEnvio: faltaEnvioCliente(p),
           resumo: (p.itens || []).map((it: any) => it.servicoNome || it.servico).join(", "), nItens: (p.itens || []).length, nAprovados: aprov.length, valor, validadeAte: p.orcamento?.validadeAte || null,
-          entrega: p.entrega?.modo, devolucao: p.devolucao?.modo, os: p.os ? { codigoVia: p.os.codigoVia, data: p.os.data } : null, origem: p.origem, rastreio: p.postagem?.rastreio || null };
+          entrega: p.entrega?.modo, devolucao: p.devolucao?.modo, os: p.os ? { codigoVia: p.os.codigoVia, data: p.os.data } : null, origem: p.origem, rastreio: p.postagem?.rastreio || null, msgNova: !!p.msgNaoLidaLoja };
       });
       return json({ ok: true, pedidos: lista });
     }
@@ -761,6 +790,23 @@ Deno.serve(async (req: Request) => {
       evento(p, "sugestoes", por, `${alvo.length} modelo(s) enviado(s) à cliente: ${alvo.map((x: any) => `${x.titulo} ${fmtMoney(x.valor)}`).join(" · ").slice(0, 400)}`);
       await salvarPedido(row, p);
       return json({ ok: true, enviadas: alvo.length });
+    }
+    // ---------- R-376: conversa no card ----------
+    if (op === "responder" || op === "marcarLido") {
+      const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
+      if (!podeVerLoja(row.loja_id)) return json({ error: "Pedido de outra loja." }, 403);
+      const p = row.payload;
+      if (op === "marcarLido") {
+        if (!p.msgNaoLidaLoja) return json({ ok: true });
+        p.msgNaoLidaLoja = false; p.lidoLojaEm = Date.now(); p.lidoLojaPor = por;
+        await salvarPedido(row, p);
+        return json({ ok: true });
+      }
+      if (p.status === STATUS.CANCELADO) return json({ error: "Pedido cancelado." }, 400);
+      const m = novaMensagem(p, "loja", por, params.texto);
+      if (!m) return json({ error: "Escreva a resposta." }, 400);
+      await salvarPedido(row, p);
+      return json({ ok: true, conversa: p.conversa });
     }
     if (op === "criarBalcao") { const r = await criarPedido(params, config, rcfg, "balcao", por, ip); return json({ ok: true, ...r }); }
     if (op === "calcularFrete") {

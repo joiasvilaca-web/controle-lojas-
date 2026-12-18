@@ -137,7 +137,11 @@ Deno.serve(async (req: Request) => {
         if (r.status === STATUS.APROVADO && !p.os) { if (pedeCienteAgora(p)) out[k].ciente++; else out[k].chegada++; }
         if (faltaEnvioCliente(p)) out[k].envio++;
       }
-      out.total = out.servico.novos + out.servico.ciente + out.servico.envio + out.fabricacao.novos + out.fabricacao.ciente + out.fabricacao.envio;
+      // R-376: pedidos com mensagem da cliente ainda não lida pela loja
+      const { data: comMsg } = await admin.from("reforma_pedidos").select("id,numero,loja_id,payload").eq("payload->>msgNaoLidaLoja", "true").limit(100);
+      out.mensagens = (comMsg || []).filter((x: any) => podeVerLoja(x.loja_id)).map((x: any) => { const p = x.payload || {}; const ult = (p.conversa || []).filter((m: any) => m.de === "cliente").slice(-1)[0];
+        return { id: x.id, codigo: codigoDe(x.numero, p), cliente: String(p.cliente?.nome || "").trim().split(/\s+/)[0], em: ult ? ult.em : null }; }).sort((a: any, b: any) => (a.em || 0) - (b.em || 0));
+      out.total = out.servico.novos + out.servico.ciente + out.servico.envio + out.fabricacao.novos + out.fabricacao.ciente + out.fabricacao.envio + out.mensagens.length;
       return json({ ok: true, ...out });
     }
     if (op === "abertosDoCliente") {   // v8 (R-186): orçamentos on line do cliente que está na loja (Pedido/Venda perguntam se vai converter)
