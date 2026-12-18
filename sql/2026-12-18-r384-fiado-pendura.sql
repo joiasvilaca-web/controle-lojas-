@@ -32,3 +32,6 @@ select 'fiado_cobranca', 'Cobrança de fiado (parcela)', 'No dia de cada parcela
   '["Maria","R$ 150,00","10/01/2027","Ela vence hoje."]'::jsonb, '["Nome do cliente","Valor da parcela","Data do vencimento","Situação (vence hoje / em atraso)"]'::jsonb,
   'NAO_ENVIADO', 15, '[{"type":"FOOTER","text":"Vilaça Joias"}]'::jsonb, false, now()
 where not exists (select 1 from meta_modelos where chave = 'fiado_cobranca');
+
+-- Agendamento diário (já criado em produção em 18/12): 10h07 de Brasília
+-- select cron.schedule('fiado-cobranca-diario','7 13 * * *', $$select net.http_post(url:='https://wxiokmqnjtgbejgoepch.supabase.co/functions/v1/fiado-cobranca', headers:=jsonb_build_object('Content-Type','application/json','x-cron-token',(select valor from public.atendimento_segredos where chave='MARKETING_CRON_TOKEN')), body:='{"op":"enviar"}'::jsonb, timeout_milliseconds:=60000)$$);
