@@ -2,7 +2,7 @@
 // Regra (Felipe): o cliente recebe mensagem no DIA do vencimento de cada parcela; se não pagar, depois de 2 dias passa a
 // receber todo dia a mesma mensagem, até pagar. Pagamento é lançado em Cadastro › Clientes › Fiado (valorPago do débito).
 // Só envia com o modelo "fiado_cobranca" APROVADO pela Meta (tela Modelos WhatsApp). Exceção (10) do AGENTS.md.
-// Ops: enviar {} (cron, x-cron-token) | criar_modelo {} (cron token: manda o modelo à Meta) | status {} (cron token: o que sairia hoje, sem enviar).
+// Ops: cartao {t} (público, link assinado do cliente → fiado.html) | enviar {} (cron, x-cron-token) | criar_modelo {} (cron token: manda o modelo à Meta) | status {} (cron token: o que sairia hoje, sem enviar).
 import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-token", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -10,6 +10,8 @@ const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: 
 const G = "https://graph.facebook.com/v21.0";
 const CHAVE = "fiado_cobranca";
 const TIPO = "fiado_cobranca";
+const LINK_DIAS = 45;   // o link do cartão vale 45 dias; cada aviso manda um novo
+const BASE_CARTAO = "https://vilaca.app/fiado.html?t=";
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const brl = (n: number) => "R$ " + r2(n).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -25,6 +27,45 @@ function normalizaTelefone(t: string): string | null {
   if (d.length !== 11) return null;
   if (Number(d.slice(0, 2)) < 11 || d[2] !== "9") return null;
   return "55" + d;
+}
+function somaDias(iso: string, n: number) { const [y, m, d] = iso.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); }
+async function hmac(dado: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("fiado-cartao|" + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(dado)));
+  return Array.from(sig).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+}
+const tokenDe = async (id: string) => { const exp = somaDias(hoje(), LINK_DIAS).replace(/-/g, ""); return id + "." + exp + "." + (await hmac(id + "|" + exp)); };
+async function idDoToken(t: string): Promise<string | null> {
+  const [id, exp, sig] = String(t || "").split(".");
+  if (!id || !/^pd_[A-Za-z0-9]{4,40}$/.test(id) || !/^\d{8}$/.test(exp || "") || exp < hoje().replace(/-/g, "")) return null;
+  const ok = await hmac(id + "|" + exp);
+  if (!sig || sig.length !== ok.length) return null;
+  let d = 0; for (let k = 0; k < ok.length; k++) d |= sig.charCodeAt(k) ^ ok.charCodeAt(k);
+  return d === 0 ? id : null;
+}
+/** Cartão do cliente (fiado.html): compra, total, parcelas pagas e que faltam. Público, só com o link assinado. */
+async function cartao(t: string) {
+  const id = await idDoToken(t);
+  if (!id) return { ok: false };
+  const { data: pd } = await admin.from("fiado_penduras").select("*").eq("id", id).maybeSingle();
+  if (!pd || pd.status === "cancelada") return { ok: false };
+  const dd = await debitoDe(pd);
+  const dia = hoje();
+  const valor = r2(pd.valor);
+  const aberto = pd.status === "quitada" ? 0 : Math.min(valor, dd && dd.debito ? Math.max(0, r2((Number(dd.debito.valor) || 0) - (Number(dd.debito.valorPago) || 0))) : 0);
+  let resto = r2(valor - aberto);
+  const parcelas = (Array.isArray(pd.parcelas) ? pd.parcelas : []).map((p: any) => {
+    const v = r2(p.valor), ve = String(p.vence), pago = Math.min(v, resto); resto = r2(resto - pago);
+    const situacao = pago >= v - 0.009 ? "paga" : pago > 0.009 ? "parcial" : ve < dia ? "atraso" : ve === dia ? "hoje" : "aberta";
+    return { n: p.n, valor: v, vence: ve, pago: r2(pago), situacao, atrasada: ve < dia, hoje: ve === dia };
+  });
+  const t2 = pd.via_tipo === "pedido" ? "ordens_servico" : "vendas_pdv";
+  const { data: via } = await admin.from(t2).select("payload").eq("id", pd.via_id).maybeSingle();
+  const vp = (via && via.payload) || {};
+  let loja = "";
+  try { const { data: cf } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const l = ((cf && cf.payload && cf.payload.lojas) || []).find((x: any) => x && x.id === pd.loja_id); loja = l ? String(l.nomePublico || l.nomeFantasia || l.nome || "") : ""; } catch (_) {}
+  return { ok: true, nome: primeiroNome(pd.cliente_nome || ""), via: pd.via_codigo || "", loja, dataCompra: String(vp.data || pd.criado_em || "").slice(0, 10),
+    totalVenda: r2(vp.valorTotal || valor), valor, pago: r2(valor - aberto), falta: r2(aberto), quitada: aberto <= 0.009, forma: pd.forma_prevista || "", parcelas };
 }
 /** Mesma conta do db-gateway (situacaoPendura): o pago do débito quita as parcelas em ordem. */
 function situacao(pd: any, debito: any, dia: string) {
@@ -57,13 +98,14 @@ async function viaCancelada(pd: any): Promise<boolean> {
   const p = data.payload || {};
   return p.cancelada === true || /cancel/i.test(String(p.status || ""));
 }
-async function enviaMensagem(modelo: string, numero: string, vars: string[]) {
+async function enviaMensagem(modelo: string, numero: string, vars: string[], token?: string) {
   const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), pid = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
   if (!tk || !pid) return { ok: false, erro: "API oficial sem token/ID", parar: true };
   try {
     const r = await fetch(`${G}/${pid}/messages`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000),
       body: JSON.stringify({ messaging_product: "whatsapp", to: numero, type: "template", template: { name: modelo, language: { code: "pt_BR" }, components: [
-        { type: "body", parameters: vars.map((x) => ({ type: "text", text: x })) }] } }) });
+        { type: "body", parameters: vars.map((x) => ({ type: "text", text: x })) },
+        ...(token ? [{ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: token }] }] : [])] } }) });
     const j: any = await r.json().catch(() => ({}));
     const ok = r.ok && !!(j && j.messages && j.messages[0]);
     const e = j && j.error;
@@ -97,7 +139,10 @@ async function criarModelo() {
   const ja = await metaStatus(m.nome_template);
   if (ja && ja.status !== "NAO_EXISTE") { await sincronizaLinha(); return { ok: true, jaExistia: true, meta: ja }; }
   const components: any[] = [{ type: "BODY", text: m.corpo, example: { body_text: [m.exemplos] } }];
-  for (const c of Array.isArray(m.extras) ? m.extras : []) if (c && c.type === "FOOTER") components.push({ type: "FOOTER", text: c.text });
+  for (const c of Array.isArray(m.extras) ? m.extras : []) {
+    if (c && c.type === "FOOTER") components.push({ type: "FOOTER", text: c.text });
+    if (c && c.type === "BUTTONS") components.push({ type: "BUTTONS", buttons: (c.buttons || []).map((b: any) => ({ type: b.type, text: b.text, url: b.url, example: [String(b.example || b.url).replace(/\{\{\s*1\s*\}\}/, "exemplo")] })) });
+  }
   const r = await fetch(`${G}/${waba}/message_templates`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: m.nome_template, language: "pt_BR", category: "UTILITY", components }), signal: AbortSignal.timeout(25000) });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok || !j.id) { const e = j && j.error; return { ok: false, erro: "A Meta recusou: " + String((e && (e.error_user_msg || e.error_user_title || e.message)) || r.status).slice(0, 400) }; }
@@ -130,7 +175,7 @@ async function fila(dia: string, gravar: boolean) {
 }
 async function enviar() {
   await sincronizaLinha();   // aprovação da Meta chega aqui sozinha
-  const { data: ml } = await admin.from("meta_modelos").select("status,nome_template,categoria").eq("chave", CHAVE).maybeSingle();
+  const { data: ml } = await admin.from("meta_modelos").select("status,nome_template,categoria,botao_dinamico").eq("chave", CHAVE).maybeSingle();
   const dia = hoje();
   if (!ml || ml.status !== "APPROVED") {
     const f = await fila(dia, true);   // mesmo sem modelo aprovado, fecha as quitadas/canceladas
@@ -145,7 +190,7 @@ async function enviar() {
     if (jaEnv && jaEnv.length) { ja++; continue; }
     const numero = normalizaTelefone(x.pd.telefone || (x.cli.payload && x.cli.payload.telefone));
     if (!numero) { semFone++; continue; }
-    const r: any = await enviaMensagem(ml.nome_template, numero, [primeiroNome(x.pd.cliente_nome || x.cli.payload.nome) || "cliente", brl(x.valor), fmtData(x.vence), x.texto]);
+    const r: any = await enviaMensagem(ml.nome_template, numero, [primeiroNome(x.pd.cliente_nome || x.cli.payload.nome) || "cliente", brl(x.valor), fmtData(x.vence), x.texto], ml.botao_dinamico ? await tokenDe(x.pd.id) : undefined);
     if (r.ok) {
       enviados++;
       try { await admin.from("disparo_envios").insert({ fone8: fone8(numero), telefone: numero, loja_id: x.pd.loja_id || null, vendedora: x.pd.vendedora || null, tipo: TIPO, registro_id: reg, origem: "cloud_api", modelo: ml.nome_template, categoria: ml.categoria || "UTILITY" }); } catch (_) {}
@@ -161,6 +206,7 @@ Deno.serve(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const op = String(body.op || "");
+    if (op === "cartao") return json(await cartao(String(body.t || "")));
     const { data: sg } = await admin.from("atendimento_segredos").select("valor").eq("chave", "MARKETING_CRON_TOKEN").maybeSingle();
     if (!sg || !sg.valor || req.headers.get("x-cron-token") !== sg.valor) return json({ error: "não autorizado" }, 401);
     if (op === "enviar") return json(await enviar());

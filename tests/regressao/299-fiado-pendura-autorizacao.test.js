@@ -41,4 +41,11 @@ module.exports = { casos: [
   t.ok(/\(12\) Cobrança de fiado\/pendura/.test(ler('AGENTS.md')), 'exceção registrada no AGENTS.md');
   t.ok(/m\.status !== "NAO_ENVIADO"/.test(ler('modelos-api.ts')) && /NAO_ENVIADO:\[/.test(ler('modelos-whatsapp.html')), 'modelo novo pode ser enviado à Meta pela tela');
 }},
+{ nome: 'R-384 cartão do cliente: link assinado com validade; total, parcelas pagas e que faltam', bug: '—', rodar: async ({ t, ler }) => {
+  const c = ler('fiado-cobranca.ts'), h = ler('fiado.html');
+  t.ok(/if \(op === "cartao"\) return json\(await cartao\(String\(body\.t \|\| ""\)\)\);/.test(c) && /exp < hoje\(\)\.replace\(\/-\/g, ""\)\) return null;/.test(c), 'link assinado e que vence');
+  t.ok(/const situacao = pago >= v - 0\.009 \? "paga"/.test(c), 'parcela paga marcada pelo que foi recebido');
+  t.ok(/ml\.botao_dinamico \? await tokenDe\(x\.pd\.id\)/.test(c), 'mensagem leva o link no botão');
+  t.ok(/Valor total da compra/.test(h) && /Suas <em>parcelas<\/em>/.test(h) && /paga:'Paga'/.test(h), 'cartão mostra total e parcelas');
+}},
 ] };
