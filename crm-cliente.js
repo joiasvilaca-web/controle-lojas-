@@ -108,7 +108,7 @@
   function generoItens(itens){
     var f = 0, m = 0;
     (itens || []).forEach(function(it){ var n = String(it.produto || '').toUpperCase(); var g = (it.genero || '').toUpperCase();
-      if(g === 'F' || /FEMININ|MULHER|\bMAE\b/.test(n)) f++; else if(g === 'M' || /MASCULIN|HOMEM/.test(n)) m++; });
+      if(g === 'M' || (!g && /MASCULIN|HOMEM/.test(n))) m++; else f++; });
     return m > f ? 'M' : 'F';
   }
   function ehAnel(it){ return it && it.produto && /ANEL|ALIAN[CÇ]A/i.test(String(it.produto) + ' ' + String(it.categoria || '')); }
@@ -211,7 +211,7 @@
         function pessoa(nome, para){ var x = achar(nome, para); if(!x){ x = { id: 'pr_' + agora.toString(36) + Math.random().toString(36).slice(2, 6), paraQuem: para || '', nome: String(nome || '').trim(), aro: '', datas: [], historicoAro: [] }; lista.push(x); } if(para && !x.paraQuem) x.paraQuem = para; return x; }
         if(p && p.modo === 'presente'){
           var x = pessoa(p.nome, p.paraQuem);
-          if(p.ocasiao){ var dt = (x.datas || []).find(function(q){ return q.ocasiao === p.ocasiao; }); var nv = { ocasiao: p.ocasiao, data: p.data || '', lembrar: !!p.lembrar, antecedenciaDias: 14, origemVia: (origem && (origem.codigoVia || origem.id)) || '' }; if(dt) Object.assign(dt, nv); else (x.datas = x.datas || []).push(nv); }
+          if(p.ocasiao){ var dt = (x.datas || []).find(function(q){ return q.ocasiao === p.ocasiao; }); var nv = { ocasiao: p.ocasiao, data: p.data || '', lembrar: !!p.lembrar, antecedenciaDias: 14, registradoEm: new Date().toISOString().slice(0, 10), origemVia: (origem && (origem.codigoVia || origem.id)) || '' }; if(dt) Object.assign(dt, nv); else (x.datas = x.datas || []).push(nv); }
           x.atualizadoEm = agora;
         }
         med.forEach(function(m){ var x = pessoa(m.nome, m.quem); var a = String(dig(m.aro)); if(x.aro && x.aro !== a){ (x.historicoAro = x.historicoAro || []).push({ aro: x.aro, ate: agora }); } x.aro = a; x.atualizadoEm = agora; });

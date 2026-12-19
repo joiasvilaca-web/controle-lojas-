@@ -36,6 +36,16 @@
   .prev{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:pre-wrap;font-size:13px;line-height:1.5;margin-top:8px;}
   .aviso{border-radius:8px;padding:9px 12px;font-size:13px;margin:8px 0;background:var(--wait-soft);color:var(--ink);border:1px solid var(--line);}
   .aviso.err{background:var(--danger-soft);}
+  /* 19/12 (Felipe): cada modelo é uma LINHA que abre para ver mensagem + card */
+  details.mod-linha{padding:0;} details.mod-linha > summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start;}
+  details.mod-linha > summary::-webkit-details-marker{display:none;}
+  details.mod-linha > summary::before{content:'▸';margin-right:8px;color:var(--ink-faint);transition:transform .15s;} details.mod-linha[open] > summary::before{transform:rotate(90deg);display:inline-block;}
+  details.mod-linha > summary .mod-t{flex:1 1 320px;min-width:0;} details.mod-linha > summary .mod-t h3{display:inline;margin:0;font-size:16px;}
+  .mod-quando{display:block;margin-top:3px;font-size:12.5px;color:var(--ink-faint);max-width:680px;padding-left:18px;} .mod-quando b{color:var(--ink-soft);}
+  .mod-corpo{padding:0 16px 16px;border-top:1px solid var(--line);}
+  .zap{max-width:360px;margin:10px 0;border-radius:12px;background:#fff;border:1px solid var(--line);box-shadow:0 1px 2px rgba(0,0,0,.06);overflow:hidden;font-size:13.5px;line-height:1.45;}
+  .zap .zt{padding:10px 12px 6px;white-space:pre-wrap;} .zap .zf{padding:0 12px 8px;font-size:11.5px;color:var(--ink-faint);}
+  .zap .zb{display:block;text-align:center;padding:9px 12px;border-top:1px solid var(--line);color:#0a7cff;font-weight:600;font-size:13.5px;}
   .grid{display:grid;gap:12px 14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));}
   .kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;}
   .kpi small{display:block;color:var(--ink-faint);font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px;}
@@ -99,7 +109,30 @@ const SUG_NOTA = { orcamento:'Mensagem curta de atualização (pede categoria Ut
 function previa(corpo, exemplos){ return String(corpo||'').replace(/\{\{\s*(\d+)\s*\}\}/g,(_m,n)=> (exemplos && exemplos[Number(n)-1]) || '…'); }
 
 /* ───────── Aba Modelos ───────── */
+/* 19/12: "quando esta mensagem sai" — o que dispara cada linha */
+const QUANDO = {
+  via:'Quando a venda ou o pedido (APROVADO) é salvo com telefone: manda a via da compra ao cliente, com o link para acompanhar.',
+  orcamento:'Quando o orçamento é salvo ou muda de situação (todos os status): avisa o cliente com o link de itens, valores e fotos.',
+  aniversario:'No dia do aniversário do cliente (9h): parabéns da loja. Só sai para quem tem celular e não está em MARKETING OFF.',
+  posvenda:'Depois da compra: N dias após a venda, ou no dia em que o pedido fica ENTREGUE. Traz garantia e o botão de avaliação no Google.',
+  campanha:'Só quando alguém monta e dispara uma campanha na tela de Marketing (nunca sozinho).',
+  chamar_cliente:'Só quando a vendedora toca em Chamar cliente (ação humana).',
+  os_pronto:'Pedido PRONTO com pagamento em aberto (robô), ou pelo botão quando já está quitado.',
+  cashback_aviso:'Automático, todo dia: 15 dias antes de o cashback do cliente vencer. Traz o valor que vence, o saldo e o botão com o cartão.',
+  fiado_cobranca:'Automático, todo dia: no dia do vencimento de cada parcela do fiado liberado e, se não pagar, todo dia a partir de 2 dias de atraso.',
+  fiado_liberacao:'Quando a vendedora pede liberação de fiado: vai só para o aprovador que ela escolheu (diretoria ou gerente).',
+  termo_ouro:'Quando o termo de compra de ouro é enviado ao cliente para ele conferir e confirmar.',
+  terc_link:'Quando a loja gera o link de retirada por terceiro e envia ao cliente.',
+  presente_lembrete:'Automático, todo dia: 14 dias antes da data de um presente (aniversário, Natal, Dia das Mães…). Só vai a quem comprou e a vendedora marcou “quer ser lembrado: Sim”. Traz o card com o aro registrado.'
+};
+function cardZap(m){
+  const ex = Array.isArray(m.extras) ? m.extras : [];
+  const foot = ex.find(e=>e && e.type==='FOOTER'), btn = ex.find(e=>e && e.type==='BUTTONS');
+  const bts = btn && Array.isArray(btn.buttons) ? btn.buttons : [];
+  return `<div class="small muted" style="margin-top:10px;">Como o cliente vê (mensagem + card)</div><div class="zap"><div class="zt" data-zap="${esc(m.chave)}">${esc(previa(m.corpo, m.exemplos))}</div>${foot?`<div class="zf">${esc(foot.text||'')}</div>`:''}${bts.map(b=>`<span class="zb">${esc(b.text||'Abrir')}</span>`).join('')}</div>`;
+}
 function desenharModelos(){
+  const abertos = new Set(Array.from(document.querySelectorAll('#abaModelos details[open]')).map(d=>d.dataset.chave));
   const box = $('abaModelos');
   if(!modelos.length){ box.innerHTML = '<div class="card muted">Nenhum modelo cadastrado.</div>'; return; }
   box.innerHTML = modelos.map(m=>{
@@ -114,9 +147,11 @@ function desenharModelos(){
         <div class="acoes" style="margin-top:8px;"><button class="btn btn-sm" data-cancelar="${esc(m.chave)}" type="button">${rej?'Descartar':'Cancelar esta versão'}</button>
         <span class="small muted">${rej?'Ajuste o texto abaixo e envie de novo.':'O modelo atual continua sendo usado até a Meta aprovar.'}</span></div></div>`;
     }
-    return `<div class="card" data-chave="${esc(m.chave)}">
-      <div class="mod-head"><div><h3>${esc(m.local_nome)}</h3><p>${esc(m.descricao||'')}</p></div>
-        <div class="acoes">${seloCat(m.categoria)} ${seloSt(m.status)} <span class="selo cinza" title="Nome do modelo na Meta">${esc(m.nome_template)}</span></div></div>
+    return `<details class="card mod-linha" data-chave="${esc(m.chave)}"${abertos.has(m.chave)?' open':''}>
+      <summary><div class="mod-t"><h3>${esc(m.local_nome)}</h3><span class="mod-quando"><b>Quando sai:</b> ${esc(QUANDO[m.chave]||m.descricao||'—')}</span></div>
+        <div class="acoes">${seloCat(m.categoria)} ${seloSt(m.status)} <span class="selo cinza" title="Nome do modelo na Meta">${esc(m.nome_template)}</span></div></summary>
+      <div class="mod-corpo">
+      ${cardZap(m)}
       ${rasc}
       <div class="small muted">Texto ativo agora${tarifa?` · custa cerca de ${brl4(tarifa.valor_brl)} por mensagem`:''}</div>
       <textarea class="txt" data-txt="${esc(m.chave)}" ${m.categoria==='AUTHENTICATION'?'readonly title="Texto padrão da Meta para códigos de acesso (não editável)"':''} ${emAnalise&&m.rascunho_status==='PENDING'?'disabled':''}>${esc(m.corpo||'')}</textarea>
@@ -127,9 +162,9 @@ function desenharModelos(){
         <button class="btn" data-reset="${esc(m.chave)}" type="button">Desfazer edição</button>
         ${SUGESTOES[m.chave] && String(m.corpo||'').trim()!==SUGESTOES[m.chave].trim() && String(m.rascunho_corpo||'').trim()!==SUGESTOES[m.chave].trim() ? `<button class="btn" data-sugestao="${esc(m.chave)}" type="button" title="${esc(SUG_NOTA[m.chave]||'')}">Usar o texto sugerido</button>` : ''}</div>
       ${SUGESTOES[m.chave] && String(m.corpo||'').trim()!==SUGESTOES[m.chave].trim() && String(m.rascunho_corpo||'').trim()!==SUGESTOES[m.chave].trim() ? `<div class="small muted" style="margin-top:6px;">Sugestão pronta: ${esc(SUG_NOTA[m.chave]||'')} Toque em “Usar o texto sugerido”, confira a prévia e envie para a Meta.</div>` : ''}
-    </div>`;
+    </div></details>`;
   }).join('');
-  box.querySelectorAll('textarea[data-txt]').forEach(t=> t.addEventListener('input', ()=>{ const m = modelos.find(x=>x.chave===t.dataset.txt); box.querySelector(`[data-prev="${t.dataset.txt}"]`).textContent = previa(t.value, m && m.exemplos); }));
+  box.querySelectorAll('textarea[data-txt]').forEach(t=> t.addEventListener('input', ()=>{ const m = modelos.find(x=>x.chave===t.dataset.txt); box.querySelector(`[data-prev="${t.dataset.txt}"]`).textContent = previa(t.value, m && m.exemplos); const z = box.querySelector(`[data-zap="${t.dataset.txt}"]`); if(z) z.textContent = previa(t.value, m && m.exemplos); }));
   box.querySelectorAll('[data-sugestao]').forEach(b=> b.addEventListener('click', ()=>{ const t = box.querySelector(`textarea[data-txt="${b.dataset.sugestao}"]`); if(!t || t.disabled) return; t.value = SUGESTOES[b.dataset.sugestao]; t.dispatchEvent(new Event('input')); t.scrollIntoView({ behavior:'smooth', block:'center' }); showToast('Texto sugerido colocado. Confira a prévia e toque em “Enviar para aprovação da Meta”.'); }));
   box.querySelectorAll('[data-reset]').forEach(b=> b.addEventListener('click', ()=>{ const m = modelos.find(x=>x.chave===b.dataset.reset); const t = box.querySelector(`textarea[data-txt="${b.dataset.reset}"]`); t.value = m.corpo||''; t.dispatchEvent(new Event('input')); }));
   box.querySelectorAll('[data-enviar]').forEach(b=> b.addEventListener('click', async ()=>{

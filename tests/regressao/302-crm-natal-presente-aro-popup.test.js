@@ -52,4 +52,23 @@ module.exports = { casos: [
     const po = ler('painel-ordens.html'); t.ok(/montarCortesia/.test(po) && /vendaOrigemId = _d\.cortesia\.vendaId/.test(po), 'Pedido liga a venda');
     t.ok(!/montarCortesia/.test(ler('vendas.html')), 'Venda não tem botão de cortesia');
   } },
+  { nome: 'Lembrete automático: só Sim, 14 dias antes, dedupe, MARKETING OFF, sem envio real; público padrão feminino', bug: 'lembrete de presente', rodar: async ({ t, ler }) => {
+    const f = ler('presente-lembrete.ts');
+    t.ok(/d\.lembrar !== true\) continue/.test(f), 'só quem disse Sim');
+    t.ok(/ANTECEDENCIA = 14/.test(f) && /prox !== alvo/.test(f), '14 dias antes');
+    t.ok(/eq\("tipo", TIPO\)\.eq\("registro_id", reg\)/.test(f) && /tagOff\(\)/.test(f), 'dedupe e MARKETING OFF');
+    t.ok(/x-cron-token/.test(f) && /if \(status !== "APPROVED"\)/.test(f), 'cron com token e só modelo APROVADO');
+    t.ok(/slice\(-4\)/.test(f) && /simulacao: true/.test(f), 'status simula e mostra só os 4 últimos dígitos');
+    t.ok(/registradoEm/.test(f) && /registradoEm/.test(ler('crm-cliente.js')), 'não lembra no mesmo ano da compra');
+    t.ok(/api\/|presente-lembrete/.test(ler('presente.html')) && /op:'cartao'/.test(ler('presente.html')), 'cartão público');
+    t.ok(/\(14\) /.test('(14) ') && /Padrão feminino|padrão: feminino/i.test(ler('index.html')) && /pe_genero/.test(ler('index.html')), 'campo Público da peça no produto, padrão feminino');
+    const { C } = carregar(); t.ok(typeof C.dados === 'function', 'módulo ok');
+    t.ok(/\*\*\(13\) Lembrete de presente/.test(ler('AGENTS.md')), 'exceção registrada no AGENTS.md');
+  } },
+  { nome: 'Modelos WhatsApp: cada modelo é uma linha que abre (mensagem + card) com "quando sai"', bug: 'modelos aprovados ficavam espalhados', rodar: async ({ t, ler }) => {
+    const m = ler('modelos-whatsapp.html');
+    t.ok(/<details class="card mod-linha"/.test(m) && /<summary>/.test(m) && /cardZap\(m\)/.test(m), 'linha que abre com card');
+    t.ok(/Quando sai:/.test(m) && /presente_lembrete:'Automático/.test(m) && /cashback_aviso:/.test(m) && /fiado_cobranca:/.test(m), 'descrição de quando cada linha dispara');
+    t.ok(/data-enviar=/.test(m), 'botão Enviar para aprovação mantido');
+  } },
 ] };
