@@ -49,6 +49,8 @@
   a.btn{color:inherit;}
 
   /* selos de status */
+  .pm-dev-destaque{background:#b42318 !important;color:#fff !important;border-color:#b42318 !important;font-weight:700;box-shadow:0 0 0 3px rgba(180,35,24,.18);}   /* R-383: devoluções em destaque */
+  .aviso-lin.pm-dev-destaque b{background:#fff;color:#b42318;border-radius:999px;padding:0 8px;}
   .badge{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap;line-height:1.5;vertical-align:middle;}
   .st-novo{background:var(--wait-soft);color:var(--wait);} .st-orcado{background:var(--t-info-soft);color:var(--info);} .st-aprovado{background:var(--ok-soft);color:var(--ok);}
   .st-recusado,.st-cancelado,.st-expirado{background:var(--danger-soft);color:var(--danger);}
@@ -1533,12 +1535,14 @@ async function carregarAvisoPromo(box){
     const r = await pmApi('admPedidos'); const todos = r.pedidos||[]; const ativa = (PM.promos||[]).find(p=>p.ativa);
     const m = pmMetricas(todos, ativa||null, 'tudo'); const f = m.fila;
     const lin = (col, n, txt)=>`<button type="button" class="aviso-lin ${n?'tem':''}" data-pm-go="${col}"><span>${txt}</span><b>${n}</b></button>`;
+    const nDev = todos.filter(pmDevAberta).length;   // R-383: todas as promoções, não só a que está no ar
+    const devBtn = nDev ? `<button type="button" class="aviso-lin tem pm-dev-destaque" data-pm-go="devolucao"><span>↩ Devoluções para resolver</span><b>${nDev}</b></button>` : '';
     const info = ativa ? `<b>${escapeHtml(ativa.titulo||'Promoção')}</b> no ar<br>${m.pecasPagas} de ${Number(ativa.quantidade_total)||0} vendidas · restam ${Math.max(0,(Number(ativa.quantidade_total)||0)-m.pecasSeguras)}<br>${pmMoeda(m.receita)} · conversão ${m.L.length ? Math.round(m.pagos.length/m.L.length*100) : 0}%` : 'Nenhuma promoção no ar.';
     const col = document.createElement('div'); col.className = 'aviso-col';
-    col.innerHTML = `<h3>Promoção</h3><div class="aviso-info">${info}</div>${lin('aguardando', f.aguardando||0, 'Aguardando pagamento')}${lin('nota', f.nota||0, 'Falta nota fiscal (financeiro)')}${lin('etiqueta', f.etiqueta||0, 'Falta etiqueta / separar')}${lin('postar', f.postar||0, 'Falta postar / entregar')}<button type="button" class="aviso-lin" data-pm-go="__painel"><span>📊 Ver painel de métricas</span><b>›</b></button>`;
+    col.innerHTML = `<h3>Promoção</h3><div class="aviso-info">${info}</div>${devBtn}${lin('aguardando', f.aguardando||0, 'Aguardando pagamento')}${lin('nota', f.nota||0, 'Falta nota fiscal (financeiro)')}${lin('etiqueta', f.etiqueta||0, 'Falta etiqueta / separar')}${lin('postar', f.postar||0, 'Falta postar / entregar')}<button type="button" class="aviso-lin" data-pm-go="__painel"><span>📊 Ver painel de métricas</span><b>›</b></button>`;
     box.appendChild(col);
     col.querySelectorAll('[data-pm-go]').forEach(b=>b.addEventListener('click', ()=>{ const k = b.dataset.pmGo; if(k==='__painel') pmIr('painel'); else pmIr('pedidos', k); }));
-    definirBalao('promo', (f.nota||0) + (f.etiqueta||0) + (f.postar||0));   // R-342: balão da aba Pedidos
+    definirBalao('promo', (f.nota||0) + (f.etiqueta||0) + (f.postar||0) + nDev);   // R-342: balão da aba Pedidos (R-383: + devoluções abertas)
   }catch(e){ /* sem acesso ou sem rede: a coluna simplesmente não aparece */ }
 }
 document.getElementById('fbReceber').addEventListener('change', ()=>{ document.getElementById('fbEndereco').classList.toggle('hide', document.getElementById('fbReceber').value!=='correios'); });
@@ -2413,13 +2417,17 @@ function pmFormulario(p){
 }
 let pmVerExp=false;
 /* R-241: pedidos em colunas por etapa (recolhidas, abrem ao clicar), progresso ① Nota ② Etiqueta ③ Postado e card verde quando tudo feito */
+// R-383: devolução aberta (cliente pediu e o dinheiro ainda não voltou) ganha coluna própria, em destaque, com balão
+const PM_DEV_ABERTA = ['solicitada','postada','recebida','conferida','pendencia'];
+const pmDevAberta = p=> !!(p && p.devolucao && PM_DEV_ABERTA.includes(p.devolucao.status));
 const PM_COLS = [
+  { k:'devolucao', t:'↩ Devoluções', d:'cliente pediu devolução — receber a peça, conferir e devolver o dinheiro', f:p=>pmDevAberta(p), tarefa:true, destaque:true },
   { k:'aguardando', t:'Aguardando pagamento', d:'cliente ainda não pagou', f:p=>['reservado','aguardando_pagamento'].includes(p.status), tarefa:false },
   { k:'nota', t:'① Nota fiscal', d:'pago — informar nº da nota', f:p=>p.status==='pago', tarefa:true },
   { k:'etiqueta', t:'② Etiqueta / separar', d:'gerar etiqueta (Correios) ou separar (retirada)', f:p=>p.status==='conferido', tarefa:true },
   { k:'postar', t:'③ Postar / entregar', d:'etiqueta pronta — levar aos Correios ou entregar', f:p=>p.status==='separado', tarefa:true },
   { k:'enviado', t:'Enviado', d:'a caminho do cliente', f:p=>p.status==='enviado', tarefa:false },
-  { k:'entregue', t:'Entregue', d:'concluídos', f:p=>p.status==='entregue', tarefa:false },
+  { k:'entregue', t:'Entregue', d:'concluídos', f:p=>p.status==='entregue' && !pmDevAberta(p), tarefa:false },
   { k:'fim', t:'Cancelados / expirados', d:'', f:p=>['cancelado','expirado'].includes(p.status), tarefa:false }
 ];
 let pmColAbertas = null;
@@ -2515,7 +2523,7 @@ function pmColunas(lista, cartao){
   if(pmColAbertas===null){ pmColAbertas = new Set(PM_COLS.filter(c=>c.tarefa && lista.some(c.f)).map(c=>c.k)); }
   const pre = PM_COLS.filter(c=>c.tarefa).map(c=>({ c, n:lista.filter(c.f).length })).filter(x=>x.n);
   const aguard = lista.filter(PM_COLS[0].f).length;
-  const barra = (pre.length||aguard) ? '<div class="card" style="border-left:5px solid #b45309;"><b>Precisa de você</b> '+pre.map(x=>'<button class="btn btn-accent btn-sm" data-pmir="'+x.c.k+'" type="button" style="margin:2px">'+escapeHtml(x.c.t)+' ('+x.n+')</button>').join('')+(aguard?' <span class="muted">· '+aguard+' aguardando pagamento</span>':'')+'</div>' : '<div class="card" style="border-left:5px solid #1a7f37;">Tudo em dia ✔ Nenhum pedido precisa de você agora.</div>';
+  const barra = (pre.length||aguard) ? '<div class="card" style="border-left:5px solid #b45309;"><b>Precisa de você</b> '+pre.map(x=>'<button class="btn '+(x.c.destaque?'btn-danger pm-dev-destaque':'btn-accent')+' btn-sm" data-pmir="'+x.c.k+'" type="button" style="margin:2px">'+escapeHtml(x.c.t)+' ('+x.n+')</button>').join('')+(aguard?' <span class="muted">· '+aguard+' aguardando pagamento</span>':'')+'</div>' : '<div class="card" style="border-left:5px solid #1a7f37;">Tudo em dia ✔ Nenhum pedido precisa de você agora.</div>';
   return barra + PM_COLS.map(c=>{ const it = lista.filter(c.f); if(!it.length) return ''; const aberta = pmColAbertas.has(c.k);
     return '<details data-pmcol="'+c.k+'" style="margin:8px 0;"'+(aberta?' open':'')+'><summary style="cursor:pointer;font-weight:700;padding:8px 4px;">'+escapeHtml(c.t)+' <span class="muted">('+it.length+')</span>'+(c.d?' <span class="muted" style="font-weight:400;font-size:12px;">— '+escapeHtml(c.d)+'</span>':'')+'</summary>'+(c.k==='postar'&&it.some(p=>(p.envio||{}).tipo==='correios')?'<div style="margin:4px 0 8px;"><button class="btn btn-ghost btn-sm" data-pmpostall="1" type="button">Postei todos ('+it.filter(p=>(p.envio||{}).tipo==='correios').length+')</button></div>':'')+it.map(cartao).join('')+'</details>'; }).join('');
 }

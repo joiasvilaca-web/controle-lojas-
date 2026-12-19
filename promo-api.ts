@@ -11,6 +11,9 @@ const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const num = (v: any) => { const n = Number(String(v ?? "").replace(",", ".")); return isFinite(n) ? n : 0; };
+
+// R-383: estorno pela adquirente sai do Caixa como um cancelamento normal (devolve o que entrou: cartão/Pix online), no dia do estorno.
+const saidaCaixaEstorno = (vp: any) => Math.round((vp.pagamentos || []).filter((x: any) => x && !["__fiado", "__credito", "__cashback", "__sem_custo"].includes(x.formaId)).reduce((a: number, x: any) => a + num(x.valor), 0) * 100) / 100;
 const so = (v: any) => String(v ?? "").replace(/\D/g, "");
 const txt = (v: any, n = 200) => String(v ?? "").trim().slice(0, n);
 const hojeBR = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
@@ -1327,7 +1330,7 @@ async function opAdm(op: string, b: any, user: any) {
         if (v && v.payload.status !== "cancelada") {
           const it = (p.itens || [])[0] || {};
           await admin.rpc("registrar_movimento_estoque", { p_produto_id: it.produtoId, p_loja_id: p.loja_id, p_tipo_movimento: "CANCELAMENTO_VENDA", p_quantidade: qtdDe(it), p_usuario: user.nome, p_referencia_id: pg.vendaId, p_observacao: "Cancelamento da promoção online #" + p.numero });
-          await admin.from("vendas_pdv").update({ payload: { ...v.payload, status: "cancelada", motivoCancelamento: motivo, canceladoPor: user.nome, canceladoEm: Date.now(), caixaSaidaCancelamento: 0, cancelamentoDestino: { tipo: "estorno_gateway", valor: num(pg.totalCobrado) || num(p.total) }, historico: [...(v.payload.historico || []), { em: agora, por: user.nome, acao: "Venda cancelada" + (motivo ? ": " + motivo : "") + " — dinheiro devolvido pelo gateway (" + (estorno.via === "manual" ? "estorno feito à mão" : "automático") + ")" }] } }).eq("id", pg.vendaId);
+          await admin.from("vendas_pdv").update({ payload: { ...v.payload, status: "cancelada", motivoCancelamento: motivo, canceladoPor: user.nome, canceladoEm: Date.now(), caixaSaidaCancelamento: saidaCaixaEstorno(v.payload), cancelamentoDestino: { tipo: "estorno_gateway", valor: num(pg.totalCobrado) || num(p.total) }, historico: [...(v.payload.historico || []), { em: agora, por: user.nome, acao: "Venda cancelada" + (motivo ? ": " + motivo : "") + " — dinheiro devolvido pelo gateway (" + (estorno.via === "manual" ? "estorno feito à mão" : "automático") + ")" }] } }).eq("id", pg.vendaId);
         }
       }
     }

@@ -11,6 +11,7 @@
 <script src="icones.js"></script>
 <script src="foto-produto.js"></script>
 <script src="autorizacao.js"></script>
+<script src="fiado-pendura.js"></script>
 <script src="orcamento-online.js"></script>
 <script src="caixa-regras.js"></script>
 <script src="pendencias-correcao.js"></script>
@@ -3640,6 +3641,54 @@ async function saldoRealDaOrdem(o){
   if(pend > 0.009 && o.fiadoDebitoId) pend = Math.max(0, pend - await fiadoPagoDaOrdem(o));
   return pend;
 }
+/* ── R-384 (18/12, Felipe): PENDURAR o saldo e entregar a peça — só com autorização da gerência/diretoria pedida à distância.
+   O saldo vira fiado no cadastro do cliente (Cadastro › Clientes › Fiado), com forma prevista e parcelas; o cliente recebe
+   aviso no WhatsApp no dia de cada parcela (função fiado-cobranca). O servidor confere a autorização (payload.fiadoPenduradoValor). */
+function fiadoNoPedidoDe(o){ return (o.pagamentos||[]).filter(p=>p.formaId==='__fiado' && p._modo!=='editar').reduce((a,p)=>a+(Number(p.valor)||0),0); }
+function descobertoDaOrdem(o){ return Math.max(0, valorAReceberDe({ valorTotal:o.valorTotal, pagamentos:(o.pagamentos||[]).filter(p=>p._modo!=='editar') }) - fiadoNoPedidoDe(o)); }
+function penduraCobre(o, pend){ const pv = Number(o && o.fiadoPenduradoValor)||0; return pv > 0.009 && descobertoDaOrdem(o) <= 0.009 && pend <= pv + 0.009; }
+async function acharClienteDaOrdem(o){
+  const telD = onlyDigits(o.telefone||''), nomeL = (o.cliente||'').trim().toLowerCase();
+  let c = clientes.find(x=> telD && onlyDigits(x.telefone||'')===telD) || null;
+  if(!c && telD) c = await buscarClientePorTelefoneOuCpf(o.telefone, '');
+  if(!c && nomeL){ try{ const r = await gatewayCall({ op:'searchClients', params:{ termo:(o.cliente||'').trim() } }); c = ((r&&r.data)||[]).find(x=>(x.nome||'').trim().toLowerCase()===nomeL) || null; }catch(e){ c = null; } }
+  return c;
+}
+async function pendurarSaldoOrdem(o, pend){
+  if(!window.FiadoPendura){ showToast('Atualize a página (Ctrl+F5) para pedir autorização de fiado.'); return false; }
+  const desc = Math.round(descobertoDaOrdem(o)*100)/100;
+  const pv = Number(o.fiadoPenduradoValor)||0;
+  const valor = Math.round((pend - Math.min(Math.max(0, pend - desc), pv))*100)/100;
+  if(valor <= 0.009) return true;
+  const cli = await acharClienteDaOrdem(o);
+  if(!cli || !cli.id){ showToast('Para pendurar o saldo, o cliente precisa estar cadastrado (com telefone). Cadastre e tente de novo.'); return false; }
+  const formas = (config.formasPagamento||config.paymentTypes||[]).map(f=>String(f.nome||f.label||'').trim()).filter(n=>n && !/^__/.test(n));
+  const aut = await FiadoPendura.pedir({ gateway: gatewayCall, viaTipo:'pedido', registroId:o.id, lojaId:o.lojaId||'', viaCodigo:viaTxt(o)||'', valor, valorFixo:true, cliente:o.cliente||cli.nome||'', telefone:o.telefone||cli.telefone||'', vendedora:o.vendedora||'', totalVenda:Number(o.valorTotal)||0, formas });
+  if(!aut){ showToast('Saldo não pendurado: a entrega precisa do pagamento ou da autorização da gerência/diretoria.'); return false; }
+  const antes = JSON.stringify(o);
+  const dt = new Date(Date.now()-3*3600000).toISOString().slice(0,10);
+  let novoDebito = null;
+  if(desc > 0.009){
+    o.pagamentos = o.pagamentos || [];
+    o.pagamentos.push({ formaId:'__fiado', valor:desc, saldoDepois:true, pendurado:true, data:dt });
+    if(!o.fiadoDebitoId) { o.fiadoDebitoId = 'fd_'+Math.random().toString(36).slice(2)+Date.now().toString(36); novoDebito = true; }
+  }
+  o.fiadoPenduradoValor = Math.round((pv + valor)*100)/100;
+  o.fiadoAutorizacaoId = aut.id; o.fiadoLiberadoPor = aut.respondidoPor || '';
+  addHistorico(o, 'Saldo de ' + fmtMoeda(valor) + ' PENDURADO (entregue com saldo em aberto) — liberado por ' + (aut.respondidoPor||'gerência') + ' · ' + aut.plano.parcelas.length + 'x, ' + aut.plano.forma);
+  const r = await gatewayCall({ op:'upsert', table:'ordens_servico', params:{ row:{ id:o.id, payload:o, updated_at:new Date().toISOString() } } });
+  if(!r || r.error){ Object.keys(o).forEach(k=>delete o[k]); Object.assign(o, JSON.parse(antes)); showToast((r && r.error) || 'Não foi possível salvar a via. Tente de novo.'); return false; }
+  snapOrdem(o);
+  if(desc > 0.009){
+    if(!cli.fiadoDebitos) cli.fiadoDebitos = [];
+    const d = !novoDebito && cli.fiadoDebitos.find(x=>x.id===o.fiadoDebitoId);
+    if(d) d.valor = Math.round(((Number(d.valor)||0) + desc)*100)/100;
+    else cli.fiadoDebitos.push({ id:o.fiadoDebitoId, origem:'O.S.', numero:viaTxt(o)||'', data:dt, valor:desc, valorPago:0, loja:nomeLojaOrder(o)||'' });
+    if(!(await salvarUmCliente(cli))) showToast('Via pendurada, mas o débito não foi gravado no cadastro do cliente. Avise a diretoria.', 9000);
+  }
+  showToast('Saldo pendurado com autorização de ' + (aut.respondidoPor||'gerência') + '.');
+  return true;
+}
 async function bloqueioSaldoEntrega(o){
   if(o && Array.isArray(o.itens)){   // 06/12 (R-170): não entrega via sem item ou com item zerado que não é cortesia/garantia
     if(!o.itens.filter(it=>it && !it.devolvido).length){ showToast('Esta via não tem item lançado. Abra a via e lance o item antes de marcar como entregue.'); return true; }
@@ -3647,10 +3696,15 @@ async function bloqueioSaldoEntrega(o){
     if(z.length){ showToast('Esta via tem item com valor zerado (' + z.map(it=> nomeItemOs(it, o.itens.indexOf(it))).join(', ') + '). Abra a via e lance o valor, ou marque CORTESIA ou GARANTIA, antes de marcar como entregue.'); return true; }
   }
   const pend = await saldoRealDaOrdem(o);
+  if(pend > 0.009 && penduraCobre(o, pend)) return false;   // R-384: saldo pendurado com autorização
+  if(pend > 0.009 && o && o.id && orders.includes(o)
+     && confirm('Falta pagar ' + fmtMoeda(pend) + '.\n\nPENDURAR o saldo e entregar? Precisa da autorização da gerência ou diretoria (o pedido aparece na tela delas).\n\nOK = pedir autorização · Cancelar = lançar o pagamento')){
+    return !(await pendurarSaldoOrdem(o, pend));
+  }
   if(pend > 0.009){
     showToast(o && o.fiadoDebitoId
       ? 'Falta pagar ' + fmtMoeda(pend) + ' (saldo que ficou para depois). Receba em Cadastro › Clientes › Fiado antes de marcar como entregue.'
-      : 'Há saldo a pagar de ' + fmtMoeda(pend) + '. Lance o pagamento antes de marcar como entregue.');
+      : 'Há saldo a pagar de ' + fmtMoeda(pend) + '. Lance o pagamento antes de marcar como entregue (ou toque em Entregar e peça para PENDURAR o saldo).');
     return true;
   }
   return false;
@@ -7359,7 +7413,9 @@ function renderPainel(main){
     if(ord.status==='entregue'){ abrirMudarStatusGuiado({ ok:false, texto:(viaTxt(ord)||'Via')+' já está entregue.' }, 'entregar'); return; }
     if(!statusPossiveis(ord).includes('entregue')){ abrirMudarStatusGuiado({ ok:false, texto:(viaTxt(ord)||'Via')+': '+(motivoSemMudarStatus(ord.status,'entregue')||'não pode ser entregue agora.') }, 'entregar'); return; }
     { const pend = !ord.fiadoDebitoId ? await saldoRealDaOrdem(ord) : 0;   // R-231: tem saldo a pagar → abre direto o Pagamento da via
-      if(pend > 0.009){ closeModal(); await openEditModal(ord.id, false, true); showToast('Falta receber ' + fmtMoeda(pend) + '. Lance o pagamento e salve; depois toque em Entregar de novo.', 7000); return; } }
+      if(pend > 0.009 && !penduraCobre(ord, pend) && confirm('Falta receber ' + fmtMoeda(pend) + '.\n\nPENDURAR o saldo e entregar? Precisa da autorização da gerência ou diretoria.\n\nOK = pedir autorização · Cancelar = lançar o pagamento')){
+        if(!(await pendurarSaldoOrdem(ord, pend))) return;
+      } else if(pend > 0.009 && !penduraCobre(ord, pend)){ closeModal(); await openEditModal(ord.id, false, true); showToast('Falta receber ' + fmtMoeda(pend) + '. Lance o pagamento e salve; depois toque em Entregar de novo.', 7000); return; } }
     closeModal();
     await trocarStatusOrdem(ord, 'entregue', ()=>{});
     const atual = (orders.find(o=>o.id===ord.id) || ord).status;

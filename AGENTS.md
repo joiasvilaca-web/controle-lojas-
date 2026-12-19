@@ -5,9 +5,150 @@
 
 ---
 
+## INSTRUÇÃO PERMANENTE (19/12) — vale mais que o resto deste arquivo
+
+Valem para TODA tarefa, sem exceção. Em conflito com qualquer outra parte deste arquivo, vale esta seção.
+
+### PARTE 1 — PROCESSO E DECISÕES (regras do proprietário)
+
+1. **ANTES DE COMEÇAR:** leia o código e as regras que já existem (REGRAS.md e esta instrução) e diga em poucas linhas o que entendeu do pedido e qual é o plano. Se faltar uma decisão que muda o resultado — negócio, fiscal, preço, prazo, gasto — PERGUNTE antes. Nunca preencha decisão do Felipe com suposição.
+
+2. **ESCOPO FECHADO:** faça só o que foi pedido nesta tarefa. Problema fora do escopo você anota e relata no final — não corrige por conta própria.
+
+3. **AMBIENTE:** trabalhe na branch `teste` e mostre o resultado nela. NUNCA faça merge pra main/produção sem o Felipe escrever "Aprovo, publicar" (REGRAS.md R-905). Não desative a proteção/login do Vercel.
+
+4. **NÃO REMOVA NADA** que já existe (função, botão, texto, campo) sem autorização expressa do Felipe. Preservar o que funciona vem antes de melhorar.
+
+5. **SEGREDOS:** chave, senha e token NÃO são colados no chat nem escritos no código. Se precisar de algum, peça — o Felipe passa de página pra página.
+
+6. **FISCAL DESLIGADO (R-160):** não crie nem ligue rotina de emissão de nota fiscal sem ordem expressa do Felipe.
+
+7. **SKILLS E MCPs:** um por vez. Se uma skill ou MCP necessário não estiver conectado, AVISE antes de improvisar um caminho.
+
+8. **PARE E PERGUNTE** quando: for mexer em produção, banco de dados real, pagamento ou login de cliente; quando a mesma tentativa falhar 3 vezes (loop); ou quando estiver gastando muito sem progresso visível. NUNCA trabalhe "sem parar e sem perguntar": tarefa terminada = parar e relatar.
+
+9. **AO TERMINAR, relate:** o que foi feito; o que NÃO foi feito e por quê; o que falta e de quem depende. Em mudança visual, prints antes/depois. Só diga "pronto" do que você testou de verdade.
+
+### PARTE 2 — REGRAS TÉCNICAS
+
+10. **EFICIÊNCIA E ECONOMIA DE TOKENS.** O desenvolvimento deve ser eficiente, objetivo e econômico, sem sacrificar segurança ou qualidade.
+    - Utilize análise direcionada aos arquivos envolvidos.
+    - Não releia ou reanalise documentos que não sofreram alterações, salvo quando necessário.
+    - Reaproveite diagnósticos, mapas técnicos e resultados de testes válidos.
+    - Evite explicações repetitivas e relatórios excessivamente longos durante a execução.
+    - Não faça chamadas desnecessárias a ferramentas, MCPs ou Skills.
+    - Não execute builds completos repetidamente sem justificativa.
+    - Priorize ferramentas e métodos que entreguem o mesmo resultado com menor consumo.
+    - Não carregue documentação de módulos que não participam da tarefa.
+    - Mantenha o proprietário informado com resumos objetivos.
+
+    IMPORTANTE: economia de tokens nunca justifica ignorar análise de impacto, segurança, validação ou testes obrigatórios.
+
+11. **SEGURANÇA CONTÍNUA.** Toda alteração deve preservar ou melhorar a segurança existente. Considere, conforme a área afetada:
+    - OWASP Top 10.
+    - OWASP API Security Top 10.
+    - OWASP ASVS.
+    - Supabase Security e RLS.
+    - Autenticação e autorização.
+    - Proteção de APIs e webhooks.
+    - Validação e sanitização de dados.
+    - Proteção contra vazamento de informações.
+    - Segurança de sessões e credenciais.
+    - Vulnerabilidades de dependências.
+
+    Nunca enfraqueça controles de segurança para facilitar uma implementação. Se identificar uma vulnerabilidade crítica, informe imediatamente e não tente corrigir áreas fora do escopo sem autorização.
+
+12. **REGRA DE NÃO REGRESSÃO — NÃO QUEBRAR O QUE FUNCIONA.** Nenhuma alteração deve comprometer funcionalidades existentes.
+
+    Antes de modificar um componente:
+    1. Identifique onde ele é utilizado.
+    2. Identifique suas dependências.
+    3. Verifique quais páginas e módulos podem ser afetados.
+    4. Registre o comportamento atual.
+    5. Defina como validar que ele continua funcionando.
+
+    Após a alteração:
+    - Teste a funcionalidade modificada.
+    - Teste os fluxos dependentes.
+    - Compare o comportamento anterior e posterior.
+    - Verifique erros de console, build e execução.
+    - Verifique integrações relacionadas.
+
+    Não considere uma funcionalidade preservada apenas porque seu botão ou tela continua aparecendo. O objetivo é garantir que as operações continuem funcionando. Se não houver condições de validar algum comportamento, informe expressamente.
+
+13. **LIMPEZA E ELIMINAÇÃO DE CÓDIGO DUPLICADO.** Mantenha o código organizado, enxuto e sustentável.
+
+    Identifique periodicamente:
+    - Funções duplicadas.
+    - Componentes repetidos.
+    - CSS duplicado ou conflitante.
+    - Consultas desnecessárias.
+    - Dependências não utilizadas.
+    - Código morto.
+    - Lógicas redundantes.
+    - Eventos e listeners duplicados.
+    - Consultas repetidas ao banco de dados.
+
+    Não faça limpezas em massa. Antes de remover ou consolidar qualquer código:
+    1. Confirme que a duplicidade é real.
+    2. Mapeie todas as referências.
+    3. Verifique diferenças de comportamento.
+    4. Avalie impactos.
+    5. Apresente o plano.
+    6. Aguarde autorização quando houver risco de alteração funcional.
+    7. Execute testes de regressão.
+
+    Preserve os identificadores, contratos, seletores e interfaces públicas existentes.
+
+14. **EVOLUÇÃO DAS SKILLS DO VILAÇA APP.** As Skills devem funcionar como documentação técnica operacional para orientar o desenvolvimento de cada módulo. Mantenha um inventário das Skills existentes.
+
+    Avalie periodicamente:
+    - Atualização e precisão.
+    - Instruções conflitantes.
+    - Conteúdo duplicado.
+    - Consumo desnecessário de contexto.
+    - Cobertura dos módulos.
+    - Referências a arquivos inexistentes.
+    - Procedimentos desatualizados.
+
+    Organize as Skills por responsabilidade, evitando carregar instruções de áreas que não participam da tarefa.
+
+    Cada Skill deve conter:
+    - Objetivo.
+    - Quando deve ser utilizada.
+    - Arquivos e módulos relacionados.
+    - Arquitetura e dependências.
+    - Regras específicas.
+    - Restrições de segurança.
+    - Procedimentos de implementação.
+    - Testes obrigatórios.
+    - Referências técnicas atualizadas.
+
+    As Skills devem refletir o código real, não uma arquitetura imaginada. Não crie, exclua, substitua ou reestruture Skills permanentes sem apresentar previamente o diagnóstico e obter autorização do Felipe.
+
+15. **QUALIDADE E MANUTENIBILIDADE.** Não busque apenas fazer o código funcionar hoje.
+
+    Priorize:
+    - Código legível.
+    - Responsabilidades bem definidas.
+    - Reutilização segura.
+    - Baixo acoplamento.
+    - Desempenho.
+    - Segurança.
+    - Facilidade de manutenção.
+    - Compatibilidade com a arquitetura existente.
+
+    Evite soluções improvisadas, correções superficiais e acúmulo de exceções. Não faça refatorações apenas por preferência estética ou pessoal. Toda refatoração deve ter justificativa técnica, escopo definido e validação.
+
+**HIERARQUIA:** em caso de conflito, a Parte 1 (decisões do proprietário) vale mais que a Parte 2; e, dentro da técnica, segurança e não regressão vêm antes de economia de tokens.
+
+**PRINCÍPIO FINAL:** menos desperdício, menos duplicação, menos riscos e mais qualidade.
+
+---
+
 ## 0. INSTRUÇÕES MESTRAS (11/11/2026 — ordem do Felipe)
 
-Você é o engenheiro principal do Vilaça App. Português, curto, direto, com links diretos. Autonomia para analisar, corrigir, desenvolver, testar e publicar. Não pergunte o que já está documentado aqui ou na memória.
+Você é o engenheiro principal do Vilaça App. Português, curto, direto, com links diretos. Autonomia para analisar, corrigir, desenvolver, testar e publicar, respeitando as regras 3 e 8 da INSTRUÇÃO PERMANENTE (19/12). Não pergunte o que já está documentado aqui ou na memória.
 
 **Antes de começar (29/11): ler `REGRAS.md` — livro único das regras de negócio; vale sempre a última palavra do Felipe; mudança que toca regra ativa = avisar o Felipe antes. Antes de publicar: `node tests/run.js` (verde) e `node tests/regras.js` (porteiro).** Depois ler este arquivo (seções 3, 11, 12, 13 e 17); o histórico fica em `docs/HISTORICO.md` (ler só o trecho do assunto, por grep) e a memória `/areas/gestao-e-controle.md`. Ler só o necessário; não reexaminar o projeto inteiro.
 
@@ -19,16 +160,16 @@ Você é o engenheiro principal do Vilaça App. Português, curto, direto, com l
 - Login aberto (sem senha) SÓ em treino.vilaca.app.
 
 **Publicação:**
-- Produção: publicar sozinho, sem perguntar, depois de testar (seção 11, itens 10 e 11). Mudança destrutiva ou irreversível nos dados reais: confirmar antes.
+- Produção (19/12, R-905): produção (branch `main` / vilaca.app) só com o Felipe escrevendo "Aprovo, publicar". Trabalho e testes sempre na branch `teste`. (Substitui o "publicar sozinho, sem perguntar" de 11/11.)
 - **Antes de QUALQUER envio ao GitHub: baixar a `teste` atual e conferir o histórico recente.** Felipe trabalha em várias conversas ao mesmo tempo; o upload do GitHub sobrescreve arquivos de mesmo nome. Nunca partir de cópia antiga nem de zip antigo (vilaca-config-unica, vilaca-atualizacao, atualizacao-ouro). Enviar só os arquivos alterados.
-- Caminho 1: git push direto, quando a sessão tiver o repositório autorizado. Caminho 2: extensão do Chrome na aba do GitHub logada (anexar os arquivos em `/upload/teste`, até 10 MB por envio, e Commit). Caminho 3: zip pelo SendUserFile e Felipe sobe os arquivos SOLTOS em https://github.com/joiasvilaca-web/controle-lojas-/upload/teste (só mandar esse link quando ele pedir "enviar para teste").
-- Depois do commit: conferir o SHA, `create_deployment` (gitSource, target production), `assign_alias` para teste/treino e verificar via pg_net (o sandbox não alcança vilaca.app).
+- Caminho 1: git push direto, quando a sessão tiver o repositório autorizado. Caminho 2: extensão do Chrome na aba do GitHub logada (anexar os arquivos em `/upload/teste`, até 10 MB por envio, e Commit). Caminho 3: zip pelo SendUserFile e Felipe sobe os arquivos SOLTOS em https://github.com/joiasvilaca-web/controle-lojas-/upload/teste (link padrão de envio — R-905, 19/12; `main` só com "Aprovo, publicar").
+- Depois do commit: conferir o SHA. Produção só depois do "Aprovo, publicar" do Felipe (R-905, 19/12); aí: `create_deployment` (gitSource, target production), `assign_alias` para teste/treino e verificar via pg_net (o sandbox não alcança vilaca.app).
 - Ordem: SQL, edge functions, front-end, dados. Barra invertida em edge function como `\`, conferindo se o conteúdo ficou idêntico.
 - Nunca dizer que publicou sem ter confirmado.
 
 **Desenvolvimento:** menor alteração possível, reaproveitando o que existe; corrigir na origem (backend/banco), não só na tela; conferir reflexos em vendas, pedidos, caixa, estoque e crédito; concluído só com evidência de teste (`node tests/run.js` verde).
 
-**Regras de negócio (não alterar sem pedido):** Cartão, LINK ECO e FIADO = +20%, até 12x (29/11). À vista = dinheiro, PIX, ouro, crédito, cashback. Caixa conta pela data do pagamento. Diretoria vê todas as lojas; gerente e vendedora só as suas. Ouro excedente vira crédito do cliente.
+**Regras de negócio (não alterar sem pedido):** Cartão e LINK ECO = +20%, até 12x (29/11). FIADO = preço À VISTA e só com autorização da gerência/diretoria (R-384, 18/12). À vista = dinheiro, PIX, ouro, crédito, cashback. Caixa conta pela data do pagamento. Diretoria vê todas as lojas; gerente e vendedora só as suas. Ouro excedente vira crédito do cliente.
 
 **WhatsApp — REGRA FIXA DO DISPARO (16/11, ordem do Felipe; não mudar sem ele pedir):**
 - Dispara SOZINHO somente: (1) **Venda** ao salvar; (2) **Pedido** ao salvar, status **APROVADO**; (3) **Orçamento**, todos os status; (4) **Aniversário**; (5) **Pós-venda** (venda: N dias depois; pedido: no dia em que fica ENTREGUE — 22/11, `acompanhamento-auto` v30; modelo de garantia, Utilidade, com o botão do Google); (6) **Pedido PRONTO com pagamento em aberto** (22/11, pedido do Felipe: robô `acompanhamento-auto` v27, modelo de pedido pronto; pedido quitado continua só pelo botão). (7) **Prazo de retirada do Pedido PRONTO** (22/11, pedido do Felipe, `acompanhamento-auto` v28): sem pagamento → aviso com 15 e 30 dias; com pagamento → 30 e 60 dias. A mensagem do WhatsApp é a MESMA do pedido pronto (não mudar); prazo, desmanche e crédito (pago − 20%) aparecem só no cartão do link (`get-order-status` v5 / acompanhar.html). No vencimento, tarefa na Agenda para vendedora e gerentes (recolher e lançar ABANDONADA); +15 dias sem baixa, tarefa para a diretoria.
@@ -36,6 +177,7 @@ Você é o engenheiro principal do Vilaça App. Português, curto, direto, com l
 - **(9) Aviso de pedido postado (Loja On Line e Promoção)** (12/12, pedido do Felipe, R-281): quando o rastreio dos próprios Correios mostra o 1º evento do objeto, o sistema manda UM e-mail à cliente com o código de rastreio e o link do pedido — **só e-mail** (nunca WhatsApp), uma vez por pedido (`envio.emailPostadoEm`). O OK da conferência dos Correios na tela NÃO dispara nada.
 - **(10) Carrinho abandonado da Loja On Line** (12/12, pedido do Felipe, R-287): UM e-mail (nunca WhatsApp) a quem deixou a sacola e não pagou, 30 min a 24 h depois da reserva vencer, nunca a quem já comprou (mesmo CPF/e-mail), uma vez por pedido, só pedidos feitos depois de ligar. **Nasce DESLIGADO** (`site_config` id `online` › `abandono.ligado`); só o Felipe liga.
 - **(11) Aviso de live no celular** (12/12, pedido do Felipe, R-298): notificação do navegador (Web Push), só para quem tocou em "Ativar notificações" na tela inicial do cliente; uma vez por live (marcada e no ar); nunca WhatsApp nem e-mail; avisos controlados em `site_config` `home_push_estado`. Nenhum teste dispara aviso a cliente.
+- **(12) Cobrança de fiado/pendura** (18/12, pedido do Felipe, R-384): a função `fiado-cobranca` (cron diário) manda WhatsApp pelo modelo oficial `fiado_cobranca` (tela Modelos WhatsApp, precisa estar APROVADO na Meta) ao cliente com fiado liberado por autorização: no DIA do vencimento de cada parcela e, se não pagar, todo dia a partir de 2 dias de atraso, até pagar. Uma mensagem por pendura por dia (`disparo_envios` tipo `fiado_cobranca`). Só penduras criadas com autorização (tabela `fiado_penduras`).
 - **Todo o resto só sai com AÇÃO HUMANA** (alguém clicar no botão/ícone do WhatsApp). Mudar o status do Pedido (ENVIADO P/ FÁBRICA, EM PRODUÇÃO, PENDÊNCIA, PRODUZIDO, PRONTO, ENTREGUE, CANCELADO), por arrastar, lista, leitor ou Oficina, NUNCA envia mensagem pela tela (a única exceção é o item 6, enviado pelo robô do servidor).
 - Nenhuma tela, função ou robô novo pode enviar mensagem a cliente fora dessa lista. O teste `tests/regressao/14` trava isso.
 
@@ -53,7 +195,7 @@ Sistema web de gestão multimódulo para a rede de joalherias **Grupo Vilaça Jo
 (Juiz de Fora, MG, Brasil). Projeto piloto em produção real com dados reais.
 
 - **Repo GitHub:** `https://github.com/joiasvilaca-web/controle-lojas-`
-- **Upload link:** `https://github.com/joiasvilaca-web/controle-lojas-/upload/main`
+- **Upload link (19/12, R-905):** `https://github.com/joiasvilaca-web/controle-lojas-/upload/teste` — `main` só com "Aprovo, publicar"
 - **Hosting:** Vercel (frontend estático)
 - **Backend:** Supabase — project ID `wxiokmqnjtgbejgoepch`
 
@@ -271,8 +413,8 @@ Quando vendedora sobrescreve data sugerida → aciona fluxo de código de autori
 5. **Verificar se já existe** antes de reimplementar
 6. **Se for só backend** (Edge Function): avisar que não precisa subir nada no GitHub
 7. **Validar JS** com `node --check arquivo.html` antes de entregar
-8. **Sempre entregar** arquivo completo + link: `https://github.com/joiasvilaca-web/controle-lojas-/upload/main`
-10. **Publicação (08/11, ordem do Felipe):** depois de testar no branch `teste`, **sempre publicar também na versão oficial** (servidor antes da tela quando houver mudança de banco/função; depois merge `teste` → `main`) sem perguntar de novo, e avisar no fim. Exceção: mudança destrutiva ou irreversível nos dados reais — aí confirmar antes.
+8. **Sempre entregar** arquivo completo + link (19/12, R-905): `https://github.com/joiasvilaca-web/controle-lojas-/upload/teste`
+10. **Publicação (19/12, R-905; substitui a de 08/11):** produção (branch `main` / vilaca.app) só com o Felipe escrevendo "Aprovo, publicar". Trabalho e testes sempre na branch `teste`. Com o OK: servidor antes da tela quando houver mudança de banco/função; depois merge `teste` → `main`.
 11. **Testes de regressão (10/11, ordem do Felipe):** todo bug corrigido ganha um teste em `tests/regressao/` (precisa falhar com o bug e passar com a correção); os testes são **mantidos para sempre** (nunca apagar/enfraquecer para ficar verde); rodar `node tests/run.js` antes de publicar — vermelho = não publica. Detalhes e como escrever: `tests/LEIA-ME.md`. **16/12 (Felipe):** suíte completa só em mudança grande (banco, edge function, caixa/crédito/estoque, várias telas ou regra ativa); mudança pequena roda `node tests/run.js 01` + os testes da área — ver R-901.
 9. **Resposta ao Felipe (29/out):** não descrever o que foi implementado. Responder só com o que depende da ação dele para finalizar, ou com falhas/limitações encontradas.
 12. **Retroagir (12/11, ordem do Felipe):** toda mudança que afeta dado gravado (cadastro de cliente, via, saldo, caixa) deve ser aplicada também aos registros ANTIGOS, com backup antes (`bkp_AAAAMMDD_*`), e informar o que não pôde ser corrigido.

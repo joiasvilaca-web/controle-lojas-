@@ -171,6 +171,8 @@ Deno.serve(async (req: Request) => {
       const v = ch.value || {}; const pnid = v.metadata && v.metadata.phone_number_id; if (!pnid) continue;
       const { data: cfg } = await admin.from("atendimento_wa_cloud").select("*").eq("phone_number_id", String(pnid)).maybeSingle();
       if (!cfg) { console.error("número oficial não cadastrado", pnid); continue; }
+      // R-380: número oficial sem app_secret não processa nada (antes processava sem conferir a assinatura)
+      if (!cfg.app_secret) { console.error("número oficial sem app_secret: evento recusado", pnid); return json({ error: "assinatura não configurada" }, 401); }
       if (cfg.app_secret && !(await hmacOk(cfg.app_secret, raw, req.headers.get("x-hub-signature-256")))) { console.error("assinatura inválida", pnid); return json({ error: "assinatura inválida" }, 401); }
       const nomes: Record<string, string> = {}; for (const c of v.contacts || []) if (c.wa_id && c.profile && c.profile.name) nomes[c.wa_id] = c.profile.name;
       for (const m of v.messages || []) await processarMensagem(cfg, m, nomes);

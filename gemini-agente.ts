@@ -75,6 +75,10 @@ async function montarResumoNoServidor(user: any) {
   const nivel = user?.nivel || "";
   const veLucro = nivel === "diretoria" || nivel === "gerente";
   const perm = permissoesEfetivas(user);
+  // R-380: fora da gestão, o resumo só conta registros das lojas da própria pessoa (antes somava a rede toda)
+  const gestao = veLucro;
+  const minhasLojas: string[] = Array.isArray(user?.lojas) ? user.lojas : [];
+  const daMinhaLoja = (x: any) => gestao || (!!x && minhasLojas.includes(x.lojaId));
 
   async function ler(table: string): Promise<any[]> {
     try {
@@ -101,7 +105,7 @@ async function montarResumoNoServidor(user: any) {
   const acessosNegados: string[] = [];
 
   if (perm.vendas) {
-    const vendas = await ler("vendas_pdv");
+    const vendas = (await ler("vendas_pdv")).filter(daMinhaLoja);
     resumo.totalVendasRegistradas = vendas.length;
     resumo.faturamentoTotalVendas = vendas.reduce((acc: number, v: any) => acc + (Number(v.valorTotal) || 0), 0);
   } else acessosNegados.push("vendas e faturamento");
@@ -112,7 +116,7 @@ async function montarResumoNoServidor(user: any) {
   } else acessosNegados.push("ordens de serviço");
 
   if (perm.orcamentos) {
-    const orcamentos = await ler("orcamentos");
+    const orcamentos = (await ler("orcamentos")).filter(daMinhaLoja);
     resumo.orcamentosAbertos = orcamentos.filter((o: any) => o.status && !["aprovado", "recusado"].includes(o.status)).length;
     resumo.totalOrcamentos = orcamentos.length;
   } else acessosNegados.push("orçamentos");
@@ -122,10 +126,10 @@ async function montarResumoNoServidor(user: any) {
     const hoje = resumo.dataDeHoje as string;
     const mesDiaHoje = hoje.slice(5, 10);
     const mesHoje = hoje.slice(5, 7);
-    resumo.aniversariantesHoje = clientes
-      .filter((c: any) => (c.dataNascimento || "").slice(5, 10) === mesDiaHoje)
-      .map((c: any) => ({ nome: c.nome, telefone: c.telefone }))
-      .slice(0, 50);
+    const aniversHoje = clientes.filter((c: any) => (c.dataNascimento || "").slice(5, 10) === mesDiaHoje);
+    // R-380: nome e telefone de cliente só para a gestão; os demais recebem só a contagem
+    if (gestao) resumo.aniversariantesHoje = aniversHoje.map((c: any) => ({ nome: c.nome, telefone: c.telefone })).slice(0, 50);
+    else resumo.totalAniversariantesHoje = aniversHoje.length;
     resumo.totalAniversariantesEsteMes = clientes.filter((c: any) => (c.dataNascimento || "").slice(5, 7) === mesHoje).length;
     resumo.totalClientesCadastrados = clientes.length;
   } else acessosNegados.push("clientes e aniversariantes (módulo Marketing)");
@@ -137,7 +141,7 @@ async function montarResumoNoServidor(user: any) {
     resumo.custoTotalEstoque = produtos.reduce((acc: number, p: any) => acc + (Number(p.custo) || 0) * estoqueTotalDe(p), 0);
   } else acessosNegados.push("custo, lucro e margem de produtos");
 
-  if (perm.dp) {
+  if (perm.dp && gestao) {
     const funcionariosDp = await ler("dp_funcionarios");
     resumo.totalFuncionarios = funcionariosDp.length;
   } else acessosNegados.push("dados de funcionários/RH");
@@ -197,6 +201,8 @@ Deno.serve(async (req: Request) => {
     // do sistema pra achar alertas, sem interação direta do usuário com o texto)
     // ainda usa o resumo vindo do navegador — fica registrado aqui como próximo
     // passo, não coberto nesta correção.
+    // R-380: o modo monitoramento (resumo vindo do navegador) fica só para a gestão
+    if (modo === "monitoramento" && !(auth.user && (auth.user.nivel === "diretoria" || auth.user.nivel === "gerente"))) return json({ temAlerta: false, titulo: "", mensagem: "" });
     const resumoSeguro = modo === "monitoramento" ? (resumoDados || {}) : await montarResumoNoServidor(auth.user);
     const promptCompleto = modo === "monitoramento"
       ? `${INSTRUCAO_MONITORAMENTO}\n\n--- RESUMO DO SISTEMA ---\n${JSON.stringify(resumoSeguro, null, 2)}\n--- FIM DO RESUMO ---`

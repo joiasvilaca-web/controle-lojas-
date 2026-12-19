@@ -172,8 +172,28 @@ async function registroExistentePermitido(table: string, id: any, user: any): Pr
   if (!CAMPO_LOJA_POR_TABELA[table]) return true;
   if (id === undefined || id === null) return true;
   const { data, error } = await admin.from(table).select("payload").eq("id", id).maybeSingle();
-  if (error || !data) return true; // registro novo
+  if (error) return false; // R-380: se a consulta falhar, NÃO libera (antes liberava como se fosse registro novo)
+  if (!data) return true; // registro novo
   return podeEscreverRegistro(data.payload, table, user);
+}
+
+/** R-380: estoque de loja que não é da pessoa (fora da gestão). Antes aceitava qualquer loja vinda do navegador.
+ *  Continua livre o que o balcão faz de verdade: cadastro de produto (módulo config), baixa de venda nova
+ *  (venda que tira peça de outra loja) e movimento ligado a uma venda/transferência de que a pessoa participa. */
+async function movimentoEmOutraLojaPermitido(user: any, lojaId: string, tipo: string, qtd: number, refId: any): Promise<boolean> {
+  if (ehGestao(user)) return true;
+  if ((Array.isArray(user.lojas)?user.lojas:[]).includes(lojaId)) return true;
+  if ((tipo==="AJUSTE_INVENTARIO"||tipo==="CRIACAO_INICIAL") && moduloAtivoParaUsuario(user,"config")) return true;
+  if (tipo==="VENDA" && qtd<0) return true;
+  if (!refId) return false;
+  const tabela = tipo.startsWith("TRANSF_") ? "transferencias_controle" : (tipo==="VENDA"||tipo==="CANCELAMENTO_VENDA") ? "vendas_pdv" : "";
+  if (!tabela) return false;
+  const { data, error } = await admin.from(tabela).select("payload").eq("id", String(refId)).maybeSingle();
+  if (error || !data || !data.payload) return false;
+  const p = data.payload;
+  const lojasDoRegistro = [p.lojaId, p.estoqueLojaId, p.lojaSaidaId, p.lojaOrigemId, p.lojaDestinoId, p.dadosNota && p.dadosNota.lojaSaidaId].filter(Boolean);
+  if (!lojasDoRegistro.includes(lojaId) && !JSON.stringify(p.trocas||[]).includes(lojaId)) return false;
+  return podeEscreverRegistro(p, tabela, user);
 }
 
 let __cfgCache: { t: number; v: any } | null = null;
@@ -355,6 +375,160 @@ async function consumirAutorizacao(user: any, acao: string, registroId: string):
   if (!livre) return null;
   await admin.from("auditoria_log").insert({ usuario_id: quem, usuario_nome: user.nome||null, nivel: user.nivel||null, acao:"autorizacao_usada", modulo:"Autorização", registro_id: registroId, resumo: "Autorização da gerência usada: "+acao, detalhe:{ acao, autorizacaoId: livre.id, autorizadoPor: livre.detalhe.autorizadoPor||livre.detalhe.autorizador||null } });
   return livre;
+}
+/* ── R-384 (18/12, Felipe): FIADO / PENDURA só com autorização da gerência ou diretoria, pedida e respondida à distância.
+   A vendedora pede (fiadoAutPedir), a gestão vê o aviso na tela e responde Sim/Não (fiadoAutResponder). Sem resposta em
+   15 min o pedido vence e é preciso pedir de novo. Ao gravar a via, o servidor confere: fiado que AUMENTOU só passa com
+   uma autorização aprovada, da mesma via e loja, ainda não usada e com valor que cubra o aumento. Vale para Venda (todo
+   fiado) e para Pedido (saldo pendurado na entrega — payload.fiadoPenduradoValor). A cobrança diária é da fiado-cobranca. */
+const AUT_FIADO_MIN = 15;
+const AUT_FIADO_USO_MIN = 120;
+function r2(n: any): number { return Math.round((Number(n)||0)*100)/100; }
+function hojeBRT(): string { return new Date(Date.now()-3*3600000).toISOString().slice(0,10); }
+function viaCancelada(p: any): boolean { return !!p && (p.cancelada===true || /cancel/i.test(String(p.status||""))); }
+function fiadoAutorizavel(table: string, p: any): number {
+  if (!p || viaCancelada(p)) return 0;
+  if (table==="ordens_servico") return r2(p.fiadoPenduradoValor);
+  if (table==="vendas_pdv") return r2((Array.isArray(p.pagamentos)?p.pagamentos:[]).filter((x: any)=>x&&x.formaId==="__fiado").reduce((s: number,x: any)=>s+(Number(x.valor)||0),0));
+  return 0;
+}
+function gestaoDaLoja(user: any, lojaId: string): boolean {
+  if (!ehGestao(user)) return false;
+  if (user.nivel==="diretoria") return true;
+  const l: string[] = Array.isArray(user.lojas)?user.lojas:[];
+  return l.length===0 || !lojaId || l.includes(lojaId);
+}
+function planoFiadoValido(d: any): string {
+  const valor = r2(d && d.valor);
+  if (!(valor>0) || valor>1000000) return "valor do fiado inválido";
+  if (!String((d&&d.forma)||"").trim()) return "informe a forma de pagamento prevista";
+  const ps = Array.isArray(d&&d.parcelas) ? d.parcelas : [];
+  if (ps.length<1 || ps.length>12) return "de 1 a 12 parcelas";
+  const hoje = hojeBRT(), lim = new Date(Date.now()+400*86400000).toISOString().slice(0,10);
+  let soma = 0;
+  for (const p of ps) {
+    const v = r2(p&&p.valor), ve = String((p&&p.vence)||"");
+    if (!(v>0)) return "parcela com valor inválido";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ve) || ve<hoje || ve>lim) return "data de vencimento inválida (de hoje até 400 dias)";
+    soma += v;
+  }
+  if (Math.abs(r2(soma)-valor)>0.02) return "a soma das parcelas não fecha com o valor do fiado";
+  if (String((d&&d.telefone)||"").replace(/\D/g,"").length<10) return "o cliente precisa ter telefone (WhatsApp) para receber o aviso das parcelas";
+  return "";
+}
+/* R-385: quem pode liberar (tabela autorizacao_aprovadores: telefone do WhatsApp) e o aviso no WhatsApp de quem a vendedora escolheu. */
+async function aprovadoresDaLoja(config: any, lojaId: string): Promise<any[]> {
+  const { data } = await admin.from("autorizacao_aprovadores").select("user_id,nome,telefone").eq("ativo", true);
+  const users: any[] = Array.isArray(config && config.users) ? config.users : [];
+  const out: any[] = [];
+  for (const a of data || []) {
+    const u = users.find((x: any)=>x && String(x.id)===String(a.user_id));
+    if (u && gestaoDaLoja(u, lojaId)) out.push({ id: String(a.user_id), nome: a.nome, nivel: u.nivel, telefone: String(a.telefone||"") });
+  }
+  return out.sort((x,y)=> (x.nivel===y.nivel ? 0 : x.nivel==="diretoria" ? 1 : -1) || String(x.nome).localeCompare(String(y.nome)));
+}
+async function hmacLiberar(dado: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("fiado-liberar|" + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(dado)));
+  return Array.from(sig).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 20);
+}
+const brlTxt = (n: any) => "R$ " + r2(n).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dataTxt = (iso: string) => String(iso||"").split("-").reverse().join("/");
+function foneTxt(t: string) { const d = String(t||"").replace(/\D/g,"").replace(/^55(?=\d{10,11}$)/,""); return d.length===11 ? `(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}` : d.length===10 ? `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}` : d; }
+function waNumero(t: string): string | null { let d = String(t||"").replace(/\D/g,""); if (d.length===13 && d.startsWith("55")) d = d.slice(2); if (d.length!==11 && d.length!==10) return null; return "55"+d; }
+async function avisarAprovadorWhatsapp(reg: any, aprovador: any, config: any): Promise<string> {
+  try {
+    const { data: ml } = await admin.from("meta_modelos").select("status,nome_template").eq("chave","fiado_liberacao").maybeSingle();
+    if (!ml || ml.status==="NAO_ENVIADO" || ml.status==="REJECTED") return "modelo do WhatsApp ainda não aprovado pela Meta";   // PENDING: tenta mesmo assim (a tabela pode estar atrasada; a Meta recusa se ainda não aprovou)
+    const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), pid = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
+    if (!tk || !pid) return "WhatsApp oficial sem chave no servidor";
+    const numero = waNumero(aprovador.telefone); if (!numero) return "telefone do aprovador inválido";
+    const d = reg.detalhe || {};
+    const loja = ((config && config.lojas) || []).find((l: any)=>l && l.id===reg.loja_id);
+    const ps = Array.isArray(d.parcelas) ? d.parcelas : [];
+    const iguais = ps.every((p: any)=>Math.abs(r2(p.valor)-r2(ps[0]&&ps[0].valor))<0.02);
+    const parcTxt = ps.length===1 ? `1x de ${brlTxt(ps[0].valor)} em ${dataTxt(ps[0].vence)}` : `${ps.length}x de ${brlTxt(ps[0].valor)}${iguais?"":" (última "+brlTxt(ps[ps.length-1].valor)+")"} · 1ª em ${dataTxt(ps[0].vence)} · última em ${dataTxt(ps[ps.length-1].vence)}`;
+    const total = r2(d.totalVenda) > 0 ? r2(d.totalVenda) : r2(d.valor);
+    const limpa = (x: any) => String(x||"—").replace(/[\r\n\t]+/g," ").replace(/\s{2,}/g," ").trim().slice(0,120) || "—";
+    const vars = [d.vendedora||reg.solicitante_nome, loja ? (loja.nomePublico||loja.nomeFantasia||loja.nome) : reg.loja_id, (d.viaTipo==="pedido"?"Pedido ":"Venda ")+(d.viaCodigo||"(sem código)"),
+      d.cliente + (d.telefone ? " · " + foneTxt(d.telefone) : ""), brlTxt(total), brlTxt(Math.max(0, total - r2(d.valor))), brlTxt(d.valor), parcTxt, d.forma].map(limpa);
+    const token = reg.id + "." + await hmacLiberar(reg.id + "|" + aprovador.id);
+    const r = await fetch(`https://graph.facebook.com/v21.0/${pid}/messages`, { method:"POST", headers:{ Authorization:`Bearer ${tk}`, "Content-Type":"application/json" }, signal: AbortSignal.timeout(12000),
+      body: JSON.stringify({ messaging_product:"whatsapp", to:numero, type:"template", template:{ name:ml.nome_template, language:{ code:"pt_BR" }, components:[
+        { type:"body", parameters: vars.map((x)=>({ type:"text", text:x })) },
+        { type:"button", sub_type:"url", index:"0", parameters:[{ type:"text", text:token }] },
+        { type:"button", sub_type:"url", index:"1", parameters:[{ type:"text", text:token }] }] } }) });
+    const j: any = await r.json().catch(()=>({}));
+    if (!(r.ok && j && j.messages && j.messages[0])) { const e = j && j.error; return "Meta: " + (e ? String(e.code||"")+" "+String(e.message||"").slice(0,140) : String(r.status)); }
+    if (ml.status!=="APPROVED") { try { await admin.from("meta_modelos").update({ status:"APPROVED", atualizado_em:new Date().toISOString() }).eq("chave","fiado_liberacao"); } catch (_) {} }
+    try { await admin.from("disparo_envios").insert({ fone8: numero.slice(-8), telefone: numero, loja_id: reg.loja_id||null, vendedora: reg.solicitante_nome||null, tipo:"fiado_liberacao", registro_id: reg.id, origem:"cloud_api", modelo: ml.nome_template, categoria:"UTILITY" }); } catch (_) {}
+    return "";
+  } catch (e) { return "falha ao enviar: " + String(e).slice(0,120); }
+}
+/** Confere a autorização antes de gravar a via. Retorna erro (texto) ou a autorização a marcar como usada. */
+async function conferirAutFiado(table: string, row: any, antes: any, user: any): Promise<{ erro?: string; aut?: any; aumento: number }> {
+  if (table!=="vendas_pdv" && table!=="ordens_servico") return { aumento: 0 };
+  const aumento = r2(fiadoAutorizavel(table,row.payload) - fiadoAutorizavel(table,antes));
+  if (aumento<=0.009) return { aumento: 0 };
+  const autId = row.payload && row.payload.fiadoAutorizacaoId;
+  const msg = table==="vendas_pdv" ? "Fiado só com autorização da gerência ou diretoria. Toque em Solicitar autorização." : "Pendurar saldo só com autorização da gerência ou diretoria. Toque em Solicitar autorização.";
+  if (!autId) return { erro: msg, aumento };
+  const { data: a, error } = await admin.from("autorizacoes_remotas").select("*").eq("id", String(autId)).maybeSingle();
+  if (error || !a || a.acao!=="fiado") return { erro: "Autorização de fiado não encontrada. Peça de novo.", aumento };
+  if (a.status!=="aprovada") return { erro: a.status==="recusada" ? "O fiado foi recusado pela gerência/diretoria." : "O fiado ainda não foi aprovado.", aumento };
+  if (a.usada_em) return { erro: "Esta autorização de fiado já foi usada. Peça de novo.", aumento };
+  if (String(a.registro_id||"")!==String(row.id)) return { erro: "A autorização de fiado é de outra via. Peça de novo.", aumento };
+  if (a.loja_id && row.payload && row.payload.lojaId && String(a.loja_id)!==String(row.payload.lojaId)) return { erro: "A autorização de fiado é de outra loja.", aumento };
+  if (String(a.solicitante_id||"")!==String(user.id||"") && !ehGestao(user)) return { erro: "A autorização de fiado foi pedida por outra pessoa.", aumento };
+  if (!a.respondido_em || Date.parse(a.respondido_em) + AUT_FIADO_USO_MIN*60000 < Date.now()) return { erro: "A autorização de fiado venceu (vale 2 horas depois de aprovada). Peça de novo.", aumento };
+  if (r2(a.detalhe && a.detalhe.valor) + 0.01 < aumento) return { erro: "O fiado lançado (" + aumento.toFixed(2) + ") é maior que o autorizado (" + r2(a.detalhe && a.detalhe.valor).toFixed(2) + "). Peça de novo.", aumento };
+  return { aut: a, aumento };
+}
+/** Depois de gravar: marca a autorização como usada e abre a pendura (parcelas que a fiado-cobranca vai acompanhar). */
+async function registrarPendura(table: string, row: any, aut: any, aumento: number) {
+  try {
+    const agora = new Date().toISOString();
+    const { data: marcada } = await admin.from("autorizacoes_remotas").update({ usada_em: agora, usada_registro: String(row.id) }).eq("id", aut.id).is("usada_em", null).select("id");
+    if (!marcada || !marcada.length) return;
+    const p = row.payload || {}, d = aut.detalhe || {};
+    const orig = Array.isArray(d.parcelas) ? d.parcelas : [];
+    const fator = r2(d.valor) > 0 ? Math.min(1, aumento / r2(d.valor)) : 1;
+    let resto = r2(aumento);
+    const parcelas = orig.map((x: any, i: number)=>{ const v = i===orig.length-1 ? r2(resto) : r2(Number(x.valor)*fator); resto = r2(resto - v); return { n: i+1, valor: v, vence: String(x.vence) }; });
+    const { error } = await admin.from("fiado_penduras").insert({
+      id: "pd_" + Date.now().toString(36) + Math.random().toString(36).slice(2,8), autorizacao_id: aut.id,
+      via_tipo: table==="vendas_pdv" ? "venda" : "pedido", via_id: String(row.id), via_codigo: p.codigoVia || p.via || null,
+      loja_id: p.lojaId || aut.loja_id || null, cliente_id: p.clienteId || null, cliente_nome: p.cliente || d.cliente || null,
+      telefone: String(p.telefone || d.telefone || "").replace(/\D/g,"") || null, fiado_debito_id: p.fiadoDebitoId || null,
+      vendedora: p.vendedora || aut.solicitante_nome || null, vendedora_id: aut.solicitante_id || null,
+      liberado_por: aut.respondido_por || null, liberado_por_id: aut.respondido_por_id || null,
+      valor: r2(aumento), forma_prevista: String(d.forma||"").slice(0,60), parcelas, status: "ativa",
+    });
+    if (error) console.error("fiado_penduras", error);
+  } catch (e) { console.error("registrarPendura", e); }
+}
+/** Situação de uma pendura: quanto já foi pago (no Cadastro › Clientes › Fiado) e desde quando há parcela em atraso. */
+function situacaoPendura(pd: any, debito: any) {
+  const valor = r2(pd.valor);
+  const abertoDebito = debito ? Math.max(0, r2((Number(debito.valor)||0) - (Number(debito.valorPago)||0))) : 0;
+  const aberto = Math.min(valor, abertoDebito);
+  let pago = r2(valor - aberto);
+  const hoje = hojeBRT();
+  let atrasoDesde: string | null = null, proxima: any = null;
+  for (const p of (Array.isArray(pd.parcelas)?pd.parcelas:[])) {
+    const v = r2(p.valor);
+    if (pago >= v - 0.009) { pago = r2(pago - v); continue; }
+    const falta = r2(v - pago); pago = 0;
+    if (String(p.vence) < hoje && !atrasoDesde) atrasoDesde = String(p.vence);
+    if (!proxima) proxima = { n: p.n, valor: falta, vence: String(p.vence) };
+  }
+  return { aberto, atrasoDesde, proxima, quitada: aberto <= 0.009 };
+}
+async function debitoDaPendura(pd: any): Promise<any> {
+  if (!pd.fiado_debito_id) return null;
+  const { data } = await admin.from("clientes_cadastro").select("payload").contains("payload", { fiadoDebitos: [{ id: pd.fiado_debito_id }] }).limit(1);
+  const cli = data && data[0] && data[0].payload;
+  return cli ? (cli.fiadoDebitos||[]).find((x: any)=>x && x.id===pd.fiado_debito_id) || null : null;
 }
 function userPublico(user: any, senha?: string) {
   return { id:user.id, nome:user.nome, nivel:user.nivel, permissoes:user.permissoes||null, funcionarioId:user.funcionarioId||null, lojas:Array.isArray(user.lojas)?user.lojas:[], lojaExtra:lojaExtraDaSessao(user,senha) };
@@ -596,6 +770,7 @@ Deno.serve(async (req: Request) => {
       if (!TIPOS_MOVIMENTO_VALIDOS.includes(tipoMovimento)) return json({error:"tipoMovimento inválido"},400);
       const qtd=Number(quantidade);
       if (!Number.isFinite(qtd)||qtd===0) return json({error:"quantidade precisa ser um número diferente de zero"},400);
+      if (!(await movimentoEmOutraLojaPermitido(user,lojaId,tipoMovimento,qtd,referenciaId))) return json({error:"sem permissão: estoque de outra loja sem venda/transferência que envolva você"},403);
       const{data,error}=await admin.rpc("registrar_movimento_estoque",{p_produto_id:produtoId,p_loja_id:lojaId,p_tipo_movimento:tipoMovimento,p_quantidade:qtd,p_usuario:user.nome||"",p_referencia_id:referenciaId||null,p_observacao:observacao||null});
       if (error) throw error;
       let nomeProd = ""; try { const { data: pr } = await admin.from("produtos_estoque").select("payload").eq("id",produtoId).maybeSingle(); nomeProd = nomeDoRegistro(pr&&pr.payload,produtoId); } catch {}
@@ -712,6 +887,89 @@ Deno.serve(async (req: Request) => {
       return json({data:null});
     }
 
+    /* ── R-384: fiado/pendura com autorização à distância ── */
+    if (op==="fiadoAutPedir") {
+      if (!moduloAtivoParaUsuario(user,"vendas")&&!moduloAtivoParaUsuario(user,"os")) return json({error:"sem permissão"},403);
+      const p = params||{};
+      const registroId = String(p.registroId||"").trim(), lojaId = String(p.lojaId||"").trim();
+      if (!registroId || registroId.length>80) return json({error:"via inválida"},400);
+      if (!podeEscreverRegistro({ lojaId }, "vendas_pdv", user)) return json({error:"sem permissão: loja de outra pessoa"},403);
+      const det = { valor: r2(p.valor), forma: String(p.forma||"").trim().slice(0,60), parcelas: (Array.isArray(p.parcelas)?p.parcelas:[]).slice(0,13).map((x: any)=>({ valor: r2(x&&x.valor), vence: String((x&&x.vence)||"").slice(0,10) })),
+        cliente: String(p.cliente||"").trim().slice(0,120), telefone: String(p.telefone||"").replace(/\D/g,"").slice(0,15), viaTipo: p.viaTipo==="pedido"?"pedido":"venda", viaCodigo: String(p.viaCodigo||"").slice(0,40), vendedora: String(p.vendedora||user.nome||"").slice(0,80) };
+      const inval = planoFiadoValido(det);
+      if (inval) return json({error:inval},400);
+      if (!det.cliente) return json({error:"informe o cliente"},400);
+      const auto = gestaoDaLoja(user, lojaId);
+      let aprovador: any = null;
+      if (!auto) {   // R-385: a vendedora escolhe quem libera; só essa pessoa recebe (app e WhatsApp)
+        const lista = await aprovadoresDaLoja(config, lojaId);
+        aprovador = lista.find((a: any)=>a.id===String(p.aprovadorId||""));
+        if (!aprovador) return json({error: lista.length ? "escolha quem vai liberar o fiado" : "nenhum aprovador com WhatsApp cadastrado para esta loja"},400);
+      }
+      (det as any).totalVenda = r2(p.totalVenda) > 0 ? r2(p.totalVenda) : null;
+      await admin.from("autorizacoes_remotas").update({ status:"substituida" }).eq("acao","fiado").eq("registro_id",registroId).eq("solicitante_id",String(user.id||user.nome)).eq("status","pendente");
+      const agora = new Date();
+      const reg: any = { id: "aut_" + Date.now().toString(36) + Math.random().toString(36).slice(2,8), acao: "fiado", loja_id: lojaId||null, registro_id: registroId,
+        solicitante_id: String(user.id||user.nome), solicitante_nome: user.nome||null,
+        resumo: `Fiado de R$ ${det.valor.toFixed(2).replace(".",",")} — ${det.cliente} (${det.viaTipo==="pedido"?"Pedido":"Venda"}${det.viaCodigo?" "+det.viaCodigo:""}) em ${det.parcelas.length}x, ${det.forma}`,
+        detalhe: det, status: auto?"aprovada":"pendente", expira_em: new Date(agora.getTime()+AUT_FIADO_MIN*60000).toISOString() };
+      if (auto) { reg.respondido_por = user.nome||null; reg.respondido_por_id = String(user.id||user.nome); reg.respondido_em = agora.toISOString(); }
+      if (aprovador) { reg.aprovador_id = aprovador.id; reg.aprovador_nome = aprovador.nome; }
+      const { error } = await admin.from("autorizacoes_remotas").insert(reg);
+      if (error) throw error;
+      let waErro = "";
+      if (aprovador) { waErro = await avisarAprovadorWhatsapp(reg, aprovador, config); await admin.from("autorizacoes_remotas").update(waErro ? { wa_erro: waErro } : { wa_enviado_em: new Date().toISOString() }).eq("id", reg.id); }
+      await auditar(userBase,senha,{acao:auto?"fiado_autorizado":"fiado_pedido",modulo:"Autorização",tabela:det.viaTipo==="pedido"?"ordens_servico":"vendas_pdv",registro_id:registroId,resumo:(auto?"Fiado liberado pela própria gestão: ":"Pediu autorização de fiado: ")+reg.resumo,detalhe:det},req);
+      return json({ok:true,id:reg.id,status:reg.status,expiraEm:reg.expira_em,respondidoPor:reg.respondido_por||null,aprovador:aprovador?aprovador.nome:null,whatsapp:!!aprovador&&!waErro,whatsappErro:waErro||null});
+    }
+    if (op==="fiadoAprovadores") {
+      const lojaId = String((params&&params.lojaId)||"");
+      if (gestaoDaLoja(user, lojaId)) return json({ok:true,auto:true,data:[]});
+      return json({ok:true,auto:false,data:(await aprovadoresDaLoja(config, lojaId)).map((a: any)=>({ id:a.id, nome:a.nome, nivel:a.nivel }))});
+    }
+    if (op==="fiadoAutStatus") {
+      const id = String((params&&params.id)||"");
+      const { data: a, error } = await admin.from("autorizacoes_remotas").select("id,status,expira_em,respondido_por,solicitante_id,loja_id").eq("id",id).maybeSingle();
+      if (error) throw error;
+      if (!a) return json({error:"não encontrada"},404);
+      if (String(a.solicitante_id)!==String(user.id||user.nome) && !gestaoDaLoja(user,a.loja_id||"")) return json({error:"sem permissão"},403);
+      let status = a.status;
+      if (status==="pendente" && Date.parse(a.expira_em) < Date.now()) { await admin.from("autorizacoes_remotas").update({status:"vencida"}).eq("id",id).eq("status","pendente"); status = "vencida"; }
+      return json({ok:true,status,respondidoPor:a.respondido_por||null});
+    }
+    if (op==="fiadoAutPendentes") {
+      if (!ehGestao(user)) return json({ok:true,data:[]});
+      const { data, error } = await admin.from("autorizacoes_remotas").select("id,acao,loja_id,registro_id,solicitante_nome,resumo,detalhe,criado_em,expira_em,aprovador_id").eq("status","pendente").gt("expira_em",new Date().toISOString()).order("criado_em",{ascending:true}).limit(20);
+      if (error) throw error;
+      return json({ok:true,data:(data||[]).filter((a: any)=>gestaoDaLoja(user,a.loja_id||"") && (!a.aprovador_id || String(a.aprovador_id)===String(user.id)))});
+    }
+    if (op==="fiadoAutResponder") {
+      if (!ehGestao(user)) return json({error:"só a gerência ou a diretoria libera fiado"},403);
+      const id = String((params&&params.id)||""), sim = (params&&params.sim)===true;
+      const { data: a } = await admin.from("autorizacoes_remotas").select("id,loja_id,resumo,registro_id,detalhe,aprovador_id,aprovador_nome").eq("id",id).maybeSingle();
+      if (!a) return json({error:"pedido não encontrado"},404);
+      if (!gestaoDaLoja(user,a.loja_id||"")) return json({error:"sem permissão: loja de outra gerência"},403);
+      if (a.aprovador_id && String(a.aprovador_id)!==String(user.id)) return json({error:"este pedido foi enviado para "+(a.aprovador_nome||"outra pessoa")+" liberar"},403);
+      const { data: upd, error } = await admin.from("autorizacoes_remotas").update({ status: sim?"aprovada":"recusada", respondido_por: user.nome||null, respondido_por_id: String(user.id||user.nome), respondido_em: new Date().toISOString() })
+        .eq("id",id).eq("status","pendente").gt("expira_em",new Date().toISOString()).select("id");
+      if (error) throw error;
+      if (!upd || !upd.length) return json({ok:false,erro:"Este pedido já foi respondido ou venceu."});
+      await auditar(userBase,senha,{acao:sim?"fiado_autorizado":"fiado_recusado",modulo:"Autorização",tabela:(a.detalhe&&a.detalhe.viaTipo)==="pedido"?"ordens_servico":"vendas_pdv",registro_id:a.registro_id,resumo:(sim?"Liberou fiado: ":"Recusou fiado: ")+(a.resumo||""),detalhe:{autorizacaoId:id}},req);
+      return json({ok:true});
+    }
+    if (op==="fiadoAvisos") {
+      const quem = String(user.id||user.nome);
+      const { data, error } = await admin.from("fiado_penduras").select("*").eq("status","ativa").or(`vendedora_id.eq.${quem.replace(/[^A-Za-z0-9_.@-]/g,"")},liberado_por_id.eq.${quem.replace(/[^A-Za-z0-9_.@-]/g,"")}`).limit(40);
+      if (error) throw error;
+      const lim = new Date(Date.now()-3*3600000-2*86400000).toISOString().slice(0,10);
+      const out: any[] = [];
+      for (const pd of (data||[])) {
+        const s = situacaoPendura(pd, await debitoDaPendura(pd));
+        if (!s.quitada && s.atrasoDesde && s.atrasoDesde <= lim) out.push({ id: pd.id, cliente: pd.cliente_nome, via: pd.via_codigo, viaTipo: pd.via_tipo, aberto: s.aberto, atrasoDesde: s.atrasoDesde, vendedora: pd.vendedora, liberadoPor: pd.liberado_por });
+      }
+      return json({ok:true,data:out});
+    }
+
     if (!table||!(table in TABELAS_PERMITIDAS)) return json({error:"tabela inválida"},400);
     const modulosPermitidos=TABELAS_PERMITIDAS[table];
     const listaModulos=Array.isArray(modulosPermitidos)?modulosPermitidos:[modulosPermitidos];
@@ -729,6 +987,9 @@ Deno.serve(async (req: Request) => {
       if (!chave) return json({error:"chave obrigatória"},400);
       // R-372: reabrir caixa FECHADO fora da gestão só com a senha da gerência conferida no servidor (autorizar-gestor, uso único)
       if (table==="painel_ordens_kv" && /^caixa_fech:/.test(String(chave)) && !ehGestao(user)) {
+        // R-380: fora da gestão, só fecha/grava o caixa das próprias lojas (chave caixa_fech:<loja>:<data>)
+        const lojaDaChave = String(chave).split(":")[1]||"";
+        if (!(Array.isArray(user.lojas)?user.lojas:[]).includes(lojaDaChave)) return json({error:"sem permissão: caixa de outra loja"},403);
         const { data: atualKv } = await admin.from(table).select("value").eq("key",chave).maybeSingle();
         const estavaFechado = !!(atualKv && atualKv.value && atualKv.value.fechado===true);
         const novo = params && params.value;
@@ -842,8 +1103,18 @@ Deno.serve(async (req: Request) => {
       }
       let antesRow: any = null;
       if (AUDITAR_TABELAS.includes(table) && row.id !== undefined && row.id !== null) { try { const { data: a } = await admin.from(table).select("payload").eq("id",row.id).maybeSingle(); antesRow = a; } catch {} }
+      // R-384: fiado (Venda) e saldo pendurado (Pedido) que aumentaram só passam com autorização aprovada da gestão
+      const autF = await conferirAutFiado(table, row, antesRow ? antesRow.payload : null, user);
+      if (autF.erro) return json({error:autF.erro,fiadoAutorizacao:true},403);
       const{error}=await admin.from(table).upsert(row);
       if (error) throw error;
+      if (autF.aut) await registrarPendura(table, row, autF.aut, autF.aumento);
+      if ((table==="vendas_pdv"||table==="ordens_servico") && row.payload && row.payload.fiadoAutorizacaoId) {
+        try {
+          if (viaCancelada(row.payload)) await admin.from("fiado_penduras").update({ status:"cancelada", atualizado_em:new Date().toISOString() }).eq("via_id",String(row.id)).eq("status","ativa");
+          else if (row.payload.fiadoDebitoId) await admin.from("fiado_penduras").update({ fiado_debito_id:row.payload.fiadoDebitoId }).eq("via_id",String(row.id)).eq("status","ativa");   // a edição da venda recria o débito com outro id
+        } catch (e) { console.error("pendura (via)", e); }
+      }
       if (AUDITAR_TABELAS.includes(table)) {
         const pa = antesRow ? antesRow.payload : null, pd = row.payload || null;
         const dif = pa && pd ? difObj(pa, pd) : null;
@@ -883,6 +1154,12 @@ Deno.serve(async (req: Request) => {
       const ids=params&&params.ids;
       if (!Array.isArray(ids)||ids.length===0) return json({error:"lista de ids obrigatória"},400);
       if (ids.length>500) return json({error:"no máximo 500 por vez"},400);
+      // R-380: RH fora da gestão — no lote vale a mesma regra do delete (só o que é da própria pessoa)
+      if (TABELAS_DP.includes(table)&&!ehGestao(user)) {
+        const{data:exs,error:eDp}=await admin.from(table).select("payload").in("id",ids);
+        if (eDp) throw eDp;
+        if ((exs||[]).some((ex:any)=>!dpDoProprio(ex.payload,user))) return json({error:"sem permissão: registro de RH de outra pessoa"},403);
+      }
       // v47: confere cada id antes de apagar em lote
       if (!ehGestao(user) && CAMPO_LOJA_POR_TABELA[table]) {
         for (const id of ids) {

@@ -132,7 +132,7 @@ Deno.serve(async (req: Request) => {
       if (!auth) {
         const erro = validaCorpo(corpo, n);
         if (erro) return json({ ok: false, erro });
-        if (corpo === String(m.corpo || "").trim()) return json({ ok: false, erro: "O texto é igual ao que já está ativo." });
+        if (corpo === String(m.corpo || "").trim() && m.status !== "NAO_ENVIADO") return json({ ok: false, erro: "O texto é igual ao que já está ativo." });   // R-384: modelo novo, nunca enviado à Meta, sobe com o texto que já tem
       }
       const lista = (await metaLista()) || [];
       const base = String(m.nome_template).replace(/_v\d+$/, "");
