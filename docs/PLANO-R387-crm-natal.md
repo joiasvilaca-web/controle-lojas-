@@ -22,9 +22,9 @@ Plano fechado na sessão de planejamento. A execução segue este documento sem 
 | Tema | Decisão |
 |---|---|
 | Lembrete de data | Automático no WhatsApp, só para quem disse "Sim, quero ser lembrado". Nova exceção da R-060 (registrar em REGRAS e AGENTS.md). Modelo `presente_lembrete` na Meta (UTILITY ou MARKETING, conforme a Meta classificar). Sem modelo aprovado, não envia: a data fica só na lista da equipe. |
-| Antecedência | A vendedora escolhe **1 ou 2 semanas** (padrão 2). |
-| Pop-up "Pular" | Volta na **próxima** venda ou pedido da cliente, até completar. |
-| E-mail e rede social | Botão **"Não tem"**: marca e não pergunta de novo. Rede social = só o @ do Instagram. |
+| Antecedência | **Fixo: 14 dias antes.** Sem escolha na venda. |
+| Pop-up | Já abre **com os campos que faltam na própria tela**: a vendedora preenche e salva sem sair do PDV, ou fecha o pop-up e volta ao PDV. Fechar não trava nada; na **próxima** venda ou pedido ele aparece de novo, até completar. |
+| E-mail e rede social | Sempre aparecem enquanto faltarem. Cada um tem o botão **"Não quer informar"**: marca e esse campo para de aparecer. Rede social = só o @ do Instagram. |
 | Cadastro mínimo | Telefone, e-mail, rede social (@), endereço (rua, nº, bairro, cidade) e data de nascimento. **O CPF continua sendo conferido como hoje.** |
 | Cliente editar dados | **Nunca.** Nada na área do cliente. |
 | LGPD | Sem textos nem aceite. Mantém a tag MARKETING OFF e o Log de exportação. |
@@ -34,13 +34,26 @@ Plano fechado na sessão de planejamento. A execução segue este documento sem 
 | Benefícios em dinheiro (cashback de ocasião, níveis, indicação) | **Fora deste pacote**: mexem na R-043 e em dinheiro. Ficam para uma decisão futura. |
 | Lojas | MC, JB, JN, EC e RJ entram. |
 
+## Autorizações do Felipe (19/12, por seleção)
+- **No teste:** autorizado tudo no ambiente de TESTE.
+  - Banco `mpgkvstzigeaimuynpxc`: campos e funções.
+  - Funções do servidor no projeto de teste.
+  - Branch `teste`.
+  - Nenhuma mensagem sai para cliente.
+- **Às 22h, depois do "Aprovo, publicar":**
+  - publicar telas e funções;
+  - mandar o modelo do lembrete à Meta;
+  - ligar o robô diário (só envia depois da Meta aprovar e só para quem disse Sim);
+  - preencher Feminino/Masculino por categoria nos produtos reais, com `bkp_` antes.
+- **Texto do lembrete:** mostra o aro da pessoa presenteada só quando estiver cadastrado.
+
 ## O que entra, em ordem de execução
 
 ### 1. Pop-up único ao escolher a cliente (Venda e Pedido)
 - Reaproveita `cadastro-incompleto.js`. A função `faltando()` ganha e-mail e Instagram. **O aviso depois de salvar continua** e passa a valer só quando o pop-up foi pulado.
 - O pop-up abre ao escolher a cliente na busca, em `vendas.html` (venda nova) e `painel-ordens.html` (pedido novo).
-- Mostra o que falta e os campos só desses dados, com "Não tem" para e-mail e Instagram. Botões **Salvar e continuar** e **Pular**.
-- Grava no cadastro (`clientes_cadastro.payload`): `instagram`, `semEmail`, `semInstagram`.
+- Mostra o que falta e os campos só desses dados, com **"Não quer informar"** para e-mail e Instagram. Botões **Salvar e continuar** e **Fechar** (volta ao PDV).
+- Grava no cadastro (`clientes_cadastro.payload`): `instagram`, `emailRecusado`, `instagramRecusado` (com data e quem marcou).
   - O campo `redesSociais` que já existe é lido como valor inicial.
   - O cache local (R-339) é atualizado como o resto do cadastro já faz.
 - Na mesma janela, abaixo, vem o bloco **"É presente?"** (item 2), para ser um pop-up só.
@@ -51,7 +64,7 @@ Plano fechado na sessão de planejamento. A execução segue este documento sem 
   - **Para quem:** Esposa, Marido, Namorada(o), Mãe, Pai, Filha(o), Outro.
   - **Nome** (opcional).
   - **Ocasião:** Aniversário, Natal, Dia das Mães, Dia dos Namorados, Dia dos Pais, Casamento, Bodas, Outra (com data).
-  - **"Quer ser lembrado no ano que vem?"** Sim ou Não. No Sim: **1 ou 2 semanas antes**.
+  - **"Quer ser lembrado no ano que vem?"** Sim ou Não. No Sim, o lembrete sai **14 dias antes** (fixo).
 - Sugestão de "para quem": produto feminino com comprador homem sugere Esposa/Namorada, e o inverso sugere Marido/Namorado. Só pré-seleciona.
 - Grava na venda e no pedido: `payload.presente = { tipo, paraQuem, nome, ocasiao, data, lembrar, antecedenciaDias, consentidoEm, consentidoPor }`.
 - Grava também na ficha da cliente: `payload.presenteados[]` (abaixo).
@@ -82,7 +95,7 @@ Plano fechado na sessão de planejamento. A execução segue este documento sem 
 - Antes de codar, conferir onde fica o cadastro de produto e de categoria.
 
 ### 7. Lembrete de data (envio automático com consentimento)
-- O cron diário (padrão das funções `fiado-cobranca` e `cashback-aviso`) varre `presenteados[].datas` com `lembrar=true` e envia quando faltam 7 ou 14 dias.
+- O cron diário (padrão das funções `fiado-cobranca` e `cashback-aviso`) varre `presenteados[].datas` com `lembrar=true` e envia quando faltam **14 dias**.
 - Repetição ao ano: datas fixas como Natal e Dia das Mães usam a regra do calendário. Aniversário e casamento usam dia e mês.
 - Sem duplicar: `disparo_envios` tipo `presente_lembrete`, registro `clienteId:pessoaId:ocasiao:ano`.
 - Respeita a tag MARKETING OFF.
