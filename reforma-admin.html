@@ -2428,8 +2428,26 @@ const PM_COLS = [
   { k:'postar', t:'③ Postar / entregar', d:'etiqueta pronta — levar aos Correios ou entregar', f:p=>p.status==='separado', tarefa:true },
   { k:'enviado', t:'Enviado', d:'a caminho do cliente', f:p=>p.status==='enviado', tarefa:false },
   { k:'entregue', t:'Entregue', d:'concluídos', f:p=>p.status==='entregue' && !pmDevAberta(p), tarefa:false },
-  { k:'fim', t:'Cancelados / expirados', d:'', f:p=>['cancelado','expirado'].includes(p.status), tarefa:false }
+  // R-386 (19/12, Felipe): cancelados e expirados em colunas separadas; cada card leva a tag de quem encerrou (Loja ou Cliente)
+  { k:'cancelado', t:'Cancelados', d:'', f:p=>p.status==='cancelado', tarefa:false, fim:true },
+  { k:'expirado', t:'Expirados', d:'reserva venceu sem pagamento', f:p=>p.status==='expirado', tarefa:false, fim:true }
 ];
+/* R-386: quem encerrou o pedido, pelo histórico. Pessoa da equipe = Loja; SISTEMA porque a cliente não pagou, fez outro pedido ou deixou vencer = Cliente. */
+function pmQuemEncerrou(p){
+  if(!p || !['cancelado','expirado'].includes(p.status)) return null;
+  const h = (p.historico||[]).filter(x=>x && /^cancelad|expirad|retomada desfeita/i.test(String(x.acao||''))).pop();
+  const ac = String((h&&h.acao)||''), por = String((h&&h.por)||'').trim();
+  if(p.status==='expirado') return { loja:false, txt:'Cliente · não pagou no prazo' };
+  if(por && por.toUpperCase()!=='SISTEMA') return { loja:true, txt:'Loja · '+por.split(' ')[0]+(/a pedido d[oa] client/i.test(ac)?' (a pedido do cliente)':'') };
+  if(/concluiu a compra no pedido|pedido novo/i.test(ac)) return { loja:false, txt:'Cliente · fez outro pedido' };
+  if(/sem pagamento/i.test(ac)) return { loja:false, txt:'Cliente · não pagou' };
+  return { loja:null, txt:'Sem registro de quem cancelou' };
+}
+function pmTagQuem(p){
+  const q = pmQuemEncerrou(p); if(!q) return '';
+  const cor = q.loja===true ? 'background:#eef4ff;color:#1d4ed8;border:1px solid #c7d7fe;' : q.loja===false ? 'background:#fdf2f8;color:#9d174d;border:1px solid #fbcfe8;' : 'background:#f2f4f7;color:#475467;border:1px solid #e4e7ec;';
+  return ' <span class="pm-tag-quem" style="display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;vertical-align:1px;'+cor+'">'+escapeHtml(q.txt)+'</span>';
+}
 let pmColAbertas = null;
 function pmProgresso(p){
   const e = p.envio||{}, pg = p.pagamento||{}, ret = e.tipo==='retirada';
@@ -2514,7 +2532,7 @@ async function pmPainel(){
     +'<div class="card"><b>Receita por dia</b> <span class="muted">(últimos 14 dias)</span><div class="pn-cols">'+m.dias.map(x=>'<div title="'+escapeHtml(x.d.split("-").reverse().join("/"))+': '+x.n+' peça(s) · '+escapeHtml(pmMoeda(x.v))+'"><i style="height:'+Math.round(x.v/maxD*100)+'%"></i></div>').join('')+'</div><div class="pn-eixo">'+m.dias.map(x=>'<span>'+x.d.slice(8)+'</span>').join('')+'</div></div>'
     +'<div class="card"><b>Pagamentos por hora do dia</b> <span class="muted">(Brasília)</span><div class="pn-cols">'+m.horas.map((n,h)=>'<div title="'+h+'h: '+n+' pagamento(s)"><i style="height:'+Math.round(n/maxH*100)+'%"></i></div>').join('')+'</div><div class="pn-eixo">'+m.horas.map((n,h)=>'<span>'+(h%3===0?h:'')+'</span>').join('')+'</div></div>'
     +'<div class="pn-2">'+tabela('Por loja que indicou o link', m.porIndic, 'Indicação')+tabela('Por loja de saída da peça', m.porLoja, 'Loja')+'</div>'
-    +'<div class="card"><b>Em andamento (pós-venda)</b><div class="pn-kpis" style="margin:8px 0 0;">'+PM_COLS.filter(c=>c.k!=='fim').map(c=>kpi(m.fila[c.k]||0, escapeHtml(c.t), '')).join('')+'</div></div>';
+    +'<div class="card"><b>Em andamento (pós-venda)</b><div class="pn-kpis" style="margin:8px 0 0;">'+PM_COLS.filter(c=>!c.fim).map(c=>kpi(m.fila[c.k]||0, escapeHtml(c.t), '')).join('')+'</div></div>';
   document.getElementById('pnPromo').onchange = e=>{ pmPnFiltro.promo = e.target.value; pmPainel(); };
   document.getElementById('pnPer').onchange = e=>{ pmPnFiltro.periodo = e.target.value; pmPainel(); };
 }
@@ -2780,7 +2798,7 @@ async function pmPedidos(soRender){
   const quando = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
   const pmTodos = r.pedidos||[], pmNExp = pmTodos.filter(x=>x.status==='expirado').length; const pmTermo = pmNorm(pmBusca.trim()); r.pedidos = pmTermo ? pmTodos.filter(p=>pmBate(p, pmTermo)) : (pmVerExp ? pmTodos : pmTodos.filter(x=>x.status!=='expirado'));
   const pmCartao = p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{}; const prog = pmProgresso(p);
-    return `<div class="card" style="${p.pagamento&&p.pagamento.alertaAdquirente?'border-left:5px solid #b42318;background:rgba(180,35,24,.07);':prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
+    return `<div class="card" style="${p.pagamento&&p.pagamento.alertaAdquirente?'border-left:5px solid #b42318;background:rgba(180,35,24,.07);':prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b>${pmTagQuem(p)}<span class="muted">${quando(p.created_at)}</span></div>
       ${prog.html}
       ${(()=>{ const rp = p.repetida; if(!rp) return ''; const nums = (rp.com||[]).map(o=>'#'+o.numero+(o.origem==='online'?' (Loja On Line)':'')).join(', '); const al = !rp.ok && !rp.confirmadaPelaCliente && ['pago','conferido','separado'].includes(p.status);   /* R-379 */
         return `<div ${al?'role="alert" ':''}style="margin:6px 0;padding:7px 10px;border-radius:8px;font-size:13px;${al?'background:rgba(180,35,24,.08);color:#b42318;font-weight:600;':'background:#f2f4f7;color:#475467;'}">${al?'⚠ Possível compra repetida':'Compra repetida'}: mesmo CPF e mesma peça no ${escapeHtml(nums)}${rp.confirmadaPelaCliente?' — a cliente confirmou no site que queria outra':rp.ok?' — conferido por '+escapeHtml(rp.ok.por||'')+(rp.ok.obs?' ('+escapeHtml(rp.ok.obs)+')':''):' — fale com a cliente antes de enviar (pode ter pago duas vezes sem querer)'}${al?` <button class="btn btn-sm" data-pmrep="${escapeHtml(String(p.id))}" type="button" style="margin-left:6px;">Falei com a cliente — pode seguir</button>`:''}</div>`; })()}
