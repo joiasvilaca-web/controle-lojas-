@@ -41,4 +41,15 @@ module.exports = { casos: [
       t.ok(/CadastroIncompleto\.avisar/.test(s), f + ' mantém o aviso pós-salvar'); });
     t.ok(!/CrmCliente\.aoEscolher/.test(ler('orcamentos.html')), 'orçamento fora do escopo');
   } },
+  { nome: 'Pedido cortesia: liga a venda de origem e SUBSTITUI o aro na ficha', bug: 'ajuste de medida não atualizava a medida do cliente', rodar: async ({ t, ler }) => {
+    const { C, win } = carregar(); const ch = [];
+    const gw = async (a) => { ch.push(a); if(a.op === 'selectOne') return { data: { payload: { id: 'c1', nome: 'ANA', presenteados: [{ id: 'p0', paraQuem: 'Esposa', nome: 'MARIA', aro: '14', datas: [], historicoAro: [] }] } } }; return {}; };
+    win.__crmCortesia = { ativo: true, vendaId: '', aro: '', quem: 'Esposa', nome: 'Maria' }; t.ok(C.validar() !== '', 'sem venda não salva');
+    win.__crmCortesia.vendaId = 'v9'; t.ok(C.validar() !== '', 'sem aro não salva'); win.__crmCortesia.aro = '17'; win.__crmCortesia.via = 'MC10V'; t.ok(C.validar() === '', 'completo');
+    const d = C.dados(); t.ok(d.cortesia.vendaId === 'v9' && d.medidasAro[0].aro === '17', 'dados trazem venda e aro');
+    await C.registrar({ id: 'o1' }, { id: 'c1' }, gw); const p = ch.find(c => c.op === 'upsert').params.row.payload;
+    t.ok(p.presenteados[0].aro === '17' && p.presenteados[0].historicoAro[0].aro === '14', 'aro 14 → 17, anterior no histórico');
+    const po = ler('painel-ordens.html'); t.ok(/montarCortesia/.test(po) && /vendaOrigemId = _d\.cortesia\.vendaId/.test(po), 'Pedido liga a venda');
+    t.ok(!/montarCortesia/.test(ler('vendas.html')), 'Venda não tem botão de cortesia');
+  } },
 ] };

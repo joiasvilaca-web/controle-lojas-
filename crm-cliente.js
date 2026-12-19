@@ -8,7 +8,7 @@
   var OCASIOES = [['aniversario','Aniversário',1],['natal','Natal',1],['maes','Dia das Mães',1],['namorados','Dia dos Namorados',1],['pais','Dia dos Pais',1],['casamento','Casamento',1],['bodas','Bodas',1],['outra','Outra',1]];
   var PARA_F = ['Esposa','Namorada','Mãe','Filha','Irmã','Outro'], PARA_M = ['Marido','Namorado','Pai','Filho','Irmão','Outro'];
   var ja = {};            // clientes já mostrados nesta página
-  window.__crmPresente = null; window.__crmMedidas = [];
+  window.__crmPresente = null; window.__crmMedidas = []; window.__crmCortesia = null;
   function dig(s){ return String(s == null ? '' : s).replace(/\D/g, ''); }
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(m){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]; }); }
   function $(id){ return document.getElementById(id); }
@@ -98,7 +98,7 @@
   }
 
   function aoEscolher(c, gw){
-    window.__crmCliente = c || null; window.__crmPresente = null; window.__crmMedidas = [];
+    window.__crmCliente = c || null; window.__crmPresente = null; window.__crmMedidas = []; window.__crmCortesia = null;
     if(!c || !c.id || ja[c.id]) return; ja[c.id] = 1;
     if(!faltandoMinimo(c).length) return;
     setTimeout(function(){ try{ popupCadastro(c, gw); }catch(e){ console.error('crm popup', e); } }, 250);
@@ -162,9 +162,43 @@
       if(p.lembrar && ['aniversario','casamento','bodas','outra'].indexOf(p.ocasiao) >= 0 && !p.data) return 'Presente: informe a data para lembrar no ano que vem.';
       if(p.lembrar && !p.ocasiao) return 'Presente: escolha a ocasião para lembrar.';
     }
+    var q = window.__crmCortesia;
+    if(q && q.ativo){ if(!q.vendaId) return 'Ajuste cortesia: escolha a venda de origem.'; if(!dig(q.aro)) return 'Ajuste cortesia: informe o novo aro.'; }
     return '';
   }
-  function dados(){ return { presente: window.__crmPresente || null, medidasAro: (window.__crmMedidas || []).filter(function(m){ return dig(m.aro); }) }; }
+  function dados(){
+    var med = (window.__crmMedidas || []).filter(function(m){ return dig(m.aro); }), q = window.__crmCortesia;
+    if(q && q.ativo && q.vendaId && dig(q.aro)) med = med.concat([{ aro: q.aro, quem: q.quem || '', nome: q.nome || '' }]);
+    return { presente: window.__crmPresente || null, medidasAro: med, cortesia: (q && q.ativo && q.vendaId) ? { vendaId: q.vendaId, via: q.via || '', aro: String(dig(q.aro)), quem: q.quem || '', nome: q.nome || '' } : null };
+  }
+  /* Pedido: "é ajuste de medida (cortesia) de uma venda nossa?" — liga ao pedido a venda e SUBSTITUI o aro na ficha (o anterior vai pro histórico) */
+  function montarCortesia(el, getCliente, getVendas){
+    css(); if(!el) return; var q = { ativo: false, vendaId: '', via: '', aro: '', quem: '', nome: '' }; window.__crmCortesia = q; var ult = '';
+    function vendasDoCliente(){
+      var c = getCliente() || {}, n = String(c.nome || '').trim().toUpperCase(), t = dig(c.telefone).slice(-9);
+      return (getVendas() || []).filter(function(v){ if(!v || v.status === 'cancelada') return false; var ok = (n && String(v.cliente || '').trim().toUpperCase() === n) || (t.length === 9 && dig(v.telefone).slice(-9) === t);
+        return ok && ((v.medidasAro && v.medidasAro.length) || (v.itens || []).some(ehAnel)); }).sort(function(a, b){ return String(b.data || '').localeCompare(String(a.data || '')); }).slice(0, 15);
+    }
+    function render(){
+      var h = '<div class="crm-bloco"><h4>Ajuste de medida (cortesia)?</h4><span class="crm-chip' + (!q.ativo ? ' on' : '') + '" data-c="0">Não</span><span class="crm-chip' + (q.ativo ? ' on' : '') + '" data-c="1">Sim, de uma venda nossa</span>';
+      if(q.ativo){
+        var vs = vendasDoCliente();
+        if(!vs.length) h += '<p class="crm-erro">Não achei venda de anel/aliança deste cliente. Escolha o cliente primeiro.</p>';
+        else { h += '<div class="crm-f"><label>Venda de origem</label><select id="crm_cv"><option value="">— escolha —</option>' + vs.map(function(v){ var it = (v.itens || []).filter(ehAnel).map(function(i){ return i.produto; }).join(', ') || 'medida registrada'; return '<option value="' + esc(v.id) + '"' + (q.vendaId === v.id ? ' selected' : '') + '>' + esc((v.data || '') + ' · ' + (v.codigoVia || v.via || v.id) + ' · ' + it) + '</option>'; }).join('') + '</select></div>';
+          var v0 = vs.filter(function(v){ return v.id === q.vendaId; })[0];
+          if(v0){ var ps = v0.medidasAro || []; if(ps.length){ h += '<div class="crm-f"><label>De quem é a medida?</label><select id="crm_cq"><option value="">— escolha —</option>' + ps.map(function(m, i){ var r = (m.quem || '') + (m.nome ? ' ' + m.nome : '') + ' (aro ' + m.aro + ')'; return '<option value="' + i + '"' + (q.idx === String(i) ? ' selected' : '') + '>' + esc(r.trim()) + '</option>'; }).join('') + '</select></div>'; }
+            else h += '<div class="crm-row"><div class="crm-f"><label>Quem usa</label><input id="crm_cqq" value="' + esc(q.quem) + '"></div><div class="crm-f"><label>Nome</label><input id="crm_cqn" value="' + esc(q.nome) + '"></div></div>';
+            h += '<div class="crm-f"><label>Novo aro (substitui o anterior na ficha)</label><input id="crm_cna" inputmode="numeric" value="' + esc(q.aro) + '" style="max-width:100px"></div>'; } }
+      }
+      h += '</div>'; if(h === ult) return; ult = h; el.innerHTML = h;
+      el.querySelectorAll('[data-c]').forEach(function(b){ b.onclick = function(){ q.ativo = b.dataset.c === '1'; if(!q.ativo){ q.vendaId = ''; } ult = ''; render(); }; });
+      var cv = $('crm_cv'); if(cv) cv.onchange = function(){ q.vendaId = cv.value; var v = vendasDoCliente().filter(function(x){ return x.id === q.vendaId; })[0]; q.via = v ? (v.codigoVia || v.via || '') : ''; q.idx = ''; q.quem = ''; q.nome = ''; ult = ''; render(); };
+      var cq = $('crm_cq'); if(cq) cq.onchange = function(){ var v = vendasDoCliente().filter(function(x){ return x.id === q.vendaId; })[0]; var m = v && v.medidasAro && v.medidasAro[Number(cq.value)]; q.idx = cq.value; q.quem = m ? (m.quem || '') : ''; q.nome = m ? (m.nome || '') : ''; };
+      var a = $('crm_cna'); if(a) a.oninput = function(){ q.aro = a.value; };
+      var qq = $('crm_cqq'); if(qq) qq.oninput = function(){ q.quem = qq.value; }; var qn = $('crm_cqn'); if(qn) qn.oninput = function(){ q.nome = qn.value; };
+    }
+    render(); var t = setInterval(function(){ if(!document.body.contains(el)){ clearInterval(t); return; } if(!document.activeElement || !el.contains(document.activeElement)) render(); }, 1500);
+  }
 
   /* ---------- 4) grava na ficha depois de salvar ---------- */
   async function registrar(origem, c, gw){
@@ -187,5 +221,5 @@
     }catch(e){ console.error('crm registrar (não bloqueia a venda)', e); }
   }
 
-  window.CrmCliente = { faltandoMinimo: faltandoMinimo, popupCadastro: popupCadastro, aoEscolher: aoEscolher, montarBlocos: montarBlocos, validar: validar, dados: dados, registrar: registrar, _telOk: telOk, _handle: handle };
+  window.CrmCliente = { faltandoMinimo: faltandoMinimo, popupCadastro: popupCadastro, aoEscolher: aoEscolher, montarBlocos: montarBlocos, montarCortesia: montarCortesia, validar: validar, dados: dados, registrar: registrar, _telOk: telOk, _handle: handle };
 })();
