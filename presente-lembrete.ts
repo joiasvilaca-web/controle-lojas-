@@ -7,10 +7,10 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-token", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const G = "https://graph.facebook.com/v21.0";
-const CHAVE = "presente_lembrete", TIPO = "presente_lembrete", NOME_MODELO = "presente_lembrete_v1";
+const CHAVE = "presente_lembrete", TIPO = "presente_lembrete", NOME_MODELO = "presente_lembrete_v2";
 const ANTECEDENCIA = 14, LINK_DIAS = 30;
 const BASE_CARTAO = "https://vilaca.app/presente.html?t=";
-const CORPO = "Olá, {{1}}.\n\nVocê pediu para a Vilaça Joias lembrar de uma data: em {{2}} é {{3}} de {{4}}. {{5}}\n\nOs detalhes do seu registro estão no botão abaixo.";
+const CORPO = "Olá, {{1}}.\n\nLembrete da Vilaça Joias: em {{2}} é {{3}} de {{4}}. {{5}}\n\nOs detalhes do registro estão no botão abaixo.";
 const OCASIAO: Record<string, string> = { aniversario: "aniversário", natal: "Natal", maes: "o Dia das Mães", namorados: "o Dia dos Namorados", pais: "o Dia dos Pais", casamento: "aniversário de casamento", bodas: "as bodas", outra: "a data especial" };
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fmtBR = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
