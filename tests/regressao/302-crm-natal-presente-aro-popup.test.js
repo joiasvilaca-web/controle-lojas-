@@ -62,9 +62,10 @@ module.exports = { casos: [
     t.ok(/registradoEm/.test(f) && /registradoEm/.test(ler('crm-cliente.js')), 'não lembra no mesmo ano da compra');
     t.ok(/api\/|presente-lembrete/.test(ler('presente.html')) && /op:'cartao'/.test(ler('presente.html')), 'cartão público');
     t.ok(/\(14\) /.test('(14) ') && /Padrão feminino|padrão: feminino/i.test(ler('index.html')) && /pe_genero/.test(ler('index.html')), 'campo Público da peça no produto, padrão feminino');
-    t.ok(/NOME_MODELO = "presente_lembrete_v3"/.test(f) && /URL_BOTAO = "https:\/\/vilaca\.app"/.test(f), 'modelo v3 com botão fixo para vilaca.app');
+    t.ok(/NOME_MODELO = "presente_lembrete_v4"/.test(f) && /URL_BOTAO = "https:\/\/vilaca\.app"/.test(f), 'modelo v4 com botão fixo para vilaca.app');
     t.ok(!/Aro registrado|aro\)\}|paraQuem\.toLowerCase/.test(f.split('const valores')[1].split('\n')[0]) && /\[primeiroNome\(f\.p\.nome\) \|\| "cliente"\]/.test(f), 'mensagem só leva o primeiro nome (sem presenteado nem aro)');
     t.ok(!/novidades|promo|desconto|oferta de/i.test(f.match(/const CORPO = "[^"]*"/)[0]), 'texto sem oferta');
+    t.ok(/categoria: categoriaReal/.test(f) && !/categoria: "UTILITY" \}\); \} catch/.test(f) && /categoria: ms\.categoria/.test(f), 'categoria real da Meta gravada (linha dos Modelos e registro de envios), não fixa em Utilidade');
     const { C } = carregar(); t.ok(typeof C.dados === 'function', 'módulo ok');
     t.ok(/\*\*\(13\) Lembrete de presente/.test(ler('AGENTS.md')), 'exceção registrada no AGENTS.md');
   } },

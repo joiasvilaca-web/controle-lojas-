@@ -1,4 +1,4 @@
-// presente-lembrete v3 (R-387, 20/12/2026): lembrete automático de presente, 14 dias antes da data, pela API oficial da Meta. Texto neutro de agradecimento (sem nome de presenteado, sem aro, sem oferta) e botão fixo para vilaca.app. A página presente.html e a op cartao continuam existindo (links antigos), mas o lembrete não leva mais a ela.
+// presente-lembrete v4 (R-387, 20/12/2026): lembrete automático de presente, 14 dias antes da data, pela API oficial da Meta. Texto neutro de aviso (sem nome de presenteado, sem aro, sem oferta, sem convite) e botão fixo para vilaca.app. A categoria real (Utilidade/Marketing) vem da Meta e é gravada em meta_modelos e em disparo_envios. A página presente.html e a op cartao continuam existindo (links antigos), mas o lembrete não leva mais a ela.
 // Só vai a quem a vendedora marcou "Quer ser lembrado? Sim" (ficha do cliente › presenteados[].datas[].lembrar). Exceção nova à regra fixa do WhatsApp (AGENTS.md, item 13).
 // Ops: cartao {t} (público, token com validade) | enviar {} (cron, x-cron-token) | criar_modelo {} (cron token) | status {data?} (cron token: SIMULA o que sairia, sem enviar; telefone só os 4 últimos dígitos).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -7,10 +7,10 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-token", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const G = "https://graph.facebook.com/v21.0";
-const CHAVE = "presente_lembrete", TIPO = "presente_lembrete", NOME_MODELO = "presente_lembrete_v3";
+const CHAVE = "presente_lembrete", TIPO = "presente_lembrete", NOME_MODELO = "presente_lembrete_v4";
 const ANTECEDENCIA = 14, LINK_DIAS = 30;
 const URL_BOTAO = "https://vilaca.app", TEXTO_BOTAO = "Conhecer a Vilaça";
-const CORPO = "Olá, {{1}}, tudo bem? Aqui é da Vilaça Joias.\n\nNo ano passado, nesta mesma época, você escolheu uma joia conosco. Passando para agradecer a confiança e deixar um abraço da nossa equipe.";
+const CORPO = "Olá, {{1}}, tudo bem? Aqui é da Vilaça Joias.\n\nUm lembrete: no ano passado, nesta mesma época, você fez uma compra conosco.";
 const OCASIAO: Record<string, string> = { aniversario: "aniversário", natal: "Natal", maes: "o Dia das Mães", namorados: "o Dia dos Namorados", pais: "o Dia dos Pais", casamento: "aniversário de casamento", bodas: "as bodas", outra: "a data especial" };
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fmtBR = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -80,7 +80,7 @@ async function criarModelo() {
     const j: any = await r.json().catch(() => ({})); if (!r.ok || !j.id) { const e = j && j.error; return { ok: false, erro: "A Meta recusou: " + String((e && (e.error_user_msg || e.message)) || r.status).slice(0, 400) }; }
     meta = { status: String(j.status || "PENDING"), categoria: String(j.category || "UTILITY") };
   }
-  const linha = { chave: CHAVE, local_nome: "Lembrete de presente", descricao: "Aviso automático 14 dias antes da data do presente (só quem a vendedora marcou para lembrar): agradecimento neutro, sem oferta e sem dados do presente, para a Meta aprovar como Utilidade, a mais barata. O botão abre o vilaca.app.", nome_template: NOME_MODELO, categoria: meta.categoria || "UTILITY", corpo: CORPO, exemplos, variaveis: ["Nome de quem comprou"], status: meta.status, ordem: 13, extras, botao_dinamico: false, atualizado_em: new Date().toISOString() };
+  const linha = { chave: CHAVE, local_nome: "Lembrete de presente", descricao: "Aviso automático 14 dias antes da data do presente (só quem a vendedora marcou para lembrar): lembrete neutro, sem oferta, sem convite e sem dados do presente, para a Meta aprovar como Utilidade, a mais barata. O botão abre o vilaca.app.", nome_template: NOME_MODELO, categoria: meta.categoria || "UTILITY", corpo: CORPO, exemplos, variaveis: ["Nome de quem comprou"], status: meta.status, ordem: 13, extras, botao_dinamico: false, atualizado_em: new Date().toISOString() };
   const { data: ex } = await admin.from("meta_modelos").select("chave").eq("chave", CHAVE).maybeSingle();
   const { error } = ex ? await admin.from("meta_modelos").update(linha).eq("chave", CHAVE) : await admin.from("meta_modelos").insert(linha);
   return { ok: !error, erro: error ? error.message : "", meta };
@@ -102,7 +102,8 @@ async function simular(base: string) {
 async function enviar() {
   const { data: ml } = await admin.from("meta_modelos").select("status").eq("chave", CHAVE).maybeSingle(); if (!ml) return { ok: false, erro: "Modelo ainda não criado." };
   const m = await metaStatus(); const status = m ? m.status : String(ml.status || ""); if (status !== "APPROVED") return { ok: true, enviados: 0, aguardando: "Modelo na Meta: " + status };
-  if (m && m.status !== "NAO_EXISTE") await admin.from("meta_modelos").update({ status: m.status, atualizado_em: new Date().toISOString() }).eq("chave", CHAVE);
+  if (m && m.status !== "NAO_EXISTE") await admin.from("meta_modelos").update({ status: m.status, categoria: m.categoria || "UTILITY", atualizado_em: new Date().toISOString() }).eq("chave", CHAVE);
+  const categoriaReal = (m && m.categoria) || "UTILITY";
   const base = hoje(), off = await tagOff(), fila = await candidatos(base), ini = Date.now(); let enviados = 0, falhas = 0, semFone = 0, ja = 0, parou = "";
   for (const f of fila) {
     if (Date.now() - ini > 45000) { parou = "tempo"; break; }
@@ -111,7 +112,7 @@ async function enviar() {
     const { data: jaEnv } = await admin.from("disparo_envios").select("id").eq("tipo", TIPO).eq("registro_id", reg).limit(1); if (jaEnv && jaEnv.length) { ja++; continue; }
     const numero = normalizaTelefone(f.p.telefone); if (!numero) { semFone++; continue; }
     const r: any = await envia(numero, valores(f));
-    if (r.ok) { enviados++; try { await admin.from("disparo_envios").insert({ fone8: fone8(numero), telefone: numero, loja_id: null, vendedora: null, tipo: TIPO, registro_id: reg, origem: "cloud_api", modelo: NOME_MODELO, categoria: "UTILITY" }); } catch (_) {} }
+    if (r.ok) { enviados++; try { await admin.from("disparo_envios").insert({ fone8: fone8(numero), telefone: numero, loja_id: null, vendedora: null, tipo: TIPO, registro_id: reg, origem: "cloud_api", modelo: NOME_MODELO, categoria: categoriaReal }); } catch (_) {} }
     else { falhas++; if (r.parar) { parou = r.erro; break; } if (falhas >= 5) { parou = "5 falhas: " + r.erro; break; } }
     await espera(1100);
   }
@@ -126,7 +127,7 @@ Deno.serve(async (req: Request) => {
     if (!sg || !sg.valor || req.headers.get("x-cron-token") !== sg.valor) return json({ error: "não autorizado" }, 401);
     if (op === "enviar") return json(await enviar());
     if (op === "criar_modelo") return json(await criarModelo());
-    if (op === "status") { const b = /^\d{4}-\d{2}-\d{2}$/.test(String(body.data || "")) ? String(body.data) : hoje(); return json({ ok: true, meta: await metaStatus(), ...(await simular(b)) }); }
+    if (op === "status") { const b = /^\d{4}-\d{2}-\d{2}$/.test(String(body.data || "")) ? String(body.data) : hoje(); const ms = await metaStatus(); if (ms && ms.status !== "NAO_EXISTE") await admin.from("meta_modelos").update({ status: ms.status, categoria: ms.categoria || "UTILITY", atualizado_em: new Date().toISOString() }).eq("chave", CHAVE); return json({ ok: true, meta: ms, ...(await simular(b)) }); }
     return json({ error: "operação desconhecida" }, 400);
   } catch (e) { console.error("presente-lembrete", e); return json({ ok: false, erro: String(e) }, 200); }
 });
