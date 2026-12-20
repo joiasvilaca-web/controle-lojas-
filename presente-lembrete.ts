@@ -1,4 +1,4 @@
-// presente-lembrete v1 (R-387, 19/12/2026): lembrete automático de presente, 14 dias antes da data, pela API oficial da Meta, em cartão (modelo com botão) + página pública presente.html.
+// presente-lembrete v3 (R-387, 20/12/2026): lembrete automático de presente, 14 dias antes da data, pela API oficial da Meta. Texto neutro de agradecimento (sem nome de presenteado, sem aro, sem oferta) e botão fixo para vilaca.app. A página presente.html e a op cartao continuam existindo (links antigos), mas o lembrete não leva mais a ela.
 // Só vai a quem a vendedora marcou "Quer ser lembrado? Sim" (ficha do cliente › presenteados[].datas[].lembrar). Exceção nova à regra fixa do WhatsApp (AGENTS.md, item 13).
 // Ops: cartao {t} (público, token com validade) | enviar {} (cron, x-cron-token) | criar_modelo {} (cron token) | status {data?} (cron token: SIMULA o que sairia, sem enviar; telefone só os 4 últimos dígitos).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -7,10 +7,10 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-token", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const G = "https://graph.facebook.com/v21.0";
-const CHAVE = "presente_lembrete", TIPO = "presente_lembrete", NOME_MODELO = "presente_lembrete_v2";
+const CHAVE = "presente_lembrete", TIPO = "presente_lembrete", NOME_MODELO = "presente_lembrete_v3";
 const ANTECEDENCIA = 14, LINK_DIAS = 30;
-const BASE_CARTAO = "https://vilaca.app/presente.html?t=";
-const CORPO = "Olá, {{1}}.\n\nLembrete da Vilaça Joias: em {{2}} é {{3}} de {{4}}. {{5}}\n\nOs detalhes do registro estão no botão abaixo.";
+const URL_BOTAO = "https://vilaca.app", TEXTO_BOTAO = "Conhecer a Vilaça";
+const CORPO = "Olá, {{1}}, tudo bem? Aqui é da Vilaça Joias.\n\nNo ano passado, nesta mesma época, você escolheu uma joia conosco. Passando para agradecer a confiança e deixar um abraço da nossa equipe.";
 const OCASIAO: Record<string, string> = { aniversario: "aniversário", natal: "Natal", maes: "o Dia das Mães", namorados: "o Dia dos Namorados", pais: "o Dia dos Pais", casamento: "aniversário de casamento", bodas: "as bodas", outra: "a data especial" };
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fmtBR = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -71,29 +71,29 @@ async function metaStatus() {
 }
 async function criarModelo() {
   const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), waba = Deno.env.get("WHATSAPP_WABA_ID"); if (!tk || !waba) return { ok: false, erro: "Faltam as chaves da Meta no servidor." };
-  const exemplos = ["Maria", "25/12", "Natal", "sua esposa Ana", "Aro registrado: 16."];
-  const extras = [{ type: "FOOTER", text: "Vilaça Joias" }, { type: "BUTTONS", buttons: [{ type: "URL", text: "Ver meu registro", url: BASE_CARTAO + "{{1}}", example: BASE_CARTAO + "exemplo" }] }];
-  const components: any[] = [{ type: "BODY", text: CORPO, example: { body_text: [exemplos] } }, { type: "FOOTER", text: "Vilaça Joias" }, { type: "BUTTONS", buttons: [{ type: "URL", text: "Ver meu registro", url: BASE_CARTAO + "{{1}}", example: [BASE_CARTAO + "exemplo"] }] }];
+  const exemplos = ["Maria"];
+  const extras = [{ type: "FOOTER", text: "Vilaça Joias" }, { type: "BUTTONS", buttons: [{ type: "URL", text: TEXTO_BOTAO, url: URL_BOTAO }] }];
+  const components: any[] = [{ type: "BODY", text: CORPO, example: { body_text: [exemplos] } }, { type: "FOOTER", text: "Vilaça Joias" }, { type: "BUTTONS", buttons: [{ type: "URL", text: TEXTO_BOTAO, url: URL_BOTAO }] }];
   let meta: any = await metaStatus();
   if (!meta || meta.status === "NAO_EXISTE") {
     const r = await fetch(`${G}/${waba}/message_templates`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: NOME_MODELO, language: "pt_BR", category: "UTILITY", components }), signal: AbortSignal.timeout(25000) });
     const j: any = await r.json().catch(() => ({})); if (!r.ok || !j.id) { const e = j && j.error; return { ok: false, erro: "A Meta recusou: " + String((e && (e.error_user_msg || e.message)) || r.status).slice(0, 400) }; }
     meta = { status: String(j.status || "PENDING"), categoria: String(j.category || "UTILITY") };
   }
-  const linha = { chave: CHAVE, local_nome: "Lembrete de presente", descricao: "Aviso automático 14 dias antes da data do presente (só quem pediu para ser lembrado): registro com a ocasião, para quem e o aro. Texto neutro (sem oferta) para a Meta aprovar como Utilidade, a mais barata.", nome_template: NOME_MODELO, categoria: meta.categoria || "UTILITY", corpo: CORPO, exemplos, variaveis: ["Nome de quem comprou", "Data", "Ocasião", "Para quem", "Aro (ou convite para confirmar)"], status: meta.status, ordem: 13, extras, botao_dinamico: true, atualizado_em: new Date().toISOString() };
+  const linha = { chave: CHAVE, local_nome: "Lembrete de presente", descricao: "Aviso automático 14 dias antes da data do presente (só quem a vendedora marcou para lembrar): agradecimento neutro, sem oferta e sem dados do presente, para a Meta aprovar como Utilidade, a mais barata. O botão abre o vilaca.app.", nome_template: NOME_MODELO, categoria: meta.categoria || "UTILITY", corpo: CORPO, exemplos, variaveis: ["Nome de quem comprou"], status: meta.status, ordem: 13, extras, botao_dinamico: false, atualizado_em: new Date().toISOString() };
   const { data: ex } = await admin.from("meta_modelos").select("chave").eq("chave", CHAVE).maybeSingle();
   const { error } = ex ? await admin.from("meta_modelos").update(linha).eq("chave", CHAVE) : await admin.from("meta_modelos").insert(linha);
   return { ok: !error, erro: error ? error.message : "", meta };
 }
-async function envia(numero: string, v: string[], token: string) {
+async function envia(numero: string, v: string[]) {
   const tk = Deno.env.get("WHATSAPP_CLOUD_TOKEN"), pid = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID"); if (!tk || !pid) return { ok: false, erro: "API oficial sem token/ID", parar: true };
   try {
-    const r = await fetch(`${G}/${pid}/messages`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000), body: JSON.stringify({ messaging_product: "whatsapp", to: numero, type: "template", template: { name: NOME_MODELO, language: { code: "pt_BR" }, components: [{ type: "body", parameters: v.map((x) => ({ type: "text", text: x })) }, { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: token }] }] } }) });
+    const r = await fetch(`${G}/${pid}/messages`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000), body: JSON.stringify({ messaging_product: "whatsapp", to: numero, type: "template", template: { name: NOME_MODELO, language: { code: "pt_BR" }, components: [{ type: "body", parameters: v.map((x) => ({ type: "text", text: x })) }] } }) });
     const j: any = await r.json().catch(() => ({})); const ok = r.ok && !!(j && j.messages && j.messages[0]); const e = j && j.error;
     return { ok, erro: ok ? "" : `Meta: ${e ? (String(e.code || "") + " " + String(e.message || "").slice(0, 160)) : r.status}`, parar: r.status === 401 || (e && e.code === 190) };
   } catch (_) { return { ok: false, erro: "Falha de conexão com a Meta" }; }
 }
-const valores = (f: any) => [primeiroNome(f.p.nome) || "cliente", fmtData(f.data), OCASIAO[f.oc] || "uma data especial", String(f.pr.paraQuem ? (f.pr.nome ? `${f.pr.paraQuem.toLowerCase()} ${primeiroNome(f.pr.nome)}` : f.pr.paraQuem.toLowerCase()) : primeiroNome(f.pr.nome) || "alguém querido"), frase(f.pr.aro ? String(f.pr.aro) : "")];
+const valores = (f: any) => [primeiroNome(f.p.nome) || "cliente"];
 async function simular(base: string) {
   const off = await tagOff(); const fila = await candidatos(base); const lista = [];
   for (const f of fila) { const num = normalizaTelefone(f.p.telefone); const tag = Array.isArray(f.p.tags) && f.p.tags.some((x: string) => off.includes(x)); lista.push({ cliente: primeiroNome(f.p.nome), fim: num ? num.slice(-4) : null, ocasiao: f.oc, data: f.data, paraQuem: f.pr.paraQuem, comAro: !!f.pr.aro, motivoNaoEnvia: !num ? "sem celular" : tag ? "MARKETING OFF" : "" }); }
@@ -110,7 +110,7 @@ async function enviar() {
     const reg = `${f.cid}:${f.pr.id}:${f.oc}:${f.data}`;
     const { data: jaEnv } = await admin.from("disparo_envios").select("id").eq("tipo", TIPO).eq("registro_id", reg).limit(1); if (jaEnv && jaEnv.length) { ja++; continue; }
     const numero = normalizaTelefone(f.p.telefone); if (!numero) { semFone++; continue; }
-    const r: any = await envia(numero, valores(f), await tokenDe(f.cid, f.pr.id, f.oc, f.data));
+    const r: any = await envia(numero, valores(f));
     if (r.ok) { enviados++; try { await admin.from("disparo_envios").insert({ fone8: fone8(numero), telefone: numero, loja_id: null, vendedora: null, tipo: TIPO, registro_id: reg, origem: "cloud_api", modelo: NOME_MODELO, categoria: "UTILITY" }); } catch (_) {} }
     else { falhas++; if (r.parar) { parou = r.erro; break; } if (falhas >= 5) { parou = "5 falhas: " + r.erro; break; } }
     await espera(1100);
