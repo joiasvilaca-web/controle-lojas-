@@ -64,6 +64,7 @@
 <script src="leitor-codigo.js"></script>
 <script src="busca-vias.js"></script>
 <script src="cadastro-incompleto.js"></script>
+<script src="crm-cliente.js"></script>
 <script src="salvar-seguro.js"></script>
 <script src="baixa-inventario.js"></script>
 <script src="cupom.js"></script>
@@ -1612,7 +1613,7 @@ function avisoCreditoHtml(c){
   return v > 0 ? `<div class="aviso aviso-wait" style="margin-top:8px;">${ic('alerta')}<div><b>Cliente com crédito: ${fmtMoeda(v)}</b><small>Use a forma de pagamento CRÉDITO CLIENTE para abater.</small></div></div>` : '';
 }
 function montarClienteAutocomplete(wrap, onSel, inicial){
-  { const _o = onSel; onSel = c=>{ definirCreditoCliente(c, true); _o(c); }; definirCreditoCliente(inicial || null, false); }
+  { const _o = onSel; onSel = c=>{ definirCreditoCliente(c, true); if(window.CrmCliente && !MODO_RESERVA) CrmCliente.aoEscolher(c, gatewayCall); _o(c); }; definirCreditoCliente(inicial || null, false); }
   if(window.ClienteLojas) ClienteLojas.iniciar(gatewayCall, ()=>(config&&config.lojas)||[]);
   let clienteSel = inicial || null;
   let timer = null;
@@ -4065,7 +4066,7 @@ function renderNovaVenda(main){
           <input type="hidden" id="v_cliente"><input type="hidden" id="v_telefone">
         </div>
         <div id="orcOrigemBanner"></div>
-        <div class="card"><div id="itensContainerNova"></div>
+        <div class="card"><div id="itensContainerNova"></div><div id="crmBlocos"></div>
 <div class="obs-geral-box" id="obsVendaBox" style="display:none;margin-top:12px;">
             <label for="v_observacaoGeral">Observação da venda <span class="muted">(sai na via impressa)</span></label>
             <textarea id="v_observacaoGeral" placeholder="Ex.: embrulhar para presente"></textarea>
@@ -4109,6 +4110,7 @@ function renderNovaVenda(main){
   { const lj = window.__lojaAtual && window.__lojaAtual.id; if(lj){ delete __reservadasPorLoja[lj]; delete __reservadasFalhou[lj]; } }
   const __itensEl = document.getElementById('itensContainerNova');
   const __pagEl = document.getElementById('pagamentoContainerNova');
+  if(window.CrmCliente && !MODO_RESERVA){ try{ CrmCliente.montarBlocos(document.getElementById('crmBlocos'), ()=>((window.__itensHolder&&window.__itensHolder.itens)||[]).filter(it=>it.produto).map(it=>{ const p=(produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId); return Object.assign({}, it, { genero: (p&&p.genero)||'' }); })); }catch(e){ console.error('crm blocos', e); } }   // R-387
   if(!__itensEl || !__pagEl){
     // Containers não estão no DOM ainda — alguma condição de corrida.
     // Tenta de novo em 200ms, que é tempo suficiente pro DOM estabilizar.
@@ -4217,6 +4219,7 @@ function renderNovaVenda(main){
       if(__cu.trocou) ConfirmaUsuario.aplicarNoCampo('v_vendedora'); }
     if(window.PendCorr && !(await PendCorr.podeLancar(gatewayCall, currentUser, alert, MODO_RESERVA ? 'reserva' : 'venda'))) return;   // R-171/R-172: bloqueada até resolver as pendências
     if(MODO_RESERVA){ await salvarReservaDoForm(tempItensHolder); return; }
+    { const _ce = window.CrmCliente ? CrmCliente.validar() : ''; if(_ce){ showToast(_ce); return; } }   // R-387
     const lojaId = document.getElementById('v_loja').value;
     if(!lojaId){ showToast('Escolha a loja no topo da tela antes de lançar a venda.'); return; }
     if(!(await CaixaRegras.podeLancar(lojaId, gatewayCall, alert, (document.getElementById('v_data')||{}).value))) return;   // R-147
@@ -4329,6 +4332,7 @@ function renderNovaVenda(main){
       criadoEm: Date.now(),
       observacaoGeral: observacaoGeral || '',
       infoInterna: infoInterna || '',
+      ...(window.CrmCliente ? (()=>{ const d = CrmCliente.dados(); return { ...(d.presente ? { presente: d.presente } : {}), ...(d.medidasAro.length ? { medidasAro: d.medidasAro } : {}) }; })() : {}),   // R-387
     };
     OuroPag.liquidar(venda.pagamentos, creditoGerado, config);
     CondPag.fecharTotal(venda, config);   // concluída: total = o que o cliente pagou (cartão com os 20%)
@@ -4414,6 +4418,7 @@ function renderNovaVenda(main){
       if(venda.telefone && !venda.rascunho){ try{ await enviarViaWhatsApp(venda, true); }catch(_){} }
       { const _cs = window.__cliSelReserva;   // cliente escolhido/cadastrado nesta venda
         if(window.CadastroIncompleto && !venda.rascunho && _cs && String(_cs.nome||'').trim().toUpperCase()===String(venda.cliente||'').trim().toUpperCase()) CadastroIncompleto.avisar(Object.assign({}, _cs, { telefone: venda.telefone || _cs.telefone || '' }), 'Venda lançada.'); }   // 22/11
+      if(window.CrmCliente && !venda.rascunho){ CrmCliente.registrar(venda, window.__cliSelReserva, gatewayCall); }   // R-387: presente/aro na ficha (não bloqueia)
       currentTab = 'vendas';
       modoNovaVenda = false;
       renderTabs(); renderView();

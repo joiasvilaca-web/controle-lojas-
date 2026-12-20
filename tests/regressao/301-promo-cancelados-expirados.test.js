@@ -12,4 +12,10 @@ module.exports = { casos: [
   t.ok(f({status:'cancelado',historico:[{acao:'Cancelado sem lembrete: a cliente concluiu a compra no pedido #9',por:'SISTEMA'}]}).txt==='Cliente · fez outro pedido', 'cliente outro pedido');
   t.ok(f({status:'expirado'}).loja===false && f({status:'cancelado'}).loja===null && f({status:'pago'})===null, 'expirado e sem registro');
 }},
+  { nome: 'Filtro por quem encerrou (Loja / Cliente / Sem registro) nos Cancelados e Expirados', bug: 'não dava para ver só o que o cliente cancelou', rodar: async ({ t, ler }) => {
+    const s = ler('reforma-admin.html');
+    t.ok(/data-pmquem=/.test(s) && /function pmCasaQuem\(p\)/.test(s) && /function pmBarraQuem\(lista\)/.test(s), 'barra de filtro existe');
+    t.ok(/c\.k==='cancelado'\|\|c\.k==='expirado'\) it = it\.filter\(pmCasaQuem\)/.test(s), 'filtro só vale para Cancelados e Expirados');
+    t.ok(/pmBarraQuem\(lista\) \+ PM_COLS\.map/.test(s), 'barra aparece acima das colunas');
+  } },
 ] };

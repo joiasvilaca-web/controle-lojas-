@@ -18,6 +18,7 @@
 <script src="credito-guardas.js"></script>
 <script src="busca-vias.js"></script>
 <script src="cadastro-incompleto.js"></script>
+<script src="crm-cliente.js"></script>
 <script src="salvar-seguro.js"></script>
 <script src="cupom.js"></script>
 <script src="vias-impressao.js"></script>
@@ -2499,7 +2500,7 @@ function avisoCreditoHtml(c){
   return v > 0 ? `<div class="aviso-linha" style="margin-top:8px;background:var(--wait-soft);border:1px solid var(--wait);color:var(--ink);">${ico('alerta')}<span><b>Cliente com crédito: ${fmtMoeda(v)}</b> — use a forma de pagamento CRÉDITO CLIENTE para abater.</span></div>` : '';
 }
 function montarClienteAutocomplete(wrap, onSel, inicial){
-  { const _o = onSel; onSel = c=>{ definirCreditoCliente(c, true); _o(c); }; definirCreditoCliente(inicial || null, false); }
+  { const _o = onSel; onSel = c=>{ definirCreditoCliente(c, true); if(window.CrmCliente) CrmCliente.aoEscolher(c, gatewayCall); _o(c); }; definirCreditoCliente(inicial || null, false); }
   if(window.ClienteLojas) ClienteLojas.iniciar(gatewayCall, ()=>(config&&config.lojas)||[]);
   let clienteSel=inicial||null, timer=null, focusIdx=-1;
   function renderWrap(){
@@ -5915,6 +5916,8 @@ function renderNovaOrdem(main){
     <div class="ticket">
       <!-- ITENS VENDIDOS -->
       <div id="itensContainerNova"></div>
+      <div id="crmBlocos"></div>
+      <div id="crmCortesia"></div>
 <div class="obs-geral-box" id="osObsBox" style="display:none;margin-top:12px;">
         <label for="f_descricao">Observação do pedido <span class="muted">(o cliente vê na página de acompanhamento)</span></label>
         <textarea id="f_descricao" placeholder="Ex.: troca de pedra, ajuste de aro"></textarea>
@@ -6039,6 +6042,7 @@ function renderNovaOrdem(main){
     itensApiNova = mountItens(document.getElementById('itensContainerNova'), tempItensHolder,
       ()=> (window.__lojaAtual ? window.__lojaAtual.id : ''), { onChange: ()=>{ if(window.__agendaItensMudou) window.__agendaItensMudou(); } });
   } catch(e) { console.error('mountItens OS:', e); }
+  if(window.CrmCliente){ try{ CrmCliente.montarBlocos(document.getElementById('crmBlocos'), ()=>(tempItensHolder.itens||[]).filter(it=>it.produto).map(it=>{ const p=(produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId); return Object.assign({}, it, { genero: (p&&p.genero)||'' }); })); }catch(e){ console.error('crm blocos', e); } try{ CrmCliente.montarCortesia(document.getElementById('crmCortesia'), ()=>window.__clientePedidoSel||collectClienteFields(), ()=>vendasParaHistorico); }catch(e){ console.error('crm cortesia', e); } }   // R-387
   // Usado pelo "✓ É este" da lista de orçamentos em aberto do cliente
   window.__novaOrdemCtx = {
     vincularOrcamento(o){
@@ -6286,6 +6290,7 @@ function renderNovaOrdem(main){
     { const __cu = await ConfirmaUsuario.perguntar('pedido');   // confirma quem está logado (ou troca)
       if(!__cu || !__cu.ok) return;
       if(__cu.trocou) ConfirmaUsuario.aplicarNoCampo('f_vendedora'); }
+    { const _ce = window.CrmCliente ? CrmCliente.validar() : ''; if(_ce){ showToast(_ce); return; } }   // R-387
     const cli = collectClienteFields();
     const { cliente, telefone } = cli;
     if(String(telefone||'').replace(/\D/g,'').length < 10){ showToast('Telefone do cliente é obrigatório. Cadastre o celular do cliente antes de salvar o pedido.'); return; }   // 06/12 (R-172)
@@ -6469,6 +6474,7 @@ function renderNovaOrdem(main){
     OuroPag.liquidar(novaOrdem.pagamentos, creditoGeradoOS, config);
     CondPag.fecharTotal(novaOrdem, config);   // 06/11: lançada com pagamento: o total passa a ser o que o cliente PAGOU (cartão/débito com os 20%); o à vista fica em valorAVista
     if(planoNova.itens.length) novaOrdem.reservaLojaId = planoNova.lojaId;
+    if(window.CrmCliente){ const _d = CrmCliente.dados(); if(_d.presente) novaOrdem.presente = _d.presente; if(_d.medidasAro.length) novaOrdem.medidasAro = _d.medidasAro; if(_d.cortesia){ novaOrdem.vendaOrigemId = _d.cortesia.vendaId; novaOrdem.ajusteCortesia = _d.cortesia; } }   // R-387
     if(orcamentoOrigem){ novaOrdem.orcamentoOrigemId = orcamentoOrigem.id; novaOrdem.orcamentoId = orcamentoOrigem.id; }
     if(orcamentoOrigem && orcamentoOrigem.online){ novaOrdem.origem = 'reforma'; novaOrdem.reformaId = orcamentoOrigem.onlineId; novaOrdem.reformaCodigo = orcamentoOrigem.codigoVia;   // 07/12 (R-186)
       if(orcamentoOrigem.obsCliente) novaOrdem.observacoes = (novaOrdem.observacoes||[]).concat([{ id: uid('obs'), nome:'SERVIÇO ON LINE', descricao: orcamentoOrigem.obsCliente, criadoEm: Date.now(), notificarPara:[], fotos:[], travada:true }]); }   // 07/12 (R-191): texto do cliente, travado
@@ -6556,6 +6562,7 @@ function renderNovaOrdem(main){
     try{ posSalvarPedido(novaOrdem); }catch(e){ console.error('vias do pedido', e); }   // 27/11: via da fábrica automática + pergunta das outras
     if(!avisoEnviado && !avisoNaFila) openNotifyModal(novaOrdem, !!novaOrdem.telefone);   // só pergunta se a mensagem automática falhou (ou não há telefone)
     if(window.CadastroIncompleto) CadastroIncompleto.avisar({ ...cli, nome: cliente }, 'Pedido lançado.');   // 22/11
+    if(window.CrmCliente && window.__clientePedidoSel && window.__clientePedidoSel.id) CrmCliente.registrar(novaOrdem, window.__clientePedidoSel, gatewayCall);   // R-387 (não bloqueia)
   }
   document.getElementById('btnSalvarOrdem').addEventListener('click', travarCliqueDuplo(()=>lancarPedido()));
 }

@@ -2449,6 +2449,14 @@ function pmTagQuem(p){
   return ' <span class="pm-tag-quem" style="display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;vertical-align:1px;'+cor+'">'+escapeHtml(q.txt)+'</span>';
 }
 let pmColAbertas = null;
+let pmFiltroQuem = '';   // R-386: filtro dos Cancelados/Expirados por quem encerrou: '' (todos) | 'loja' | 'cliente' | 'sem'
+function pmCasaQuem(p){ if(!pmFiltroQuem) return true; const q = pmQuemEncerrou(p); const k = !q ? 'sem' : q.loja===true ? 'loja' : q.loja===false ? 'cliente' : 'sem'; return k===pmFiltroQuem; }
+function pmBarraQuem(lista){
+  const enc = lista.filter(p=>['cancelado','expirado'].includes(p.status)); if(!enc.length) return '';
+  const n = k=> enc.filter(p=>{ const q = pmQuemEncerrou(p); return (!q ? 'sem' : q.loja===true ? 'loja' : q.loja===false ? 'cliente' : 'sem')===k; }).length;
+  const b = (k,t,c)=>'<button class="btn '+(pmFiltroQuem===k?'btn-accent':'btn-ghost')+' btn-sm" data-pmquem="'+k+'" type="button">'+t+' ('+c+')</button> ';
+  return '<div class="card" style="padding:10px 12px;"><b>Cancelados e expirados: quem encerrou?</b> '+b('','Todos',enc.length)+b('loja','Loja',n('loja'))+b('cliente','Cliente',n('cliente'))+(n('sem')?b('sem','Sem registro',n('sem')):'')+'</div>';
+}
 function pmProgresso(p){
   const e = p.envio||{}, pg = p.pagamento||{}, ret = e.tipo==='retirada';
   const pago = ['pago','conferido','separado','enviado','entregue'].includes(p.status);
@@ -2542,10 +2550,11 @@ function pmColunas(lista, cartao){
   const pre = PM_COLS.filter(c=>c.tarefa).map(c=>({ c, n:lista.filter(c.f).length })).filter(x=>x.n);
   const aguard = lista.filter(PM_COLS[0].f).length;
   const barra = (pre.length||aguard) ? '<div class="card" style="border-left:5px solid #b45309;"><b>Precisa de você</b> '+pre.map(x=>'<button class="btn '+(x.c.destaque?'btn-danger pm-dev-destaque':'btn-accent')+' btn-sm" data-pmir="'+x.c.k+'" type="button" style="margin:2px">'+escapeHtml(x.c.t)+' ('+x.n+')</button>').join('')+(aguard?' <span class="muted">· '+aguard+' aguardando pagamento</span>':'')+'</div>' : '<div class="card" style="border-left:5px solid #1a7f37;">Tudo em dia ✔ Nenhum pedido precisa de você agora.</div>';
-  return barra + PM_COLS.map(c=>{ const it = lista.filter(c.f); if(!it.length) return ''; const aberta = pmColAbertas.has(c.k);
+  return barra + pmBarraQuem(lista) + PM_COLS.map(c=>{ let it = lista.filter(c.f); if(c.k==='cancelado'||c.k==='expirado') it = it.filter(pmCasaQuem); if(!it.length) return ''; const aberta = pmColAbertas.has(c.k);
     return '<details data-pmcol="'+c.k+'" style="margin:8px 0;"'+(aberta?' open':'')+'><summary style="cursor:pointer;font-weight:700;padding:8px 4px;">'+escapeHtml(c.t)+' <span class="muted">('+it.length+')</span>'+(c.d?' <span class="muted" style="font-weight:400;font-size:12px;">— '+escapeHtml(c.d)+'</span>':'')+'</summary>'+(c.k==='postar'&&it.some(p=>(p.envio||{}).tipo==='correios')?'<div style="margin:4px 0 8px;"><button class="btn btn-ghost btn-sm" data-pmpostall="1" type="button">Postei todos ('+it.filter(p=>(p.envio||{}).tipo==='correios').length+')</button></div>':'')+it.map(cartao).join('')+'</details>'; }).join('');
 }
 function pmLigarColunas(box, lista){
+  box.querySelectorAll('[data-pmquem]').forEach(b=> b.onclick = ()=>{ pmFiltroQuem = b.dataset.pmquem; if(!pmColAbertas) pmColAbertas = new Set(); if(pmFiltroQuem){ pmColAbertas.add('cancelado'); pmColAbertas.add('expirado'); } pmPedidos(); });
   box.querySelectorAll('details[data-pmcol]').forEach(d=> d.addEventListener('toggle', ()=>{ if(!pmColAbertas) pmColAbertas = new Set(); d.open ? pmColAbertas.add(d.dataset.pmcol) : pmColAbertas.delete(d.dataset.pmcol); }));
   box.querySelectorAll('[data-pmir]').forEach(b=> b.onclick = ()=>{ const d = box.querySelector('details[data-pmcol="'+b.dataset.pmir+'"]'); if(d){ d.open = true; d.scrollIntoView({ behavior:'smooth', block:'start' }); } });
   const pa = box.querySelector('[data-pmpostall]'); if(pa) pa.onclick = async ()=>{
