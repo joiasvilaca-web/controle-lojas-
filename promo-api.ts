@@ -33,6 +33,8 @@ function sessaoValida(u: any, senha: string): boolean {
   return (Array.isArray(u.sessoes) ? u.sessoes : []).some((s: any) => s && s.token === senha && (!s.exp || Number(s.exp) > agora));
 }
 async function gestaoConfig(): Promise<any> { const { data } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); return (data && data.payload) || {}; }
+// R-388: prazo (em dias úteis, sem sábado e domingo) que a loja tem para postar; 0 = não mostrar ao cliente
+const prazoPostagem = (pc: any) => pc && pc.prazoPostagemDias !== undefined && pc.prazoPostagemDias !== null ? Math.max(0, Math.min(15, Math.floor(num(pc.prazoPostagemDias)))) : 2;
 async function promoConfig(): Promise<any> { const { data } = await admin.from("site_config").select("payload").eq("id", "promocao").maybeSingle(); return (data && data.payload) || {}; }
 async function salvarPromoConfig(p: any) { const { error } = await admin.from("site_config").upsert({ id: "promocao", payload: p, updated_at: new Date().toISOString() }); if (error) throw error; }
 // Credenciais dos Correios: a mesma conta do Serviço On Line (reforma_config id=segredos) serve à Promoção — vale a da Promoção se houver, senão a do Serviço On Line.
@@ -717,7 +719,7 @@ async function opVer() {
     limitePecas: Math.max(0, Math.floor(num(pc.limitePorCpf))), maxEnvio: Math.max(0, ...lojas.map((l) => s.porLoja[l] || 0)), maxPedido: MAX_PECAS_PEDIDO,
     indicacoes: indicacoesLista(cfg),
     retirada: comSaldo.filter((l) => l !== LOJA_EC && pc.lojas[l] && pc.lojas[l].retirada).map((l) => ({ id: l, nome: nomeLoja(l), restam: s.porLoja[l] })),
-    parcelasMax: num(pc.parcelasMax) || 1, fatorCartao: FATOR_CARTAO, freteGratisAcima: pc.freteGratisAcima || null,
+    parcelasMax: num(pc.parcelasMax) || 1, prazoPostagemDias: prazoPostagem(pc), fatorCartao: FATOR_CARTAO, freteGratisAcima: pc.freteGratisAcima || null,
     gateway: vendedora ? (pc.lojas[vendedora].gateway === "yapay" ? "yapay" : "vindi") : "vindi", yapayAmbiente: pc.yapayAmbiente || "producao",
     vindiChavePublica: vendedora && pc.lojas[vendedora].gateway !== "yapay" ? (pc.lojas[vendedora].vindiChavePublica || "") : "", vindiAmbiente: pc.vindiAmbiente || "producao" };
 }
@@ -931,7 +933,7 @@ async function opStatus(b: any) {
   dispararLembretes();
   const p = await pedidoPorToken(b.token); if (!p) return { error: "Pedido não encontrado." };
   const env = p.envio || {}; const pg = p.pagamento || {};
-  return { ok: true, numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, qtd: qtdDe((p.itens || [])[0]), expiraEm: pg.expiraEm, notaNumero: notaDe(pg) || null, notaIncluida: notaIncluida(p) && !pg.estorno, notaArquivo: !!pg.notaPdf, estornado: !!pg.estorno, recusado: !!pg.cartaoRecusado, emAnalise: p.status === "aguardando_pagamento" && pg.metodo === "cartao" && !pg.cartaoRecusado && !!(pg.yapayId || pg.vindiBillId), parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
+  return { ok: true, prazoPostagemDias: prazoPostagem(await promoConfig()), numero: p.numero, status: p.status, total: num(p.total), frete: num(p.frete), item: ((p.itens || [])[0] || {}).nome, qtd: qtdDe((p.itens || [])[0]), expiraEm: pg.expiraEm, notaNumero: notaDe(pg) || null, notaIncluida: notaIncluida(p) && !pg.estorno, notaArquivo: !!pg.notaPdf, estornado: !!pg.estorno, recusado: !!pg.cartaoRecusado, emAnalise: p.status === "aguardando_pagamento" && pg.metodo === "cartao" && !pg.cartaoRecusado && !!(pg.yapayId || pg.vindiBillId), parcelas: pg.metodo === "cartao" ? (pg.parcelas || 1) : null, pagoComo: pg.metodo || null, totalPago: pg.totalCobrado || null, pix: p.status === "aguardando_pagamento" ? pg.pix : null,
     envio: { tipo: env.tipo, servico: env.servico, prazoDias: env.prazoDias, codigoRastreio: env.codigoRastreio || null, eventos: env.eventos || [], codigoRetirada: ["pago", "conferido", "separado"].includes(p.status) ? env.codigoRetirada || null : null } };
 }
 
@@ -1095,7 +1097,7 @@ async function opAdm(op: string, b: any, user: any) {
     }
     const nova = { ...atual, lojas, parcelasMax: Math.max(1, Math.min(12, num(n.parcelasMax) || 1)), freteGratisAcima: n.freteGratisAcima ? num(n.freteGratisAcima) : null,
       lembretes: { ...(atual.lembretes || {}), ligado: n.lembretesLigado === undefined ? (atual.lembretes || {}).ligado !== false : !!n.lembretesLigado },
-      limitePorCpf: Math.max(0, Math.floor(num(n.limitePorCpf))), reservaMin: Math.max(5, Math.min(60, num(n.reservaMin) || 15)),
+      prazoPostagemDias: n.prazoPostagemDias === undefined || n.prazoPostagemDias === "" ? prazoPostagem(atual) : prazoPostagem({ prazoPostagemDias: n.prazoPostagemDias }), limitePorCpf: Math.max(0, Math.floor(num(n.limitePorCpf))), reservaMin: Math.max(5, Math.min(60, num(n.reservaMin) || 15)),
       pacote: { pesoG: num(n.pacote && n.pacote.pesoG) || 300, comprimento: num(n.pacote && n.pacote.comprimento) || 16, largura: num(n.pacote && n.pacote.largura) || 11, altura: num(n.pacote && n.pacote.altura) || 5 },
       correios: { ...(atual.correios || {}), servicos: Array.isArray(n.correios && n.correios.servicos) ? n.correios.servicos.map((s: any) => ({ nome: txt(s.nome, 20), codigo: so(s.codigo) })).filter((s: any) => s.nome && s.codigo) : (atual.correios || {}).servicos },
       vindiAmbiente: n.vindiAmbiente === "sandbox" ? "sandbox" : "producao", yapayAmbiente: n.yapayAmbiente === "sandbox" ? "sandbox" : "producao" };
