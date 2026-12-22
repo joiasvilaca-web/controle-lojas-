@@ -2381,7 +2381,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
       <div class="pag-linha pag-edit">
         <select data-pagform="${i}" aria-label="Forma de pagamento"><option value="" ${p.formaId?'':'selected'}>Escolher…</option>${(config.formasPagamento||[]).map(pt=>`<option value="${pt.id}" ${p.formaId===pt.id?'selected':''}>${escapeHtml(String(pt.nome||'').toUpperCase())}</option>`).join('')}${(window.__credCli.valor>0 || p.formaId==='__credito') ? `<option value="__credito" ${p.formaId==='__credito'?'selected':''}>CRÉDITO CLIENTE${window.__credCli.valor>0?' (disp. '+fmtMoeda(window.__credCli.valor)+')':''}</option>` : ''}${cbOpcaoHtml(p.formaId)}<option value="__fiado" ${p.formaId==='__fiado'?'selected':''}>FIADO</option></select>
         ${pessoaPixHtml(p,i)}${CondPag.ehCartao(p.formaId, config, p) ? CondPag.selectParcelasHtml(p, i, fmtMoeda) : ''}
-        <input type="number" step="0.01" min="0" data-pagvalor="${i}" placeholder="0,00" aria-label="Valor" value="${p.valor!==undefined && p.valor!==null && p.valor!=='' ? p.valor : ''}">
+        <input type="number" step="0.01" min="0" data-pagvalor="${i}" placeholder="0,00" aria-label="Valor" ${CondPag.ehCartao(p.formaId, config, p) ? 'readonly title="Cartão: o sistema calcula o valor (o que falta + 20%)"' : ''} value="${p.valor!==undefined && p.valor!==null && p.valor!=='' ? p.valor : ''}">
         <button type="button" class="btn btn-accent btn-sm" data-pagok="${i}">${ic('check',14)} Adicionar</button>
         ${btnIcone('lixeira','Remover esta forma de pagamento',`data-pagdel="${i}"`,true)}
       </div>`).join('');
@@ -2410,7 +2410,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
       b.addEventListener('click', async ()=>{ const pg=holder.pagamentos[Number(b.dataset.pagpessoa)]; const t=await perguntarPixTipo(); if(t){ pg.pessoa=t; if(container.isConnected) drawRows(); } });
     });
     wrap.querySelectorAll('[data-pagvalor]').forEach(inp=>{
-      inp.addEventListener('input', ()=>{ holder.pagamentos[Number(inp.dataset.pagvalor)].valor = inp.value === '' ? '' : parseFloat(inp.value); delete holder.pagamentos[Number(inp.dataset.pagvalor)]._auto; updateHint(); });
+      inp.addEventListener('input', ()=>{ holder.pagamentos[Number(inp.dataset.pagvalor)].valor = inp.value === '' ? '' : parseFloat(inp.value); { const _pg = holder.pagamentos[Number(inp.dataset.pagvalor)]; if(CondPag.ehCartao(_pg.formaId, config, _pg)){ _pg._auto = true; drawRows(); return; } delete _pg._auto; } updateHint(); });
     });
     wrap.querySelectorAll('[data-pagok]').forEach(b=>{
       b.addEventListener('click', ()=>{
@@ -2426,7 +2426,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
       });
     });
     wrap.querySelectorAll('[data-pagedit]').forEach(b=>{
-      b.addEventListener('click', ()=>{ holder.pagamentos[Number(b.dataset.pagedit)]._modo='editar'; drawRows(); });
+      b.addEventListener('click', ()=>{ { const _pe = holder.pagamentos[Number(b.dataset.pagedit)]; _pe._modo='editar'; if(CondPag.ehCartao(_pe.formaId, config, _pe)) _pe._auto = true; } drawRows(); });
     });
     wrap.querySelectorAll('[data-pagdel]').forEach(b=>{
       b.addEventListener('click', ()=>{ holder.pagamentos.splice(Number(b.dataset.pagdel),1); drawRows(); });
@@ -2463,7 +2463,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
     if(saldo > 0.009){
       hint.innerHTML = `<div class="aviso aviso-wait">${ic('alerta')}<div><b>Falta cobrir ${fmtMoeda(saldo)}</b><small>Total ${fmtMoeda(total)} · lançado ${fmtMoeda(soma)}</small></div></div>`;
     } else if(saldo < -0.009){
-      hint.innerHTML = `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Passou do total em ${fmtMoeda(Math.abs(saldo))}</b><small>Diminua o valor de alguma forma de pagamento.</small></div></div>`;
+      hint.innerHTML = `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Passou do total em ${fmtMoeda(Math.abs(saldo))}</b><small>Só o ouro, pagando sozinho, pode passar do total. Com ouro e outra forma juntos o total tem que fechar exato: o cartão cobre só o que falta. Diminua o ouro ou retire a outra forma.</small></div></div>`;
     } else {
       const pago = CondPag.r2(holder.pagamentos.filter(p=>p._modo!=='editar').reduce((a,p)=>a+(Number(p.valor)||0),0));
       hint.innerHTML = `<div class="aviso aviso-ok">${ic('check')}<div><b>Pagamento completo — ${fmtMoeda(pago)}</b></div></div>`;
