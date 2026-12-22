@@ -85,6 +85,9 @@
     var etapa = problemas.length ? 'corrigir' : (dinheiro && !explicada ? 'explicar' : 'ok');
     return { problemas:problemas, acoes:acoes, alertas:alertas, zerou:zerou, pagou:pagou, envolveDinheiro:dinheiro, explicada:explicada, correcao:corr, etapa:etapa, resolvida: etapa === 'ok', status:p.status };
   }
+  /* 22/12 (R-389): chave da pendência = código da via (1ª palavra do texto) */
+  function chaveDe(s){ var m = String(s || '').match(/^[A-Za-z0-9]+/); return m ? m[0].toUpperCase() : ''; }
+  function repetidas(st, vias){ var pul = (st.urg && st.urg.puladas) || []; return (vias || []).map(chaveDe).filter(function(c, i, a){ return c && pul.indexOf(c) >= 0 && a.indexOf(c) === i; }); }
   function obOficina(p){ return (p.observacoes || []).filter(function(x){ return x && x.origem === 'oficina'; }).sort(function(a, b){ return (b.criadoEm || 0) - (a.criadoEm || 0); })[0] || null; }
 
   async function carregar(user){
@@ -111,6 +114,8 @@
       (alerta || window.alert)('LIBERAÇÃO DE URGÊNCIA USADA. O ' + CHEFE + ' foi avisado. Volte agora e resolva as pendências: ' + vias.join(', ') + '.');
       return true;
     }
+    var rep = repetidas(st, vias);
+    if(rep.length){ (alerta || window.alert)('VOCÊ ESTÁ BLOQUEADA PARA VENDAS E PEDIDOS.\n\nA pendência ' + rep.join(', ') + ' já foi pulada uma vez e não pode ser pulada de novo.\n\nCorrija ' + (rep.length > 1 ? 'essas vias' : 'essa via') + ' no aviso vermelho do app para voltar a lançar.'); return false; }
     var msg = 'VOCÊ ESTÁ BLOQUEADA PARA VENDAS E PEDIDOS.\n\nPendências em seu nome: ' + vias.join(', ') + '.\n\nResolva todas no aviso vermelho do app.'
       + (st.urg && st.urg.restantes > 0 ? '\n\nSe precisa lançar esta via com URGÊNCIA, toque em OK. O ' + CHEFE + ' vai receber aviso de que você pulou o aviso, e você só tem ' + st.urg.restantes + (st.urg.restantes === 1 ? ' liberação' : ' liberações') + ' hoje.' : '\n\nVocê já usou as 2 liberações de urgência de hoje.');
     if(st.urg && st.urg.restantes > 0){
@@ -226,13 +231,15 @@
       + (st.lista.length ? '<h3>Vias com erro de valor, pagamento ou nota</h3>' + st.lista.map(cardLista).join('') : '')
       + '<div class="pc-rod"><div><button type="button" class="pc-b" id="pcUrg">Preciso lançar uma via</button><button type="button" class="pc-b" id="pcSair">Sair do login</button></div>'
       + '<div><button type="button" class="pc-b" id="pcAtualizar">Já corrigi — conferir de novo</button><button type="button" class="pc-b" id="pcFechar">Fechar e ir corrigir</button></div></div>'
-      + '<div class="pc-sub" style="margin-top:6px;">Liberações de urgência hoje: ' + (st.urg.restantes || 0) + ' de 2.</div></div>';
+      + '<div class="pc-sub" style="margin-top:6px;">Liberações de urgência hoje: ' + (st.urg.restantes || 0) + ' de 2. Cada pendência só pode ser pulada UMA vez: na segunda, só voltando a lançar depois de corrigir.</div></div>';
     document.body.appendChild(ov);
     var refazer = function(){ verificar(opts, true); };
     document.getElementById('pcFechar').addEventListener('click', fechar);
     document.getElementById('pcAtualizar').addEventListener('click', refazer);
     document.getElementById('pcSair').addEventListener('click', function(){ fechar(); barra(opts, 0); if(opts.sair) opts.sair(); });
     document.getElementById('pcUrg').addEventListener('click', async function(){
+      var repB = repetidas(st, st.lista.map(function(x){ return x.e.via; }));
+      if(repB.length){ alert('A pendência ' + repB.join(', ') + ' já foi pulada uma vez e não pode ser pulada de novo. Corrija para voltar a lançar.'); return; }
       if(!(st.urg.restantes > 0)){ alert('Você já usou as 2 liberações de urgência de hoje. Resolva as pendências para voltar a lançar.'); return; }
       if(!confirm('LIBERAÇÃO DE URGÊNCIA\n\nO ' + CHEFE + ' vai receber aviso de que você pulou o aviso de pendências.\nVocê só pode fazer isso mais ' + (st.urg.restantes - 1) + (st.urg.restantes - 1 === 1 ? ' vez' : ' vezes') + ' hoje.\n\nDepois do lançamento, volte e resolva os problemas que você criou.\n\nConfirmar?')) return;
       var u = await API.chamar(opts.user, { op:'urgencia', pendentes:n, vias: st.lista.map(function(x){ return x.e.via; }) });
@@ -305,7 +312,7 @@
     var ov = document.createElement('div'); ov.className = 'pc-ov'; ov.id = 'pcOv';
     ov.innerHTML = '<div class="pc-box" role="dialog" aria-modal="true"><h2>Pendências — retorno das vendedoras</h2>'
       + '<div class="pc-sub">Ainda pendentes (lista de correção): ' + (pendentes.length ? Object.keys(porV).map(function(v){ return esc(v) + ' ' + porV[v]; }).join(' · ') : 'nenhuma') + '</div>'
-      + (urgLista.length ? '<h3>Pularam o aviso (liberação de urgência)</h3>' + urgLista.map(function(u){ return '<div class="pc-alr">' + esc(u.nome) + ' — ' + esc(new Date(u.em).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })) + ' · ' + (u.pendentes || 0) + ' pendência(s)' + (u.consumidaEm ? ' · lançou ' + esc(u.onde || 'via') : ' · ainda não lançou') + '</div>'; }).join('') : '')
+      + (urgLista.length ? '<h3>Pularam o aviso (liberação de urgência)</h3>' + urgLista.map(function(u){ return '<div class="pc-alr">' + esc(u.nome) + ' — ' + esc(new Date(u.em).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })) + (u.negada ? ' · TENTOU PULAR DE NOVO ' + esc((u.chaves || []).join(', ')) + ' — continua BLOQUEADA até corrigir' : ' · ' + (u.pendentes || 0) + ' pendência(s)' + ((u.chaves || []).length ? ' (' + esc(u.chaves.join(', ')) + ')' : '') + (u.consumidaEm ? ' · lançou ' + esc(u.onde || 'via') : ' · ainda não lançou')) + '</div>'; }).join('') : '')
       + (lista.length ? '<h3>Correções explicadas</h3>' + lista.map(function(x){
           var c = x.a.correcao, alertas = x.a.alertas || [];
           return '<div class="pc-card">' + topo(x.e, x.e.status).replace('<b>', '<b>' + esc(x.e.vendedora || '') + ' · ')
