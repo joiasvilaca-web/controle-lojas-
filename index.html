@@ -5076,9 +5076,18 @@ function openImportarClientesCadastro(){
 /* ============================================================
    CRÉDITO / FIADO / HISTÓRICO do cliente (Cadastro)
    ============================================================ */
-async function validarSenhaGerencia(senha){
-  const r = await gatewayCall({ op:'login', senha });
-  if(r && r.ok && r.user && (r.user.nivel==='diretoria'||r.user.nivel==='gerente')) return r.user;
+/* 22/12 (R-391): a conferência usava o login só com senha (que o gateway recusa desde que o login exige usuário) e negava até a diretoria.
+   Agora usa a função autorizar-gestor (a mesma das outras telas): confere a senha de gerente/diretoria no servidor e grava no LOG. */
+async function validarSenhaGerencia(senha, ctx){
+  try{
+    ctx = ctx || {};
+    const r = await fetch((window.SUPABASE_URL||'')+'/functions/v1/autorizar-gestor', { method:'POST',
+      headers:{ 'Content-Type':'application/json', apikey:window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY },
+      body: JSON.stringify({ sessao:__gatewaySenha, senhaGestor:senha, acao:ctx.acao||'autorizar', modulo:'Cadastro', registroId:ctx.registroId||'', resumo:ctx.resumo||'' }) });
+    const j = await r.json();
+    if(j && j.ok) return { nome:j.nome, nivel:j.nivel };
+    if(j && j.error) showToast(j.error);
+  }catch(e){ showToast('Sem conexão. Tente de novo.'); }
   return null;
 }
 function fmtMoedaCli(v){ return 'R$ '+Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
@@ -5130,7 +5139,8 @@ function abrirCreditoModal(cli){
     <div class="cad-saldo">Saldo disponível <b style="color:var(--ok);">${cadBrl(cli.credito||0)}</b></div>
     <div class="grid-2">
       <div class="field"><label>Valor a adicionar (R$)</label><input type="number" id="crValor" step="0.01" min="0.01"></div>
-      <div class="field"><label>Forma de pagamento da recarga</label>
+      <div class="field" style="grid-column:1/-1;"><label style="display:flex;gap:8px;align-items:center;"><input type="checkbox" id="crAnterior" style="width:auto;"> <span>Crédito do sistema anterior (só entra o crédito, <b>não movimenta o caixa</b>)</span></label></div>
+      <div class="field" id="crFormaBox"><label>Forma de pagamento da recarga</label>
         <select id="crForma">${(config.formasPagamento||[]).map(f=>`<option value="${escapeHtml(f.id)}">${escapeHtml(f.nome)}</option>`).join('')}</select>
       </div>
       <div class="field" style="grid-column:1/-1;"><label>Observação</label><input id="crObs" placeholder="Ex: vale-presente, adiantamento..."></div>
@@ -5166,19 +5176,22 @@ function abrirCreditoModal(cli){
     showToast('Devolução registrada no histórico do cliente (sem lançamento no caixa).');
     closeModal(); openClienteModalCadastro(cli);
   });
+  { const _an=document.getElementById('crAnterior'), _fb=document.getElementById('crFormaBox'); if(_an&&_fb) _an.addEventListener('change', ()=>{ _fb.style.display=_an.checked?'none':''; }); }
   document.getElementById('crAdicionar').addEventListener('click', async ()=>{
+    const anterior=!!(document.getElementById('crAnterior')&&document.getElementById('crAnterior').checked);
     const valor=parseFloat(document.getElementById('crValor').value);
     const senha=document.getElementById('crSenha').value;
     if(isNaN(valor)||valor<=0){ showToast('Informe o valor do crédito (maior que zero).'); return; }
     if(!senha){ showToast('Digite a senha de um gerente ou da diretoria para autorizar.'); return; }
-    const autorizador=await validarSenhaGerencia(senha);
-    if(!autorizador){ showToast('Senha não autorizada. Só gerente ou diretoria podem adicionar crédito.'); return; }
+    const autorizador=await validarSenhaGerencia(senha, { acao: anterior?'credito_sistema_anterior':'adicionar_credito', registroId:cli.id, resumo:(anterior?'Crédito do sistema anterior de ':'Recarga de crédito de ')+cadBrl(valor)+' para '+(cli.nome||'') });
+    if(!autorizador){ return; }
     const formaId=document.getElementById('crForma').value;
     const obs=document.getElementById('crObs').value.trim();
     cli.credito=(Number(cli.credito)||0)+valor;
     if(!cli.creditoMovimentos) cli.creditoMovimentos=[];
-    cli.creditoMovimentos.push({ data:hojeLocalIso(), valor, obs, tipo:'recarga', autorizadoPor:autorizador.nome });
+    cli.creditoMovimentos.push({ data:hojeLocalIso(), valor, obs: anterior ? ('Crédito do sistema anterior'+(obs?' — '+obs:'')) : obs, tipo: anterior ? 'saldo_anterior' : 'recarga', autorizadoPor:autorizador.nome });
     await salvarClienteCadastro(cli);
+    if(anterior){ showToast('Crédito do sistema anterior adicionado (sem lançamento no caixa).'); closeModal(); openClienteModalCadastro(cli); return; }   // R-391: não passa pelo caixa
     const lojaCx = lojaDoCaixaAtual();   // 06/11: o dinheiro entra no caixa da loja onde a pessoa está (antes ficava sem loja e não aparecia em caixa nenhum)
     const reg={ id:'venda_'+Math.random().toString(36).slice(2)+Date.now().toString(36),
       tipo:'recargaCredito', loja:lojaCx.nome, lojaId:lojaCx.id, vendedora:autorizadoPorNome(autorizador), data:hojeLocalIso(),
