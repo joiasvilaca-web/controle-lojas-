@@ -53,19 +53,31 @@
   /** R-392 (23/12, Felipe): via paga em CARTÃO ou DINHEIRO devolve o item sem gerar crédito: estorno na operadora / dinheiro do caixa.
    *  Devolve { cartao:{formaId,pago,fator}|null, dinheiro:{formaId}|null } a partir dos pagamentos da via. */
   function opcoesDevolucao(r, config){
-    var res = { cartao: null, dinheiro: null };
+    var res = { cartao: null, dinheiro: null, lista: [] };
     var formas = (config && (config.formasPagamento || config.paymentTypes)) || [];
+    var vistas = {};
     (r && r.pagamentos || []).forEach(function(p){
-      if(!p || !(Number(p.valor) > 0) || !p.formaId || String(p.formaId).indexOf('__') === 0) return;
+      if(!p || !(Number(p.valor) > 0) || !p.formaId || String(p.formaId).indexOf('__') === 0 || vistas[p.formaId]) return;
       var f = formas.filter(function(x){ return x.id === p.formaId; })[0];
-      var nome = String((f && (f.nome || f.label)) || '');
-      if(!res.cartao && window.CondPag && window.CondPag.ehCartao(p.formaId, config, p)){
-        var vb = Number(p.valorBase) > 0 ? Number(p.valorBase) : 0, ac = Number(r.acrescimoCartao) || 0, pg = Number(p.valor);
+      var nome = String((f && (f.nome || f.label)) || '').toUpperCase();
+      if(/OURO/.test(nome)) return;   // ouro (troca) não se devolve em dinheiro/estorno: segue como crédito
+      vistas[p.formaId] = 1;
+      var pg = Number(p.valor), o = { formaId: p.formaId, pago: pg, fator: 1, nome: nome };
+      if(window.CondPag && window.CondPag.ehCartao(p.formaId, config, p)){
+        var vb = Number(p.valorBase) > 0 ? Number(p.valorBase) : 0, ac = Number(r.acrescimoCartao) || 0;
         /* o acréscimo do cartão vem da via (acrescimoCartao); valorBase do pagamento nem sempre guarda o valor sem acréscimo */
-        res.cartao = { formaId: p.formaId, pago: pg, fator: (ac > 0.004 && pg > ac) ? pg / (pg - ac) : (vb > 0 ? pg / vb : 1) };
-      } else if(!res.dinheiro && /dinheiro/i.test(nome)){
-        res.dinheiro = { formaId: p.formaId };
+        o.tipo = 'cartao'; o.fator = (ac > 0.004 && pg > ac) ? pg / (pg - ac) : (vb > 0 ? pg / vb : 1);
+        o.rotulo = 'ESTORNO NO ' + nome + ' (feito na operadora — não gera crédito)';
+        if(!res.cartao) res.cartao = o;
+      } else if(/D[EÉ]BITO/.test(nome)){
+        o.tipo = 'debito'; o.rotulo = 'ESTORNO NO ' + nome + ' (feito na operadora — não gera crédito)';
+      } else if(/DINHEIRO/.test(nome)){
+        o.tipo = 'dinheiro'; o.rotulo = 'DINHEIRO (sai do caixa — não gera crédito)';
+        if(!res.dinheiro) res.dinheiro = o;
+      } else {
+        o.tipo = 'outra'; o.rotulo = nome + ' (devolvido ao cliente nesta forma — não gera crédito)';
       }
+      res.lista.push(o);
     });
     return res;
   }

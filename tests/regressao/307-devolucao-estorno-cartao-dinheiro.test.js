@@ -19,8 +19,10 @@ module.exports = { casos: [
     t.ok(o.dinheiro && o.dinheiro.formaId === 'pt_din', 'dinheiro achado');
     const real = w.CancRegras.opcoesDevolucao({ acrescimoCartao: 405.6, pagamentos: [{ formaId: 'pt_cart', valor: 2433.6, valorBase: 2433.6, parcelas: 12 }] }, config);
     t.ok(real.cartao && Math.abs(real.cartao.fator - 1.2) < 1e-9, 'via real (MC327V): fator 1,2 vem do acrescimoCartao da via, mesmo com valorBase igual ao valor');
-    const so = w.CancRegras.opcoesDevolucao({ pagamentos: [{ formaId: 'pt_pix', valor: 500 }] }, config);
-    t.ok(!so.cartao && !so.dinheiro, 'só Pix: nenhuma opção sem crédito (segue crédito)');
+    const pix = w.CancRegras.opcoesDevolucao({ pagamentos: [{ formaId: 'pt_pix', valor: 500 }] }, config);
+    t.ok(pix.lista.length === 1 && pix.lista[0].tipo === 'outra' && /PIX/.test(pix.lista[0].rotulo), 'via só em Pix: aparece a opção PIX (sem crédito)');
+    const ouro = w.CancRegras.opcoesDevolucao({ pagamentos: [{ formaId: 'pt_ouro', valor: 500 }] }, { formasPagamento: [{ id: 'pt_ouro', nome: 'OURO - TROCA' }] });
+    t.ok(ouro.lista.length === 0, 'via só em ouro: sem opção (segue crédito)');
   } },
   { nome: 'dividirItem separa a linha: 2 de 3 voltam, estoque proporcional, total preservado', rodar: async ({ t }) => {
     let w; try { w = carregar(); } catch (e) { t.ok(false, 'carregar: ' + e.message); return; }
@@ -35,11 +37,11 @@ module.exports = { casos: [
   { nome: 'Venda e Pedido: opções sem crédito, quantidade, senha da gerência e marca na devolução', rodar: async ({ t }) => {
     for (const [arq, forma, qtd] of [['vendas.html', 'dv_forma', 'dv_qtd'], ['painel-ordens.html', 'do_forma', 'do_qtd']]) {
       const s = ler(arq);
-      t.ok(/__estorno_cartao/.test(s) && /__dinheiro_caixa/.test(s), arq + ': opções estorno no cartão e dinheiro');
+      t.ok(/__dev:/.test(s) && /opcDev\.lista\.map/.test(s), arq + ': uma opção de devolução para cada forma de pagamento da via');
       t.ok(new RegExp('id="' + qtd + '"').test(s), arq + ': campo da quantidade');
       t.ok(/senhaGerenciaSempre\('devolucao_sem_credito'/.test(s), arq + ': sempre com senha da gerência');
       t.ok(/dividirItem\(item, qtd/.test(s) && /estornoOperadora/.test(s) && /semCredito = true/.test(s), arq + ': divide a linha e marca estorno/sem crédito');
-      const i = s.indexOf("forma==='__estorno_cartao' || forma==='__dinheiro_caixa'");
+      const i = s.indexOf("forma.indexOf('__dev:')===0");
       const j = s.indexOf("forma === '__credito'", i) > 0 ? s.indexOf("forma === '__credito'", i) : s.indexOf("forma==='__credito'", i);
       t.ok(i > 0 && j > i, arq + ': a forma vira a do pagamento antes do ramo de crédito (nunca cria crédito)');
     }
