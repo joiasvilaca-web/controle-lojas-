@@ -17,6 +17,8 @@ module.exports = { casos: [
     const o = w.CancRegras.opcoesDevolucao(via, config);
     t.ok(o.cartao && o.cartao.formaId === 'pt_cart' && Math.abs(o.cartao.fator - 1.2) < 1e-9 && o.cartao.pago === 1200, 'cartão com fator 1,2');
     t.ok(o.dinheiro && o.dinheiro.formaId === 'pt_din', 'dinheiro achado');
+    const real = w.CancRegras.opcoesDevolucao({ acrescimoCartao: 405.6, pagamentos: [{ formaId: 'pt_cart', valor: 2433.6, valorBase: 2433.6, parcelas: 12 }] }, config);
+    t.ok(real.cartao && Math.abs(real.cartao.fator - 1.2) < 1e-9, 'via real (MC327V): fator 1,2 vem do acrescimoCartao da via, mesmo com valorBase igual ao valor');
     const so = w.CancRegras.opcoesDevolucao({ pagamentos: [{ formaId: 'pt_pix', valor: 500 }] }, config);
     t.ok(!so.cartao && !so.dinheiro, 'só Pix: nenhuma opção sem crédito (segue crédito)');
   } },

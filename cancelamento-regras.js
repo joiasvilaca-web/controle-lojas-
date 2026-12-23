@@ -60,8 +60,9 @@
       var f = formas.filter(function(x){ return x.id === p.formaId; })[0];
       var nome = String((f && (f.nome || f.label)) || '');
       if(!res.cartao && window.CondPag && window.CondPag.ehCartao(p.formaId, config, p)){
-        var vb = Number(p.valorBase) > 0 ? Number(p.valorBase) : 0;
-        res.cartao = { formaId: p.formaId, pago: Number(p.valor), fator: vb > 0 ? Number(p.valor) / vb : 1 };
+        var vb = Number(p.valorBase) > 0 ? Number(p.valorBase) : 0, ac = Number(r.acrescimoCartao) || 0, pg = Number(p.valor);
+        /* o acréscimo do cartão vem da via (acrescimoCartao); valorBase do pagamento nem sempre guarda o valor sem acréscimo */
+        res.cartao = { formaId: p.formaId, pago: pg, fator: (ac > 0.004 && pg > ac) ? pg / (pg - ac) : (vb > 0 ? pg / vb : 1) };
       } else if(!res.dinheiro && /dinheiro/i.test(nome)){
         res.dinheiro = { formaId: p.formaId };
       }
