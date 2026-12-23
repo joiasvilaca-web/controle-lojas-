@@ -50,5 +50,39 @@
     if(embedded){ try{ window.parent.postMessage({ type:'irParaModulo', alvo: 'cancelamento' }, '*'); }catch(e){} }
     return true;
   }
-  window.CancRegras = { viaPaga: viaPaga, diasDaVia: diasDaVia, caixaFechadoDaVia: caixaFechadoDaVia, bloqueioDiretoria: bloqueioDiretoria, soPeloCard: soPeloCard };
+  /** R-392 (23/12, Felipe): via paga em CARTÃO ou DINHEIRO devolve o item sem gerar crédito: estorno na operadora / dinheiro do caixa.
+   *  Devolve { cartao:{formaId,pago,fator}|null, dinheiro:{formaId}|null } a partir dos pagamentos da via. */
+  function opcoesDevolucao(r, config){
+    var res = { cartao: null, dinheiro: null };
+    var formas = (config && (config.formasPagamento || config.paymentTypes)) || [];
+    (r && r.pagamentos || []).forEach(function(p){
+      if(!p || !(Number(p.valor) > 0) || !p.formaId || String(p.formaId).indexOf('__') === 0) return;
+      var f = formas.filter(function(x){ return x.id === p.formaId; })[0];
+      var nome = String((f && (f.nome || f.label)) || '');
+      if(!res.cartao && window.CondPag && window.CondPag.ehCartao(p.formaId, config, p)){
+        var vb = Number(p.valorBase) > 0 ? Number(p.valorBase) : 0;
+        res.cartao = { formaId: p.formaId, pago: Number(p.valor), fator: vb > 0 ? Number(p.valor) / vb : 1 };
+      } else if(!res.dinheiro && /dinheiro/i.test(nome)){
+        res.dinheiro = { formaId: p.formaId };
+      }
+    });
+    return res;
+  }
+  /** Devolução de PARTE da quantidade: separa a linha em duas (a que fica e a devolvida). Devolve a linha devolvida (a própria, se for tudo). */
+  function dividirItem(item, qtd, novoId){
+    var total = Number(item.quantidade) || 0; qtd = Number(qtd) || 0;
+    if(!(qtd > 0) || qtd >= total) return item;
+    var parte = JSON.parse(JSON.stringify(item));
+    parte.quantidade = qtd; item.quantidade = total - qtd;
+    if(item.id) parte.id = novoId;
+    if(item.estoqueConsumidoItem && Object.keys(item.estoqueConsumidoItem).length){
+      parte.estoqueConsumidoItem = {};
+      Object.keys(item.estoqueConsumidoItem).forEach(function(k){
+        var t = Number(item.estoqueConsumidoItem[k]) || 0, d = Math.round(t * qtd / total);
+        parte.estoqueConsumidoItem[k] = d; item.estoqueConsumidoItem[k] = t - d;
+      });
+    }
+    return parte;
+  }
+  window.CancRegras = { opcoesDevolucao: opcoesDevolucao, dividirItem: dividirItem, viaPaga: viaPaga, diasDaVia: diasDaVia, caixaFechadoDaVia: caixaFechadoDaVia, bloqueioDiretoria: bloqueioDiretoria, soPeloCard: soPeloCard };
 })();

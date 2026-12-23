@@ -4985,6 +4985,8 @@ async function abrirDevolucaoItem(venda){
   if(CancRegras.soPeloCard(venda, MODO_CANCEL, showToast, EMBEDDED, 'venda')) return;   // 30/11 R-046
   if(await CancRegras.bloqueioDiretoria(venda, currentUser, 'devolver o item', caixaFechadoEm, alert)) return;   // 30/11 R-045
   const soCredito = CancRegras.viaPaga(venda);   // 30/11 R-047: via paga → o valor do item vira crédito do cliente
+  const opcDev = soCredito ? CancRegras.opcoesDevolucao(venda, config) : { cartao:null, dinheiro:null };   // 23/12 R-392: pago em cartão/dinheiro → sem crédito
+  const semCredito = !!(opcDev.cartao || opcDev.dinheiro);
   if(!podeDevolverItem()){ showToast('A oficina não registra devolução.'); return; }
   const disponiveis = (venda.itens||[]).map((it,idx)=>({it,idx})).filter(x=>!x.it.trocado && !x.it.devolvido);
   if(disponiveis.length===0){ showToast('Não há itens desta venda disponíveis pra devolução.'); return; }
@@ -4995,24 +4997,47 @@ async function abrirDevolucaoItem(venda){
     <div class="field" style="margin-top:14px;"><label for="dv_item">Item devolvido</label>
       <select id="dv_item">${disponiveis.map(x=>`<option value="${x.idx}">${x.it.quantidade}× ${escapeHtml(x.it.produto)}${x.it.metal?' ('+escapeHtml(x.it.metal)+')':''} — ${fmtMoeda(Number(x.it.quantidade)*Number(x.it.valorUnitario||0))}</option>`).join('')}</select></div>
     <div class="field"><label for="dv_forma">Devolver o valor como</label>
-      ${soCredito ? `<select id="dv_forma" disabled><option value="__credito" selected>CRÉDITO DO CLIENTE (o valor pago vira crédito)</option></select>` : `<select id="dv_forma"><option value="" selected>Escolha…</option><option value="__credito">CRÉDITO DO CLIENTE (fica para a próxima compra)</option>${(config.formasPagamento||[]).map(pt=>`<option value="${pt.id}">${escapeHtml(String(pt.nome||'').toUpperCase())}</option>`).join('')}</select>`}</div>
+      ${semCredito ? `<select id="dv_forma"><option value="" selected>Escolha…</option>${opcDev.cartao?'<option value="__estorno_cartao">ESTORNO NO CARTÃO (feito na operadora — não gera crédito)</option>':''}${opcDev.dinheiro?'<option value="__dinheiro_caixa">DINHEIRO (sai do caixa — não gera crédito)</option>':''}</select>` : soCredito ? `<select id="dv_forma" disabled><option value="__credito" selected>CRÉDITO DO CLIENTE (o valor pago vira crédito)</option></select>` : `<select id="dv_forma"><option value="" selected>Escolha…</option><option value="__credito">CRÉDITO DO CLIENTE (fica para a próxima compra)</option>${(config.formasPagamento||[]).map(pt=>`<option value="${pt.id}">${escapeHtml(String(pt.nome||'').toUpperCase())}</option>`).join('')}</select>`}</div>
+    <div class="field"><label for="dv_qtd">Quantas peças desta linha voltam</label><input type="number" id="dv_qtd" min="1" step="1" value="1"></div>
+    <div class="field" id="dv_estBox" style="display:none;"><label for="dv_estValor">Valor estornado na operadora (R$)</label><input type="number" id="dv_estValor" min="0.01" step="0.01"><div class="muted" style="font-size:12px;">Já vem com o acréscimo do cartão, proporcional ao item. Confira com o que a operadora vai estornar.</div></div>
     <div class="field"><label for="dv_motivo">Motivo</label><input id="dv_motivo" placeholder="Ex.: cliente desistiu, defeito"></div>
     <div id="dv_hint" class="aviso aviso-info" style="font-weight:700;"></div>
     <div class="modal-actions"><button class="btn btn-ghost" id="dv_fechar">Voltar</button><button class="btn btn-danger" id="dv_confirmar">${ic('devolver')} Confirmar devolução</button></div>
   `);
   const elItem = document.getElementById('dv_item'), elForma = document.getElementById('dv_forma'), elHint = document.getElementById('dv_hint');
-  const valorDoItem = ()=>{ const it = venda.itens[Number(elItem.value)]; return Math.round(Number(it.quantidade)*Number(it.valorUnitario||0)*100)/100; };
-  const atualizarHint = ()=>{ elHint.textContent = 'Valor a devolver: ' + fmtMoeda(valorDoItem()); };
-  elItem.addEventListener('input', atualizarHint); atualizarHint();
+  const elQtd = document.getElementById('dv_qtd'), elEstBox = document.getElementById('dv_estBox'), elEstValor = document.getElementById('dv_estValor');
+  const qtdDev = ()=>{ const it = venda.itens[Number(elItem.value)]; const q = Math.floor(Number(elQtd.value)||0); return Math.max(1, Math.min(q||1, Number(it.quantidade)||1)); };
+  const valorDoItem = ()=>{ const it = venda.itens[Number(elItem.value)]; return Math.round(qtdDev()*Number(it.valorUnitario||0)*100)/100; };
+  const valorEstornoPadrao = ()=> Math.round(valorDoItem()*((opcDev.cartao&&opcDev.cartao.fator)||1)*100)/100;
+  const atualizarHint = ()=>{
+    const it = venda.itens[Number(elItem.value)]; elQtd.max = String(Number(it.quantidade)||1);
+    if(Number(elQtd.value) > (Number(it.quantidade)||1)) elQtd.value = String(Number(it.quantidade)||1);
+    const est = elForma.value==='__estorno_cartao'; elEstBox.style.display = est ? '' : 'none';
+    if(est && !elEstValor.dataset.mexeu) elEstValor.value = valorEstornoPadrao().toFixed(2);
+    elHint.textContent = 'Valor a devolver: ' + fmtMoeda(est ? (Number(elEstValor.value)||valorEstornoPadrao()) : valorDoItem());
+  };
+  elItem.addEventListener('input', ()=>{ elQtd.value = '1'; delete elEstValor.dataset.mexeu; atualizarHint(); });
+  elQtd.addEventListener('input', ()=>{ delete elEstValor.dataset.mexeu; atualizarHint(); });
+  elEstValor.addEventListener('input', ()=>{ elEstValor.dataset.mexeu = '1'; atualizarHint(); });
+  elForma.addEventListener('change', atualizarHint); atualizarHint();
   document.getElementById('dv_fechar').addEventListener('click', closeModal);
   document.getElementById('dv_confirmar').addEventListener('click', async ()=>{
     const btn = document.getElementById('dv_confirmar'); btn.disabled = true;
     try{
       const idx = Number(elItem.value); const item = venda.itens[idx];
       if(!item || item.trocado || item.devolvido){ showToast('Esse item já foi trocado ou devolvido.'); return; }
-      const valor = valorDoItem(); const forma = elForma.value; const motivo = document.getElementById('dv_motivo').value.trim();
+      const qtd = qtdDev(); let valor = valorDoItem(); let forma = elForma.value; const motivo = document.getElementById('dv_motivo').value.trim();
       if(!(valor>0)){ showToast('Este item não tem valor — não há o que devolver.'); return; }
-      if(!forma){ showToast('Escolha como devolver o valor: crédito do cliente ou a forma em que o dinheiro sai.'); return; }   // 30/11: sem forma pré-escolhida (antes vinha CARTÃO e o crédito não era lançado)
+      if(!forma){ showToast('Escolha como devolver o valor: crédito do cliente ou a forma em que o dinheiro sai.'); return; }
+      let semCred = null;   // R-392: estorno na operadora / dinheiro do caixa — nunca vira crédito; sempre com senha da gerência
+      if(forma==='__estorno_cartao' || forma==='__dinheiro_caixa'){
+        const ehCart = forma==='__estorno_cartao';
+        if(ehCart){ valor = Math.round((Number(elEstValor.value)||0)*100)/100; if(!(valor>0)){ showToast('Informe o valor estornado na operadora.'); return; } if(opcDev.cartao && valor > Math.round(opcDev.cartao.pago*100)/100 + 0.005){ showToast('O estorno não pode passar do que foi pago no cartão ('+fmtMoeda(opcDev.cartao.pago)+').'); return; } }
+        const _aE = await senhaGerenciaSempre('devolucao_sem_credito', (ehCart?'ESTORNO NO CARTÃO (operadora)':'DEVOLUÇÃO EM DINHEIRO (caixa)')+' de '+fmtMoeda(valor)+' — '+qtd+'× '+(item.produto||'item')+' da via '+(venda.codigoVia||''), venda.id, venda.lojaId);
+        if(!_aE) return;
+        semCred = { tipo: ehCart ? 'cartao' : 'dinheiro', por: _aE.nome || '' };
+        forma = ehCart ? opcDev.cartao.formaId : opcDev.dinheiro.formaId;
+      }   // 30/11: sem forma pré-escolhida (antes vinha CARTÃO e o crédito não era lançado)
       let cliente = null;
       if(forma==='__credito'){
         cliente = await acharClienteDaVenda(venda);
@@ -5033,16 +5058,19 @@ async function abrirDevolucaoItem(venda){
         const _okD = await creditarCliente(cliente, valor, { data: hoje(), valor, tipo:'estorno', obs:`Devolução de item — venda ${venda.codigoVia || String(venda.id).slice(-8)}`, viaId: venda.id, por: currentUser.nome });
         if(!_okD){ return; }   // nada foi alterado na venda: o crédito não gravou, então a devolução não segue
       }
-      await devolverEstoqueDoItem(venda, item, lojaEstoqueDev);
+      let alvoDev = item;   // R-392: devolução de PARTE da quantidade — separa a linha em duas
+      if(qtd < Number(item.quantidade)){ alvoDev = CancRegras.dividirItem(item, qtd, uid('it')); venda.itens.splice(idx+1, 0, alvoDev); }
+      await devolverEstoqueDoItem(venda, alvoDev, lojaEstoqueDev);
       const reg = {
         id: uid('troca'), tipoMov:'devolucao', motivo,
-        itemAntigoDescricao: `${item.quantidade}x ${item.produto}${item.metal?' ('+item.metal+')':''}`, itemAntigoValor: valor,
+        itemAntigoDescricao: `${alvoDev.quantidade}x ${alvoDev.produto}${alvoDev.metal?' ('+alvoDev.metal+')':''}`, itemAntigoValor: valor,
         itemNovo: { produto:'(devolução — sem item novo)', metal:'', quantidade:0, valorUnitario:0, produtoEstoqueId:'', estoqueConsumidoItem:{} }, itemNovoValor: 0,
         diferenca: -valor, formaDiferenca: forma, fiadoDebitoId: null,
         data: hoje(), feitoPor: currentUser.nome, criadoEm: Date.now(),
         fiscal: fiscalDevolucaoDe(venda),
       };
-      item.trocado = true; item.devolvido = true; item.trocaId = reg.id;
+      if(semCred){ reg.estornoOperadora = semCred.tipo==='cartao'; reg.semCredito = true; reg.autorizadoPor = semCred.por; }
+      alvoDev.trocado = true; alvoDev.devolvido = true; alvoDev.trocaId = reg.id;
       if(!venda.trocas) venda.trocas = [];
       venda.trocas.push(reg);
       // Cashback: estorna a parte do bônus que veio deste item (proporcional ao que foi pago em dinheiro)
@@ -5051,7 +5079,7 @@ async function abrirDevolucaoItem(venda){
         const _r = await Cashback.aplicar(gatewayCall, _ant.clienteId, { registroId:venda.id, tipo:'Venda', via:venda.codigoVia||'', loja:venda.lojaId||'', dinheiroTotal:_nb, usadoTotal:_ant.usado, total:venda.valorTotal, anterior:_ant });
         if(_r.resumo) venda.cashback = _r.resumo; else if(_r.erro) showToast('Atenção: cashback não estornado — '+_r.erro);
       }
-      addHistorico(venda, 'Devolução registrada: ' + reg.itemAntigoDescricao);
+      addHistorico(venda, 'Devolução registrada: ' + reg.itemAntigoDescricao + (semCred ? (semCred.tipo==='cartao' ? ' — ESTORNO NO CARTÃO feito na operadora ('+fmtMoeda(valor)+')' : ' — devolvido em DINHEIRO pelo caixa ('+fmtMoeda(valor)+')') + ', sem crédito, autorizado por '+semCred.por : ''));
       const ok = await vendaSalvar(venda);
       if(ok){ showToast('Devolução registrada.'); closeModal(); renderTabs(); renderView(); }
     } finally { btn.disabled = false; }
