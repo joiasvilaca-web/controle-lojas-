@@ -52,7 +52,8 @@
     if(ex <= 0.009) return { ex: 0, ok: true };
     var ouro = r2(cs.filter(function(p){ return ehOuro(p.formaId, config); }).reduce(function(a, p){ return a + (Number(p.valor) || 0); }, 0));
     var resto = r2(soma - ouro);
-    return { ex: ex, ok: ouro > 0 && resto <= (Number(total) || 0) + 0.009 };
+    /* 22/12 (R-390, Felipe): sobra só se o ouro paga SOZINHO. Com cartão/Pix/dinheiro/crédito junto, o ouro não pode passar do total (o cartão cobre só o que falta). */
+    return { ex: ex, ok: ouro > 0 && resto <= 0.009 };
   }
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]; }); }
   /* Bloco "Nota de entrada (ouro)": só aparece com ouro no pagamento. Apertar Emitir é obrigatório; o número é opcional. */

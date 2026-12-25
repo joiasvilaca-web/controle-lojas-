@@ -2428,9 +2428,35 @@ const PM_COLS = [
   { k:'postar', t:'③ Postar / entregar', d:'etiqueta pronta — levar aos Correios ou entregar', f:p=>p.status==='separado', tarefa:true },
   { k:'enviado', t:'Enviado', d:'a caminho do cliente', f:p=>p.status==='enviado', tarefa:false },
   { k:'entregue', t:'Entregue', d:'concluídos', f:p=>p.status==='entregue' && !pmDevAberta(p), tarefa:false },
-  { k:'fim', t:'Cancelados / expirados', d:'', f:p=>['cancelado','expirado'].includes(p.status), tarefa:false }
+  // R-386 (19/12, Felipe): cancelados e expirados em colunas separadas; cada card leva a tag de quem encerrou (Loja ou Cliente)
+  { k:'cancelado', t:'Cancelados', d:'', f:p=>p.status==='cancelado', tarefa:false, fim:true },
+  { k:'expirado', t:'Expirados', d:'reserva venceu sem pagamento', f:p=>p.status==='expirado', tarefa:false, fim:true }
 ];
+/* R-386: quem encerrou o pedido, pelo histórico. Pessoa da equipe = Loja; SISTEMA porque a cliente não pagou, fez outro pedido ou deixou vencer = Cliente. */
+function pmQuemEncerrou(p){
+  if(!p || !['cancelado','expirado'].includes(p.status)) return null;
+  const h = (p.historico||[]).filter(x=>x && /^cancelad|expirad|retomada desfeita/i.test(String(x.acao||''))).pop();
+  const ac = String((h&&h.acao)||''), por = String((h&&h.por)||'').trim();
+  if(p.status==='expirado') return { loja:false, txt:'Cliente · não pagou no prazo' };
+  if(por && por.toUpperCase()!=='SISTEMA') return { loja:true, txt:'Loja · '+por.split(' ')[0]+(/a pedido d[oa] client/i.test(ac)?' (a pedido do cliente)':'') };
+  if(/concluiu a compra no pedido|pedido novo/i.test(ac)) return { loja:false, txt:'Cliente · fez outro pedido' };
+  if(/sem pagamento/i.test(ac)) return { loja:false, txt:'Cliente · não pagou' };
+  return { loja:null, txt:'Sem registro de quem cancelou' };
+}
+function pmTagQuem(p){
+  const q = pmQuemEncerrou(p); if(!q) return '';
+  const cor = q.loja===true ? 'background:#eef4ff;color:#1d4ed8;border:1px solid #c7d7fe;' : q.loja===false ? 'background:#fdf2f8;color:#9d174d;border:1px solid #fbcfe8;' : 'background:#f2f4f7;color:#475467;border:1px solid #e4e7ec;';
+  return ' <span class="pm-tag-quem" style="display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;vertical-align:1px;'+cor+'">'+escapeHtml(q.txt)+'</span>';
+}
 let pmColAbertas = null;
+let pmFiltroQuem = '';   // R-386: filtro dos Cancelados/Expirados por quem encerrou: '' (todos) | 'loja' | 'cliente' | 'sem'
+function pmCasaQuem(p){ if(!pmFiltroQuem) return true; const q = pmQuemEncerrou(p); const k = !q ? 'sem' : q.loja===true ? 'loja' : q.loja===false ? 'cliente' : 'sem'; return k===pmFiltroQuem; }
+function pmBarraQuem(lista){
+  const enc = lista.filter(p=>['cancelado','expirado'].includes(p.status)); if(!enc.length) return '';
+  const n = k=> enc.filter(p=>{ const q = pmQuemEncerrou(p); return (!q ? 'sem' : q.loja===true ? 'loja' : q.loja===false ? 'cliente' : 'sem')===k; }).length;
+  const b = (k,t,c)=>'<button class="btn '+(pmFiltroQuem===k?'btn-accent':'btn-ghost')+' btn-sm" data-pmquem="'+k+'" type="button">'+t+' ('+c+')</button> ';
+  return '<div class="card" style="padding:10px 12px;"><b>Cancelados e expirados: quem encerrou?</b> '+b('','Todos',enc.length)+b('loja','Loja',n('loja'))+b('cliente','Cliente',n('cliente'))+(n('sem')?b('sem','Sem registro',n('sem')):'')+'</div>';
+}
 function pmProgresso(p){
   const e = p.envio||{}, pg = p.pagamento||{}, ret = e.tipo==='retirada';
   const pago = ['pago','conferido','separado','enviado','entregue'].includes(p.status);
@@ -2514,7 +2540,7 @@ async function pmPainel(){
     +'<div class="card"><b>Receita por dia</b> <span class="muted">(últimos 14 dias)</span><div class="pn-cols">'+m.dias.map(x=>'<div title="'+escapeHtml(x.d.split("-").reverse().join("/"))+': '+x.n+' peça(s) · '+escapeHtml(pmMoeda(x.v))+'"><i style="height:'+Math.round(x.v/maxD*100)+'%"></i></div>').join('')+'</div><div class="pn-eixo">'+m.dias.map(x=>'<span>'+x.d.slice(8)+'</span>').join('')+'</div></div>'
     +'<div class="card"><b>Pagamentos por hora do dia</b> <span class="muted">(Brasília)</span><div class="pn-cols">'+m.horas.map((n,h)=>'<div title="'+h+'h: '+n+' pagamento(s)"><i style="height:'+Math.round(n/maxH*100)+'%"></i></div>').join('')+'</div><div class="pn-eixo">'+m.horas.map((n,h)=>'<span>'+(h%3===0?h:'')+'</span>').join('')+'</div></div>'
     +'<div class="pn-2">'+tabela('Por loja que indicou o link', m.porIndic, 'Indicação')+tabela('Por loja de saída da peça', m.porLoja, 'Loja')+'</div>'
-    +'<div class="card"><b>Em andamento (pós-venda)</b><div class="pn-kpis" style="margin:8px 0 0;">'+PM_COLS.filter(c=>c.k!=='fim').map(c=>kpi(m.fila[c.k]||0, escapeHtml(c.t), '')).join('')+'</div></div>';
+    +'<div class="card"><b>Em andamento (pós-venda)</b><div class="pn-kpis" style="margin:8px 0 0;">'+PM_COLS.filter(c=>!c.fim).map(c=>kpi(m.fila[c.k]||0, escapeHtml(c.t), '')).join('')+'</div></div>';
   document.getElementById('pnPromo').onchange = e=>{ pmPnFiltro.promo = e.target.value; pmPainel(); };
   document.getElementById('pnPer').onchange = e=>{ pmPnFiltro.periodo = e.target.value; pmPainel(); };
 }
@@ -2524,10 +2550,11 @@ function pmColunas(lista, cartao){
   const pre = PM_COLS.filter(c=>c.tarefa).map(c=>({ c, n:lista.filter(c.f).length })).filter(x=>x.n);
   const aguard = lista.filter(PM_COLS[0].f).length;
   const barra = (pre.length||aguard) ? '<div class="card" style="border-left:5px solid #b45309;"><b>Precisa de você</b> '+pre.map(x=>'<button class="btn '+(x.c.destaque?'btn-danger pm-dev-destaque':'btn-accent')+' btn-sm" data-pmir="'+x.c.k+'" type="button" style="margin:2px">'+escapeHtml(x.c.t)+' ('+x.n+')</button>').join('')+(aguard?' <span class="muted">· '+aguard+' aguardando pagamento</span>':'')+'</div>' : '<div class="card" style="border-left:5px solid #1a7f37;">Tudo em dia ✔ Nenhum pedido precisa de você agora.</div>';
-  return barra + PM_COLS.map(c=>{ const it = lista.filter(c.f); if(!it.length) return ''; const aberta = pmColAbertas.has(c.k);
+  return barra + pmBarraQuem(lista) + PM_COLS.map(c=>{ let it = lista.filter(c.f); if(c.k==='cancelado'||c.k==='expirado') it = it.filter(pmCasaQuem); if(!it.length) return ''; const aberta = pmColAbertas.has(c.k);
     return '<details data-pmcol="'+c.k+'" style="margin:8px 0;"'+(aberta?' open':'')+'><summary style="cursor:pointer;font-weight:700;padding:8px 4px;">'+escapeHtml(c.t)+' <span class="muted">('+it.length+')</span>'+(c.d?' <span class="muted" style="font-weight:400;font-size:12px;">— '+escapeHtml(c.d)+'</span>':'')+'</summary>'+(c.k==='postar'&&it.some(p=>(p.envio||{}).tipo==='correios')?'<div style="margin:4px 0 8px;"><button class="btn btn-ghost btn-sm" data-pmpostall="1" type="button">Postei todos ('+it.filter(p=>(p.envio||{}).tipo==='correios').length+')</button></div>':'')+it.map(cartao).join('')+'</details>'; }).join('');
 }
 function pmLigarColunas(box, lista){
+  box.querySelectorAll('[data-pmquem]').forEach(b=> b.onclick = ()=>{ pmFiltroQuem = b.dataset.pmquem; if(!pmColAbertas) pmColAbertas = new Set(); if(pmFiltroQuem){ pmColAbertas.add('cancelado'); pmColAbertas.add('expirado'); } pmPedidos(); });
   box.querySelectorAll('details[data-pmcol]').forEach(d=> d.addEventListener('toggle', ()=>{ if(!pmColAbertas) pmColAbertas = new Set(); d.open ? pmColAbertas.add(d.dataset.pmcol) : pmColAbertas.delete(d.dataset.pmcol); }));
   box.querySelectorAll('[data-pmir]').forEach(b=> b.onclick = ()=>{ const d = box.querySelector('details[data-pmcol="'+b.dataset.pmir+'"]'); if(d){ d.open = true; d.scrollIntoView({ behavior:'smooth', block:'start' }); } });
   const pa = box.querySelector('[data-pmpostall]'); if(pa) pa.onclick = async ()=>{
@@ -2780,7 +2807,7 @@ async function pmPedidos(soRender){
   const quando = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
   const pmTodos = r.pedidos||[], pmNExp = pmTodos.filter(x=>x.status==='expirado').length; const pmTermo = pmNorm(pmBusca.trim()); r.pedidos = pmTermo ? pmTodos.filter(p=>pmBate(p, pmTermo)) : (pmVerExp ? pmTodos : pmTodos.filter(x=>x.status!=='expirado'));
   const pmCartao = p=>{ const e = p.envio||{}, c = p.cliente||{}, it = (p.itens||[])[0]||{}; const prog = pmProgresso(p);
-    return `<div class="card" style="${p.pagamento&&p.pagamento.alertaAdquirente?'border-left:5px solid #b42318;background:rgba(180,35,24,.07);':prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b><span class="muted">${quando(p.created_at)}</span></div>
+    return `<div class="card" style="${p.pagamento&&p.pagamento.alertaAdquirente?'border-left:5px solid #b42318;background:rgba(180,35,24,.07);':prog.verde?'border-left:5px solid #1a7f37;background:rgba(26,127,55,.07);':''}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>#${p.numero} · ${escapeHtml(nomes[p.status]||p.status)}</b>${pmTagQuem(p)}<span class="muted">${quando(p.created_at)}</span></div>
       ${prog.html}
       ${(()=>{ const rp = p.repetida; if(!rp) return ''; const nums = (rp.com||[]).map(o=>'#'+o.numero+(o.origem==='online'?' (Loja On Line)':'')).join(', '); const al = !rp.ok && !rp.confirmadaPelaCliente && ['pago','conferido','separado'].includes(p.status);   /* R-379 */
         return `<div ${al?'role="alert" ':''}style="margin:6px 0;padding:7px 10px;border-radius:8px;font-size:13px;${al?'background:rgba(180,35,24,.08);color:#b42318;font-weight:600;':'background:#f2f4f7;color:#475467;'}">${al?'⚠ Possível compra repetida':'Compra repetida'}: mesmo CPF e mesma peça no ${escapeHtml(nums)}${rp.confirmadaPelaCliente?' — a cliente confirmou no site que queria outra':rp.ok?' — conferido por '+escapeHtml(rp.ok.por||'')+(rp.ok.obs?' ('+escapeHtml(rp.ok.obs)+')':''):' — fale com a cliente antes de enviar (pode ter pago duas vezes sem querer)'}${al?` <button class="btn btn-sm" data-pmrep="${escapeHtml(String(p.id))}" type="button" style="margin-left:6px;">Falei com a cliente — pode seguir</button>`:''}</div>`; })()}
@@ -3014,6 +3041,7 @@ function pmConfig(){
       <div><label class="muted">Frete grátis acima de R$</label><input class="inp" id="cfFG" inputmode="decimal" value="${c.freteGratisAcima??''}" placeholder="vazio = nunca"></div>
       <div><label class="muted">Limite de peças por CPF</label><input class="inp" id="cfCpf" inputmode="numeric" value="${c.limitePorCpf??1}" placeholder="0 = sem limite"></div>
       <div><label class="muted">Reserva (min)</label><input class="inp" id="cfRes" inputmode="numeric" value="${c.reservaMin||15}"></div></div>
+      <div style="margin-top:10px;"><label class="muted">Prazo para postar (dias úteis; sábado e domingo não contam; 0 = não avisar a cliente)</label><input class="inp" id="cfPz" inputmode="numeric" style="max-width:120px;" value="${c.prazoPostagemDias===undefined||c.prazoPostagemDias===null?2:c.prazoPostagemDias}"><div class="muted">Aparece para a cliente na escolha do frete e no card do pedido: "Postamos o seu pedido em até N dias úteis após a confirmação do pagamento."</div></div>
       <label class="muted" style="display:flex;gap:8px;align-items:center;margin-top:10px;"><input type="checkbox" id="cfLemb" ${(c.lembretes||{}).ligado===false?'':'checked'}> Lembretes automáticos de pagamento (WhatsApp + e-mail aos 10 min, 1 h e 12 h; cancela o pedido não pago após 13 h)</label>
       <label class="muted">Pacote (peso g · comprimento · largura · altura cm)</label><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;"><input class="inp" id="cfPeso" value="${(c.pacote||{}).pesoG||300}"><input class="inp" id="cfC" value="${(c.pacote||{}).comprimento||16}"><input class="inp" id="cfL" value="${(c.pacote||{}).largura||11}"><input class="inp" id="cfA" value="${(c.pacote||{}).altura||5}"></div>
       <label class="muted">Serviços dos Correios do contrato (nome:código, um por linha)</label><textarea class="inp" id="cfSrv" rows="2">${escapeHtml(sv.map(s=>s.nome+':'+s.codigo).join('\n'))}</textarea>
@@ -3034,7 +3062,7 @@ function pmConfig(){
     const lojas = {}; (PM.lojas||[]).forEach(l=>{ const cv = box.querySelector('[data-cv="'+l.id+'"]'), cr = box.querySelector('[data-cr="'+l.id+'"]'), cp = box.querySelector('[data-cpub="'+l.id+'"]'); const cg = box.querySelector('[data-cg="'+l.id+'"]'); lojas[l.id] = { gateway: cg ? cg.value : 'vindi', vende: !!(cv && cv.checked), retirada: !!(cr && cr.checked), vindiChavePublica: cp ? cp.value : ((c.lojas||{})[l.id]||{}).vindiChavePublica }; });
     const segredos = {}; box.querySelectorAll('[data-ck]').forEach(i=>{ if(i.value.trim()) segredos[i.dataset.ck] = i.value.trim(); });
     const servicos = v('cfSrv').split('\n').map(x=>x.split(':')).filter(x=>x[0]&&x[1]).map(x=>({ nome:x[0].trim(), codigo:x[1].trim() }));
-    try{ await pmApi('admConfig', { config:{ lojas, parcelasMax:v('cfParc'), freteGratisAcima:v('cfFG').replace(',','.'), limitePorCpf:v('cfCpf'), reservaMin:v('cfRes'), lembretesLigado:document.getElementById('cfLemb').checked, pacote:{ pesoG:v('cfPeso'), comprimento:v('cfC'), largura:v('cfL'), altura:v('cfA') }, correios:{ servicos }, vindiAmbiente:v('cfAmb'), yapayAmbiente:v('cfAmbY') }, segredos }); showToast('Configurações salvas.'); await pmCarregar(); pmVista='config'; pmDesenhar(); }catch(e){ showToast(e.message, 6000); }
+    try{ await pmApi('admConfig', { config:{ lojas, parcelasMax:v('cfParc'), freteGratisAcima:v('cfFG').replace(',','.'), limitePorCpf:v('cfCpf'), reservaMin:v('cfRes'), prazoPostagemDias:v('cfPz'), lembretesLigado:document.getElementById('cfLemb').checked, pacote:{ pesoG:v('cfPeso'), comprimento:v('cfC'), largura:v('cfL'), altura:v('cfA') }, correios:{ servicos }, vindiAmbiente:v('cfAmb'), yapayAmbiente:v('cfAmbY') }, segredos }); showToast('Configurações salvas.'); await pmCarregar(); pmVista='config'; pmDesenhar(); }catch(e){ showToast(e.message, 6000); }
   };
 }
 /* ============ 06/12 (R-184): ESTATÍSTICA DOS LINKS (vilaca.app/cliente) ============ */

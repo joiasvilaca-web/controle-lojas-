@@ -50,5 +50,52 @@
     if(embedded){ try{ window.parent.postMessage({ type:'irParaModulo', alvo: 'cancelamento' }, '*'); }catch(e){} }
     return true;
   }
-  window.CancRegras = { viaPaga: viaPaga, diasDaVia: diasDaVia, caixaFechadoDaVia: caixaFechadoDaVia, bloqueioDiretoria: bloqueioDiretoria, soPeloCard: soPeloCard };
+  /** R-392 (23/12, Felipe): via paga em CARTÃO ou DINHEIRO devolve o item sem gerar crédito: estorno na operadora / dinheiro do caixa.
+   *  Devolve { cartao:{formaId,pago,fator}|null, dinheiro:{formaId}|null } a partir dos pagamentos da via. */
+  function opcoesDevolucao(r, config){
+    var res = { cartao: null, dinheiro: null, lista: [] };
+    var formas = (config && (config.formasPagamento || config.paymentTypes)) || [];
+    var vistas = {};
+    (r && r.pagamentos || []).forEach(function(p){
+      if(!p || !(Number(p.valor) > 0) || !p.formaId || String(p.formaId).indexOf('__') === 0 || vistas[p.formaId]) return;
+      var f = formas.filter(function(x){ return x.id === p.formaId; })[0];
+      var nome = String((f && (f.nome || f.label)) || '').toUpperCase();
+      if(/OURO/.test(nome)) return;   // ouro (troca) não se devolve em dinheiro/estorno: segue como crédito
+      vistas[p.formaId] = 1;
+      var pg = Number(p.valor), o = { formaId: p.formaId, pago: pg, fator: 1, nome: nome };
+      if(window.CondPag && window.CondPag.ehCartao(p.formaId, config, p)){
+        var vb = Number(p.valorBase) > 0 ? Number(p.valorBase) : 0, ac = Number(r.acrescimoCartao) || 0;
+        /* o acréscimo do cartão vem da via (acrescimoCartao); valorBase do pagamento nem sempre guarda o valor sem acréscimo */
+        o.tipo = 'cartao'; o.fator = (ac > 0.004 && pg > ac) ? pg / (pg - ac) : (vb > 0 ? pg / vb : 1);
+        o.rotulo = 'ESTORNO NO ' + nome + ' (feito na operadora — não gera crédito)';
+        if(!res.cartao) res.cartao = o;
+      } else if(/D[EÉ]BITO/.test(nome)){
+        o.tipo = 'debito'; o.rotulo = 'ESTORNO NO ' + nome + ' (feito na operadora — não gera crédito)';
+      } else if(/DINHEIRO/.test(nome)){
+        o.tipo = 'dinheiro'; o.rotulo = 'DINHEIRO (sai do caixa — não gera crédito)';
+        if(!res.dinheiro) res.dinheiro = o;
+      } else {
+        o.tipo = 'outra'; o.rotulo = nome + ' (devolvido ao cliente nesta forma — não gera crédito)';
+      }
+      res.lista.push(o);
+    });
+    return res;
+  }
+  /** Devolução de PARTE da quantidade: separa a linha em duas (a que fica e a devolvida). Devolve a linha devolvida (a própria, se for tudo). */
+  function dividirItem(item, qtd, novoId){
+    var total = Number(item.quantidade) || 0; qtd = Number(qtd) || 0;
+    if(!(qtd > 0) || qtd >= total) return item;
+    var parte = JSON.parse(JSON.stringify(item));
+    parte.quantidade = qtd; item.quantidade = total - qtd;
+    if(item.id) parte.id = novoId;
+    if(item.estoqueConsumidoItem && Object.keys(item.estoqueConsumidoItem).length){
+      parte.estoqueConsumidoItem = {};
+      Object.keys(item.estoqueConsumidoItem).forEach(function(k){
+        var t = Number(item.estoqueConsumidoItem[k]) || 0, d = Math.round(t * qtd / total);
+        parte.estoqueConsumidoItem[k] = d; item.estoqueConsumidoItem[k] = t - d;
+      });
+    }
+    return parte;
+  }
+  window.CancRegras = { opcoesDevolucao: opcoesDevolucao, dividirItem: dividirItem, viaPaga: viaPaga, diasDaVia: diasDaVia, caixaFechadoDaVia: caixaFechadoDaVia, bloqueioDiretoria: bloqueioDiretoria, soPeloCard: soPeloCard };
 })();

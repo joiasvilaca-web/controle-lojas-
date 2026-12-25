@@ -44,10 +44,15 @@ Deno.serve(async (req: Request) => {
     const gestao = nivel === "diretoria" || nivel === "gerente";
     const op = String(b.op || "");
 
+    /* 22/12 (R-389): cada pendência (via) só pode ser pulada UMA vez — a 2ª tentativa com a mesma via ainda aberta é negada até corrigir.
+       Só contam as liberações novas (as antigas não têm `chaves`). Tentativas negadas ficam no log (negada:true) e não gastam a cota do dia. */
+    const chaveDe = (s: any) => ((String(s || "").match(/^[A-Za-z0-9]+/) || [""])[0]).toUpperCase();
     const urgHoje = async () => {
       const log: any[] = (await kv(KEY_URG)) || [];
-      const hoje = log.filter((x) => x && x.userId === uid && x.dia === hojeBR());
-      return { log, hoje, usadas: hoje.length, restantes: Math.max(0, 2 - hoje.length), ativa: hoje.some((x) => !x.consumidaEm) };
+      const meus = log.filter((x) => x && x.userId === uid && !x.negada);
+      const hoje = meus.filter((x) => x.dia === hojeBR());
+      const puladas = Array.from(new Set(meus.flatMap((x) => (Array.isArray(x.chaves) ? x.chaves : []))));
+      return { log, hoje, usadas: hoje.length, restantes: Math.max(0, 2 - hoje.length), ativa: hoje.some((x) => !x.consumidaEm), puladas };
     };
 
     if (op === "minhas") {
@@ -105,20 +110,27 @@ Deno.serve(async (req: Request) => {
         }
       }
       const u = await urgHoje();
-      return json({ ok: true, vias, pendOficina, pendEncaixe, pendNota, urg: { usadas: u.usadas, restantes: u.restantes, ativa: u.ativa } });
+      return json({ ok: true, vias, pendOficina, pendEncaixe, pendNota, urg: { usadas: u.usadas, restantes: u.restantes, ativa: u.ativa, puladas: u.puladas } });
     }
 
     if (op === "urgencia") {
       const u = await urgHoje();
       if (u.ativa) return json({ ok: true, restantes: u.restantes, jaAtiva: true });
+      const chaves = (Array.isArray(b.vias) ? b.vias.slice(0, 60) : []).map(chaveDe).filter(Boolean);
+      const repetidas = chaves.filter((c) => u.puladas.includes(c));
+      if (repetidas.length) {
+        u.log.push({ userId: uid, nome, dia: hojeBR(), em: Date.now(), negada: true, chaves: repetidas, pendentes: Number(b.pendentes) || 0, vias: Array.isArray(b.vias) ? b.vias.slice(0, 60) : [] });
+        await kvSet(KEY_URG, u.log.slice(-500));
+        return json({ ok: false, bloqueada: true, repetidas, error: "A pendência " + repetidas.join(", ") + " já foi pulada uma vez. Corrija para voltar a lançar." });
+      }
       if (u.restantes <= 0) return json({ ok: false, error: "Você já usou as 2 liberações de urgência de hoje." });
-      u.log.push({ userId: uid, nome, dia: hojeBR(), em: Date.now(), pendentes: Number(b.pendentes) || 0, vias: Array.isArray(b.vias) ? b.vias.slice(0, 60) : [] });
+      u.log.push({ userId: uid, nome, dia: hojeBR(), em: Date.now(), pendentes: Number(b.pendentes) || 0, vias: Array.isArray(b.vias) ? b.vias.slice(0, 60) : [], chaves });
       await kvSet(KEY_URG, u.log.slice(-500));
       return json({ ok: true, restantes: u.restantes - 1 });
     }
     if (op === "consumir") {
       const u = await urgHoje();
-      const x = u.hoje.find((y) => !y.consumidaEm);
+      const x = u.hoje.find((y) => !y.consumidaEm && !y.negada);
       if (!x) return json({ ok: false });
       x.consumidaEm = Date.now(); x.onde = String(b.onde || "").slice(0, 40);
       await kvSet(KEY_URG, u.log);
