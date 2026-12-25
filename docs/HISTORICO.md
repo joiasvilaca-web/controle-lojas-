@@ -818,3 +818,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 22/12: R-391 — "Crédito do sistema anterior" na ficha do cliente (sem caixa) e conserto da senha da gerência no Adicionar crédito (usa autorizar-gestor). `index.html`, teste 306.
 - 23/12: R-392 — devolução de item sem crédito: estorno no cartão (operadora) e dinheiro do caixa, com quantidade parcial e senha da gerência. vendas.html, painel-ordens.html, cancelamento-regras.js, teste 307.
 - 23/12: R-392 ajuste — a devolução de item mostra uma opção para cada forma de pagamento da via (cartão, débito, dinheiro, Pix); valor do estorno usa o acréscimo da via. cancelamento-regras.js, vendas.html, painel-ordens.html, teste 307.
+- 25/12: R-393 — botão Story da peça no editor do produto do app (PNG 1080×1920; preço da loja on line). story-peca.js, produtos-app.html. Na branch teste.
