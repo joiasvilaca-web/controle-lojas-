@@ -25,7 +25,7 @@ module.exports = { casos: [
     t.igual(S.materialSelo('PULSEIRA', 'Pulseiras'), '');
     t.igual(S.materialSelo('ANEL PRATA COM DETALHE EM OURO', ''), '');
     t.igual(S.materialSelo('BRINCO FOLHEADO A OURO', ''), '');
-    t.igual(S.fraseSugerida('ouro', 'ALIANÇA 5MM', ''), 'Alianças em ouro 18k');
+    t.igual(S.fraseSugerida('ouro', 'ALIANÇA 5MM', ''), 'O par dos seus sonhos');
     t.igual(S.fraseSugerida('', 'ANEL', ''), '');
   } },
   { nome: 'foto: capa, primeira ou a da loja', rodar: async ({ t }) => {
@@ -52,5 +52,10 @@ module.exports = { casos: [
     t.ok(tela.includes('<script src="story-peca.js"></script>') && tela.includes('id="bStory"') && tela.includes('StoryPeca.abrir('), 'botão no editor do produto');
     t.ok(js.includes("op:'peca'") && !/appSalvar|fotoAdd|\.upsert\(|\.update\(|\.insert\(/.test(js), 'só consulta a loja; não grava');
     t.ok(!/\*\s*1[.,]2\b|1560|2600/.test(js), 'não refaz preço nem usa tabela por grama');
+  } },
+  { nome: 'rodapé "Compre pelo vilaca.app", sem @ de rede social, e frase sem repetir o material', rodar: async ({ t }) => {
+    const S = carregar(), js = ler('story-peca.js');
+    t.ok(js.includes('Compre pelo vilaca.app') && !js.includes('@vilacajoias') && !js.includes('Peça pelo app'), 'rodapé novo');
+    for (const s of ['ouro', 'prata']) t.ok(!/18k|925/.test(S.fraseSugerida(s, 'ANEL', '')), 'o material fica só no selo: ' + s);
   } },
 ] };

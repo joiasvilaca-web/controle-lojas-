@@ -20,8 +20,9 @@
     return prata ? 'prata' : (ouro ? 'ouro' : '');
   }
   function fraseSugerida(selo, nome, categoria){
-    if (selo === 'ouro') return /alianca/.test(semAcento(nome + ' ' + categoria)) ? 'Alianças em ouro 18k' : 'Ouro 18k com garantia';
-    if (selo === 'prata') return 'Prata 925 para todos os dias';
+    // O material já aparece no selo: a frase não repete "ouro 18k"/"prata 925".
+    if (selo === 'ouro') return /alianca/.test(semAcento(nome + ' ' + categoria)) ? 'O par dos seus sonhos' : 'Feito pra durar pra sempre';
+    if (selo === 'prata') return 'Para usar todos os dias';
     if (selo === 'relogio') return 'Presente que marca o tempo';
     return '';
   }
@@ -84,10 +85,10 @@
     var medirCom = function(familia, peso){ return function(t, f){ c.font = peso + ' ' + f + 'px ' + familia; return c.measureText(t).width; }; };
 
     c.fillStyle = COR.bege; c.fillRect(0, 0, L, A);
-    c.fillStyle = COR.vinho; c.fillRect(0, 0, L, 430);
-    c.fillStyle = COR.ouroClaro; c.fillRect(0, 430, L, 6);
-    if (d.logo) c.drawImage(d.logo, (L-240)/2, 238, 240, 175);
-    else escrever('Vilaça Joias', 350, '400 76px ' + titulo, COR.ouroClaro);
+    c.fillStyle = COR.vinho; c.fillRect(0, 0, L, 500);
+    c.fillStyle = COR.ouroClaro; c.fillRect(0, 500, L, 6);
+    if (d.logo) c.drawImage(d.logo, (L-400)/2, 180, 400, 292);
+    else escrever('Vilaça Joias', 370, '400 104px ' + titulo, COR.ouroClaro);
 
     // Blocos de texto medidos de baixo para cima; a foto ocupa o que sobrar (o nome nunca empurra nada para fora).
     var fr = d.frase ? ajustarTexto(medirCom(texto, '600'), d.frase, 900, 2, 40, 30) : null;
@@ -95,11 +96,10 @@
     var alt = 0;
     if (fr) alt += fr.linhas.length * Math.round(fr.tam * 1.25) + 14;
     alt += nm.linhas.length * Math.round(nm.tam * 1.12) + 10;
-    if (d.selo) alt += 78;
     if (d.preco) alt += (d.preco.de ? 46 : 0) + 92 + (d.preco.parcela ? 54 : 0);
     var fimTexto = 1578, topoTexto = fimTexto - alt;
 
-    var fy = 468, fh = Math.max(420, topoTexto - 28 - fy), fx = 110, fw = 860;
+    var fy = 540, fh = Math.max(420, topoTexto - (d.selo ? 56 : 28) - fy), fx = 110, fw = 860;
     c.save(); c.shadowColor = 'rgba(58,14,33,.18)'; c.shadowBlur = 40; c.shadowOffsetY = 14; c.fillStyle = '#FFFFFF'; caixa(fx, fy, fw, fh, 36); c.fill(); c.restore();
     if (d.foto) {
       var iw = d.foto.naturalWidth || d.foto.width, ih = d.foto.naturalHeight || d.foto.height;
@@ -107,16 +107,19 @@
       c.drawImage(d.foto, fx + (fw-w)/2, fy + (fh-h)/2, w, h);
     } else escrever('Vilaça Joias', fy + fh/2 + 20, '400 60px ' + titulo, COR.linha);
 
+    // Selo do material: uma plaqueta só, presa na base da foto.
+    if (d.selo) {
+      c.font = '700 36px ' + texto; var sw = c.measureText(d.selo).width + 76, sy = fy + fh - 36;
+      c.fillStyle = COR.vinho; caixa((L-sw)/2, sy, sw, 72, 36); c.fill();
+      c.strokeStyle = COR.ouroClaro; c.lineWidth = 3; c.stroke();
+      escrever(d.selo, sy + 49, '700 36px ' + texto, COR.ouroClaro);
+    }
+
     var y = topoTexto;
     if (fr) { var lf = Math.round(fr.tam*1.25); fr.linhas.forEach(function(t){ y += lf; escrever(t, y - Math.round(fr.tam*.25), '600 ' + fr.tam + 'px ' + texto, COR.ouro); }); y += 14; }
     var ln = Math.round(nm.tam*1.12);
     nm.linhas.forEach(function(t){ y += ln; escrever(t, y - Math.round(nm.tam*.2), '400 ' + nm.tam + 'px ' + titulo, COR.vinho); });
     y += 10;
-    if (d.selo) {
-      c.font = '700 30px ' + texto; var sw = c.measureText(d.selo).width + 56;
-      c.strokeStyle = COR.ouro; c.lineWidth = 3; caixa((L-sw)/2, y+10, sw, 56, 28); c.stroke();
-      escrever(d.selo, y+49, '700 30px ' + texto, COR.ouro); y += 78;
-    }
     if (d.preco) {
       if (d.preco.de) {
         y += 46; escrever(d.preco.de, y-10, '400 34px ' + texto, COR.suave);
@@ -126,11 +129,10 @@
       if (d.preco.parcela) { y += 54; escrever(d.preco.parcela, y-12, '600 38px ' + texto, COR.tinta); }
     }
 
-    var ch = 'Peça pelo app: vilaca.app';
-    c.font = '700 36px ' + texto; var cw = c.measureText(ch).width + 80;
-    c.fillStyle = COR.verde; caixa((L-cw)/2, 1594, cw, 76, 38); c.fill();
-    escrever(ch, 1644, '700 36px ' + texto, '#FFFFFF');
-    escrever('@vilacajoias', 1712, '600 32px ' + texto, COR.vinho);
+    var ch = 'Compre pelo vilaca.app';
+    c.font = '700 42px ' + texto; var cw = c.measureText(ch).width + 96;
+    c.fillStyle = COR.verde; caixa((L-cw)/2, 1604, cw, 90, 45); c.fill();
+    escrever(ch, 1663, '700 42px ' + texto, '#FFFFFF');
   }
 
   function consultarLoja(id){
