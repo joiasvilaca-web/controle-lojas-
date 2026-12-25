@@ -820,3 +820,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 23/12: R-392 ajuste — a devolução de item mostra uma opção para cada forma de pagamento da via (cartão, débito, dinheiro, Pix); valor do estorno usa o acréscimo da via. cancelamento-regras.js, vendas.html, painel-ordens.html, teste 307.
 - 25/12: R-393 — botão Story da peça no editor do produto do app (PNG 1080×1920; preço da loja on line). story-peca.js, produtos-app.html. Na branch teste.
 - 25/12: R-393 ajuste — logo maior, selo do material na base da foto, "Compre pelo vilaca.app", sem @vilacajoias. story-peca.js. Na branch teste.
+- 25/12: R-905 — Felipe: "Ok" em resposta a pergunta direta de publicação vale como "Aprovo, publicar". Publicado o ajuste do Story da peça (R-393).

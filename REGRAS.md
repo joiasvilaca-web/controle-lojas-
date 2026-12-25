@@ -220,7 +220,7 @@ Nenhum em aberto. (29/11: C-1 Fiado e C-2 WhatsApp do Pedido resolvidos pelo Fel
 
 ## 13. Publicação e trabalho (para a IA)
 
-- **R-905** (19/12, Felipe) Produção (branch `main` / vilaca.app) só com o Felipe escrevendo **"Aprovo, publicar"**. Trabalho e testes sempre na branch `teste`. Substitui a R-900. **Teste:** —
+- **R-905** (19/12, Felipe) Produção (branch `main` / vilaca.app) só com o Felipe escrevendo **"Aprovo, publicar"**. Trabalho e testes sempre na branch `teste`. Substitui a R-900. **25/12 (Felipe):** responder **"Ok"** a uma pergunta direta de publicação ("Posso publicar no vilaca.app?") vale como "Aprovo, publicar". "Ok" dito sobre outro assunto não publica nada. **Teste:** —
 - **R-900** (29/11, SUBSTITUÍDA por R-905 em 19/12) Publicar sozinho na oficial (vilaca.app, branch `main`), sem perguntar. Branch `teste` só quando o Felipe pedir "enviar para teste". (Substitui AGENTS.md §11 itens 8 e 10.)
 - **R-901** (10/11) Todo bug corrigido e toda regra nova ganham teste; teste nunca é apagado/enfraquecido; mudou a regra → ajustar o teste com comentário da data. `node tests/run.js` verde antes de publicar. _(16/12, Felipe: a suíte completa fica só para mudança **grande** — banco/SQL, edge function, caixa/crédito/estoque, mais de uma tela ou regra ativa alterada. Mudança **pequena** (uma tela, sem banco nem servidor) publica com `node tests/run.js 01` + os testes da área (`node tests/run.js NN`) + `node tests/regras.js --checar`. Na dúvida, roda a completa.)_
 - **R-902** (29/11) Antes de publicar: `node tests/regras.js` (porteiro) lista as regras tocadas pelos arquivos alterados; se a mudança altera regra ativa, avisar o Felipe. `node tests/regras.js --checar` confere o livro. **Teste:** 68

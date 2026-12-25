@@ -15,7 +15,7 @@ Valem para TODA tarefa, sem exceção. Em conflito com qualquer outra parte dest
 
 2. **ESCOPO FECHADO:** faça só o que foi pedido nesta tarefa. Problema fora do escopo você anota e relata no final — não corrige por conta própria.
 
-3. **AMBIENTE:** trabalhe na branch `teste` e mostre o resultado nela. NUNCA faça merge pra main/produção sem o Felipe escrever "Aprovo, publicar" (REGRAS.md R-905). Não desative a proteção/login do Vercel.
+3. **AMBIENTE:** trabalhe na branch `teste` e mostre o resultado nela. NUNCA faça merge pra main/produção sem o Felipe escrever "Aprovo, publicar" (REGRAS.md R-905; desde 25/12, "Ok" em resposta a uma pergunta direta de publicação vale o mesmo). Não desative a proteção/login do Vercel.
 
 4. **NÃO REMOVA NADA** que já existe (função, botão, texto, campo) sem autorização expressa do Felipe. Preservar o que funciona vem antes de melhorar.
 
