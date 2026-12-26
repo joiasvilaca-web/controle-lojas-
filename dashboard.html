@@ -1847,6 +1847,15 @@
       <style>
         .vg-farol{ display:flex; align-items:center; gap:28px; flex-wrap:wrap; border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:14px; background:var(--surface); }
         .vg-farol-preco{ font-size:22px; font-weight:800; font-variant-numeric:tabular-nums; }
+        .vg-farol-info{ flex-basis:100%; font-size:12.5px; color:var(--ink-soft); margin-top:-14px; }
+        .vg-tend-btn{ display:inline-flex; align-items:center; gap:6px; min-height:40px; font:inherit; font-size:15px; font-weight:800; letter-spacing:.02em; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:var(--surface-2); color:var(--ink); cursor:pointer; font-variant-numeric:tabular-nums; }
+        .vg-tend-btn.up{ background:var(--ok-soft); color:var(--ok); border-color:transparent; } .vg-tend-btn.down{ background:var(--danger-soft); color:var(--danger); border-color:transparent; }
+        .vg-tend-btn:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+        .vg-tend-painel{ border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin:-6px 0 14px; background:var(--surface); }
+        .vg-tend-valor{ font-size:20px; font-weight:800; font-variant-numeric:tabular-nums; }
+        .vg-tend-peso{ font-size:12px; color:var(--ink-faint); white-space:nowrap; }
+        .vg-tend-painel .farol-sinal{ white-space:nowrap; flex:none; align-self:flex-start; }
+        .vg-tend-rodape{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-top:12px; }
       </style>
       ${ehDir ? `<div id="vgFarol"></div>` : ""}
       <div class="vg-head">
@@ -2674,7 +2683,85 @@ ${ehVendD ? "" : `        <div class="card">
     el2.innerHTML = `<div class="vg-farol">
       <div><div class="dash-sub">Ouro agora</div><div class="vg-farol-preco">${pr.ouroBRLg!=null ? fmtMoeda(pr.ouroBRLg)+"/g" : "—"}</div></div>
       <div><div class="dash-sub">Devo comprar ouro agora?</div><span class="farol-badge farol-${escapeHtml(f)}">${escapeHtml(f)}</span></div>
-    </div>`;
+      <div><div class="dash-sub">Tendência próx. 7 dias</div><button type="button" class="vg-tend-btn" id="vgTendBtn" aria-expanded="false" aria-controls="vgTendPainel">Ver tendência</button></div>
+      <div class="vg-farol-info">${farolInfoHtml(r)}</div>
+    </div>
+    <div id="vgTendPainel" class="vg-tend-painel" hidden></div>`;
+    const bt = document.getElementById("vgTendBtn"); if(bt) bt.onclick = ()=>alternarTendencia();
+    if(tendenciaCache) pintarBotaoTendencia(tendenciaCache.r); else buscarTendencia({ soCache:true }).then(t=>{ if(t && !t.vazio) pintarBotaoTendencia(t); });
+  }
+  /* 26/12 (Felipe, R-103): transparência do cartão (hora da cotação em Brasília, variação do dia e fonte) e botão TENDÊNCIA ao lado do farol.
+     O farol não muda. A tendência só consulta (função mercado-ouro, op "tendencia"): não gera compra, pagamento nem lançamento. É estimativa. */
+  function farolInfoHtml(r){
+    const m = r.metricas || null, p = [];
+    if(r.atualizadoEm){ const d = new Date(r.atualizadoEm); if(!isNaN(d)) p.push("Cotação de " + d.toLocaleString("pt-BR", { timeZone:"America/Sao_Paulo", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" })); }
+    if(m && m.atual > 0 && m.ontem > 0 && isFinite(m.varDia)){ const dif = m.atual - m.ontem; p.push("hoje " + (dif >= 0 ? "+" : "−") + fmtMoeda(Math.abs(dif)) + "/g (" + (m.varDia >= 0 ? "+" : "−") + Math.abs(m.varDia).toFixed(1).replace(".", ",") + "%)"); }
+    p.push("fonte: goldprice.dev");
+    return escapeHtml(p.join(" · "));
+  }
+  let tendenciaCache = null, tendenciaBuscando = false;
+  async function buscarTendencia(opc){
+    try{ return await fetch(SUPABASE_URL + "/functions/v1/mercado-ouro", { method:"POST", headers:{ "Content-Type":"application/json", "apikey":SUPABASE_ANON_KEY, "Authorization":"Bearer "+SUPABASE_ANON_KEY }, body: JSON.stringify(Object.assign({ senha: __gatewaySenha, op:"tendencia" }, opc || {})) }).then(x=>x.json()); }
+    catch(e){ return { ok:false, error:"Sem conexão." }; }
+  }
+  function tendenciaValida(t){ return !!(t && t.ok !== false && !t.error && !t.vazio && !t.semHistorico && t.direcao); }
+  function tendenciaClasse(d){ return /ALTA/.test(d||"") ? "up" : d === "QUEDA" ? "down" : "flat"; }
+  function tendenciaSeta(d){ return /ALTA/.test(d||"") ? "↑" : d === "QUEDA" ? "↓" : "→"; }
+  function pintarBotaoTendencia(t){
+    const b = document.getElementById("vgTendBtn"); if(!b || !tendenciaValida(t)) return;
+    tendenciaCache = { t: Date.now(), r: t };
+    b.className = "vg-tend-btn " + tendenciaClasse(t.direcao);
+    b.textContent = tendenciaSeta(t.direcao) + " " + t.direcao + (t.d7 ? " · " + fmtMoeda(t.d7.valor) + "/g" : "");
+  }
+  async function alternarTendencia(forcar){
+    const pn = document.getElementById("vgTendPainel"), b = document.getElementById("vgTendBtn"); if(!pn || !b) return;
+    if(!forcar && !pn.hidden){ pn.hidden = true; b.setAttribute("aria-expanded", "false"); return; }
+    pn.hidden = false; b.setAttribute("aria-expanded", "true");
+    let t = (!forcar && tendenciaCache && Date.now() - tendenciaCache.t < 600000) ? tendenciaCache.r : null;
+    if(!t){
+      if(tendenciaBuscando) return;
+      tendenciaBuscando = true;
+      pn.innerHTML = `<span class="dash-sub">Lendo os gatilhos do ouro (mercado e notícias)… pode levar até 1 minuto.</span>`;
+      t = await buscarTendencia({ forcar: !!forcar });
+      tendenciaBuscando = false;
+    }
+    const pn2 = document.getElementById("vgTendPainel"); if(!pn2) return;
+    if(!tendenciaValida(t)){
+      pn2.innerHTML = `<span class="dash-sub">${t && t.semHistorico ? "Sem histórico de preços agora para calcular a tendência." : "Tendência indisponível agora."}</span> <button type="button" class="btn btn-ghost btn-sm" id="tendRetry">Tentar de novo</button>`;
+      const rb = document.getElementById("tendRetry"); if(rb) rb.onclick = ()=>alternarTendencia(true); return;
+    }
+    pintarBotaoTendencia(t);
+    pn2.innerHTML = tendenciaPainelHtml(t);
+    const at = document.getElementById("tendAtualizar"); if(at) at.onclick = ()=>alternarTendencia(true);
+  }
+  function tendenciaPainelHtml(t){
+    const pc = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(1).replace(".", ",") + "%";
+    const dataBR = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? m[3] + "/" + m[2] + "/" + m[1] : ""; };
+    const sinal = ef => `<span class="farol-sinal ${ef === "ALTA" ? "up" : ef === "QUEDA" ? "down" : "flat"}">${ef === "ALTA" ? "↑ ALTA" : ef === "QUEDA" ? "↓ QUEDA" : ef === "SEM DADO" ? "SEM DADO" : "→ NEUTRO"}</span>`;
+    const prazo = (tit, p, ts) => {
+      if(!p) return `<div class="farol-t"><div class="farol-t-h"><b>${tit}</b></div><p class="farol-t2">Sem dados suficientes.</p></div>`;
+      let hist = "";
+      if(ts){
+        hist = `Teste nos últimos 12 meses (${ts.semanas} semanas, só os gatilhos calculados): ` + (ts.acertoPct != null ? `acertou a direção em ${ts.acertoPct}% das ${ts.comSinal} vezes em que apontou alta ou queda. ` : "") + `Erro médio ${String(ts.erroModeloPct).replace(".", ",")}% contra ${String(ts.erroSimplesPct).replace(".", ",")}% do palpite "fica igual".` + (ts.ganhou ? "" : " Neste prazo a conta NÃO ganhou do palpite simples: confie mais na faixa do que no valor.");
+      }
+      return `<div class="farol-t"><div class="farol-t-h"><b>${tit}</b><span class="farol-sinal ${p.esperadoPct > 0.05 ? "up" : p.esperadoPct < -0.05 ? "down" : "flat"}">${pc(p.esperadoPct)}</span></div>
+        <p><span class="vg-tend-valor">${fmtMoeda(p.valor)}/g</span> <span class="farol-t2">(estimativa)</span></p>
+        <p class="farol-t2">Faixa provável: ${fmtMoeda(p.min)} a ${fmtMoeda(p.max)} por grama.</p>
+        ${hist ? `<p class="farol-t2">${escapeHtml(hist)}</p>` : ""}</div>`;
+    };
+    const fat = (t.fatores || []).slice().sort((a,b)=>Math.abs(b.contribuicao) - Math.abs(a.contribuicao)).map(x =>
+      `<div class="farol-li">${sinal(x.efeito)}<span><strong>${escapeHtml(x.nome)}</strong>${x.valor ? ": " + escapeHtml(x.valor) : ""} <span class="vg-tend-peso">peso ${Number(x.pesoPct)||0}%</span></span></div>`).join("");
+    const nt = t.noticias;
+    const gat = nt ? (nt.gatilhos || []).slice().sort((a,b)=>(b.forca||0) - (a.forca||0)).map(g =>
+      `<div class="farol-li">${sinal(g.efeito)}<span><strong>${escapeHtml(g.nome)}</strong>: ${escapeHtml(g.situacao)}${g.data || g.fonte ? ` <span class="vg-tend-peso">${escapeHtml([dataBR(g.data), g.fonte].filter(Boolean).join(" · "))}</span>` : ""}</span></div>`).join("") : "";
+    const ev = nt && (nt.eventos || []).length ? `<div class="farol-box"><b>Próximos eventos (lidos em notícia)</b>${nt.eventos.map(e => `${escapeHtml(dataBR(e.data))}: ${escapeHtml(e.evento)}`).join("<br>")}</div>` : "";
+    const quando = t.atualizadoEm ? new Date(t.atualizadoEm).toLocaleString("pt-BR", { timeZone:"America/Sao_Paulo", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" }) : "";
+    return `<div class="farol-head"><div><b>Tendência do ouro</b> <span class="dash-sub">estimativa pelos gatilhos, não é garantia</span></div><span class="farol-sinal ${tendenciaClasse(t.direcao)}" style="font-size:14px;padding:6px 12px;">${tendenciaSeta(t.direcao)} ${escapeHtml(t.direcao)}</span></div>
+      <div class="farol-tempo">${prazo("Próximos 7 dias", t.d7, t.teste && t.teste.d7)}${prazo("Próximos 30 dias", t.d30, t.teste && t.teste.d30)}</div>
+      <div class="farol-box"><b>Gatilhos calculados (números do mercado)</b>${fat}</div>
+      <div class="farol-box"><b>Gatilhos lidos em notícia (IA com busca na web; confira a fonte)</b>${nt ? (nt.resumo ? `<div class="farol-txt" style="margin-top:4px;">${escapeHtml(nt.resumo)}</div>` : "") + gat : `<span class="dash-sub">Leitura de notícias indisponível agora. A tendência acima usa só os gatilhos calculados.</span>`}</div>
+      ${ev}
+      <div class="vg-tend-rodape"><span class="dash-sub">Preço base ${fmtMoeda(t.precoAtual)}/g${quando ? " · calculado em " + escapeHtml(quando) : ""} · preços: ${escapeHtml((t.fontes && t.fontes.historico) || "")}. Só consulta: não gera compra nem lançamento.</span> <button type="button" class="btn btn-ghost btn-sm" id="tendAtualizar">Atualizar</button></div>`;
   }
   function renderSecaoMargem(){
     const el = document.getElementById("secMargem"); if(!el) return;

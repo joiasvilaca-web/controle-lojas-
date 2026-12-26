@@ -821,3 +821,7 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 25/12: R-393 — botão Story da peça no editor do produto do app (PNG 1080×1920; preço da loja on line). story-peca.js, produtos-app.html. Na branch teste.
 - 25/12: R-393 ajuste — logo maior, selo do material na base da foto, "Compre pelo vilaca.app", sem @vilacajoias. story-peca.js. Na branch teste.
 - 25/12: R-905 — Felipe: "Ok" em resposta a pergunta direta de publicação vale como "Aprovo, publicar". Publicado o ajuste do Story da peça (R-393).
+
+## 26/12/2026 — Tendência do ouro ao lado do Farol (R-103)
+- `mercado-ouro` v5: op nova `tendencia` (a op `farol` não mudou). Gatilhos calculados com peso (Yahoo: onça, dólar/real, DXY, juro 10 anos, S&P, VIX, Brent), gatilhos lidos em notícia (Gemini com busca), nota final, valor e faixa para 7 e 30 dias e teste da conta nos últimos 12 meses. Cache de 3 horas em `mercado_ouro_analise` id `tendencia`; `soCache` só lê o que já foi calculado. O código da função passou a ficar no repo (`mercado-ouro.ts`).
+- Dashboard: botão "Tendência próx. 7 dias" ao lado do Farol (abre o painel só ao apertar) e linha com hora da cotação, variação do dia e fonte. Só consulta.
