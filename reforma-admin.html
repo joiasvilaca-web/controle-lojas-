@@ -560,6 +560,14 @@ function closeModal(){ document.getElementById('modalOverlay').classList.remove(
 /* pop-up só fecha pelos botões dele (não some ao clicar fora) */
 function badge(st){ return `<span class="badge st-${escapeHtml(st)}">${escapeHtml(STATUS_LABEL[st]||st)}</span>`; }
 function linkCliente(p){ return location.origin + location.pathname.replace(/[^/]*$/, '') + 'reforma.html?t=' + encodeURIComponent(p.token||''); }
+/* R-394: com o link do SM Bot configurado abre a conversa; sem ele, copia o telefone para colar na busca do SM Bot. */
+function abrirSmbot(p){
+  const d = onlyDigits(p.cliente && p.cliente.telefone); if(!d){ showToast('Pedido sem telefone.'); return; }
+  const n = d.length===10||d.length===11 ? '55'+d : d; const modelo = String((INIT && INIT.config && INIT.config.smbotLink) || '');
+  if(modelo){ window.open(modelo.split('{telefone}').join(n), '_blank', 'noopener'); return; }
+  const falhou = ()=>prompt('Telefone para buscar no SM Bot:', n);
+  try{ navigator.clipboard.writeText(n).then(()=>showToast('Telefone copiado. Cole na busca do SM Bot.', 4500), falhou); }catch(e){ falhou(); }
+}
 function waLink(tel, texto){ const d=onlyDigits(tel); const n = d.length===10||d.length===11 ? '55'+d : d; return `https://wa.me/${n}?text=${encodeURIComponent(texto)}`; }
 function rolarForm(){ const f=document.getElementById('mForm'); if(f && typeof f.scrollIntoView==='function') f.scrollIntoView({behavior:'smooth'}); }
 function itensAprov(p){ return (p.itens||[]).filter(it=>it.aprovado===true); }
@@ -704,7 +712,8 @@ function renderLista(){
 /* ============================================================ DETALHE ============================================================ */
 async function abrirPedido(id){
   openModal(carregandoHtml('Abrindo pedido…'));
-  try{ const r = await api('obter', { id }); pedidoAberto = r.pedido; renderPedido(); }catch(e){ openModal(erroHtml(e.message)); }
+  try{ for(let i=0; i<40 && !INIT; i++) await new Promise(f=>setTimeout(f, 150));   // R-394: aberto por link, o 'init' pode ainda estar chegando
+    const r = await api('obter', { id }); pedidoAberto = r.pedido; renderPedido(); }catch(e){ openModal(erroHtml(e.message)); }
 }
 function galeria(fotos){ if(!fotos||!fotos.length) return '<div class="gal-rot">Sem fotos.</div>'; return `<div class="gal">${fotos.filter(f=>f.url).map((f,i)=>`<a href="${escapeHtml(f.url)}" target="_blank" rel="noopener" title="Abrir foto em tamanho real"><img src="${escapeHtml(f.url)}" alt="Foto ${i+1}" loading="lazy"></a>`).join('')}</div>`; }
 function tipoMsgPadrao(p){ return p.status==='enviado'?'enviado':(p.status==='pronto'?'pronto':(p.status==='orcado'?'orcamento':(p.status==='aprovado'||p.status==='em_custodia'||p.status==='os_gerada'?'aprovado':'geral'))); }
@@ -755,6 +764,7 @@ function renderPedido(){
         ${podePostar ? bt('mPostar','caminhao','Postar nos Correios') : ''}
         ${podeEntregar ? bt('mEntregar','checkDuplo','Entregue ao cliente') : ''}
         <button class="btn btn-wa" id="mWa">${ic('whatsapp')} WhatsApp</button>
+        <button class="btn btn-ghost" type="button" id="mSmbot">${ic('whatsapp')} Conversar no SM Bot</button>
       </div>
       <div class="grupo">
         ${c.entrada && !c.entrada.presencial ? `<button class="btn-icone" id="mRecibo" title="Imprimir recibo de custódia" aria-label="Imprimir recibo de custódia">${ic('impressora',18)}</button>` : ''}
@@ -805,6 +815,7 @@ function renderPedido(){
   on('mFechar', closeModal); on('mWa', ()=>formWhatsApp(tipoMsgPadrao(p))); on('mWaHist', ()=>formWhatsApp(tipoMsgPadrao(p))); on('mOrcar', formOrcar); on('mCheckin', formCheckin); on('mGerarOS', formGerarOS); on('mCheckout', formCheckout); on('mPostar', formPostar); on('mEntregar', formEntregar);
   ligarSugestoes(p); ligarConversa(p); ligarCobranca(p);
   on('mRecibo', ()=>imprimirRecibo(p)); on('mAnotar', formAnotar); on('mCancelar', formCancelar); on('mAceitePres', formAceitePresencial);
+  on('mSmbot', ()=>abrirSmbot(p));
   on('mCopiarLink', async ()=>{ try{ await navigator.clipboard.writeText(linkCliente(p)); showToast('Link copiado.'); }catch(e){ prompt('Link do cliente:', linkCliente(p)); } });
   on('mAbrirOS', ()=>{ parent.postMessage({ type:'irParaModulo', alvo:'os', registroId: p.os.id }, '*'); });
   on('mImprimirVia', ()=>{ showToast('Abrindo a via no PDV › Pedido — use o botão Imprimir de lá.', 4500); parent.postMessage({ type:'irParaModulo', alvo:'os', registroId: p.os.id }, '*'); });
@@ -1592,6 +1603,11 @@ function renderConfig(){
       <div class="dica" style="margin:-4px 0 6px;">Loja escolhida pelo cliente assume o pedido. Quando tudo vai pelos Correios, o pedido é do <b>Ecommerce</b> e aparece para todas as vendedoras. A Reforma Joias não participa.</div>
       ${(INIT.lojasPublicas||[]).map(l=>`<div class="kv"><span>${escapeHtml(l.nome)}</span><b style="font-weight:500;text-align:right;">${escapeHtml(l.razaoSocial||'')}${l.cnpj?' · CNPJ '+escapeHtml(l.cnpj):''}<br>${escapeHtml(l.endereco||'')}${l.cep?' · CEP '+fmtCep(l.cep):''}${l.horario?'<br>'+escapeHtml(l.horario):''}</b></div>`).join('')}
       <div class="kv"><span>WhatsApp dos pedidos</span><b>${escapeHtml(fmtTel(String(INIT.whatsappNumero||'5532988307617').slice(2)))} (número oficial)</b></div></div>
+    <div class="card"><div class="section-label">Aviso no grupo da equipe <span class="muted">— orçamento novo feito pelo cliente</span></div>
+      <div class="campo-chk"><label class="chkl"><input type="checkbox" id="cfAvisoLigado" ${(cfg.avisoGrupo||{}).ligado?'checked':''}> Avisar o grupo automaticamente</label></div>
+      <div class="grid g2"><div><label class="f" for="cfAvisoJid">Grupo</label><select class="inp" id="cfAvisoJid">${(cfg.avisoGrupo||{}).jid?`<option value="${escapeHtml(cfg.avisoGrupo.jid)}" selected>${escapeHtml(cfg.avisoGrupo.nome||cfg.avisoGrupo.jid)}</option>`:'<option value="">Nenhum grupo escolhido</option>'}</select></div>
+        <div><label class="f" for="cfSmbot">Link do SM Bot (use {telefone})</label><input class="inp" id="cfSmbot" value="${escapeHtml(cfg.smbotLink||'')}" placeholder="https://.../{telefone}"></div></div>
+      <div class="acoes"><button class="btn btn-ghost" type="button" id="cfAvisoListar">Listar grupos</button></div></div>
     <div class="card hide"><div class="section-label">WhatsApp (envio pelo sistema)</div>
     <div class="grid g3"><div><label class="f">Instância Evolution</label><input class="inp" id="cfWaInst" value="${escapeHtml(cfg.whatsappInstancia||'')}" placeholder="${escapeHtml(INIT.whatsappInstancia||'')}"></div><div style="grid-column:span 2;"><label class="f">Instâncias conhecidas</label><div class="muted" id="cfWaLista" style="padding-top:8px;">${(INIT.instanciasConhecidas||[]).join(', ')||'—'}</div></div></div>
       <div class="acoes"><button class="btn btn-ghost" id="cfWaListar">Listar instâncias</button><input class="inp" id="cfWaTel" placeholder="(32) 99999-9999 para teste" aria-label="Telefone para teste" style="width:220px;"><button class="btn btn-ghost" id="cfWaTeste">${ic('whatsapp',14)} Enviar mensagem de teste</button></div></div>
@@ -1604,6 +1620,12 @@ function renderConfig(){
     <div class="card"><div class="section-label">Mensagens de WhatsApp</div><div class="dica" style="margin:-4px 0 4px;">Campos que o sistema troca sozinho: {cliente} {codigo} {itens} {valor} {frete} {prazo} {validade} {link} {loja} {endereco} {entrega} {devolucao} {rastreio}</div>
     ${['orcamento','aprovado','pronto','enviado','geral'].map(k=>`<label class="f">${({orcamento:'Orçamento pronto',aprovado:'Aprovação recebida',pronto:'Peças prontas',enviado:'Postado nos Correios',geral:'Geral (link)'})[k]}</label><textarea class="inp" data-msg="${k}">${escapeHtml(msgs[k]||MSG_PADRAO[k])}</textarea>`).join('')}</div>
     <div class="cfg-rodape"><button class="btn btn-accent" id="cfgSalvar">${ic('salvar')} Salvar configuração</button></div>`;
+  document.getElementById('cfAvisoListar').onclick = async ()=>{
+    try{ const r = await api('listarGrupos'); const s = document.getElementById('cfAvisoJid'), atual = s.value;
+      s.innerHTML = '<option value="">Nenhum grupo escolhido</option>' + r.grupos.map(x=>`<option value="${escapeHtml(x.jid)}">${escapeHtml(x.nome||x.jid)}</option>`).join('');
+      s.value = atual; showToast(r.grupos.length ? r.grupos.length+' grupo(s). Escolha e salve.' : 'O chip não está em nenhum grupo.', 4500);
+    }catch(e){ showToast(e.message, 5000); }
+  };
   document.getElementById('cfgSalvar').onclick = async ()=>{
     const novo = { ...cfg }; const g=id=>document.getElementById(id);
     novo.lojasPublicas = Array.from(box.querySelectorAll('input[data-pub]:checked')).map(i=>i.dataset.pub);
@@ -1617,6 +1639,9 @@ function renderConfig(){
     novo.servicos = g('cfgServicos').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{ const [id,...r]=l.split(';'); return { id:(id||'').trim().toLowerCase().replace(/[^a-z0-9_]/g,''), nome:(r.join(';')||id).trim() }; }).filter(s=>s.id&&s.nome);
     novo.tituloPublico = g('cfgTitulo').value.trim(); novo.subtituloPublico = g('cfgSub').value.trim(); novo.termoCliente = g('cfgTermo').value.trim(); novo.termoCustodia = g('cfgTermoCust').value.trim();
     novo.mensagens = {}; box.querySelectorAll('textarea[data-msg]').forEach(t=>{ novo.mensagens[t.dataset.msg] = t.value.trim(); });
+    { const s = g('cfAvisoJid'), jid = s.value; novo.avisoGrupo = { ...(cfg.avisoGrupo||{}), ligado: g('cfAvisoLigado').checked, jid, nome: jid ? s.options[s.selectedIndex].text : '' };
+      if(novo.avisoGrupo.ligado && !jid){ showToast('Escolha o grupo antes de ligar o aviso.', 4500); return; }
+      novo.smbotLink = g('cfSmbot').value.trim(); if(novo.smbotLink && !/^https:\/\//i.test(novo.smbotLink)){ showToast('O link do SM Bot precisa começar com https://', 4500); return; } }
     try{ await api('salvarConfig', { config: novo }); INIT = await api('init'); showToast('Configuração salva.'); renderConfig(); }catch(e){ showToast(e.message, 4500); }
   };
   document.getElementById('cfSalvarSeg').onclick = async ()=>{ try{ const r = await api('salvarSegredos', { correiosUsuario:document.getElementById('cfCorUser').value, correiosCodigoAcesso:document.getElementById('cfCorCod').value, correiosCartao:document.getElementById('cfCorCartao').value }); showToast(r.correios?'Credenciais salvas.':'Salvo, mas ainda faltam campos.'); INIT = await api('init'); renderConfig(); }catch(e){ showToast(e.message, 5000); } };

@@ -508,6 +508,29 @@ async function evolution(caminho: string, body: any, metodo = "POST") {
 function instanciaPadrao(config: any, rcfg: any) {
   return (rcfg.whatsappInstancia || "").trim() || Object.keys(config.atendimentoInstancias || {}).find((k) => !k.startsWith("ig_")) || "reformajoias";
 }
+/* R-394: aviso de orçamento novo (feito pelo cliente no link) no grupo da EQUIPE, pelo chip reserva. Nasce desligado; só aceita JID de grupo (@g.us),
+ * nunca vai a cliente e não leva telefone nem sobrenome. Falha no aviso não atrapalha o pedido. */
+function cfgAvisoGrupo(rcfg: any) {
+  const a = (rcfg && rcfg.avisoGrupo) || {};
+  return { ligado: a.ligado === true, jid: String(a.jid || "").trim(), instancia: String(a.instancia || "").trim() || "vilaca" };
+}
+function textoAvisoGrupo(config: any, v: any, r: any) {
+  const loja = v.lojaId === LOJA_ENVIO ? "Ecommerce (Correios)" : String((lojaDe(config, v.lojaId) || {}).nome || "");
+  const primeiro = String(v.nome || "").trim().split(/\s+/)[0].replace(/[^\p{L}'-]/gu, "").slice(0, 20);
+  return `*Novo orçamento ${r.codigo}*\n${v.tipo === "fabricacao" ? "Fabricação" : "Serviço"} · ${loja}${primeiro ? `\nCliente: ${primeiro}` : ""}\n\nAbrir no app:\nhttps://vilaca.app/gestao?orc=${encodeURIComponent(r.id)}`;
+}
+async function avisarGrupo(config: any, rcfg: any, params: any, r: any) {
+  try {
+    const a = cfgAvisoGrupo(rcfg);
+    if (!a.ligado || !/^[0-9-]+@g\.us$/.test(a.jid)) return;
+    const v = validarNovo(params, config, rcfg);
+    await Promise.race([
+      evolution(`/message/sendText/${encodeURIComponent(a.instancia)}`, { number: a.jid, text: textoAvisoGrupo(config, v, r) }),
+      new Promise((_ok, ruim) => setTimeout(() => ruim(new Error("tempo esgotado")), 8000)),
+    ]);
+  } catch (e) { console.error("aviso no grupo", String(e)); }
+}
+
 /** Envia texto pelo WhatsApp e registra na conversa do módulo Atendimento (cria a conversa se não existir). */
 async function enviarWhatsApp(config: any, rcfg: any, user: any, telefone: string, texto: string) {
   const d = onlyDigits(telefone); if (d.length < 10) throw new Error("Telefone inválido.");
@@ -704,6 +727,8 @@ Deno.serve(async (req: Request) => {
       const { count: cIp } = await admin.from("reforma_pedidos").select("id", { count: "exact", head: true }).eq("payload->envio->>ip", ip).gte("created_at", desde);
       if ((cIp || 0) >= LIMITE_PEDIDOS_IP_24H) return json({ error: "Muitos pedidos deste dispositivo. Tente mais tarde." }, 429);
       const r = await criarPedido(params, config, rcfg, "cliente", "CLIENTE", ip);
+      const aviso = avisarGrupo(config, rcfg, params, r);
+      const rt = (globalThis as any).EdgeRuntime; if (rt && rt.waitUntil) rt.waitUntil(aviso); else await aviso;
       return json({ ok: true, token: r.token, codigo: r.codigo });
     }
     if (op === "publicConsultar") {
@@ -1193,6 +1218,15 @@ Deno.serve(async (req: Request) => {
       evento(p, "envio_cliente", por, `código reverso ${p.envioCliente.reverso || "—"} · rastreio ${p.envioCliente.rastreio || "—"}`);
       await salvarPedido(row, p);
       return json({ ok: true, falta: faltaEnvioCliente(p) });
+    }
+    if (op === "listarGrupos") {   // R-394: só a gestão escolhe o grupo do aviso
+      if (!gestaoTotal(user)) return json({ error: "Só Diretoria/Gerente escolhe o grupo." }, 403);
+      const inst = String(params.instancia || "").trim() || "vilaca";
+      try {
+        const lista = await evolution(`/group/fetchAllGroups/${encodeURIComponent(inst)}?getParticipants=false`, null, "GET");
+        const grupos = (Array.isArray(lista) ? lista : []).map((g: any) => ({ jid: String(g.id || ""), nome: String(g.subject || "") })).filter((g: any) => g.jid.endsWith("@g.us"));
+        return json({ ok: true, grupos });
+      } catch (e) { console.error("listarGrupos", String(e)); return json({ error: `Não consegui listar os grupos: o chip "${inst}" pode estar desconectado.` }, 502); }
     }
     if (op === "enviarWhatsApp") {
       const texto = String(params.texto || "").trim().slice(0, 3000);
