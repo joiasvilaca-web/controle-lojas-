@@ -10,7 +10,7 @@ module.exports = { casos: [
   } },
   { nome: 'Pedidos: sem acompanhamento/só sem pagamento, busca+filtros juntos, ficha com Imprimir e Mudar status, Agenda por botão', bug: 'vendedora/gerente com telas demais em Pedidos', rodar: async ({ t, ler }) => {
     const p = ler('painel-ordens.html'), b = ler('busca-vias.js');
-    t.ok(/\$\{ehVG \? '' : '<div id="acompanhamentoOS"/.test(p) && /id="filtroSemPagamento"/.test(p) && /ehVG \? 'style="display:none;"'/.test(p), 'acompanhamento e só sem pagamento somem');
+    t.ok(!/<div id="acompanhamentoOS"/.test(p) /* 28/12 (R-397): saiu para todos */ && /id="filtroSemPagamento"/.test(p) && /ehVG \? 'style="display:none;"'/.test(p), 'acompanhamento e só sem pagamento somem');
     // 16/12 (Felipe, R-358): a busca virou popup (BUSCAR VIA); a ficha traz Imprimir e Mudar status para todos
     t.ok(/acoesExtra: x=>\[\{ rotulo:'Imprimir'/.test(p) && /rotulo:'Mudar status', fn: v=>\{ fechar\(\); mudarStatusViaBusca\(v\);/.test(p) && /trocarStatusOrdem\(ord, novo/.test(p), 'ficha: Editar, Ver, Imprimir, Mudar status (via trocarStatusOrdem)');
     // 16/12 (Felipe, R-358): a Agenda saiu de vendedora, gerente, administração e diretoria — só a Fábrica tem

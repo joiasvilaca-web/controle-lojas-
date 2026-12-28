@@ -834,3 +834,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ## 28/12/2026 — Pedido: presente só em Produto, ajuste de medida só em Serviço (R-396)
 - `crm-cliente.js` (parâmetro `mostrar`, `atualizar()`) e `painel-ordens.html` (`pedidoTemTipo`).
+
+## 28/12/2026 — Pedido sem "Ações de acompanhamento" (R-397)
+- `painel-ordens.html`: seção fora da tela para todos; fila automática sem mudança.
