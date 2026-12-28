@@ -5306,6 +5306,11 @@ const pesoFmt = v => String(Math.round(Number(v)*1000)/1000).replace('.', ',') +
 function pesoResumoItem(it){ const a=[]; if(pesoTem(it.pesoEntrada)) a.push('Entrada '+pesoFmt(it.pesoEntrada)); if(pesoTem(it.pesoSaida)) a.push('Saída '+pesoFmt(it.pesoSaida)); if(pesoTem(it.pesoLoja)) a.push('Conferido na loja '+pesoFmt(it.pesoLoja)); if(it.quebraServico && it.quebraServico.tipo==='quebra_extra') a.push('Quebra acima do esperado '+pesoFmt(-it.quebraServico.ajuste)); else if(it.quebraServico && it.quebraServico.tipo==='metal_colocado') a.push('Metal colocado '+pesoFmt(it.quebraServico.ajuste)); return a.join(' · '); }
 /* 06/12 (Felipe, R-175) PESOS OBRIGATÓRIOS — só nas vias novas (pesoObrigatorio). Item de metal (ouro/prata), fora relógio e gravação sem metal. */
 const itemDeMetal = it=> !!(it && !it.devolvido && pesoMetalDoItem(it));
+/* R-396: "É presente?" só com Produto e "Ajuste de medida" só com Serviço. Linha vazia só conta enquanto não há item escolhido. */
+function pedidoTemTipo(itens, tipo){
+  const todos = itens||[], cheios = todos.filter(it=> it.produto || it.produtoEstoqueId);
+  return (cheios.length ? cheios : todos).some(it=> (it.tipoItem==='servico' ? 'servico' : 'produto') === tipo);
+}
 const itemServicoMetal = it=> itemDeMetal(it) && it.tipoItem==='servico';
 function validarPesoEntradaOs(holder, itensApi){
   if(currentUser && currentUser.nivel==='oficina') return true;
@@ -5693,6 +5698,7 @@ function recalcularValorAjustado(it){
         const atual=it.produtoEstoqueId?(produtosEstoque||[]).find(p=>p.id===it.produtoEstoqueId):null;
         if(atual && produtoEhServico(atual)!==(it.tipoItem==='servico')){ it.produtoEstoqueId=''; it.produto=''; it.valorUnitario=''; }
         drawRows();
+        if(window.CrmCliente) CrmCliente.atualizar();   // R-396
       });
     });
     // Item avulso (sem estoque): troca o catálogo por uma descrição livre
@@ -6075,7 +6081,7 @@ function renderNovaOrdem(main){
     itensApiNova = mountItens(document.getElementById('itensContainerNova'), tempItensHolder,
       ()=> (window.__lojaAtual ? window.__lojaAtual.id : ''), { onChange: ()=>{ if(window.__agendaItensMudou) window.__agendaItensMudou(); } });
   } catch(e) { console.error('mountItens OS:', e); }
-  if(window.CrmCliente){ try{ CrmCliente.montarBlocos(document.getElementById('crmBlocos'), ()=>(tempItensHolder.itens||[]).filter(it=>it.produto).map(it=>{ const p=(produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId); return Object.assign({}, it, { genero: (p&&p.genero)||'' }); })); }catch(e){ console.error('crm blocos', e); } try{ CrmCliente.montarCortesia(document.getElementById('crmCortesia'), ()=>window.__clientePedidoSel||collectClienteFields(), ()=>vendasParaHistorico); }catch(e){ console.error('crm cortesia', e); } }   // R-387
+  if(window.CrmCliente){ try{ CrmCliente.montarBlocos(document.getElementById('crmBlocos'), ()=>(tempItensHolder.itens||[]).filter(it=>it.produto).map(it=>{ const p=(produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId); return Object.assign({}, it, { genero: (p&&p.genero)||'' }); }), ()=>pedidoTemTipo(tempItensHolder.itens,'produto')); }catch(e){ console.error('crm blocos', e); } try{ CrmCliente.montarCortesia(document.getElementById('crmCortesia'), ()=>window.__clientePedidoSel||collectClienteFields(), ()=>vendasParaHistorico, ()=>pedidoTemTipo(tempItensHolder.itens,'servico')); }catch(e){ console.error('crm cortesia', e); } }   // R-387
   // Usado pelo "✓ É este" da lista de orçamentos em aberto do cliente
   window.__novaOrdemCtx = {
     vincularOrcamento(o){
@@ -6323,6 +6329,7 @@ function renderNovaOrdem(main){
     { const __cu = await ConfirmaUsuario.perguntar('pedido');   // confirma quem está logado (ou troca)
       if(!__cu || !__cu.ok) return;
       if(__cu.trocou) ConfirmaUsuario.aplicarNoCampo('f_vendedora'); }
+    if(window.CrmCliente) CrmCliente.atualizar();   // R-396: o tipo dos itens pode ter mudado agora
     { const _ce = window.CrmCliente ? CrmCliente.validar() : ''; if(_ce){ showToast(_ce); return; } }   // R-387
     const cli = collectClienteFields();
     const { cliente, telefone } = cli;

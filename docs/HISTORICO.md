@@ -831,3 +831,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ## 28/12/2026 — Webcam no computador (R-395)
 - `camera-pc.js`, carregado em `painel-ordens.html`: no computador, "Tirar foto" abre a webcam e entrega a foto ao mesmo campo. Outras telas com "Tirar foto" continuam abrindo os arquivos.
+
+## 28/12/2026 — Pedido: presente só em Produto, ajuste de medida só em Serviço (R-396)
+- `crm-cliente.js` (parâmetro `mostrar`, `atualizar()`) e `painel-ordens.html` (`pedidoTemTipo`).

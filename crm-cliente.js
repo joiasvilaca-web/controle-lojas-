@@ -114,10 +114,14 @@
   function ehAnel(it){ return it && it.produto && /ANEL|ALIAN[CÇ]A/i.test(String(it.produto) + ' ' + String(it.categoria || '')); }
   function ehAlianca(it){ return /ALIAN[CÇ]A/i.test(String(it.produto || '')); }
 
-  function montarBlocos(el, getItens){
-    css(); if(!el) return; var st = { modo: '', para: '', nome: '', oc: '', data: '', lembrar: '' };
+  /* R-396: mostrar() opcional (só o Pedido usa). Escondido = não valida nem grava; ao voltar, o que foi preenchido reaparece. */
+  var redesenhos = [];
+  function atualizar(){ redesenhos = redesenhos.filter(function(r){ return document.body.contains(r.el); }); redesenhos.forEach(function(r){ r.render(); }); }
+  function montarBlocos(el, getItens, mostrar){
+    css(); if(!el) return; var oculto = !!mostrar && !mostrar(); var st = { modo: '', para: '', nome: '', oc: '', data: '', lembrar: '' };
     window.__crmPresente = null; window.__crmMedidas = [];
     function pres(){
+      oculto = !!mostrar && !mostrar(); if(oculto) return '';
       var g = generoItens(getItens()), lista = (g === 'M' ? PARA_M : PARA_F);
       var h = '<div class="crm-bloco"><h4>É presente?</h4>';
       [['propria','Para a própria cliente'],['presente','Presente'],['nao','Não informou']].forEach(function(o){ h += '<span class="crm-chip' + (st.modo === o[0] ? ' on' : '') + '" data-m="' + o[0] + '">' + o[1] + '</span>'; });
@@ -150,8 +154,8 @@
       el.querySelectorAll('[data-a],[data-q],[data-n]').forEach(function(i){ i.oninput = function(){ var k = i.dataset.a != null ? 'a' : i.dataset.q != null ? 'q' : 'n'; var idx = Number(i.dataset[k]); var f = { a: 'aro', q: 'quem', n: 'nome' }[k]; window.__crmMedidas[idx][f] = i.value; ult = ''; }; });
       var add = $('crm_addp'); if(add) add.onclick = function(){ window.__crmMedidas.push({ aro: '', quem: '', nome: '' }); ult = ''; render(); };
     }
-    function sync(){ window.__crmPresente = st.modo ? { modo: st.modo, paraQuem: st.para, nome: st.nome, ocasiao: st.oc, data: st.data, lembrar: st.lembrar === 'sim' } : null; }
-    render(); var t = setInterval(function(){ if(!document.body.contains(el)){ clearInterval(t); return; } if(!document.activeElement || !el.contains(document.activeElement)) render(); }, 1500);
+    function sync(){ window.__crmPresente = st.modo && !oculto ? { modo: st.modo, paraQuem: st.para, nome: st.nome, ocasiao: st.oc, data: st.data, lembrar: st.lembrar === 'sim' } : null; }
+    redesenhos.push({ el: el, render: render }); render(); var t = setInterval(function(){ if(!document.body.contains(el)){ clearInterval(t); return; } if(!document.activeElement || !el.contains(document.activeElement)) render(); }, 1500);
   }
 
   /* devolve texto de erro (ou '') — chamar antes de salvar */
@@ -172,7 +176,7 @@
     return { presente: window.__crmPresente || null, medidasAro: med, cortesia: (q && q.ativo && q.vendaId) ? { vendaId: q.vendaId, via: q.via || '', aro: String(dig(q.aro)), quem: q.quem || '', nome: q.nome || '' } : null };
   }
   /* Pedido: "é ajuste de medida (cortesia) de uma venda nossa?" — liga ao pedido a venda e SUBSTITUI o aro na ficha (o anterior vai pro histórico) */
-  function montarCortesia(el, getCliente, getVendas){
+  function montarCortesia(el, getCliente, getVendas, mostrar){
     css(); if(!el) return; var q = { ativo: false, vendaId: '', via: '', aro: '', quem: '', nome: '' }; window.__crmCortesia = q; var ult = '';
     function vendasDoCliente(){
       var c = getCliente() || {}, n = String(c.nome || '').trim().toUpperCase(), t = dig(c.telefone).slice(-9);
@@ -180,6 +184,9 @@
         return ok && ((v.medidasAro && v.medidasAro.length) || (v.itens || []).some(ehAnel)); }).sort(function(a, b){ return String(b.data || '').localeCompare(String(a.data || '')); }).slice(0, 15);
     }
     function render(){
+      if(mostrar && !mostrar()){ window.__crmCortesia = null; ult = ''; el.innerHTML = ''; return; }
+      if(q.vendaId && !vendasDoCliente().some(function(v){ return v.id === q.vendaId; })){ q.vendaId = ''; q.via = ''; q.idx = ''; q.quem = ''; q.nome = ''; q.aro = ''; }   // trocou o cliente
+      window.__crmCortesia = q;
       var h = '<div class="crm-bloco"><h4>Ajuste de medida (cortesia)?</h4><span class="crm-chip' + (!q.ativo ? ' on' : '') + '" data-c="0">Não</span><span class="crm-chip' + (q.ativo ? ' on' : '') + '" data-c="1">Sim, de uma venda nossa</span>';
       if(q.ativo){
         var vs = vendasDoCliente();
@@ -197,7 +204,7 @@
       var a = $('crm_cna'); if(a) a.oninput = function(){ q.aro = a.value; };
       var qq = $('crm_cqq'); if(qq) qq.oninput = function(){ q.quem = qq.value; }; var qn = $('crm_cqn'); if(qn) qn.oninput = function(){ q.nome = qn.value; };
     }
-    render(); var t = setInterval(function(){ if(!document.body.contains(el)){ clearInterval(t); return; } if(!document.activeElement || !el.contains(document.activeElement)) render(); }, 1500);
+    redesenhos.push({ el: el, render: render }); render(); var t = setInterval(function(){ if(!document.body.contains(el)){ clearInterval(t); return; } if(!document.activeElement || !el.contains(document.activeElement)) render(); }, 1500);
   }
 
   /* ---------- 4) grava na ficha depois de salvar ---------- */
@@ -221,5 +228,5 @@
     }catch(e){ console.error('crm registrar (não bloqueia a venda)', e); }
   }
 
-  window.CrmCliente = { faltandoMinimo: faltandoMinimo, popupCadastro: popupCadastro, aoEscolher: aoEscolher, montarBlocos: montarBlocos, montarCortesia: montarCortesia, validar: validar, dados: dados, registrar: registrar, _telOk: telOk, _handle: handle };
+  window.CrmCliente = { faltandoMinimo: faltandoMinimo, popupCadastro: popupCadastro, aoEscolher: aoEscolher, montarBlocos: montarBlocos, montarCortesia: montarCortesia, atualizar: atualizar, validar: validar, dados: dados, registrar: registrar, _telOk: telOk, _handle: handle };
 })();
