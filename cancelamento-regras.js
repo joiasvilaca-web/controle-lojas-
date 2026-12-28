@@ -4,6 +4,7 @@
  *         Senha de vendedora ou de gerente não libera.
  *  R-046  Cancelar a via ou um item de uma via já PAGA: só pelo card CANCELAMENTO (PDV).
  *  R-047  Ao cancelar (via inteira ou item), o valor pago vira CRÉDITO DO CLIENTE, qualquer que tenha sido a forma de pagamento.
+ *  R-401  Via inteira paga só em cartão: a pessoa escolhe entre estorno no cartão (sem crédito, com senha) e crédito do cliente.
  * Não grava nada. */
 (function(){
   'use strict';
@@ -81,6 +82,26 @@
     });
     return res;
   }
+  /** R-401 (28/12, Felipe): cancelar a via INTEIRA paga só em cartão (crédito, débito, link) pode ser ESTORNO NO CARTÃO, sem crédito do cliente.
+   *  Devolve { valor, nomes[] } ou null (via com Pix, dinheiro ou ouro no meio: segue a R-047, vira crédito). recebido = o que a tela conta como recebido. */
+  function estornoCartao(r, config, recebido){
+    var soma = 0, nomes = [], outro = false;
+    (r && r.pagamentos || []).forEach(function(p){
+      if(!p || !(Number(p.valor) > 0) || ['__fiado', '__credito', '__cashback'].indexOf(p.formaId) >= 0) return;
+      var o = opcoesDevolucao({ pagamentos: [p] }, config).lista[0];
+      if(!o || (o.tipo !== 'cartao' && o.tipo !== 'debito')){ outro = true; return; }
+      soma += Number(p.valor); if(nomes.indexOf(o.nome) < 0) nomes.push(o.nome);
+    });
+    if(outro || !(soma > 0.004) || Math.abs(soma - (Number(recebido) || 0)) > 0.005) return null;
+    return { valor: Math.round(soma * 100) / 100, nomes: nomes };
+  }
+  /** Escolha do destino na janela de cancelar (nada vem marcado: a pessoa tem de escolher). valorTxt já formatado. */
+  function destinoHtml(nome, valorTxt){
+    return '<div class="field" style="display:grid;gap:8px;"><label>O que fazer com os ' + valorTxt + ' pagos no cartão? <span class="muted">(obrigatório)</span></label>'
+      + '<label class="cv-radio" style="display:flex;gap:10px;align-items:flex-start;"><input type="radio" name="' + nome + '" value="estorno_cartao"> <span><b>Estorno no cartão, sem crédito</b> — o cartão foi cancelado ou não passou. Sai do caixa de hoje, no cartão. Faça o estorno também na operadora. Precisa da senha de gerente ou diretoria.</span></label>'
+      + '<label class="cv-radio" style="display:flex;gap:10px;align-items:flex-start;"><input type="radio" name="' + nome + '" value="credito"> <span><b>Crédito do cliente</b> — o cartão continua valendo e o cliente usa o valor em outra compra.</span></label></div>';
+  }
+  function destinoEscolhido(nome){ var e = document.querySelector('input[name="' + nome + '"]:checked'); return e ? e.value : ''; }
   /** Devolução de PARTE da quantidade: separa a linha em duas (a que fica e a devolvida). Devolve a linha devolvida (a própria, se for tudo). */
   function dividirItem(item, qtd, novoId){
     var total = Number(item.quantidade) || 0; qtd = Number(qtd) || 0;
@@ -97,5 +118,5 @@
     }
     return parte;
   }
-  window.CancRegras = { opcoesDevolucao: opcoesDevolucao, dividirItem: dividirItem, viaPaga: viaPaga, diasDaVia: diasDaVia, caixaFechadoDaVia: caixaFechadoDaVia, bloqueioDiretoria: bloqueioDiretoria, soPeloCard: soPeloCard };
+  window.CancRegras = { estornoCartao: estornoCartao, destinoHtml: destinoHtml, destinoEscolhido: destinoEscolhido, opcoesDevolucao: opcoesDevolucao, dividirItem: dividirItem, viaPaga: viaPaga, diasDaVia: diasDaVia, caixaFechadoDaVia: caixaFechadoDaVia, bloqueioDiretoria: bloqueioDiretoria, soPeloCard: soPeloCard };
 })();

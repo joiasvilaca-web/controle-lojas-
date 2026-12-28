@@ -4479,13 +4479,15 @@ async function abrirCancelarVenda(venda){
   if(await bloqueadoPorCaixaFechado(venda.lojaId)) return;
   if(venda.trocas && venda.trocas.some(t=>!t.desfeita && t.tipoMov!=='estornoTroca')){ showToast('Esta venda já teve item devolvido ou trocado. Desfaça a troca/devolução (em "Ver venda completa") ou devolva os itens que sobraram um a um em vez de cancelar a venda inteira (cancelar devolveria ao estoque também a peça que já voltou).'); return; }
   const recebido = valorRecebidoDe(venda);
+  const estCartao = CancRegras.estornoCartao(venda, config, recebido);   // 28/12 (R-401)
   openModal(`
     <h3>Cancelar venda</h3>
     <p class="muted">Venda de ${escapeHtml(venda.cliente||'cliente não identificado')} · ${fmtDate(venda.data)} · <b>${fmtMoeda(venda.valorTotal)}</b></p>
-    ${recebido>0 ? `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Esta venda já recebeu ${fmtMoeda(recebido)}.</b><small>Ao confirmar, o valor pago vira <b>crédito do cliente</b> (qualquer que tenha sido a forma de pagamento).</small></div></div>` : ''}
+    ${recebido>0 ? `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Esta venda já recebeu ${fmtMoeda(recebido)}.</b>${estCartao ? '<small>Escolha abaixo o que fazer com esse valor.</small>' : '<small>Ao confirmar, o valor pago vira <b>crédito do cliente</b> (qualquer que tenha sido a forma de pagamento).</small>'}</div></div>` : ''}
     ${venda.estoqueConsumido && Object.keys(venda.estoqueConsumido).length>0 ? `<div class="aviso aviso-info">${ic('pacote')}<div>Os itens desta venda voltam ao estoque automaticamente.</div></div>` : `<div class="aviso aviso-wait">${ic('alerta')}<div><b>Venda antiga, sem registro de baixa de estoque.</b><small>Se ela baixou estoque, ajuste à mão em Configurações › Cadastro › Produto.</small></div></div>`}
     <div class="aviso aviso-info">${ic('alerta')}<div>A venda fica na lista como <b>CANCELADA</b>, para consulta.${venda.data !== hoje() ? '<small>Venda de outro dia: ela fica no dia em que foi feita e entra como <b>devolução hoje</b> (desconta no faturamento e na comissão de hoje).</small>' : ''}</div></div>
     <div class="field" style="margin-top:14px;"><label for="cv_motivo">Motivo do cancelamento <span class="muted">(obrigatório)</span></label><textarea id="cv_motivo" style="min-height:70px;" placeholder="Ex.: cliente desistiu, erro de lançamento"></textarea></div>
+    ${estCartao ? CancRegras.destinoHtml('cv_destino', fmtMoeda(recebido)) : ''}
     ${recebido>0 ? `<label class="cv-radio" style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;"><input type="checkbox" id="cv_duplicada"> <span><b>Lançamento em duplicidade</b> — esta via repete outra já lançada e <b>nenhum valor foi recebido por ela</b>. Não gera crédito nem devolução. Precisa da senha de gerente ou diretoria.</span></label>` : ''}
     <div class="modal-actions">
       <button class="btn btn-ghost" id="cv_fechar">Voltar</button>
@@ -4502,6 +4504,11 @@ async function abrirCancelarVenda(venda){
       const a = await senhaGerenciaSempre('cancelar_duplicidade', 'Cancelar a venda '+(venda.codigoVia||'')+' como LANÇAMENTO EM DUPLICIDADE ('+fmtMoeda(recebido)+' sem crédito nem devolução)', venda.id, venda.lojaId);
       if(!a) return;
       dest = { tipo:'duplicidade', por: a.nome || '' };
+    }else if(estCartao && !CancRegras.destinoEscolhido('cv_destino')){ showToast('Escolha o que fazer com o valor pago no cartão: estorno ou crédito do cliente.'); return;
+    }else if(estCartao && CancRegras.destinoEscolhido('cv_destino') === 'estorno_cartao'){   // 28/12 (R-401)
+      const a = await senhaGerenciaSempre('cancelar_estorno_cartao', 'Cancelar a venda '+(venda.codigoVia||'')+' com ESTORNO NO CARTÃO de '+fmtMoeda(recebido)+' (sem crédito do cliente)', venda.id, venda.lojaId);
+      if(!a) return;
+      dest = { tipo:'estorno_cartao', por: a.nome || '' };
     }else if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
       const cli = await localizarClienteDaVenda(venda);
       if(!cli){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return; }
@@ -4649,6 +4656,9 @@ async function executarCancelamentoVenda(venda, motivo, dest){
     if(dest.tipo === 'duplicidade'){   // R-155: nada foi recebido por esta via
       venda.caixaSaidaCancelamento = 0; venda.cancelamentoDestino.autorizadoPor = dest.por || '';
       addHistorico(venda, 'Lançamento em duplicidade: sem crédito e sem devolução (autorizado por ' + (dest.por || 'gerência') + ')');
+    }else if(dest.tipo === 'estorno_cartao'){   // R-401: sai do caixa de hoje, no cartão; não gera crédito
+      venda.cancelamentoDestino.autorizadoPor = dest.por || '';
+      addHistorico(venda, 'Estorno no cartão de ' + fmtMoeda(recebido) + ', sem crédito do cliente (autorizado por ' + (dest.por || 'gerência') + ')');
     }else if(dest.tipo === 'credito'){
       const cli = clienteCadastro || await localizarClienteDaVenda(venda);
       if(cli){

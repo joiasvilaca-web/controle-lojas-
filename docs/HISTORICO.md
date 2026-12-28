@@ -847,3 +847,7 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ## 28/12/2026 — Dashboard: Visão geral em primeiro (R-400)
 - `dashboard.html`: só a ordem dos blocos da diretoria mudou; nada foi retirado. O teste 81 passou a exigir a ordem nova.
+
+## 28/12/2026 — Cancelamento da via inteira com estorno no cartão (R-401)
+- Caso JN807V: cancelada com "cartão não passou", virou crédito. Dados corrigidos em produção (crédito retirado e saída no Caixa de 24/12; backups `bkp_20261228_jn807v_venda` e `bkp_20261228_jn807v_cliente`).
+- `cancelamento-regras.js` (`estornoCartao`, `destinoHtml`), `vendas.html`, `painel-ordens.html`, `caixa-calc.js` (uma saída por cartão), `caixa.html` (texto do destino).

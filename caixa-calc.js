@@ -101,7 +101,13 @@
           var t = r.cancelamentoDestino && r.cancelamentoDestino.tipo;
           var pg1 = (r.pagamentos || []).find(function(p){ return valorDe(p) > 0 && NAO_DINHEIRO.indexOf(p.formaId) < 0; });
           var forma = t === 'pix' ? 'PIX' : t === 'dinheiro' ? 'DINHEIRO' : (pg1 ? nomeForma(pg1, formas) : 'DEVOLUÇÃO');
-          saidas.push({ dia: dia2, lojaId: r.lojaId || '', tipo: 'Devolução (cancelamento)', via: r.codigoVia || r.via || '', cliente: r.cliente || '', forma: forma, valor: saida, reg: r, ehOS: !!ehOS, obs: r.motivoCancelamento || '' });
+          /* R-401: estorno no cartão — cada cartão devolve o que entrou nele (via paga em dois cartões não pesa só no primeiro) */
+          var porForma = {}; porForma[forma] = saida;
+          if(t === 'estorno_cartao'){
+            var pgs = (r.pagamentos || []).filter(function(p){ return valorDe(p) > 0 && NAO_DINHEIRO.indexOf(p.formaId) < 0; });
+            if(Math.abs(pgs.reduce(function(a, p){ return a + valorDe(p); }, 0) - saida) < 0.01){ porForma = {}; pgs.forEach(function(p){ var n = nomeForma(p, formas); porForma[n] = (porForma[n] || 0) + valorDe(p); }); }
+          }
+          Object.keys(porForma).forEach(function(n){ saidas.push({ dia: dia2, lojaId: r.lojaId || '', tipo: 'Devolução (cancelamento)', via: r.codigoVia || r.via || '', cliente: r.cliente || '', forma: n, valor: porForma[n], reg: r, ehOS: !!ehOS, obs: r.motivoCancelamento || '' }); });
         }
       }
     }
