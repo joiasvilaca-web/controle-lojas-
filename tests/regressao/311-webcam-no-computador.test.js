@@ -25,6 +25,13 @@ module.exports = { casos: [
     t.ok(await page.evaluate(() => !document.getElementById('camPc') && window.__stream.getTracks().every(x => x.readyState === 'ended')), 'fechou e desligou');
     await ctx.close();
   } },
+  { nome: 'câmera recusada: mostra o código do bloqueio', rodar: async ({ browser, t }) => {
+    const { ctx, page } = await pagina(browser);
+    await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied by system', 'NotAllowedError'); }; });
+    await page.click('#b'); await page.waitForSelector('#camPcCodigo');
+    t.ok(/NotAllowedError: Permission denied by system/.test(await page.textContent('#camPcCodigo')));
+    await ctx.close();
+  } },
   { nome: 'celular segue com a câmera do aparelho; o Pedido carrega o script', rodar: async ({ browser, t }) => {
     const { ctx, page } = await pagina(browser, { userAgent: 'Mozilla/5.0 (Linux; Android 14) Mobile' });
     const escolha = page.waitForEvent('filechooser', { timeout: 3000 });

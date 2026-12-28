@@ -19,6 +19,13 @@
     document.body.appendChild(fundo);
     var video = fundo.querySelector('#camPcVideo'), aviso = fundo.querySelector('#camPcAviso'), lista = fundo.querySelector('#camPcLista'), tirar = fundo.querySelector('#camPcTirar');
     var stream = null, fechado = false;
+    // código do bloqueio, para saber se é o site, o Chrome ou o Windows que está recusando
+    function detalhar(e){
+      var cod = String((e && e.name) || 'erro') + ': ' + String((e && e.message) || '');
+      function escrever(estado){ var d = document.createElement('div'); d.id = 'camPcCodigo'; d.style.cssText = 'opacity:.75;font-size:12px;margin-top:6px';
+        d.textContent = 'Código: ' + cod + (estado ? ' · Chrome: ' + estado : ''); aviso.appendChild(d); }
+      try{ navigator.permissions.query({ name:'camera' }).then(function(p){ escrever(p.state); }, function(){ escrever(''); }); }catch(x){ escrever(''); }
+    }
     function parar(){ if(stream){ stream.getTracks().forEach(function(t){ t.stop(); }); stream = null; } }
     function fechar(){ fechado = true; parar(); fundo.remove(); aberto = null; document.removeEventListener('keydown', tecla, true); }
     function tecla(e){ if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); fechar(); } }
@@ -42,8 +49,9 @@
         });
       }).catch(function(e){
         if(id){ return ligar(''); }   // a câmera lembrada não está mais ligada
-        aviso.textContent = e && e.name === 'NotAllowedError' ? 'A câmera está bloqueada. Clique no cadeado ao lado do endereço, libere a Câmera e tente de novo.'
+        aviso.textContent = e && e.name === 'NotAllowedError' ? 'A câmera está bloqueada. Clique no ícone ao lado do endereço, libere a Câmera e tente de novo.'
           : 'Não achei uma câmera livre. Confira o cabo e feche outros programas que usam a câmera.';
+        detalhar(e);
       });
     }
     lista.onchange = function(){ lembrar(lista.value); ligar(lista.value); };
