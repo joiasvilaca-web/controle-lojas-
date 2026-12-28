@@ -7,6 +7,7 @@
  *    Via "pagar depois": o pagamento entra no dia em que foi lançado.
  *  - Entra TUDO: dinheiro, pix, cartão, link, ouro (troca) etc. Pedido em RASCUNHO com pagamento também entra (marcado).
  *    Via cancelada depois continua com a entrada do dia em que foi paga; a devolução sai no dia do cancelamento.
+ *    Exceção (R-402): via que "não valeu" e foi cancelada com o caixa aberto não entra nem sai (anulada).
  *  - "Não é dinheiro" (crédito do cliente usado, fiado lançado, cashback, sem custo) aparece à parte, nunca some.
  *  - Saída = devolução de cancelamento + contas pagas.
  *   CaixaCalc.movimentos({vendas, ordens, gastos, formas, lojas}, de, ate, lojaId) →
@@ -43,6 +44,8 @@
   }
   function moeda(v){ return 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
   function ehCanc(r){ return r && (r.status === 'cancelada' || r.status === 'cancelado'); }
+  /** R-402: via cancelada que "não valeu", com o caixa ainda aberto — não entra nem sai do caixa, da venda e da comissão. */
+  function anulada(r){ return !!(ehCanc(r) && r.cancelamentoDestino && r.cancelamentoDestino.semMovimento); }
   /** Valor de um pagamento como número (aceita "1.234,50", "1234.5", vazio). */
   function valorDe(p){
     var v = p && p.valor;
@@ -74,7 +77,7 @@
     var entradas = [], saidas = [], naoDinheiro = [];
     function tipoVia(r, ehOS){ return r.tipo === 'recargaCredito' ? 'Recarga de crédito' : r.tipo === 'recebimentoFiado' ? 'Fiado recebido' : ehOS ? 'Pedido' : 'Venda'; }
     function add(r, ehOS){
-      if(!daLoja(r.lojaId)) return;
+      if(!daLoja(r.lojaId) || anulada(r)) return;
       var base = ehOS ? diaLancamento(r) : r.data;
       var obs = ehCanc(r) ? 'cancelada depois' : (ehOS && r.status === 'rascunho') ? 'rascunho (pedido ainda não lançado)' : '';
       (r.pagamentos || []).forEach(function(p){
@@ -107,6 +110,9 @@
             var pgs = (r.pagamentos || []).filter(function(p){ return valorDe(p) > 0 && NAO_DINHEIRO.indexOf(p.formaId) < 0; });
             if(Math.abs(pgs.reduce(function(a, p){ return a + valorDe(p); }, 0) - saida) < 0.01){ porForma = {}; pgs.forEach(function(p){ var n = nomeForma(p, formas); porForma[n] = (porForma[n] || 0) + valorDe(p); }); }
           }
+          /* R-402: cada parte sai na forma em que foi devolvida */
+          var partes = (r.cancelamentoDestino && r.cancelamentoDestino.partes) || [];
+          if(partes.length && Math.abs(partes.reduce(function(a, p){ return a + valorDe(p); }, 0) - saida) < 0.01){ porForma = {}; partes.forEach(function(p){ var n = p.como === 'dinheiro' ? 'DINHEIRO' : p.como === 'pix' ? 'PIX' : nomeForma({ formaId: p.formaId, tipoNome: p.nome }, formas); porForma[n] = (porForma[n] || 0) + valorDe(p); }); }
           Object.keys(porForma).forEach(function(n){ saidas.push({ dia: dia2, lojaId: r.lojaId || '', tipo: 'Devolução (cancelamento)', via: r.codigoVia || r.via || '', cliente: r.cliente || '', forma: n, valor: porForma[n], reg: r, ehOS: !!ehOS, obs: r.motivoCancelamento || '' }); });
         }
       }
@@ -156,7 +162,7 @@
     (dados.vendas || []).forEach(function(v){ if(v && v.tipo !== 'recebimentoFiado' && v.fiadoDebitoId) origemPorDebito[v.fiadoDebitoId] = v; });
     (dados.ordens || []).forEach(function(o){ if(o && o.fiadoDebitoId){ origemPorDebito[o.fiadoDebitoId] = o; osSet.push(o); } });
     (dados.vendas || []).forEach(function(v){
-      if(!v || v.tipo === 'recargaCredito') return;
+      if(!v || v.tipo === 'recargaCredito' || anulada(v)) return;
       if(v.tipo === 'recebimentoFiado'){
         var ref = v.refFiado && v.refFiado.debitoId ? origemPorDebito[v.refFiado.debitoId] : null;
         if(v.status !== 'cancelada') ent(v, ref ? osSet.indexOf(ref) >= 0 : false, dataLocalV(v.data), recebido(v), 'Fiado recebido', 'FIADO RECEBIDO');
@@ -172,7 +178,7 @@
       });
     });
     (dados.ordens || []).forEach(function(o){
-      if(!o || o.status === 'rascunho') return;
+      if(!o || o.status === 'rascunho' || anulada(o)) return;
       var cancelada = /^cancel|^abandon/.test(String(o.status || ''));
       var naVolta = o.momentoPagamento === 'na_volta';
       var dataEntrega = o.status === 'entregue' ? dataLocalV(o.recebidoEm) : '';
@@ -189,7 +195,7 @@
     return { entradas: entradas, saidas: saidas, totEntradas: soma(entradas), totSaidas: soma(saidas) };
   }
 
-  var api = { movimentos: movimentos, movimentosVenda: movimentosVenda, nomeForma: nomeForma, diaDeTs: diaDeTs, diaLancamento: diaLancamento, valorDe: valorDe, valorEntrada: valorEntrada, creditoSobra: creditoSobra, creditoOuroUsado: creditoOuroUsado, ehCanc: ehCanc, lojaIdDoGasto: lojaIdDoGasto, NAO_DINHEIRO: NAO_DINHEIRO };
+  var api = { movimentos: movimentos, movimentosVenda: movimentosVenda, nomeForma: nomeForma, diaDeTs: diaDeTs, diaLancamento: diaLancamento, valorDe: valorDe, valorEntrada: valorEntrada, creditoSobra: creditoSobra, creditoOuroUsado: creditoOuroUsado, ehCanc: ehCanc, anulada: anulada, lojaIdDoGasto: lojaIdDoGasto, NAO_DINHEIRO: NAO_DINHEIRO };
   if(typeof window !== 'undefined') window.CaixaCalc = api;
   if(typeof module !== 'undefined') module.exports = api;
 })();

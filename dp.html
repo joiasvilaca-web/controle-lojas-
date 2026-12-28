@@ -1802,8 +1802,9 @@ function comLancamentosDoMes(mes, vendas, ordens, produtos){
   const devol = (base, data, valor, motivo)=>{ if(valor>0.004 && noMes(data)) lanc.push({ ...base, tipoMov:'devolucao', data, valor:comR2(valor), motivo:motivo||'' }); };
   const pagamentosEmDinheiro = reg=> (reg.pagamentos||[]).filter(p=>comConta(p) && comValorEntrada(p)>0);
 
+  const anulada = r=> /^cancel/.test(String(r.status||'')) && !!(r.cancelamentoDestino && r.cancelamentoDestino.semMovimento);   // R-402: a venda não valeu
   (vendas||[]).forEach(v=>{
-    if(!v) return;
+    if(!v || anulada(v)) return;
     if(v.tipo==='recargaCredito') return;   // 30/11 (R-049): recarga não é venda — conta quando o crédito for usado
     if(v.tipo==='recebimentoFiado'){
       const ref = v.refFiado && v.refFiado.debitoId ? origemPorDebito[v.refFiado.debitoId] : null;
@@ -1828,7 +1829,7 @@ function comLancamentosDoMes(mes, vendas, ordens, produtos){
     }
   });
   (ordens||[]).forEach(o=>{
-    if(!o || o.status==='rascunho') return;
+    if(!o || o.status==='rascunho' || anulada(o)) return;
     const base = baseDe(o,'os');
     const cancelada = /^cancel|^abandon/.test(String(o.status||''));   // 22/11: via ABANDONADA sai da comissão no mês da baixa (canceladoEm)
     const naVolta = o.momentoPagamento==='na_volta';

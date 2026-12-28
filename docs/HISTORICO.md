@@ -851,3 +851,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 ## 28/12/2026 — Cancelamento da via inteira com estorno no cartão (R-401)
 - Caso JN807V: cancelada com "cartão não passou", virou crédito. Dados corrigidos em produção (crédito retirado e saída no Caixa de 24/12; backups `bkp_20261228_jn807v_venda` e `bkp_20261228_jn807v_cliente`).
 - `cancelamento-regras.js` (`estornoCartao`, `destinoHtml`), `vendas.html`, `painel-ordens.html`, `caixa-calc.js` (uma saída por cartão), `caixa.html` (texto do destino).
+
+### 28/12 — R-402: cancelamento da via inteira mostra para onde vai o dinheiro
+- `cancelamento-regras.js` (`partesDaVia`, `podeAnular`, `planoCancelamento`, `destinoHtml`, `ligarDestino`, `gravarDestino`), usado igual por `vendas.html` e `painel-ordens.html`. `CaixaCalc.anulada` tira do caixa a via que não valeu; `lancamentos-api.ts` e `dp.html` fazem o mesmo na comissão. `caixa.html`: lista "Estorno no cartão a conferir na operadora". Publicar `lancamentos-api` antes da tela.

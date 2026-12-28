@@ -2014,34 +2014,31 @@ const estornarOuroDaVia = v=> OuroVia.estornar(v);
 const refazerOuroDaVia = v=> OuroVia.refazer(v);
 
 /** Retorna false se a pessoa voltou atrás na escolha do destino (nada foi alterado). */
-async function aplicarCancelamentoOrdem(order, motivo, duplicada, estornoCartao){
+async function aplicarCancelamentoOrdem(order, motivo, plano){
   if(CancRegras.soPeloCard(order, __viaDoCardCancel===order.id, showToast, EMBEDDED, 'pedido')) return false;   // 30/11 R-046
   if(await CancRegras.bloqueioDiretoria(order, currentUser, 'cancelar', caixaFechadoEm, alert)) return false;   // 30/11 R-045
   if(await bloqueadoPorCaixaFechado(order.lojaId)) return false;
   const recebido = valorRecebidoDe(order);
   let dest = null;
-  if(duplicada && recebido > 0.004){   // 02/12 (R-155): via duplicada — nada foi recebido; exige gerência e fica no LOG
-    const a = await senhaGerenciaSempre('cancelar_duplicidade', 'Cancelar o pedido '+(viaTxt(order)||'')+' como LANÇAMENTO EM DUPLICIDADE ('+fmtMoeda(recebido)+' sem crédito nem devolução)', order.id, order.lojaId);
-    if(!a) return false;
-    dest = { tipo:'duplicidade', por: a.nome || '' };
-  }else if(estornoCartao && CancRegras.estornoCartao(order, config, recebido)){   // 28/12 (R-401)
-    const a = await senhaGerenciaSempre('cancelar_estorno_cartao', 'Cancelar o pedido '+(viaTxt(order)||'')+' com ESTORNO NO CARTÃO de '+fmtMoeda(recebido)+' (sem crédito do cliente)', order.id, order.lojaId);
-    if(!a) return false;
-    dest = { tipo:'estorno_cartao', por: a.nome || '' };
-  }else if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
-    const cliDest = await localizarClienteDaOrdem(order);
-    if(!cliDest){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return false; }
-    dest = { tipo:'credito' };
-    if(window.CreditoGuardas){   // 02/12 (R-156): cliente com outra via no mesmo dia — crédito só com senha da gerência
-      const _lib = await CreditoGuardas.liberarCreditoNoCancelamento(order, recebido, { locais: orders, tipoLocal:'pedido', sessao: __gatewaySenha, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, order.id, order.lojaId) });
-      if(!_lib.ok) return false;
-      if(_lib.autorizadoPor) dest.por = _lib.autorizadoPor;
-    }
+  if(recebido > 0.004){   // 28/12 (R-402): o que aconteceu + conferência vêm da janela de cancelar; crédito nunca é automático
+    if(!plano){ showToast('Via já paga: cancele pelo cartão CANCELAMENTO, no PDV, para dizer para onde vai o dinheiro.'); return false; }
+    const senha = CancRegras.pedidoDeSenha(plano, 'o pedido '+(viaTxt(order)||''));
+    if(plano.acao === 'credito'){
+      const cliDest = await localizarClienteDaOrdem(order);
+      if(!cliDest){ showToast('Para virar crédito o cliente precisa estar no cadastro. Cadastre ou vincule o cliente e tente de novo.'); return false; }
+      dest = { tipo:'credito' };
+      if(window.CreditoGuardas){   // 02/12 (R-156): cliente com outra via no mesmo dia — o aviso vai junto com a senha
+        const _lib = await CreditoGuardas.liberarCreditoNoCancelamento(order, recebido, { locais: orders, tipoLocal:'pedido', sessao: __gatewaySenha, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, order.id, order.lojaId) });
+        if(!_lib.ok) return false;
+        if(_lib.autorizadoPor){ dest.por = _lib.autorizadoPor; dest.outraVia = true; }
+      }
+    }else dest = { tipo: plano.tipo, plano };
+    if(!dest.por){ const a = await senhaGerenciaSempre(senha.acao, senha.resumo, order.id, order.lojaId); if(!a) return false; dest.por = a.nome || ''; }
   }
   closeModal();   // 27/11: a janela fecha assim que o cancelamento é confirmado (antes ficava parada até tudo terminar)
   await reverterFiadoECreditoOrdem(order);
   if(order.cashback && order.cashback.clienteId && window.Cashback){ const _ok = await Cashback.estornar(gatewayCall, order.cashback.clienteId, order.id); if(!_ok) showToast('Atenção: não consegui estornar o cashback deste pedido.'); }
-  await estornarOuroDaVia(order);
+  if(!(dest && dest.plano && dest.plano.manterOuro)) await estornarOuroDaVia(order);   // R-402: a loja ficou com o ouro e devolveu o valor
   order.status = 'cancelado';
   order.motivoCancelamento = motivo;
   order.canceladoPor = currentUser.nome;
@@ -2049,18 +2046,13 @@ async function aplicarCancelamentoOrdem(order, motivo, duplicada, estornoCartao)
   order.caixaSaidaCancelamento = recebido;
   addHistorico(order, 'Pedido cancelado' + (motivo?(': '+motivo):''));
   if(dest){
-    order.cancelamentoDestino = { tipo: dest.tipo, valor: recebido };
-    if(dest.tipo === 'duplicidade'){   // R-155: nada foi recebido por esta via
-      order.caixaSaidaCancelamento = 0; order.cancelamentoDestino.autorizadoPor = dest.por || '';
-      addHistorico(order, 'Lançamento em duplicidade: sem crédito e sem devolução (autorizado por ' + (dest.por || 'gerência') + ')');
-    }else if(dest.tipo === 'estorno_cartao'){   // R-401: sai do caixa de hoje, no cartão; não gera crédito
-      order.cancelamentoDestino.autorizadoPor = dest.por || '';
-      addHistorico(order, 'Estorno no cartão de ' + fmtMoeda(recebido) + ', sem crédito do cliente (autorizado por ' + (dest.por || 'gerência') + ')');
-    }else if(dest.tipo === 'credito'){
+    if(dest.plano) addHistorico(order, CancRegras.gravarDestino(order, dest.plano, dest.por));   // R-402
+    else {
+      order.cancelamentoDestino = { tipo: dest.tipo, valor: recebido };
       const cli = await localizarClienteDaOrdem(order);
       if(cli){
-        const _okC = await creditarCliente(cli, recebido, { data: hojeStr(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento O.S. ${viaTxt(order)||''}` + (dest.por ? ` (havia outra via no dia; liberado por ${dest.por})` : ''), viaId: order.id, por: currentUser.nome });
-        if(_okC && dest.por){ order.cancelamentoDestino.autorizadoPor = dest.por; addHistorico(order, 'Crédito gerado com outra via do cliente no mesmo dia — liberado por ' + dest.por); }
+        const _okC = await creditarCliente(cli, recebido, { data: hojeStr(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento O.S. ${viaTxt(order)||''}` + (dest.por ? ` (${dest.outraVia ? 'havia outra via no dia; ' : ''}liberado por ${dest.por})` : ''), viaId: order.id, por: currentUser.nome });
+        if(_okC && dest.por){ order.cancelamentoDestino.autorizadoPor = dest.por; addHistorico(order, 'Crédito de ' + fmtMoeda(recebido) + ' para o cliente' + (dest.outraVia ? ', com outra via dele no mesmo dia' : '') + ' — liberado por ' + dest.por); }
         if(_okC) order.caixaSaidaCancelamento = 0;   // o dinheiro fica na loja como crédito do cliente
         else { order.cancelamentoDestino = { tipo:'devolver', valor: recebido }; addHistorico(order, 'Crédito NÃO gravado — valor segue como saída do caixa; lançar o crédito à mão'); }
       } else {
@@ -2083,29 +2075,28 @@ async function abrirCancelarOrdem(order){
   if(!podeCancelarOrdem(order)){ const a = await autorizarGerencia('cancelar_pedido', 'Cancelar o pedido '+(viaTxt(order)||'')+' de '+(order.cliente||''), order.id, order.lojaId); if(!a) return; }
   if(await bloqueadoPorCaixaFechado(order.lojaId)) return;
   const recebido = valorRecebidoDe(order);
-  const estCartao = CancRegras.estornoCartao(order, config, recebido);   // 28/12 (R-401)
+  const anular = recebido > 0.004 && await CancRegras.podeAnular(order, caixaFechadoEm);   // 28/12 (R-402)
   openModal(`
     <h3>Cancelar pedido</h3>
     <p>${escapeHtml(order.cliente||'Cliente não identificado')} · Via ${escapeHtml(viaTxt(order)||'—')} · <b>${fmtMoeda(order.valorTotal)}</b></p>
-    ${recebido>0 ? `<div class="aviso-linha excede" style="margin-bottom:12px;">${ico('alerta')}<span>Este pedido já recebeu ${fmtMoeda(recebido)}. ${estCartao ? 'Escolha abaixo o que fazer com esse valor.' : 'Ao confirmar, o valor pago vira <b>crédito do cliente</b> (qualquer que tenha sido a forma de pagamento).'}</span></div>` : ''}
+    ${recebido>0 ? `<div class="aviso-linha excede" style="margin-bottom:12px;">${ico('alerta')}<span>Este pedido já recebeu ${fmtMoeda(recebido)}. Diga abaixo o que aconteceu e confira para onde vai cada valor.</span></div>` : ''}
     <div class="field"><label>Motivo do cancelamento <span class="muted">(obrigatório)</span></label><textarea id="co_motivo" style="min-height:70px;" placeholder="Ex: cliente desistiu, erro de lançamento..."></textarea></div>
-    ${estCartao ? CancRegras.destinoHtml('co_destino', fmtMoeda(recebido)) : ''}
-    ${recebido>0 ? `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 10px;font-size:13.5px;"><input type="checkbox" id="co_duplicada"> <span><b>Lançamento em duplicidade</b> — esta via repete outra já lançada e <b>nenhum valor foi recebido por ela</b>. Não gera crédito nem devolução. Precisa da senha de gerente ou diretoria.</span></label>` : ''}
+    ${recebido>0 ? CancRegras.destinoHtml('co', order, config) : ''}
     <div class="modal-actions">
       <button class="btn btn-ghost" id="co_fechar">Voltar</button>
       <button class="btn btn-danger" id="co_confirmar">Cancelar pedido</button>
     </div>
   `);
+  const lerDestino = recebido>0 ? CancRegras.ligarDestino('co', order, config, anular) : null;
   document.getElementById('co_fechar').addEventListener('click', closeModal);
   document.getElementById('co_confirmar').addEventListener('click', async ()=>{
     const motivo = maiusc(document.getElementById('co_motivo').value);
     if(!motivo){ showToast('Informe o motivo do cancelamento.'); return; }
-    const dupl = !!(document.getElementById('co_duplicada') && document.getElementById('co_duplicada').checked);
-    const destCart = estCartao ? CancRegras.destinoEscolhido('co_destino') : '';
-    if(estCartao && !dupl && !destCart){ showToast('Escolha o que fazer com o valor pago no cartão: estorno ou crédito do cliente.'); return; }
+    const plano = lerDestino ? lerDestino() : null;   // R-402
+    if(plano && plano.erro){ showToast(plano.erro); return; }
     let _ok = false;
     try{
-      _ok = await aplicarCancelamentoOrdem(order, motivo, dupl, destCart === 'estorno_cartao');
+      _ok = await aplicarCancelamentoOrdem(order, motivo, plano);
       if(_ok !== false){ await saveOrders(); showToast('O.S. cancelada.'); }
     }catch(e){ console.error('cancelar pedido', e); showToast('Não consegui concluir o cancelamento: '+((e&&e.message)||e)); }
     finally{ closeModal(); renderView(); }

@@ -3069,7 +3069,7 @@ function cancBuscar(){
   return { modo:'cliente', lista: todas.filter(r=>{ const n = cancNorm(r.cliente); return palavras.every(p=> n.includes(p)); }) };
 }
 function cancSituacao(r){
-  if(r.cancelada) return `<span class="badge selo-danger">Cancelada${r.reg.canceladoEm?' em '+fmtDate(cancDataLocal(r.reg.canceladoEm)):''}</span>`;
+  if(r.cancelada) return `<span class="badge selo-danger">Cancelada${r.reg.canceladoEm?' em '+fmtDate(cancDataLocal(r.reg.canceladoEm)):''}</span>${CancRegras.estornoPendente(r.reg)?' <span class="badge selo-wait">Cartão a conferir</span>':''}`;
   if(r.tipo==='pedido') return `<span class="badge selo-info">${escapeHtml(({aguardando:'APROVADO',enviado_fabrica:'ENVIADO P/ FÁBRICA',em_producao:'EM PRODUÇÃO',pendencia:'PENDÊNCIA',oficina_pronto:'LIBERADO FÁBRICA',pronto:'DISPONÍVEL PARA RETIRADA',entregue:'ENTREGUE'})[r.reg.status]||r.reg.status||'')}</span>`;
   return `<span class="badge selo-ok">Ativa</span>${r.tipo==='venda'?pgTag(r.reg):''}`;
 }
@@ -3136,7 +3136,7 @@ function cancBotoesHtml(r, compacto){
     + ` <button class="btn btn-ghost${sm}" data-citem="${k}" ${n?'':'disabled title="Nenhum item disponível para cancelar"'}>${ic('devolver',14)} Cancelar item</button>`;
 }
 async function renderCancelBusca(main){
-  main.innerHTML = `<div class="page-head"><div><h1 class="page-title">${TIPO_CANC==='pedido' ? 'Cancelar pedido' : TIPO_CANC==='venda' ? 'Cancelar venda' : 'Cancelamento'}</h1><p class="page-sub">Busque a via pelo <b>cliente</b> (nome, telefone ou CPF), pelo <b>código da via</b> ou pela <b>data</b> (ex.: 15/10/2026). A via cancelada fica no dia em que foi feita e entra como <b>devolução</b> no dia do cancelamento — sai do faturamento e da comissão desse dia.</p></div></div>
+  main.innerHTML = `<div class="page-head"><div><h1 class="page-title">${TIPO_CANC==='pedido' ? 'Cancelar pedido' : TIPO_CANC==='venda' ? 'Cancelar venda' : 'Cancelamento'}</h1><p class="page-sub">Busque a via pelo <b>cliente</b> (nome, telefone ou CPF), pelo <b>código da via</b> ou pela <b>data</b> (ex.: 15/10/2026). A via cancelada fica no dia em que foi feita e entra como <b>devolução</b> no dia do cancelamento — sai do faturamento e da comissão desse dia. Se a venda <b>não valeu</b> e o caixa ainda está aberto, ela deixa de contar.</p></div></div>
     <div class="card"><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;">
       ${cancLojaSelectHtml()}
       <div class="field" style="flex:1 1 280px;"><label for="cancBusca">Cliente, código da via ou data</label><input id="cancBusca" value="${escapeHtml(__canc.busca)}" placeholder="Ex.: MARIA SILVA · JN123V · 15/10/2026" autocomplete="off"></div>
@@ -4479,45 +4479,40 @@ async function abrirCancelarVenda(venda){
   if(await bloqueadoPorCaixaFechado(venda.lojaId)) return;
   if(venda.trocas && venda.trocas.some(t=>!t.desfeita && t.tipoMov!=='estornoTroca')){ showToast('Esta venda já teve item devolvido ou trocado. Desfaça a troca/devolução (em "Ver venda completa") ou devolva os itens que sobraram um a um em vez de cancelar a venda inteira (cancelar devolveria ao estoque também a peça que já voltou).'); return; }
   const recebido = valorRecebidoDe(venda);
-  const estCartao = CancRegras.estornoCartao(venda, config, recebido);   // 28/12 (R-401)
+  const anular = recebido > 0.004 && await CancRegras.podeAnular(venda, caixaFechadoEm);   // 28/12 (R-402)
   openModal(`
     <h3>Cancelar venda</h3>
     <p class="muted">Venda de ${escapeHtml(venda.cliente||'cliente não identificado')} · ${fmtDate(venda.data)} · <b>${fmtMoeda(venda.valorTotal)}</b></p>
-    ${recebido>0 ? `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Esta venda já recebeu ${fmtMoeda(recebido)}.</b>${estCartao ? '<small>Escolha abaixo o que fazer com esse valor.</small>' : '<small>Ao confirmar, o valor pago vira <b>crédito do cliente</b> (qualquer que tenha sido a forma de pagamento).</small>'}</div></div>` : ''}
+    ${recebido>0 ? `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Esta venda já recebeu ${fmtMoeda(recebido)}.</b><small>Diga abaixo o que aconteceu e confira para onde vai cada valor.</small></div></div>` : ''}
     ${venda.estoqueConsumido && Object.keys(venda.estoqueConsumido).length>0 ? `<div class="aviso aviso-info">${ic('pacote')}<div>Os itens desta venda voltam ao estoque automaticamente.</div></div>` : `<div class="aviso aviso-wait">${ic('alerta')}<div><b>Venda antiga, sem registro de baixa de estoque.</b><small>Se ela baixou estoque, ajuste à mão em Configurações › Cadastro › Produto.</small></div></div>`}
-    <div class="aviso aviso-info">${ic('alerta')}<div>A venda fica na lista como <b>CANCELADA</b>, para consulta.${venda.data !== hoje() ? '<small>Venda de outro dia: ela fica no dia em que foi feita e entra como <b>devolução hoje</b> (desconta no faturamento e na comissão de hoje).</small>' : ''}</div></div>
+    <div class="aviso aviso-info">${ic('alerta')}<div>A venda fica na lista como <b>CANCELADA</b>, para consulta.${venda.data !== hoje() && !(recebido>0) ? '<small>Venda de outro dia: ela fica no dia em que foi feita e entra como <b>devolução hoje</b> (desconta no faturamento e na comissão de hoje).</small>' : ''}</div></div>
     <div class="field" style="margin-top:14px;"><label for="cv_motivo">Motivo do cancelamento <span class="muted">(obrigatório)</span></label><textarea id="cv_motivo" style="min-height:70px;" placeholder="Ex.: cliente desistiu, erro de lançamento"></textarea></div>
-    ${estCartao ? CancRegras.destinoHtml('cv_destino', fmtMoeda(recebido)) : ''}
-    ${recebido>0 ? `<label class="cv-radio" style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;"><input type="checkbox" id="cv_duplicada"> <span><b>Lançamento em duplicidade</b> — esta via repete outra já lançada e <b>nenhum valor foi recebido por ela</b>. Não gera crédito nem devolução. Precisa da senha de gerente ou diretoria.</span></label>` : ''}
+    ${recebido>0 ? CancRegras.destinoHtml('cv', venda, config) : ''}
     <div class="modal-actions">
       <button class="btn btn-ghost" id="cv_fechar">Voltar</button>
       <button class="btn btn-danger" id="cv_confirmar">${ic('cancelar')} Cancelar venda</button>
     </div>
   `);
+  const lerDestino = recebido>0 ? CancRegras.ligarDestino('cv', venda, config, anular) : null;
   document.getElementById('cv_fechar').addEventListener('click', closeModal);
   document.getElementById('cv_confirmar').addEventListener('click', async ()=>{
     const motivo = maiusc(document.getElementById('cv_motivo').value);
     if(!motivo){ showToast('Escreva o motivo do cancelamento.'); return; }
     let dest = null;
-    const dupl = !!(document.getElementById('cv_duplicada') && document.getElementById('cv_duplicada').checked);
-    if(dupl && recebido > 0.004){   // 02/12 (R-155): via duplicada — nada foi recebido, não gera crédito nem devolução; exige gerência e fica no LOG
-      const a = await senhaGerenciaSempre('cancelar_duplicidade', 'Cancelar a venda '+(venda.codigoVia||'')+' como LANÇAMENTO EM DUPLICIDADE ('+fmtMoeda(recebido)+' sem crédito nem devolução)', venda.id, venda.lojaId);
-      if(!a) return;
-      dest = { tipo:'duplicidade', por: a.nome || '' };
-    }else if(estCartao && !CancRegras.destinoEscolhido('cv_destino')){ showToast('Escolha o que fazer com o valor pago no cartão: estorno ou crédito do cliente.'); return;
-    }else if(estCartao && CancRegras.destinoEscolhido('cv_destino') === 'estorno_cartao'){   // 28/12 (R-401)
-      const a = await senhaGerenciaSempre('cancelar_estorno_cartao', 'Cancelar a venda '+(venda.codigoVia||'')+' com ESTORNO NO CARTÃO de '+fmtMoeda(recebido)+' (sem crédito do cliente)', venda.id, venda.lojaId);
-      if(!a) return;
-      dest = { tipo:'estorno_cartao', por: a.nome || '' };
-    }else if(recebido > 0.004){   // 30/11 (R-047): o valor pago vira crédito do cliente, sempre
-      const cli = await localizarClienteDaVenda(venda);
-      if(!cli){ showToast('Para cancelar uma via paga o cliente precisa estar no cadastro (o valor vira crédito dele). Cadastre ou vincule o cliente e tente de novo.'); return; }
-      dest = { tipo:'credito' };
-      if(window.CreditoGuardas){   // 02/12 (R-156): cliente com outra via no mesmo dia — crédito só com senha da gerência
-        const _lib = await CreditoGuardas.liberarCreditoNoCancelamento(venda, recebido, { locais: vendas, tipoLocal:'venda', sessao: __gatewaySenha, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, venda.id, venda.lojaId) });
-        if(!_lib.ok) return;
-        if(_lib.autorizadoPor) dest.por = _lib.autorizadoPor;
-      }
+    if(lerDestino){   // 28/12 (R-402): o que aconteceu + conferência; crédito nunca é automático
+      const plano = lerDestino(); if(plano.erro){ showToast(plano.erro); return; }
+      const senha = CancRegras.pedidoDeSenha(plano, 'a venda '+(venda.codigoVia||''));
+      if(plano.acao === 'credito'){
+        const cli = await localizarClienteDaVenda(venda);
+        if(!cli){ showToast('Para virar crédito o cliente precisa estar no cadastro. Cadastre ou vincule o cliente e tente de novo.'); return; }
+        dest = { tipo:'credito' };
+        if(window.CreditoGuardas){   // 02/12 (R-156): cliente com outra via no mesmo dia — o aviso vai junto com a senha
+          const _lib = await CreditoGuardas.liberarCreditoNoCancelamento(venda, recebido, { locais: vendas, tipoLocal:'venda', sessao: __gatewaySenha, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, venda.id, venda.lojaId) });
+          if(!_lib.ok) return;
+          if(_lib.autorizadoPor){ dest.por = _lib.autorizadoPor; dest.outraVia = true; }
+        }
+      }else dest = { tipo: plano.tipo, plano };
+      if(!dest.por){ const a = await senhaGerenciaSempre(senha.acao, senha.resumo, venda.id, venda.lojaId); if(!a) return; dest.por = a.nome || ''; }
     }
     closeModal();   // 27/11: fecha assim que confirma o destino; o resto roda por trás
     try{ await executarCancelamentoVenda(venda, motivo, dest); }
@@ -4652,18 +4647,13 @@ async function executarCancelamentoVenda(venda, motivo, dest){
   venda.caixaSaidaCancelamento = recebido;
   addHistorico(venda, 'Venda cancelada' + (motivo?(': '+motivo):''));
   if(dest && recebido > 0.004){
-    venda.cancelamentoDestino = { tipo: dest.tipo, valor: recebido };
-    if(dest.tipo === 'duplicidade'){   // R-155: nada foi recebido por esta via
-      venda.caixaSaidaCancelamento = 0; venda.cancelamentoDestino.autorizadoPor = dest.por || '';
-      addHistorico(venda, 'Lançamento em duplicidade: sem crédito e sem devolução (autorizado por ' + (dest.por || 'gerência') + ')');
-    }else if(dest.tipo === 'estorno_cartao'){   // R-401: sai do caixa de hoje, no cartão; não gera crédito
-      venda.cancelamentoDestino.autorizadoPor = dest.por || '';
-      addHistorico(venda, 'Estorno no cartão de ' + fmtMoeda(recebido) + ', sem crédito do cliente (autorizado por ' + (dest.por || 'gerência') + ')');
-    }else if(dest.tipo === 'credito'){
+    if(dest.plano) addHistorico(venda, CancRegras.gravarDestino(venda, dest.plano, dest.por));   // R-402
+    else {
+      venda.cancelamentoDestino = { tipo: dest.tipo, valor: recebido };
       const cli = clienteCadastro || await localizarClienteDaVenda(venda);
       if(cli){
-        const _okC = await creditarCliente(cli, recebido, { data: hoje(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento venda ${venda.codigoVia || String(venda.id).slice(-8)}` + (dest.por ? ` (havia outra via no dia; liberado por ${dest.por})` : ''), viaId: venda.id, por: currentUser.nome });
-        if(_okC && dest.por){ venda.cancelamentoDestino.autorizadoPor = dest.por; addHistorico(venda, 'Crédito gerado com outra via do cliente no mesmo dia — liberado por ' + dest.por); }
+        const _okC = await creditarCliente(cli, recebido, { data: hoje(), valor: recebido, tipo:'cancelamento', obs:`Cancelamento venda ${venda.codigoVia || String(venda.id).slice(-8)}` + (dest.por ? ` (${dest.outraVia ? 'havia outra via no dia; ' : ''}liberado por ${dest.por})` : ''), viaId: venda.id, por: currentUser.nome });
+        if(_okC && dest.por){ venda.cancelamentoDestino.autorizadoPor = dest.por; addHistorico(venda, 'Crédito de ' + fmtMoeda(recebido) + ' para o cliente' + (dest.outraVia ? ', com outra via dele no mesmo dia' : '') + ' — liberado por ' + dest.por); }
         if(_okC) venda.caixaSaidaCancelamento = 0;   // o dinheiro fica na loja como crédito do cliente
         else { venda.cancelamentoDestino = { tipo:'devolver', valor: recebido }; addHistorico(venda, 'Crédito NÃO gravado — valor segue como saída do caixa; lançar o crédito à mão'); }
       } else {
@@ -4671,7 +4661,7 @@ async function executarCancelamentoVenda(venda, motivo, dest){
       }
     }
   }
-  await estornarOuroDaVia(venda);
+  if(!(dest && dest.plano && dest.plano.manterOuro)) await estornarOuroDaVia(venda);   // R-402: a loja ficou com o ouro e devolveu o valor
   await vendaSalvar(venda);
   showToast('Venda cancelada.');
   renderTabs(); renderView();

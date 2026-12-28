@@ -216,8 +216,10 @@ function calcularAutoCompleto(mes: string, base: any) {
   for (const v of base.vendas) if (v.tipo !== "recebimentoFiado" && v.fiadoDebitoId) origemPorDebito[v.fiadoDebitoId] = v;
   for (const o of base.ordens) if (o && o.fiadoDebitoId) { origemPorDebito[o.fiadoDebitoId] = o; ehOS.add(o); }
 
+  // R-402: via que "não valeu", cancelada com o caixa aberto: não é venda nem devolução
+  const anulada = (r: any) => /^cancel/.test(String(r.status || "")) && !!(r.cancelamentoDestino && r.cancelamentoDestino.semMovimento);
   for (const v of base.vendas) {
-    if (!v) continue;
+    if (!v || anulada(v)) continue;
     if (v.tipo === "recargaCredito") continue;   // v29: recarga de crédito não é venda — conta quando o crédito for usado
     if (v.tipo === "recebimentoFiado") {
       const ref = v.refFiado && v.refFiado.debitoId ? origemPorDebito[v.refFiado.debitoId] : null;
@@ -238,7 +240,7 @@ function calcularAutoCompleto(mes: string, base: any) {
     }
   }
   for (const o of base.ordens) {
-    if (!o || o.status === "rascunho") continue;
+    if (!o || o.status === "rascunho" || anulada(o)) continue;
     const cancelada = /^cancel|^abandon/.test(String(o.status || ""));   // 22/11: via ABANDONADA sai da venda no mês da baixa
     const naVolta = o.momentoPagamento === "na_volta";
     const dataEntrega = o.status === "entregue" ? dataLocal(o.recebidoEm) : "";

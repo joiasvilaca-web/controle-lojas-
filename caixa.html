@@ -729,6 +729,32 @@ function mensagemConfiavel(ev){
       if(j && j.error) showToast('Nota registrada, mas o termo do ouro não foi atualizado: ' + j.error);
     }catch(e){ showToast('Nota registrada, mas não consegui atualizar o termo do ouro.'); }
   }
+  /* R-402 (28/12): cancelamento com valor no cartão fica pendente até um gerente conferir o estorno na operadora (não trava o fechamento). */
+  function estornosPendentes(lojaId){
+    const pend = x=>{ const e = x.cancelamentoDestino && x.cancelamentoDestino.estornoCartao; return !!(e && e.pendente) && CaixaCalc.ehCanc(x) && (!lojaId || x.lojaId===lojaId); };
+    return vendas.filter(pend).map(reg=>({ origem:'Venda', tabela:'vendas_pdv', reg })).concat(caixaOrdens.filter(pend).map(reg=>({ origem:'Pedido', tabela:'ordens_servico', reg })));
+  }
+  async function conferirEstorno(x){
+    const r = x.reg, valor = r.cancelamentoDestino.estornoCartao.valor;
+    const resumo = 'Estorno de '+fmtMoeda(valor)+' da via '+viaDe(r)+' conferido na operadora';
+    let por = currentUser.nome;
+    if(currentUser.nivel==='diretoria' || currentUser.nivel==='gerente'){ if(!confirm('Você já viu na operadora do cartão o estorno de '+fmtMoeda(valor)+' da via '+viaDe(r)+'?')) return false; }
+    else {
+      if(!window.Autorizacao){ showToast('Recarregue a página (Ctrl+F5).'); return false; }
+      const a = await Autorizacao.pedir({ sessao: __gatewaySenha, acao:'conferir_estorno_cartao', modulo:'Caixa', registroId: r.id, resumo });
+      if(!a) return false; por = a.nome;
+    }
+    /* relê a via: a tela pode estar aberta há tempo e não pode gravar por cima */
+    const g = await gatewayCall({ op:'selectOne', table:x.tabela, params:{ column:'id', value:r.id } });
+    const atual = g && !g.error && g.data && g.data.payload, d = atual && atual.cancelamentoDestino;
+    if(!d || !d.estornoCartao){ showToast('Não consegui abrir a via agora. Atualize os dados e tente de novo.'); return false; }
+    if(d.estornoCartao.pendente){
+      atual.cancelamentoDestino = { ...d, estornoCartao: { ...d.estornoCartao, pendente:false, conferidoPor:por, conferidoEm:new Date().toISOString() } };
+      const res = await gatewayCall({ op:'upsert', table:x.tabela, params:{ row:{ id:r.id, payload:atual, updated_at:new Date().toISOString() } } });
+      if(res && res.error){ showToast('Não foi possível salvar: ' + res.error); return false; }
+    }
+    Object.assign(r, atual); showToast('Estorno conferido.'); return true;
+  }
   /* Nota de ENTRADA do ouro (04/11): na via o número é opcional, mas o fechamento do caixa exige. */
   function abrirNotaEntrada(x, aoSalvar){
     const r = x.reg;
@@ -935,7 +961,8 @@ function mensagemConfiavel(ev){
       ...vendas.filter(v=> v.status==='cancelada' && (!lojaId || v.lojaId===lojaId) && noPeriodoC(v.canceladoEm)).map(v=>({ origem:'Venda', via:v.codigoVia||'', reg:v })),
       ...caixaOrdens.filter(o=> o.status==='cancelado' && (!lojaId || o.lojaId===lojaId) && noPeriodoC(o.canceladoEm)).map(o=>({ origem:'O.S.', via:o.codigoVia||o.via||'', reg:o }))
     ];
-    const destinoC = r=>{ const t = r.cancelamentoDestino && r.cancelamentoDestino.tipo; const v = Number(r.cancelamentoDestino && r.cancelamentoDestino.valor)||0; if(!v) return 'sem valor recebido'; return t==='duplicidade' ? 'lançamento em duplicidade: '+fmtMoeda(v)+' nunca recebidos (sem crédito, sem devolução)' : t==='credito' ? fmtMoeda(v)+' viraram crédito do cliente' : t==='estorno_cartao' ? fmtMoeda(v)+' estornados no cartão (sem crédito)' : t==='pix' ? fmtMoeda(v)+' devolvidos por Pix' : fmtMoeda(v)+' devolvidos em dinheiro'; };
+    const destinoC = r=>{ const t = r.cancelamentoDestino && r.cancelamentoDestino.tipo; const v = Number(r.cancelamentoDestino && r.cancelamentoDestino.valor)||0; if(!v) return 'sem valor recebido'; const dc = r.cancelamentoDestino; if(t==='nao_valeu' || (t==='duplicidade' && dc.partes)) return (t==='duplicidade' ? 'lançamento em duplicidade: ' : 'a venda não valeu: ')+fmtMoeda(v)+' sem crédito'+(dc.semMovimento ? ', fora do caixa' : ', saída neste dia'); if(t==='devolvido') return 'devolvido, sem crédito: '+(dc.partes||[]).map(p=> fmtMoeda(p.valor)+' '+comoDevolvido(p)).join(' + '); return t==='duplicidade' ? 'lançamento em duplicidade: '+fmtMoeda(v)+' nunca recebidos (sem crédito, sem devolução)' : t==='credito' ? fmtMoeda(v)+' viraram crédito do cliente' : t==='estorno_cartao' ? fmtMoeda(v)+' estornados no cartão (sem crédito)' : t==='pix' ? fmtMoeda(v)+' devolvidos por Pix' : fmtMoeda(v)+' devolvidos em dinheiro'; };
+    const estornos = estornosPendentes(lojaId);
     const linha = (x,motivo,i,grupo)=>`<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;">
       <div><b>${escapeHtml(x.origem)} ${escapeHtml(viaDe(x.reg))}</b> · ${fmtDate(x.reg.data)} · ${escapeHtml(nomeLojaCaixa(x.reg.lojaId)||'')}<div class="muted" style="font-size:12.5px;">${escapeHtml(x.reg.cliente||'')} · ${fmtMoeda(x.reg.valorTotal)}${motivo?' · '+motivo:''}</div></div>
       <button class="btn btn-ghost btn-sm" data-fc="${grupo}:${i}" type="button">${grupo==='e'?'Nota emitida':'Informar nº'}</button></div>`;
@@ -954,6 +981,7 @@ function mensagemConfiavel(ev){
       ${faltaLiberar.length ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--wait-soft);"><div style="font-weight:700;color:var(--wait);margin-bottom:4px;">Aguardando liberação da Fábrica — ${faltaLiberar.length} via(s) com data pedida pendente</div>${faltaLiberar.map(x=>`<div style="padding:6px 0;border-bottom:1px solid var(--line);"><b>${escapeHtml(x.origem)} ${escapeHtml(viaDe(x.reg))}</b> · ${escapeHtml(x.reg.cliente||'')}<div class="muted" style="font-size:12.5px;">pediu ${fmtDate(x.reg.autorizacao.dataSolicitada)}; por enquanto vale ${fmtDate(x.reg.data)}. Libera quando a Fábrica responder ou o código for digitado na via.</div></div>`).join('')}</div>` : ''}
       ${faltaNum.length ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--wait-soft);"><div style="font-weight:700;color:var(--wait);margin-bottom:4px;">Falta o número da nota — ${faltaNum.length} marcado(s) com nota</div>${faltaNum.map((x,i)=>linha(x,'marcado com nota, sem número',i,'n')).join('')}</div>` : ''}
       ${faltaEntrada.length ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--danger-soft);"><div style="font-weight:700;color:var(--danger);margin-bottom:4px;">Falta o número da nota de ENTRADA (ouro) — ${faltaEntrada.length} via(s)</div>${faltaEntrada.map((x,i)=>linha(x,'pagou em ouro, sem número da nota de entrada',i,'o')).join('')}</div>` : ''}
+      ${estornos.length ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--wait-soft);"><div style="font-weight:700;color:var(--wait);margin-bottom:4px;">Estorno no cartão a conferir na operadora — ${estornos.length} via(s) <span style="font-weight:500;">(não impede fechar)</span></div>${estornos.map((x,i)=>`<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;"><div><b>${escapeHtml(x.origem)} ${escapeHtml(viaDe(x.reg))}</b> · ${fmtMoeda(x.reg.cancelamentoDestino.estornoCartao.valor)}<div class="muted" style="font-size:12.5px;">${escapeHtml(x.reg.cliente||'')} · cancelada em ${fmtDate(dataDeTimestamp(x.reg.canceladoEm))} · ${escapeHtml(nomeLojaCaixa(x.reg.lojaId)||'')}</div></div><button class="btn btn-ghost btn-sm" data-estorno="${i}" type="button">Já conferi</button></div>`).join('')}</div>` : ''}
       ${cancelados.length ? `<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);"><div style="font-weight:700;margin-bottom:4px;">Cancelamentos do período — ${cancelados.length} via(s) <span class="muted" style="font-weight:500;">(informativo)</span></div>${cancelados.map(c=>`<div style="padding:6px 0;border-bottom:1px solid var(--line);"><b>${escapeHtml(c.origem)} ${escapeHtml(c.via)}</b> · ${escapeHtml(c.reg.cliente||'')} · ${fmtMoeda(c.reg.valorTotal)}<div class="muted" style="font-size:12.5px;">${escapeHtml(destinoC(c.reg))} · por ${escapeHtml(c.reg.canceladoPor||'—')}${c.reg.motivoCancelamento?' · '+escapeHtml(c.reg.motivoCancelamento):''}</div></div>`).join('')}</div>` : ''}
       <div class="modal-actions">
         <button class="btn btn-ghost" id="fc_fechar" type="button" data-fechar>Voltar</button>
@@ -967,6 +995,7 @@ function mensagemConfiavel(ev){
     document.getElementById('fc_imprimir').addEventListener('click', ()=> imprimirRelatorioCaixa(de, ate, lojaId, 'conferencia'));
     { const bf = document.getElementById('fc_imprimir_fech'); if(bf) bf.addEventListener('click', ()=> imprimirRelatorioCaixa(de, ate, lojaId, 'fechamento')); }
     document.querySelectorAll('[data-fc]').forEach(b=> b.addEventListener('click', ()=>{ const [g,i]=b.dataset.fc.split(':'); const x=(g==='e'?emitir:g==='o'?faltaEntrada:faltaNum)[+i]; (g==='o'?abrirNotaEntrada:abrirNotaEmitida)(x, ()=> abrirFecharCaixa(de, ate, lojaId)); }));
+    document.querySelectorAll('[data-estorno]').forEach(b=> b.addEventListener('click', async ()=>{ b.disabled = true; if(await conferirEstorno(estornos[+b.dataset.estorno])) abrirFecharCaixa(de, ate, lojaId); else b.disabled = false; }));
     const bc = document.getElementById('fc_confirmar');
     if(bc) bc.addEventListener('click', async ()=>{
       bc.disabled = true;
@@ -1026,8 +1055,13 @@ function mensagemConfiavel(ev){
       else if(j && j.error) showToast('Resumo não enviado: ' + j.error);
     }catch(e){ showToast('Resumo não enviado ao WhatsApp (sem conexão).'); }
   }
+  /* R-402: para onde foi cada parte do valor devolvido */
+  function comoDevolvido(p){ return p.como==='dinheiro' ? 'em dinheiro' : p.como==='pix' ? 'por Pix' : 'em '+(p.nome||'—'); }
   function destinoCancelHtml(d){
     if(!d) return '';
+    const cart = d.estornoCartao ? (d.estornoCartao.pendente ? ' · cartão a conferir na operadora' : ' · cartão conferido por '+(d.estornoCartao.conferidoPor||'—')) : '';
+    if(d.tipo==='nao_valeu' || d.tipo==='duplicidade') return `<span class="sub">${escapeHtml((d.tipo==='duplicidade' ? 'Lançada duas vezes' : 'A venda não valeu')+' (sem crédito'+(d.semMovimento ? ', fora do caixa' : '')+')'+cart)}</span>`;
+    if(d.tipo==='devolvido') return `<span class="sub">${escapeHtml('Devolvido '+(d.partes||[]).map(p=> fmtMoeda(p.valor)+' '+comoDevolvido(p)).join(' + ')+cart)}</span>`;
     const t = d.tipo==='credito' ? 'Virou crédito do cliente' : d.tipo==='estorno_cartao' ? 'Estornado no cartão (sem crédito)' : d.tipo==='pix' ? 'Devolvido por Pix (conta da loja)' : 'Devolvido em dinheiro (caixa)';
     return `<span class="sub">${t}</span>`;
   }
@@ -1038,7 +1072,7 @@ function mensagemConfiavel(ev){
     let contasPagasBase = caixaGastos.filter(g=> g.pago && dentroPeriodo(g.dataPagamento));
     /* Caixa do dia = dinheiro que ENTROU no dia: cada pagamento conta na data em que foi recebido
        (pagamento incluído depois numa via "pagar depois" entra no caixa do dia em que foi lançado). */
-    const recebidoNoPeriodo = v=> (v.pagamentos||[]).reduce((acc,p)=> acc + ((!p || (FORMAS_NAO_DINHEIRO.includes(p.formaId) && !CaixaCalc.creditoOuroUsado(p))) ? 0 : (dentroPeriodo(String(p.data || (caixaOrdens.includes(v) ? dataLancamentoVia(v) : v.data) || '').slice(0,10)) ? (p.formaId==='__credito' ? CaixaCalc.creditoOuroUsado(p) : CaixaCalc.valorEntrada(p)) : 0)), 0);   // 12/11: crédito de sobra de ouro entra no dia do uso · 06/11: mesma regra do caixa-calc.js (pedido sem data no pagamento = dia do lançamento; valor "1.234,50" lido certo)
+    const recebidoNoPeriodo = v=> CaixaCalc.anulada(v) ? 0 : (v.pagamentos||[]).reduce((acc,p)=> acc + ((!p || (FORMAS_NAO_DINHEIRO.includes(p.formaId) && !CaixaCalc.creditoOuroUsado(p))) ? 0 : (dentroPeriodo(String(p.data || (caixaOrdens.includes(v) ? dataLancamentoVia(v) : v.data) || '').slice(0,10)) ? (p.formaId==='__credito' ? CaixaCalc.creditoOuroUsado(p) : CaixaCalc.valorEntrada(p)) : 0)), 0);   // 12/11: crédito de sobra de ouro entra no dia do uso · 06/11: mesma regra do caixa-calc.js (pedido sem data no pagamento = dia do lançamento; valor "1.234,50" lido certo)
     /* 05/11: no Pedido o campo "data" é a data de ENTREGA; a data do pedido é criadoEm. "Pago depois" = pagamento feito depois do dia em que a via foi lançada. */
     const dataLancamento = r=> (r && r.criadoEm) ? (dataDeTimestamp(Number(r.criadoEm)||r.criadoEm) || r.data) : r.data;
     let vendasRecBase = vendas.filter(v=> recebidoNoPeriodo(v) > 0);
