@@ -14,6 +14,8 @@
 // v29 (30/11, Felipe — REGRAS.md R-049): CRÉDITO DO CLIENTE conta como venda quando é USADO (qualquer crédito, não só o de ouro);
 //   cancelamento e devolução/troca que viram crédito DESCONTAM no dia (pelo valor recebido); recarga de crédito não conta (conta no uso).
 // v30 (30/11): vendas e pedidos lidos em páginas de 1000 (passou de 1000 vendas e as do dia sumiam dos lançamentos).
+// v31 (02/12, Felipe — R-151): a folha passa a gravar TIRZA, MEIRIELI, WLADISLAN (mesma conta do SILVANO) e CAROLINA (fixo, como a AMANDA); antes eram descartadas ao salvar.
+// v32 (28/12, Felipe — R-399): op "historicoLojas" (só diretoria/gerente, só leitura): total de cada loja nos meses ANTES do automático (dados do sistema anterior), para o Dashboard somar no Mês e no Ano.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -27,10 +29,10 @@ const NIVEIS_LISTA = ["vendedora", "gerente", "diretoria"];
 let VENDEDORAS: string[] = [...VENDEDORAS_FIXAS];
 const FATOR_LOJAS = ["MARECHAL", "JOAO BERALDO", "JARDIM NORTE"];
 const CATEGORIAS = ["ALIANCA", "FABRICACAO", "SERVICO", "REPRES_OURO", "REPRES_PRATA", "RELOGIO"];
-const FOLHA_NOMES = ["PATRICIA", "GISLAYNE", "CRISTINA", "MARIANA", "PAMELA", "CAMILA", "EDILENE", "FLAVIA", "TANIA", "LARISSA", "SILVANO", "AMANDA", "SAYMON", "KAUA"];
+const FOLHA_NOMES = ["PATRICIA", "GISLAYNE", "CRISTINA", "MARIANA", "PAMELA", "TIRZA", "CAMILA", "EDILENE", "FLAVIA", "TANIA", "MEIRIELI", "LARISSA", "SILVANO", "WLADISLAN", "AMANDA", "CAROLINA", "SAYMON", "KAUA"];
 const FOLHA_GERENTES = ["CAMILA", "LARISSA"];
-const FOLHA_FIXOS = ["AMANDA", "SAYMON", "KAUA"];
-const FOLHA_CATEG = ["SILVANO"];
+const FOLHA_FIXOS = ["AMANDA", "CAROLINA", "SAYMON", "KAUA"];
+const FOLHA_CATEG = ["SILVANO", "WLADISLAN"];
 const CATS_FOLHA = ["ALIANCA", "FABRICACAO", "SERVICO"];
 const FOLHA_MAN = ["salario", "vr", "diaEx", "comissao", "dsr", "assid", "hextra", "premio", "vt", "dental", "inss", "irrf", "descVT"];
 const FOLHA_PARAMS = ["minimo", "salario", "vr", "diaExtraJN", "pctComissao", "pctAssid", "pctHextra", "passagem", "passagensDia", "dental", "valeAdiant", "pctDescVT", "depIR"];
@@ -385,6 +387,13 @@ Deno.serve(async (req: Request) => {
           })()
         : linhas;
       return json({ ok: true, data: saida, vendedoras: soPropria ? [minha] : VENDEDORAS, inativos: soPropria ? [] : inativos });
+    }
+    if (b.op === "historicoLojas") {   // v32
+      if (!gestor) return json({ error: "sem permissão" }, 403);
+      const { data, error } = await admin.from("lancamentos_mensais").select("mes, chave, dados").eq("tipo", "loja").lt("mes", AUTO_DESDE).order("mes").limit(1000);
+      if (error) throw error;
+      const idDe = Object.fromEntries(Object.entries(LOJA_ID_PARA_MODULO).map(([id, k]) => [k, id]));
+      return json({ ok: true, ate: AUTO_DESDE, data: (data || []).filter((x: any) => idDe[x.chave]).map((x: any) => ({ mes: x.mes, lojaId: idDe[x.chave], bruto: num(x.dados?.bruto), devolucao: num(x.dados?.devolucao) })) });
     }
     const mes = String(b.mes || "");
     if (!/^\d{4}-\d{2}$/.test(mes)) return json({ error: "mês inválido" }, 400);

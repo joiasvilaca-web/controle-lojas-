@@ -840,3 +840,7 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ## 28/12/2026 — Reforma Joias sem pós-venda automático (R-398)
 - `acompanhamento-auto` v35: `semPosVendaAuto(lojaId)` tira a `loja_rj` do pós-venda de venda e de pedido. Motivo: mensagens acumuladas com o chip sem enviar desde 24/11; sairiam todas quando ele voltasse.
+
+## 28/12/2026 — Dashboard: Mês e Ano com os meses do sistema anterior (R-399)
+- `dashboard.html` (`buscarHistLojas`, `histDoPeriodo`) e `lancamentos-api` v32 (op `historicoLojas`).
+- `lancamentos-api.ts` do repositório estava atrás da produção (faltava a v31, R-151: folha com TIRZA, MEIRIELI, WLADISLAN e CAROLINA); sincronizado antes da mudança.
