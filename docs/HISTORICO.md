@@ -837,3 +837,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ## 28/12/2026 — Pedido sem "Ações de acompanhamento" (R-397)
 - `painel-ordens.html`: seção fora da tela para todos; fila automática sem mudança.
+
+## 28/12/2026 — Reforma Joias sem pós-venda automático (R-398)
+- `acompanhamento-auto` v35: `semPosVendaAuto(lojaId)` tira a `loja_rj` do pós-venda de venda e de pedido. Motivo: mensagens acumuladas com o chip sem enviar desde 24/11; sairiam todas quando ele voltasse.

@@ -1,3 +1,4 @@
+// acompanhamento-auto v35 (28/12/2026, R-398, Felipe): Reforma Joias (loja_rj) sem pós-venda automático (venda e pedido). O aviso de pronto, os prazos e os orçamentos dela continuam; as outras lojas não mudam.
 // acompanhamento-auto v34 (15/12/2026, R-346): o número oficial do WhatsApp da Vilaça (32 98830-7617) nunca recebe aviso automático (vias internas da loja, ex.: MC165P/MC249S).
 // acompanhamento-auto v30 (22/11/2026, Felipe): pós-venda do PEDIDO sai sozinho no dia em que fica ENTREGUE (antes: 7 dias depois) — modelo pos_venda_garantia (Utilidade) com o botão do Google da loja. Venda continua com o pós-venda depois de N dias.
 // acompanhamento-auto v29 (22/11/2026, Felipe: "os avisos devem estar no cartão, não vamos mudar a msg do WhatsApp"): os avisos de prazo (lembrete e final) saem com a MESMA mensagem aprovada do pedido pronto (pedido_pronto_acompanhamento) e o link; prazo, desmanche e crédito aparecem só no cartão (acompanhar.html / get-order-status). Sem modelos novos na Meta.
@@ -41,6 +42,7 @@ async function instanciaDisparo(): Promise<string> {
 }
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const semAcento = (s: string) => String(s || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+const semPosVendaAuto = (lojaId: unknown) => String(lojaId || "") === "loja_rj";   // v35 (R-398)
 const fone8 = (t: string) => String(t || "").replace(/\D/g, "").slice(-8);
 const bonito = (t: string) => String(t || "").trim().toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase());
 function celular(t: string): string | null {
@@ -459,6 +461,7 @@ Deno.serve(async (req: Request) => {
           const v = r.payload || {};
           if (v.posVendaEnviadoEm || v.status === "cancelada" || v.status === "cancelado" || v.rascunho || !v.data) continue;
           if (Number(v.criadoEm || 0) < desdeMs) continue;
+          if (semPosVendaAuto(v.lojaId)) continue;   // v35
           // v26: venda que a loja ENVIA depois (Reforma Joias e Ecommerce: a peça vai pelos Correios/oficina) só ganha pós-venda depois de dar tempo de chegar
           //      (pv.diasEnvio, padrão 25 dias) — antes o cliente recebia "a peça vestiu bem?" ainda esperando a peça.
           const remota = ["loja_rj", "loja_ec"].includes(String(v.lojaId || ""));
@@ -486,7 +489,7 @@ Deno.serve(async (req: Request) => {
           if (o.status === "pronto" && (po.prontoAuto === true || prontoSaldo) && Number(o.statusEm || 0) >= desdeMs && !(o.msgEnviadas && o.msgEnviadas.pronto) && !jaLog("os_pronto")) {
             cand.push({ tipo: "os_pronto", tabela: "ordens_servico", id: r.id, reg: o, passo: 0, tel: celular(o.telefone), pulados: 0, statusDestino: "", nomeAcao: "aviso de pronto", agenda: o.autoAgenda || null,
               texto: preencherOS((po.mensagemPronto && po.mensagemPronto.trim()) || (cfg.mensagens && cfg.mensagens.pronto) || MSG_OS_PRONTO, cfg, o) });
-          } else if (o.status === "entregue" && Number(o.recebidoEm || 0) >= desdeMs && !o.posVendaEnviadoEm && (Number(o.recebidoEm) >= POSVENDA_NA_ENTREGA_DESDE || diasEntre(diaDe(Number(o.recebidoEm)), agora.dia) >= diasPV)) {   // v30: pós-venda do PEDIDO sai no dia da ENTREGA (garantia + botão do Google; Utilidade)
+          } else if (o.status === "entregue" && !semPosVendaAuto(o.lojaId) && Number(o.recebidoEm || 0) >= desdeMs && !o.posVendaEnviadoEm && (Number(o.recebidoEm) >= POSVENDA_NA_ENTREGA_DESDE || diasEntre(diaDe(Number(o.recebidoEm)), agora.dia) >= diasPV)) {   // v30: pós-venda do PEDIDO sai no dia da ENTREGA (garantia + botão do Google; Utilidade)
             cand.push({ tipo: "os_posvenda", tabela: "ordens_servico", id: r.id, reg: o, passo: 0, tel: celular(o.telefone), pulados: 0, statusDestino: "", nomeAcao: "pós-venda", agenda: o.autoAgenda || null,
               texto: preencherOS((po.mensagemPosVenda && po.mensagemPosVenda.trim()) || MSG_OS_POSVENDA, cfg, o) });
           }
