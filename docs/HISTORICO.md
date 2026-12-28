@@ -844,3 +844,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 ## 28/12/2026 — Dashboard: Mês e Ano com os meses do sistema anterior (R-399)
 - `dashboard.html` (`buscarHistLojas`, `histDoPeriodo`) e `lancamentos-api` v32 (op `historicoLojas`).
 - `lancamentos-api.ts` do repositório estava atrás da produção (faltava a v31, R-151: folha com TIRZA, MEIRIELI, WLADISLAN e CAROLINA); sincronizado antes da mudança.
+
+## 28/12/2026 — Dashboard: Visão geral em primeiro (R-400)
+- `dashboard.html`: só a ordem dos blocos da diretoria mudou; nada foi retirado. O teste 81 passou a exigir a ordem nova.

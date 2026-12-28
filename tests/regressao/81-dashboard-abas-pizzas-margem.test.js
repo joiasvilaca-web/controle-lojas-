@@ -15,7 +15,7 @@ module.exports = { casos: [
   { nome: 'R-066: Análises, Formas de pagamento e Custo e margem viraram parte da Visão geral/Gráficos', bug: 'abas demais', rodar: async ({ t, ler }) => {
     const d = ler('dashboard.html');
     t.ok(!/id="secFormasPag"|id="secMargem"|painel-analises/.test(d), 'painéis antigos fora');
-    t.ok(/<div class="section" id="secVisaoGeral"><\/div>\s*<div class="section" id="secInteligencia"><\/div>/.test(d), 'metas, produtos, ranking, orçamentos e dados incompletos dentro da Visão geral');
+    t.ok(/id="painel-geral" role="tabpanel">\s*(<!--[^>]*-->\s*)?<div class="section" id="secVisaoGeral"><\/div>\s*<div id="secContasHoje"><\/div>\s*<div id="secAlertasRH"><\/div>\s*<div class="section" id="secServOnline"><\/div>\s*<div class="section" id="secPromoDash"><\/div>\s*<div class="section" id="secInteligencia"><\/div>/.test(d), 'metas, produtos, ranking, orçamentos e dados incompletos dentro da Visão geral');
     t.ok(/Total, aprovados, recusados, em aberto e taxa de conversão/.test(d), 'orçamentos enxutos');
     t.ok(/class="vg-grid iguais"/.test(d), 'Gráficos alinhados em grade igual');
   } },
