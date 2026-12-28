@@ -828,3 +828,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ## 27/12/2026 — Aviso de orçamento novo no grupo (R-394)
 - `reforma-api`: `publicCriar` avisa o grupo (config `avisoGrupo`, nasce desligado) e op `listarGrupos`. `index.html` abre `/gestao?orc=ID`. `reforma-admin.html`: cartão de configuração e botão Conversar no SM Bot. Ao publicar, publicar também a função `reforma-api`.
+
+## 28/12/2026 — Webcam no computador (R-395)
+- `camera-pc.js`, carregado em `painel-ordens.html`: no computador, "Tirar foto" abre a webcam e entrega a foto ao mesmo campo. Outras telas com "Tirar foto" continuam abrindo os arquivos.
