@@ -1,14 +1,14 @@
 /* 29/11 — decisões do Felipe (REGRAS.md R-020 e R-060; R-384 em 18/12 mudou o preço):
- * 1) Fiado segue o preço À VISTA (R-384; antes, cartão). Só a Venda oferece Fiado; Pedido/Orçamento não podem passar a oferecer Fiado sem a regra do cartão.
+ * 1) Fiado segue o preço À VISTA (R-384; antes, cartão). Venda e Pedido (R-403, 28/12) oferecem Fiado; Orçamento não.
  * 2) Pedido: salvar = APROVADO = dispara o WhatsApp; RASCUNHO não dispara. */
 module.exports = { casos: [
-  { nome: 'Fiado = preço À VISTA (R-384 mudou a R-020); Pedido/Orçamento não oferecem Fiado como forma', bug: 'Fiado cobrava o preço do cartão depois da R-384', rodar: async ({ t, ler }) => {
+  { nome: 'Fiado = preço À VISTA (R-384 mudou a R-020); Pedido oferece (R-403) e Orçamento não', bug: 'Fiado cobrava o preço do cartão depois da R-384', rodar: async ({ t, ler }) => {
     const v = ler('vendas.html');
     t.ok(/CondPag\.fiadoPrazo = false/.test(v) && !/CondPag\.fiadoPrazo = true/.test(v), 'Venda: Fiado no preço à vista (R-384, 18/12)');
-    ['painel-ordens.html', 'orcamentos.html'].forEach(f => {
-      const s = ler(f);
-      t.ok(!/<option value="__fiado"/.test(s), f + ': não oferece Fiado como forma de pagamento (o Pedido só pendura o saldo, com autorização)');
-    });
+    t.ok(!/<option value="__fiado"/.test(ler('orcamentos.html')), 'Orçamento: não oferece Fiado como forma de pagamento');
+    const po = ler('painel-ordens.html');   // R-403 (28/12, Felipe) mudou a R-020: o Pedido oferece FIADO, à vista e só entrega pago ou pendurado com autorização
+    t.ok(/<option value="__fiado"/.test(po) && !/CondPag\.fiadoPrazo = true/.test(po), 'Pedido: oferece Fiado, no preço à vista');
+    t.ok(/if\(await bloqueioSaldoEntrega\(ord\)\)\{ desfazer\(\); return; \}/.test(po), 'Pedido com fiado continua travado na entrega');
   } },
   { nome: 'Pedido: salvar dispara (APROVADO); rascunho não dispara', bug: '—', rodar: async ({ t, ler }) => {
     const s = ler('painel-ordens.html');

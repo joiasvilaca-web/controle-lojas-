@@ -854,3 +854,7 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ### 28/12 — R-402: cancelamento da via inteira mostra para onde vai o dinheiro
 - `cancelamento-regras.js` (`partesDaVia`, `podeAnular`, `planoCancelamento`, `destinoHtml`, `ligarDestino`, `gravarDestino`), usado igual por `vendas.html` e `painel-ordens.html`. `CaixaCalc.anulada` tira do caixa a via que não valeu; `lancamentos-api.ts` e `dp.html` fazem o mesmo na comissão. `caixa.html`: lista "Estorno no cartão a conferir na operadora". Publicar `lancamentos-api` antes da tela.
+
+### 28/12 — R-403: FIADO na forma de pagamento do Pedido
+- Caso RJ131P: R$ 9.711,00 lançado em DÉBITO (cartão) por engano; corrigido em produção para fiado, com o débito no cadastro (backups `bkp_20261228_rj131p_pedido` e `bkp_20261228_rj131p_cliente`).
+- `painel-ordens.html`: opção FIADO e débito do cliente acertado também na edição.

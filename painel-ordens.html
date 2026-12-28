@@ -3303,7 +3303,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
   }
 
   function nomeFormaPag(id){
-    if(id==='__cashback') return 'Cashback'; if(id==='__credito') return 'Crédito cliente'; if(id==='__fiado') return 'Saldo a pagar depois'; if(id==='__sem_custo') return 'Sem custo';
+    if(id==='__cashback') return 'Cashback'; if(id==='__credito') return 'Crédito cliente'; if(id==='__fiado') return 'Fiado (saldo a pagar depois)'; if(id==='__sem_custo') return 'Sem custo';
     const f=(config.paymentTypes||[]).find(x=>x.id===id); return f ? f.nome : '—';
   }
   function totalPag(){ return Number(holder.valorTotal)||calcTotalItens(); }
@@ -3334,6 +3334,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
     const ba = container.querySelector('#btnAddPagamento'); if(ba) ba.style.display = podeNovo ? '' : 'none';
     wrap.querySelectorAll('[data-pagform]').forEach(sel=>{
       sel.addEventListener('change', ()=>{ const pg = holder.pagamentos[Number(sel.dataset.pagform)]; const eraCartao = CondPag.ehCartao(pg.formaId, config, pg); pg.formaId = sel.value; if(!formaEhPix(pg.formaId)) delete pg.pessoa;
+        if(pg.formaId==='__fiado'){ pg.saldoDepois = true; delete pg._auto; { const _f = CondPag.r2(totalPag() - somaConf()); if(_f>0.009) pg.valor = _f; } } else { delete pg.saldoDepois; delete pg.pendurado; }   // R-403: fiado já vem com o que falta
         // Cartão: sempre 20% acima do à vista (até 12x sem acréscimo) — já sugere o valor da maquininha
         const ehCart = CondPag.ehCartao(pg.formaId, config, pg);
         if(ehCart !== eraCartao){ const falta = Math.max(0, totalPag() - somaConf()); if(falta>0.009){ pg.valor = ehCart ? CondPag.parcelado(falta) : CondPag.r2(falta); pg._auto = true; } if(ehCart && !pg.parcelas) pg.parcelas = 1; }
@@ -3426,8 +3427,8 @@ function mountPagamentos(container, holder, getLojaVendaId){
       hint.innerHTML = `<div class="aviso-linha excede">${ico('alerta')}<span>Os pagamentos passam do total em ${fmtMoeda(Math.abs(saldo))}. Só o ouro, pagando sozinho, pode passar do total; com outra forma junto o total tem que fechar exato (o cartão cobre só o que falta).</span></div>`;
     } else {
       const fi = holder.pagamentos.filter(p=>p.formaId==='__fiado' && p._modo!=='editar').reduce((a,p)=>a+(Number(p.valor)||0),0);
-      hint.innerHTML = (fi>0.009 && !holder.permitirPagarDepois)
-        ? `<div class="aviso-linha completo">${ico('check')}<span>Saldo de ${fmtMoeda(fi)} fica para pagar depois — vai para o cadastro do cliente e o pedido só é entregue depois de pagar.</span></div>`
+      hint.innerHTML = (fi>0.009)
+        ? `<div class="aviso-linha completo">${ico('check')}<span>Saldo de ${fmtMoeda(fi)} fica para pagar depois — entra como débito no cadastro do cliente (Fiado) e não conta no caixa. Entrega: só depois de pagar ou com autorização da gerência/diretoria.</span></div>`
         : `<div class="aviso-linha completo">${ico('check')}<span>Pagamento completo — ${fmtMoeda(total + (temSemCusto ? 0 : acrescPag()))}</span></div>`;
     }
   }
@@ -3509,7 +3510,7 @@ function mountPagamentosEdicao(container, holder){
   }
 
   function nomeFormaPag(id){
-    if(id==='__cashback') return 'Cashback'; if(id==='__credito') return 'Crédito cliente'; if(id==='__fiado') return 'Saldo a pagar depois'; if(id==='__sem_custo') return 'Sem custo';
+    if(id==='__cashback') return 'Cashback'; if(id==='__credito') return 'Crédito cliente'; if(id==='__fiado') return 'Fiado (saldo a pagar depois)'; if(id==='__sem_custo') return 'Sem custo';
     const f=(config.paymentTypes||[]).find(x=>x.id===id); return f ? f.nome : '—';
   }
   function totalPag(){ return Number(holder.valorTotal)||0; }
@@ -3540,6 +3541,7 @@ function mountPagamentosEdicao(container, holder){
     const ba = container.querySelector('#btnAddPagamento'); if(ba) ba.style.display = podeNovo ? '' : 'none';
     wrap.querySelectorAll('[data-pagform]').forEach(sel=>{
       sel.addEventListener('change', ()=>{ const pg = holder.pagamentos[Number(sel.dataset.pagform)]; const eraCartao = CondPag.ehCartao(pg.formaId, config, pg); pg.formaId = sel.value; if(!formaEhPix(pg.formaId)) delete pg.pessoa;
+        if(pg.formaId==='__fiado'){ pg.saldoDepois = true; delete pg._auto; { const _f = CondPag.r2(totalPag() - somaConf()); if(_f>0.009) pg.valor = _f; } } else { delete pg.saldoDepois; delete pg.pendurado; }   // R-403: fiado já vem com o que falta
         // Cartão: sempre 20% acima do à vista (até 12x sem acréscimo) — já sugere o valor da maquininha
         const ehCart = CondPag.ehCartao(pg.formaId, config, pg);
         if(ehCart !== eraCartao){ const falta = Math.max(0, totalPag() - somaConf()); if(falta>0.009){ pg.valor = ehCart ? CondPag.parcelado(falta) : CondPag.r2(falta); pg._auto = true; } if(ehCart && !pg.parcelas) pg.parcelas = 1; }
@@ -3610,7 +3612,8 @@ function mountPagamentosEdicao(container, holder){
 function opcoesFormaPagamentoHtml(formaIdAtual, permitirCredito){
   const formas = (config.paymentTypes||[]);
   let html = formas.map(pt=>`<option value="${pt.id}" ${formaIdAtual===pt.id?'selected':''}>${escapeHtml(pt.nome)}</option>`).join('');
-  const legado = { '__credito':'CRÉDITO CLIENTE', '__fiado':'Saldo a pagar depois', '__sem_custo':'Sem custo' };
+  html += `<option value="__fiado" ${formaIdAtual==='__fiado'?'selected':''}>FIADO (débito do cliente)</option>`;   // R-403 (28/12, Felipe): DÉBITO é cartão; fiado é dívida no cadastro
+  const legado = { '__credito':'CRÉDITO CLIENTE', '__sem_custo':'Sem custo' };
   if(permitirCredito && window.__credCli.valor>0 && formaIdAtual!=='__credito') html += `<option value="__credito">CRÉDITO CLIENTE (disp. ${fmtMoeda(window.__credCli.valor)})</option>`;
   html += cbOpcaoHtml(formaIdAtual);
   if(legado[formaIdAtual]) html += `<option value="${formaIdAtual}" selected>${legado[formaIdAtual]}</option>`;
@@ -3651,6 +3654,35 @@ async function saldoRealDaOrdem(o){
 function fiadoNoPedidoDe(o){ return (o.pagamentos||[]).filter(p=>p.formaId==='__fiado' && p._modo!=='editar').reduce((a,p)=>a+(Number(p.valor)||0),0); }
 function descobertoDaOrdem(o){ return Math.max(0, valorAReceberDe({ valorTotal:o.valorTotal, pagamentos:(o.pagamentos||[]).filter(p=>p._modo!=='editar') }) - fiadoNoPedidoDe(o)); }
 function penduraCobre(o, pend){ const pv = Number(o && o.fiadoPenduradoValor)||0; return pv > 0.009 && descobertoDaOrdem(o) <= 0.009 && pend <= pv + 0.009; }
+/* ── R-403 (28/12, Felipe): FIADO escolhido (ou mudado) na EDIÇÃO do pedido acerta o débito no cadastro do cliente.
+   preparar: confere antes de gravar (cliente no cadastro; não deixa o fiado menor que o já recebido). aplicar: grava depois da via. */
+async function prepararFiadoEdicao(o, novo){
+  const soma = ps=> CondPag.r2((ps||[]).filter(p=>p && p.formaId==='__fiado' && p._modo!=='editar').reduce((a,p)=>a+(Number(p.valor)||0),0));
+  const vale = st=> st!=='rascunho' && st!=='cancelado';
+  if(!vale(novo.status)) return { ok:true };
+  const antes = vale(o.status) ? soma(o.pagamentos) : 0, agora = soma(novo.pagamentos), dif = CondPag.r2(agora - antes);
+  if(Math.abs(dif) <= 0.009) return { ok:true };
+  if(dif < 0 && Number(o.fiadoPenduradoValor) > 0.009) return { ok:false, erro:'Este fiado foi pendurado com parcelas e cobrança. Receba em Cadastro › Clientes › Fiado, não troque a forma aqui.' };
+  const temDeb = !!o.fiadoDebitoId;
+  const cli = novo.clienteCarregado || await acharClienteDaOrdem(temDeb ? o : novo);
+  if(!cli || !cli.id) return dif > 0 ? { ok:false, erro:'Para lançar FIADO, o cliente precisa estar no cadastro (com telefone).' } : { ok:true };
+  if(!novo.clienteCarregado && window.CreditoGuardas) await CreditoGuardas.atualizarCliente(gatewayCall, cli);
+  const d = temDeb ? (cli.fiadoDebitos||[]).find(x=>x.id===o.fiadoDebitoId) : null;
+  if(!d && dif < 0) return { ok:true };
+  const valor = CondPag.r2(d ? (vale(o.status) ? (Number(d.valor)||0) + dif : agora) : dif);
+  const pago = d ? (Number(d.valorPago)||0) : 0;
+  if(valor < pago - 0.009) return { ok:false, erro:'O cliente já pagou ' + fmtMoeda(pago) + ' deste fiado (Cadastro › Clientes › Fiado). O fiado da via não pode ficar menor que isso.' };
+  return { ok:true, cli, debitoId: o.fiadoDebitoId || ('fd_'+Math.random().toString(36).slice(2)+Date.now().toString(36)), valor: Math.max(0, valor), pago };
+}
+async function aplicarFiadoEdicao(o, pf){
+  if(!pf || !pf.cli) return;
+  const lista = pf.cli.fiadoDebitos = pf.cli.fiadoDebitos || [];
+  const i = lista.findIndex(x=>x.id===pf.debitoId);
+  if(pf.valor <= 0.009 && pf.pago <= 0.009){ if(i>-1) lista.splice(i,1); }
+  else if(i>-1) lista[i].valor = pf.valor;
+  else lista.push({ id:pf.debitoId, origem:'O.S.', numero:viaTxt(o)||'', data:hojeStr(), valor:pf.valor, valorPago:0, loja:nomeLojaOrder(o)||'' });
+  if(!(await salvarUmCliente(pf.cli))) showToast('Pedido salvo, mas o débito do fiado não foi gravado no cadastro do cliente. Avise a diretoria.', 9000);
+}
 async function acharClienteDaOrdem(o){
   const telD = onlyDigits(o.telefone||''), nomeL = (o.cliente||'').trim().toLowerCase();
   let c = clientes.find(x=> telD && onlyDigits(x.telefone||'')===telD) || null;
@@ -7156,6 +7188,8 @@ function openEditModalCompleto(order, opts){
       // ao que era — e o próximo Salvar somava o crédito de novo.
       if(Math.abs(_mov) > 0.009) _credOuroPendente = { cli: _cli, mov: _mov };
     }
+    const _fiadoEd = await prepararFiadoEdicao(order, { cliente, telefone, status, pagamentos: editPagHolder ? editPagHolder.pagamentos : order.pagamentos, clienteCarregado: _credOuroPendente && _credOuroPendente.cli });   // R-403
+    if(!_fiadoEd.ok){ showToast(_fiadoEd.erro, 8000); return; }
     const st = config.serviceTypes.find(s=>s.id===sid);
     if(status !== 'rascunho' && status !== 'cancelado') await garantirCodigoVia(order, loja);   // rascunho que virou pedido de verdade: gera o código da via
     const _snapCb = JSON.parse(JSON.stringify(order));
@@ -7214,7 +7248,9 @@ function openEditModalCompleto(order, opts){
       sincronizarDepois = true;
     }
     await refazerOuroDaVia(order);   // peças mudaram: tira o ouro antigo do estoque e lança o novo
+    if(_fiadoEd.cli) order.fiadoDebitoId = (_fiadoEd.valor > 0.009 || _fiadoEd.pago > 0.009) ? _fiadoEd.debitoId : null;   // R-403
     await saveOrders();
+    await aplicarFiadoEdicao(order, _fiadoEd);
     await upsertClienteFromOrder({ cliente, telefone, email, cpf, dataNascimento, cep, endereco, numero, complemento, bairro, cidade, estado });
     if(_cbEO.resumo){ const _r = await cashbackProcessar(order, 'Pedido', (order.valorAVista ?? order.valorTotal), 'gravar', _cbAntO, order.cashback.clienteId); if(!_r.ok) showToast('Pedido salvo, mas o cashback não foi gravado: '+_r.erro); }
     closeModal();
@@ -7533,10 +7569,14 @@ function renderPainel(main){
       renderTable();
       return;
     }
+    const _fiadoSt = (previous==='rascunho' || previous==='cancelado') ? await prepararFiadoEdicao(ord, { ...ord, status:novo }) : { ok:true };   // R-403: rascunho com fiado que virou pedido
+    if(!_fiadoSt.ok){ showToast(_fiadoSt.erro, 8000); desfazer(); return; }
+    if(_fiadoSt.cli) ord.fiadoDebitoId = _fiadoSt.debitoId;
     ord.status = novo; ord.statusEm = Date.now();
     sincronizarLocalPorStatus(ord);
     addHistorico(ord, 'Status: ' + statusLabel(previous) + ' → ' + statusLabel(novo));
     await saveOrders();
+    await aplicarFiadoEdicao(ord, _fiadoSt);
     // Pedido reativado (saiu de cancelado/rascunho): volta a reservar as peças
     if((previous === 'cancelado' || previous === 'rascunho') && !ord.estoqueBaixadoEm){
       const planoReativ = planoConsumoDaOrdem(ord);
