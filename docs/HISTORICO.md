@@ -861,3 +861,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ### 29/12 — R-404: tag FRAUDE e informações no cadastro do cliente
 - `index.html`: tag fixa FRAUDE e histórico `fraudeInfos` (quem, quando, texto) no cadastro do cliente.
+
+### 29/12 — R-405: alerta de FRAUDE ao escolher o cliente
+- `fraude-aviso.js` (novo), ligado no campo de cliente de `vendas.html`, `painel-ordens.html` e `orcamentos.html`.
