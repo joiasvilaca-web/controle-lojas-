@@ -4847,6 +4847,7 @@ function validarValorItensOs(holder, itensApi){
   if(currentUser && currentUser.nivel==='oficina') return true;   // Fábrica não lança item nem valor
   const itens = itensOsParaSalvar(holder);
   if(!itens.length){ showToast('Adicione pelo menos um item ao pedido.'); return false; }
+  { const b9 = bloqueioItemNove(itens); if(b9){ showToast(b9); return false; } }   // R-412
   const zerados = itensValorZeradoOs(itens);
   if(!zerados.length) return true;
   const nomes = zerados.map(r=> nomeItemOs(r, itens.indexOf(r)));
@@ -5332,7 +5333,35 @@ function gravSecaoHtml(it, i){
 /* 18/11: PESO DA PEÇA (gramas) — entrada e saída por item, opcionais. Com a via na Fábrica, a entrada soma ao saldo de metal da Fábrica
    e a saída abate (lançado pela função insumos-api, op pesoVia). O metal vem do tipo do produto. */
 const PESO_METAL_NOME = { ouro:'OURO 18K', prata:'PRATA 925' };
+/* R-412 (29/12, Felipe): PRODUTO 9 NO PEDIDO — peça pronta (de representante) que vai para montagem ou ajuste na Fábrica.
+   Só entra junto com um serviço ou com um produto 8 na mesma via; sozinho é venda. Dá baixa no estoque como na venda.
+   Não entra no controle de peso da Fábrica (quem leva o peso é o serviço) nem na produção/comissão da Fábrica. */
+const itemNove = it=> !!(it && !it.devolvido && it.tipoItem!=='servico' && /^\s*9/.test(String(it.produto||'')));
+function bloqueioItemNove(itens){
+  const l = (itens||[]).filter(it=> it && !it.devolvido);
+  if(!l.some(itemNove)) return '';
+  const acompanha = l.some(it=> it.tipoItem==='servico' || (!itemNove(it) && /^\s*8/.test(String(it.produto||''))));
+  return acompanha ? '' : 'Produto de código 9 sozinho é VENDA: lance em Vendas. No pedido ele só entra junto com um serviço ou com um produto 8 (peça para montagem ou ajuste na Fábrica).';
+}
+function avisoItemNove(nome){
+  const d = document.createElement('div');
+  d.id = 'avisoItemNove'; d.setAttribute('role','alertdialog'); d.setAttribute('aria-modal','true');
+  d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;';
+  d.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:440px;width:100%;padding:20px 22px;box-shadow:0 12px 40px rgba(0,0,0,.25);">
+    <h3 style="margin:0 0 8px;">Produto 9 no pedido</h3>
+    <p style="margin:0 0 8px;"><b>${escapeHtml(nome||'')}</b></p>
+    <p style="margin:0 0 8px;">Use só quando a peça for para <b>montagem ou ajuste na Fábrica</b>, junto com um serviço ou com um produto 8 na mesma via.</p>
+    <p style="margin:0 0 14px;">Se for só a venda da peça, sem passar pela Fábrica, lance em <b>Vendas</b>.</p>
+    <div style="text-align:right;"><button class="btn btn-accent" type="button" id="avisoItemNoveOk">Entendi</button></div></div>`;
+  const velho = document.getElementById('avisoItemNove'); if(velho) velho.remove();
+  document.body.appendChild(d);
+  const fechar = ()=>{ try{ d.remove(); }catch(e){} };
+  d.querySelector('#avisoItemNoveOk').addEventListener('click', fechar);
+  d.addEventListener('keydown', e=>{ if(e.key==='Escape' || e.key==='Enter'){ e.preventDefault(); fechar(); } });
+  setTimeout(()=>{ try{ d.querySelector('#avisoItemNoveOk').focus(); }catch(e){} }, 30);
+}
 function pesoMetalDoItem(it){
+  if(itemNove(it)) return '';   // R-412: produto 9 no pedido não entra no controle de peso
   const p = it && it.produtoEstoqueId ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null;
   const cm = String((p && p.controleMetal) || '');   // R-192: o cadastro manda
   if(cm==='ouro' || cm==='prata') return cm;
@@ -5345,7 +5374,7 @@ function pesoMetalDoItem(it){
   return '';
 }
 /* R-192: item cujo cadastro é "Não controla metal" leva semMetal=true (o servidor respeita, mesmo com OURO/PRATA no nome). */
-function semMetalDoItem(it){ const p = it && it.produtoEstoqueId ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null; return !!(p && p.controleMetal==='nenhum'); }
+function semMetalDoItem(it){ if(itemNove(it)) return true; const p = it && it.produtoEstoqueId ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null; return !!(p && p.controleMetal==='nenhum'); }
 const pesoTem = v => v!=='' && v!=null && Number(v)>0;
 const pesoFmt = v => String(Math.round(Number(v)*1000)/1000).replace('.', ',') + ' g';
 function pesoResumoItem(it){ const a=[]; if(pesoTem(it.pesoEntrada)) a.push((it.tipoItem!=='servico' && it.acessorio ? rotEntradaPedido(it)+' ' : 'Entrada ')+pesoFmt(it.pesoEntrada)); if(it.acessorio==='ambos' && pesoTem(it.pesoAcessorio)) a.push('Acessório '+pesoFmt(it.pesoAcessorio)); if(pesoTem(it.pesoSaida)) a.push('Saída '+pesoFmt(it.pesoSaida)); if(pesoTem(it.pesoLoja) && Number(it.pesoLoja)!==Number(it.pesoSaida)) a.push('Conferido na loja '+pesoFmt(it.pesoLoja)); if(it.pesoCorrigido) a.push('Fábrica corrigiu a entrada (loja lançou '+pesoFmt(it.pesoCorrigido.de)+')'); if(it.quebraServico && it.quebraServico.tipo==='quebra_extra') a.push('Quebra acima do esperado '+pesoFmt(-it.quebraServico.ajuste)); else if(it.quebraServico && it.quebraServico.tipo==='metal_colocado') a.push('Metal colocado '+pesoFmt(it.quebraServico.ajuste)); return a.join(' · '); }
@@ -5599,7 +5628,7 @@ function recalcularValorAjustado(it){
                      ${produtoAtual.fator!=null&&produtoAtual.fator!==''?`<span class="prod-ac-fator-inline">· Fator ${escapeHtml(String(produtoAtual.fator))}</span>`:''}
                      <button type="button" class="pa-clr" data-paclear="${i}" title="Trocar produto" aria-label="Trocar produto">${ico('x',14)}</button>
                    </div>`
-                :`<input class="prod-ac-input" id="pacInp_${i}" placeholder="${it.tipoItem==='servico'?'Serviço: digite o nome':'Produto: digite o nome (começam com 8, ou pedras)'}" aria-label="Produto" autocomplete="off" spellcheck="false" data-pac="${i}" value="${escapeHtml(it.produto||'')}">
+                :`<input class="prod-ac-input" id="pacInp_${i}" placeholder="${it.tipoItem==='servico'?'Serviço: digite o nome':'Produto: digite o nome (começam com 8 ou 9, ou pedras)'}" aria-label="Produto" autocomplete="off" spellcheck="false" data-pac="${i}" value="${escapeHtml(it.produto||'')}">
                    <div class="prod-ac-drop" id="pacDrop_${i}" style="display:none;"></div>${it.trocarPeloPadrao ? `<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#fff4d6;border:1px solid #e6c36a;color:#5a3d00;font-size:12.5px;font-weight:600;">Serviço On Line: troque pelo nome padrão da loja. O cliente pediu: ${escapeHtml(it.nomeCliente||'')} (o texto dele fica nas observações).</div>` : ''}`}
             </div>
             ${_grav ? '' : _valDescHtml}
@@ -5656,7 +5685,7 @@ function recalcularValorAjustado(it){
       const i = Number(inp.dataset.pac);
       const drop = document.getElementById('pacDrop_'+i);
       let pacTimer=null, pacFocus=-1, pacAchados=[];
-      const baseLista = vendaveis.filter(p=> produtoEhServico(p) === (holder.itens[i] && holder.itens[i].tipoItem==='servico')).filter(p=> produtoEhServico(p) || String(p.nome||'').trim().startsWith('8') || !!p.pedraCalc);
+      const baseLista = vendaveis.filter(p=> produtoEhServico(p) === (holder.itens[i] && holder.itens[i].tipoItem==='servico')).filter(p=> produtoEhServico(p) || /^[89]/.test(String(p.nome||'').trim()) || !!p.pedraCalc);   // R-412: produto 9 (peça pronta) entra no pedido para montagem/ajuste
       function fecharDrop(){ drop.style.display='none'; pacFocus=-1; }
       function renderDrop(lista){
         pacAchados=lista;
@@ -5936,6 +5965,7 @@ function recalcularValorAjustado(it){
     it.precoOriginal=produto.precoVenda!=null?produto.precoVenda:'';
     if(it.valorUnitario===''||it.valorUnitario==null) it.valorUnitario=it.precoOriginal||'';
     it.pesoMetal = pesoMetalDoItem(it) || ''; it.semMetal = semMetalDoItem(it);
+    if(itemNove(it)){ it.acessorio=''; it.pesoEntrada=''; it.pesoAcessorio=''; try{ avisoItemNove(produto.nome); }catch(e){} }   // R-412
     if(itemEhGravacaoDisparo(it)){ it.tipoItem='servico'; if(!it.gravacao) it.gravacao = { tipo:'', nome:'', orientacao:'', observacoes:'' }; }
 
     /* Desconto padrão do tipo (Cadastro → Fator → Venda, o "Desconto atual" do produto): aplicado sozinho ao incluir o item.

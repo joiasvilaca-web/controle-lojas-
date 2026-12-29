@@ -895,3 +895,8 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - R-410: a Fábrica recebe sem conferir; confere depois (leitor ou botão CONFERIR PESO); ao liberar sem conferir vale Concordo automático.
 - R-411: código de barras local (jsbarcode.min.js) e folha sem margem também na tela principal. Não foi possível reproduzir na impressora da loja: conferir na próxima via.
 - Teste 327 (novo); 323 ajustado à regra nova.
+
+### 29/12 — R-412: produto 9 no pedido
+- Pedido aceita produto 9 junto com serviço ou produto 8; aviso ao escolher; 9 sozinho não salva (é venda).
+- Fora do controle de peso; no fechamento o valor do 9 vai para Representante ouro/prata (rateio por item só quando há 9 na via).
+- Teste 328.
