@@ -876,3 +876,7 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - Fábrica: Concordo / Não concordo ao receber a via (leitor e Fábrica › Vias); corrigiu, vale o peso dela e avisa vendedora, gerência e diretoria. Não lança mais peso de saída nem ouro/prata no gasto de material.
 - Via impressa: só o DESENHO no topo; peso escrito em cada item. Ordem de Produção com a quebra do pedido. Lançamento de recuperado na purificação.
 - `insumos-api.ts` v28, `producao-api.ts`, `painel-ordens.html`, `insumos.html`, `cupom.js`. Testes 323 (novo), 118, 127, 33, 92 ajustados para a regra nova.
+
+### 29/12 — R-407: rede social no cadastro do funcionário
+- Campo Rede social (com o @ já preenchido) na ficha do DP (aba Pessoais) e em Meus dados; grava sempre com @, só o @ grava vazio.
+- `dp.html`, `meus-dados.html`, `meus-dados.ts` v2. Teste 324 (novo). O link de cadastro do funcionário novo ficou de fora (função `funcionario-acesso` não está no repositório).

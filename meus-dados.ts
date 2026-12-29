@@ -1,3 +1,4 @@
+// meus-dados v2 (29/12, R-407): + rede social (com @) entre os dados que a própria pessoa edita.
 // meus-dados v1 — cada usuário vê (ver) e edita (salvar) os PRÓPRIOS dados pessoais da ficha de RH (dp_funcionarios).
 // Sessão (sess_…) validada contra gestao_config. A ficha é sempre a do próprio usuário (funcionarioId); nunca aceita id vindo da tela.
 // Só campos de contato/endereço/banco são editáveis; CPF, cargo, admissão, salário etc. continuam com o DP.
@@ -15,7 +16,9 @@ const t = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
 const MAIUSC = ["endereco", "numero", "complemento", "bairro", "cidade", "estado", "contatoEmergenciaNome", "banco"];
 const SEM_MAIUSC = ["celularParticular", "telefoneFixo", "celularLoja", "estadoCivil", "cep", "contatoEmergenciaTelefone", "tipoConta", "agencia", "conta", "tipoPix", "chavePix", "temFilhos"];
 const SOMENTE_LEITURA = ["nome", "apelido", "email", "foto", "cargo", "loja", "dataAdmissao", "tipoContrato", "cpf", "rg", "dataNascimento", "escolaridade", "pis", "ctpsNumero", "ctpsSerie"];
-const EDITAVEIS = [...MAIUSC, ...SEM_MAIUSC, "filhos"];
+const EDITAVEIS = [...MAIUSC, ...SEM_MAIUSC, "redeSocial", "filhos"];
+// R-407: rede social sempre com @ na frente; só o "@" (não preenchido) grava vazio.
+const redeSocial = (v: unknown) => { const u = String(v ?? "").trim().replace(/\s+/g, "").replace(/^@+/, ""); return u ? "@" + u.slice(0, 60) : ""; };
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
@@ -43,6 +46,7 @@ Deno.serve(async (req: Request) => {
       const p = { ...row.payload };
       for (const k of MAIUSC) if (d[k] !== undefined) p[k] = t(d[k], 120).toUpperCase();
       for (const k of SEM_MAIUSC) if (d[k] !== undefined) p[k] = t(d[k], 120);
+      if (d.redeSocial !== undefined) p.redeSocial = redeSocial(d.redeSocial);
       if (d.temFilhos === "sim" && Array.isArray(d.filhos)) p.filhos = d.filhos.slice(0, 20).map((x: any) => ({ idade: t(x && x.idade, 3) }));
       if (d.temFilhos === "nao") p.filhos = [];
       p.atualizadoPeloProprioEm = Date.now();
