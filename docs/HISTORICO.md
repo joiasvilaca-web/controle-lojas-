@@ -886,3 +886,7 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - `disparo-status.ts` (nova, só grava) + `disparo-cloud.ts` v13 (guarda o wamid) + `sql/disparo-status.sql`. Teste 325 (novo).
 - Depende do Felipe: salvar META_APP_SECRET e META_VERIFY_TOKEN nos segredos das funções e apontar o webhook do WhatsApp na Meta.
 - Achado à parte (não corrigido): eventos de Instagram/Facebook recusados no atendimento-webhook por falta do segredo do app.
+
+### 29/12 — R-409: pedido separa ouro de acessório
+- Seleção por item (nada / acessório / ouro / os dois) com o peso de cada um; acessório não entra no saldo.
+- Débito da bancada e base da quebra = peso de saída − acessório. Teste 326 (novo); 323 com o texto novo da mensagem.

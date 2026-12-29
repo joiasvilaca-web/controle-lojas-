@@ -113,7 +113,10 @@ function alvoPesos(o: any, mapa: Record<string, string>) {
     const ins = mapa[metalDoItem(it)];
     if (!ins) { semMetal.push(String((it && it.produto) || "item")); continue; }
     const a = (alvo[ins] ||= { ent: 0, sai: 0 });
-    if (conta) { a.ent = r4(a.ent + e); a.sai = r4(a.sai + sd); }
+    // R-409: pedido — acessório (pedra, fecho) não é metal: não entra no saldo e é descontado do peso de saída; ouro mandado pela loja entra normal.
+    const tp = it.tipoItem === "servico" ? "" : String(it.acessorio || "");
+    const acess = tp === "sim" ? e : tp === "ambos" ? pesoNum(it.pesoAcessorio) : 0;
+    if (conta) { a.ent = r4(a.ent + (tp === "sim" ? 0 : e)); a.sai = r4(a.sai + (sd ? Math.max(0, sd - acess) : 0)); }
   }
   return { alvo, semMetal, conta };
 }
@@ -130,7 +133,10 @@ function quebraDaVia(o: any, mapa: any, pctS: any, pctP: any) {
     const ins = mapa[metalDoItem(it)];
     if (!ins) continue;
     const serv = it.tipoItem ? it.tipoItem === "servico" : viaServ;
-    const base = serv ? e : r4(Math.max(0, sd - e));   // pedido: o peso de entrada é o do acessório/pedra
+    // pedido: quebra só sobre (saída − acessório). R-409: "ouro" = a entrada é ouro (não desconta); "ambos" = ouro na entrada + acessório à parte.
+    const tp = String(it.acessorio || "");
+    const acess = tp === "ouro" ? 0 : tp === "ambos" ? pesoNum(it.pesoAcessorio) : e;
+    const base = serv ? e : r4(Math.max(0, sd - acess));
     if (!(base > 0)) continue;
     const k = ins + "|" + (serv ? "servico" : "fabricacao");
     const a = (quer[k] ||= { q: 0, base: 0 });
@@ -753,7 +759,7 @@ Deno.serve(async (req: Request) => {
       const obs = Array.isArray(o.observacoes) ? o.observacoes : [];
       const itensRaw = Array.isArray(o.itens) ? o.itens : [];
       const itens = itensRaw.map((i: any, idx: number) => ({ id: String(i.id || ""), idx, descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1,
-        metal: String(i.metal || ""), obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, pesoSaida: pesoNum(i.pesoSaida) || null, pesoLoja: pesoNum(i.pesoLoja) || null, tipoItem: String(i.tipoItem || ""), acessorio: String(i.acessorio || ""), pesoCorrigido: i.pesoCorrigido || null, quebra: i.quebraServico || null, pesoMetal: metalDoItem(i),
+        metal: String(i.metal || ""), obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, pesoSaida: pesoNum(i.pesoSaida) || null, pesoLoja: pesoNum(i.pesoLoja) || null, tipoItem: String(i.tipoItem || ""), acessorio: String(i.acessorio || ""), pesoAcessorio: pesoNum(i.pesoAcessorio) || null, pesoCorrigido: i.pesoCorrigido || null, quebra: i.quebraServico || null, pesoMetal: metalDoItem(i),
         fotos: (Array.isArray(i.fotos) ? i.fotos : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter(Boolean).slice(0, 8) }));
       const fotos = (Array.isArray(o.fotos) ? o.fotos : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter(Boolean).slice(0, 8);
       const v: any = { id: r.id, codigoVia: o.codigoVia || o.via || "", via: o.via || "", numero: o.numero || "", cliente: o.cliente || "", telefone: o.telefone || "",

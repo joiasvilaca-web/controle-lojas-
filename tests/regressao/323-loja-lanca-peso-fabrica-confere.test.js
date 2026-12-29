@@ -27,7 +27,7 @@ module.exports = { casos: [
     t.ok(!r.out.semResposta && r.out.nao, 'sem responder não salva; respondeu NÃO, salva');
     t.ok(!r.out.simSemPeso && r.out.simComPeso, 'respondeu SIM: só salva com o peso da pedra/acessório');
     t.ok(r.out.semMetal && r.out.antiga, 'produto sem ouro/prata e via antiga não são barrados');
-    t.ok(r.msgs.some(m => /vai pedra ou acessório/.test(m)) && r.msgs.some(m => /Peso da pedra ou acessório obrigatório/.test(m)), 'as duas mensagens explicam o que falta');
+    t.ok(r.msgs.some(m => /o que vai para a Fábrica \(nada, acessório, ouro ou os dois\)/.test(m)) && r.msgs.some(m => /Peso obrigatório do que vai para a Fábrica/.test(m))   /* R-409: texto novo (seleção ouro × acessório) */, 'as duas mensagens explicam o que falta');
     const s = ler('painel-ordens.html');
     t.ok(/data-itfield="acessorio"/.test(s) && /pesoRegra: 2,/.test(s) && /acessorio:it\.acessorio/.test(s), 'pergunta no item, via nova marcada e a resposta não se perde ao editar');
     t.ok(/data-itfield="pesoSaida"[^>]*\$\{soVePeso\(\)\?'disabled':''\}/.test(s) && /data-itfield="pesoEntrada"[^>]*\$\{soVePeso\(\)\?'disabled':''\}/.test(s), 'a Fábrica vê o peso no item, mas não edita');
