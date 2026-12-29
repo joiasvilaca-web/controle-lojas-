@@ -1,3 +1,4 @@
+// disparo-cloud v13 (29/12/2026, R-408): cada envio guarda o id da mensagem na Meta (wamid) e nasce como "aceita"; o retorno de entrega (disparo-status) atualiza para enviada / entregue / lida / falhou.
 // disparo-cloud v12 (22/11/2026): orçamento com MODELO POR SITUAÇÃO — pronto / aprovado / encerrado vão nos modelos próprios de Utilidade (orc_pronto, orc_aprovado, orc_encerrado: nº do orçamento + loja + botão "Ver orçamento") só depois que a Meta aprovar; lembretes (Ação de fixação, Prorrogado) vão SEMPRE no modelo de lembrete (orc_lembrete, Marketing — regra da Meta). Sem modelo próprio aprovado, cai no genérico "orcamento" como antes.
 // disparo-cloud v11 (22/11/2026): orçamento pela API oficial leva só uma FRASE CURTA ({{3}}: pronto / continua disponível / encerrado) — detalhes no link, mensagem neutra para aprovar como Utilidade (custo menor).
 // disparo-cloud v10 (22/11/2026): aniversário com o botão "Abrir meu cartão" (link variável = primeiro nome → cartao-aniversario.html?n=Nome; só vai se o modelo ativo tiver o botão).
@@ -173,7 +174,7 @@ Deno.serve(async (req: Request) => {
     if (r.ok) {
       enviados++;
       await admin.from("marketing_fila").update({ status: "enviado", enviado_em: agoraIso(), tentativas: tent, erro: null, atualizado_em: agoraIso() }).eq("id", item.id);
-      try { await admin.from("disparo_envios").insert({ fone8: fone8(numero), telefone: numero, loja_id: item.loja_id || null, vendedora: item.vendedora || null, tipo: item.tipo === "via" ? (item.registro_tabela || "via") : item.tipo, registro_id: item.registro_id || null, origem: "cloud_api", modelo: r.modelo || null, categoria: r.categoria || null }); } catch (_) {}
+      try { await admin.from("disparo_envios").insert({ fone8: fone8(numero), telefone: numero, loja_id: item.loja_id || null, vendedora: item.vendedora || null, tipo: item.tipo === "via" ? (item.registro_tabela || "via") : item.tipo, registro_id: item.registro_id || null, origem: "cloud_api", modelo: r.modelo || null, categoria: r.categoria || null, wamid: r.id || null, status: "aceita" }); } catch (_) {}
       if (item.tipo === "via") {
         try { await admin.from("auditoria_log").insert({ usuario_nome: item.criado_por || "SISTEMA", nivel: "sistema", loja_sessao: item.loja_id || null, acao: "via_whatsapp_enviada", modulo: "Envio da via", tabela: item.registro_tabela || "", registro_id: item.registro_id || "", resumo: `Enviou (API oficial da Meta) a via por WhatsApp para …${String(numero).slice(-4)}`, detalhe: { canal: "cloud_api", wamid: r.id, botao: item.botao || "", rotulo: item.rotulo || "", fila: true } }); } catch (_) {}
         const mc = item.marcar;

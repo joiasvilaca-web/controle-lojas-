@@ -880,3 +880,9 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 ### 29/12 — R-407: rede social no cadastro do funcionário
 - Campo Rede social (com o @ já preenchido) na ficha do DP (aba Pessoais) e em Meus dados; grava sempre com @, só o @ grava vazio.
 - `dp.html`, `meus-dados.html`, `meus-dados.ts` v2. Teste 324 (novo). O link de cadastro do funcionário novo ficou de fora (função `funcionario-acesso` não está no repositório).
+
+### 29/12 — R-408: retorno de entrega do WhatsApp oficial
+- Caso MC391S: mensagem saiu e a Meta aceitou, mas o sistema não recebia o retorno (entregue / falhou) de nenhuma mensagem.
+- `disparo-status.ts` (nova, só grava) + `disparo-cloud.ts` v13 (guarda o wamid) + `sql/disparo-status.sql`. Teste 325 (novo).
+- Depende do Felipe: salvar META_APP_SECRET e META_VERIFY_TOKEN nos segredos das funções e apontar o webhook do WhatsApp na Meta.
+- Achado à parte (não corrigido): eventos de Instagram/Facebook recusados no atendimento-webhook por falta do segredo do app.
