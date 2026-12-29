@@ -44,9 +44,14 @@
     if(c.id || Array.isArray(c.tags)) return c;
     var d = dig(c.telefone).slice(-9); if(d.length < 9 || !gateway) return c;
     var alvo = dig(c.telefone).slice(-11);
+    /* o cadastro guarda o celular só com números (maioria) ou como (32) 99999-1111: procura dos dois jeitos */
     try{
-      var r = await gateway({ op:'searchClients', params:{ termo: d.slice(0,5)+'-'+d.slice(5) } });
-      return ((r && r.data) || []).find(function(x){ return dig(x.telefone).slice(-11)===alvo; }) || c;
+      for(var termo of [alvo, d.slice(0,5)+'-'+d.slice(5)]){
+        var r = await gateway({ op:'searchClients', params:{ termo: termo } });
+        var achado = ((r && r.data) || []).find(function(x){ return dig(x.telefone).slice(-11)===alvo; });
+        if(achado) return achado;
+      }
+      return c;
     }catch(e){ return c; }
   }
   async function ligar(wrap, cli, gateway, config){
