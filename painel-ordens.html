@@ -609,7 +609,7 @@
   .item-row-obs{margin-top:8px;}
   .item-row-peso{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin-top:8px;}
   .item-row-peso label{display:grid;gap:3px;font-size:12px;font-weight:600;color:var(--ink-soft);flex:0 0 150px;}
-  .item-row-peso input{width:100%;height:38px;padding:0 10px;border:1px solid var(--line-strong);border-radius:8px;font-size:13.5px;background:var(--surface);color:var(--ink);}
+  .item-row-peso input,.item-row-peso select{width:100%;height:38px;padding:0 10px;border:1px solid var(--line-strong);border-radius:8px;font-size:13.5px;background:var(--surface);color:var(--ink);}
   .item-row-peso > span{font-size:12px;flex:1 1 220px;padding-bottom:10px;}
   /* Gravação copo térmico (por disparo) — seção dentro do item */
   .grav-sec{margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);display:grid;gap:10px;}
@@ -4587,6 +4587,7 @@ function printOrderBase(order, tipoVia){
     (order.itens||[]).forEach((it,i)=>{
       const nome = it.produto || (typeof nomeItemOs==='function' ? nomeItemOs(it,i) : '') || 'Item';
       linhas.push(`<div>${escapeHtml(nome)} x${it.quantidade||1}${fabrica ? '' : it.semCobranca ? ' — '+(it.semCobranca==='cortesia'?'CORTESIA':'GARANTIA')+' (sem cobrança)' : (it.valorUnitario!==''&&it.valorUnitario!=null ? ' — '+fmtMoeda(it.valorUnitario) : '')}</div>`);
+      if(fabrica && pesoTem(it.pesoEntrada)) linhas.push(`<div class="destaque">${it.acessorio==='sim' || (it.tipoItem!=='servico' && it.tipoItem) ? 'PEDRA/ACESSÓRIO' : 'PESO DE ENTRADA'}: ${pesoFmt(it.pesoEntrada)}</div>`);   // R-406: o peso já sai escrito na via da Fábrica
       linhas.push(CondPag.obsItemHtml(it, escapeHtml));
     });
   }
@@ -4617,9 +4618,8 @@ function printOrderBase(order, tipoVia){
   if(imp.valores !== false && !fabrica) linhas.push(CondPag.cupomHtml(order.itens, (order.valorAVista != null ? order.valorAVista : order.valorTotal), fmtMoeda));
 
   const extraCupom = (window.Cashback && !fabrica) ? Cashback.cupomHtml(order, escapeHtml) : '';   // 27/11: via da fábrica só leva o que a fábrica usa (sem valores, pagamento, assinatura, telefone, cashback)
-  // 01/12 (Felipe): topo da via fábrica com peso de entrada (soma dos itens, já lançado na via), peso de saída em branco, esboço e SOBRA
-  const pesoEntradaTotal = (order.itens||[]).reduce((t,it)=> t + (pesoTem(it && it.pesoEntrada) ? Number(it.pesoEntrada) : 0), 0);
-  const topo = (fabrica && window.Cupom && Cupom.topoFabrica) ? Cupom.topoFabrica(pesoEntradaTotal > 0 ? String(Math.round(pesoEntradaTotal*1000)/1000).replace('.', ',') : '') : '';
+  // R-406: topo da via da Fábrica só com o DESENHO (menor). O peso sai escrito em cada item; não há mais peso à mão, peso de saída nem SOBRA.
+  const topo = (fabrica && window.Cupom && Cupom.topoFabrica) ? Cupom.topoFabrica() : '';
   return abrirImpressaoBobina(fabrica ? 'Via Fábrica' : 'Ordem de Serviço', linhas.join('') + extraCupom, larguraMm, order.codigoVia, topo);
 }
 
@@ -5339,7 +5339,7 @@ function pesoMetalDoItem(it){
 function semMetalDoItem(it){ const p = it && it.produtoEstoqueId ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null; return !!(p && p.controleMetal==='nenhum'); }
 const pesoTem = v => v!=='' && v!=null && Number(v)>0;
 const pesoFmt = v => String(Math.round(Number(v)*1000)/1000).replace('.', ',') + ' g';
-function pesoResumoItem(it){ const a=[]; if(pesoTem(it.pesoEntrada)) a.push('Entrada '+pesoFmt(it.pesoEntrada)); if(pesoTem(it.pesoSaida)) a.push('Saída '+pesoFmt(it.pesoSaida)); if(pesoTem(it.pesoLoja)) a.push('Conferido na loja '+pesoFmt(it.pesoLoja)); if(it.quebraServico && it.quebraServico.tipo==='quebra_extra') a.push('Quebra acima do esperado '+pesoFmt(-it.quebraServico.ajuste)); else if(it.quebraServico && it.quebraServico.tipo==='metal_colocado') a.push('Metal colocado '+pesoFmt(it.quebraServico.ajuste)); return a.join(' · '); }
+function pesoResumoItem(it){ const a=[]; if(pesoTem(it.pesoEntrada)) a.push((it.acessorio==='sim'?'Pedra/acessório ':'Entrada ')+pesoFmt(it.pesoEntrada)); if(pesoTem(it.pesoSaida)) a.push('Saída '+pesoFmt(it.pesoSaida)); if(pesoTem(it.pesoLoja) && Number(it.pesoLoja)!==Number(it.pesoSaida)) a.push('Conferido na loja '+pesoFmt(it.pesoLoja)); if(it.pesoCorrigido) a.push('Fábrica corrigiu a entrada (loja lançou '+pesoFmt(it.pesoCorrigido.de)+')'); if(it.quebraServico && it.quebraServico.tipo==='quebra_extra') a.push('Quebra acima do esperado '+pesoFmt(-it.quebraServico.ajuste)); else if(it.quebraServico && it.quebraServico.tipo==='metal_colocado') a.push('Metal colocado '+pesoFmt(it.quebraServico.ajuste)); return a.join(' · '); }
 /* 06/12 (Felipe, R-175) PESOS OBRIGATÓRIOS — só nas vias novas (pesoObrigatorio). Item de metal (ouro/prata), fora relógio e gravação sem metal. */
 const itemDeMetal = it=> !!(it && !it.devolvido && pesoMetalDoItem(it));
 /* R-396: "É presente?" só com Produto e "Ajuste de medida" só com Serviço. Linha vazia só conta enquanto não há item escolhido. */
@@ -5348,13 +5348,23 @@ function pedidoTemTipo(itens, tipo){
   return (cheios.length ? cheios : todos).some(it=> (it.tipoItem==='servico' ? 'servico' : 'produto') === tipo);
 }
 const itemServicoMetal = it=> itemDeMetal(it) && it.tipoItem==='servico';
-function validarPesoEntradaOs(holder, itensApi){
+/* R-406: pedido (produto de ouro/prata a fabricar) — a loja diz se vai pedra ou acessório do cliente; se vai, o peso dela é obrigatório. */
+const itemProdutoMetal = it=> itemDeMetal(it) && it.tipoItem!=='servico';
+const soVePeso = ()=> !!(currentUser && currentUser.nivel==='oficina');   // R-406: a Fábrica vê o peso, não edita
+function validarPesoEntradaOs(holder, itensApi, regraNova){
   if(currentUser && currentUser.nivel==='oficina') return true;
-  const itens = itensOsParaSalvar(holder).filter(it=> itemServicoMetal(it) && !pesoTem(it.pesoEntrada));
-  if(!itens.length) return true;
-  (holder.itens||[]).forEach(it=>{ if(itens.some(r=>r.id===it.id)) it._modo = 'editar'; });
+  const todos = itensOsParaSalvar(holder);
+  const itens = todos.filter(it=> itemServicoMetal(it) && !pesoTem(it.pesoEntrada));
+  const semResp = regraNova===false ? [] : todos.filter(it=> itemProdutoMetal(it) && it.acessorio!=='sim' && it.acessorio!=='nao');
+  const semPedra = regraNova===false ? [] : todos.filter(it=> itemProdutoMetal(it) && it.acessorio==='sim' && !pesoTem(it.pesoEntrada));
+  const ruins = itens.concat(semResp, semPedra);
+  if(!ruins.length) return true;
+  (holder.itens||[]).forEach(it=>{ if(ruins.some(r=>r.id===it.id)) it._modo = 'editar'; });
   if(itensApi && typeof itensApi.refreshEstoque==='function'){ try{ itensApi.refreshEstoque(); }catch(e){} }
-  showToast('Peso de entrada obrigatório no serviço: ' + itens.map(it=> nomeItemOs(it, 0)).join(', ') + '. Pese a peça do cliente e digite o peso em gramas.');
+  const nomes = l=> l.map(it=> nomeItemOs(it, 0)).join(', ');
+  if(itens.length) showToast('Peso de entrada obrigatório no serviço: ' + nomes(itens) + '. Pese a peça do cliente e digite o peso em gramas.');
+  else if(semResp.length) showToast('Responda em cada item do pedido se vai pedra ou acessório do cliente para a Fábrica: ' + nomes(semResp) + '.');
+  else showToast('Peso da pedra ou acessório obrigatório: ' + nomes(semPedra) + '. Pese o que o cliente deixou e digite em gramas.');
   return false;
 }
 /** 07/12 (R-191): item do Serviço On Line ainda com o nome do cliente — a vendedora precisa trocar pelo nome padrão da loja antes de seguir. */
@@ -5367,9 +5377,14 @@ function bloqueioTrocaItemOnline(o, novo){
 function bloqueioPesoStatus(o, novo){
   if(!o || !o.pesoObrigatorio) return '';
   const itens = (o.itens||[]).filter(itemDeMetal);
-  if(novo==='oficina_pronto'){ const f = itens.filter(it=> !pesoTem(it.pesoSaida)); if(f.length) return 'Peso de saída obrigatório para liberar da Fábrica: ' + f.map(it=>nomeItemOs(it,0)).join(', ') + '.'; }
-  if(novo==='pronto'){ const f = itens.filter(it=> !pesoTem(it.pesoLoja)); if(f.length) return 'Para marcar PRONTO, confira o peso de cada item na loja: use "Receber da Fábrica" (' + f.map(it=>nomeItemOs(it,0)).join(', ') + ').'; }
+  /* R-406: a Fábrica não lança mais peso de saída (a loja lança ao receber); ao receber a via, a Fábrica confere o peso de entrada. */
+  if(novo==='em_producao' && o.status==='enviado_fabrica' && soVePeso() && !o.pesoConferidoFabrica && itens.some(it=> pesoTem(it.pesoEntrada))) return 'Confira o peso da via pelo botão RECEBER DAS LOJAS (Concordo / Não concordo).';
+  if(novo==='pronto'){ const f = itens.filter(it=> !pesoTem(it.pesoLoja)); if(f.length) return 'Para marcar PRONTO, lance o peso de saída de cada item na loja: use "Receber da Fábrica" (' + f.map(it=>nomeItemOs(it,0)).join(', ') + ').'; }
   return '';
+}
+/** R-406: peso corrigido pela Fábrica — avisa a vendedora da via, a gerência da loja e a diretoria. */
+function avisarPesoCorrigido(o){
+  return ((config && config.users) || []).filter(u=> u && !u.bloqueado && (u.nivel==='diretoria' || (u.nivel==='gerente' && Array.isArray(u.lojas) && u.lojas.includes(o.lojaId)) || (o.vendedoraId ? u.id===o.vendedoraId : String(u.nome||'').toUpperCase()===String(o.vendedora||'').toUpperCase() && !!o.vendedora))).map(u=>u.id);
 }
 function ordemTemPeso(o){ return !!(o && Array.isArray(o.itens) && o.itens.some(it=> it && (pesoTem(it.pesoEntrada) || pesoTem(it.pesoSaida)))); }
 /** Acerta o saldo de metal da Fábrica pelo peso gravado na via (o servidor só lança a diferença; pode chamar à vontade). */
@@ -5598,9 +5613,10 @@ function recalcularValorAjustado(it){
               value="${escapeHtml(it.observacaoItem||'')}">
           </div>
           <div class="item-row-peso">
-            <label><span>Peso de entrada (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoEntrada" placeholder="${it.tipoItem==='servico' && pesoMetalDoItem(it) ? 'obrigatório' : 'opcional'}" value="${pesoTem(it.pesoEntrada)?it.pesoEntrada:''}"></label>
-            <label><span>Peso de saída (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoSaida" placeholder="opcional" value="${pesoTem(it.pesoSaida)?it.pesoSaida:''}"></label>
-            <span class="muted" data-pesometal>${(()=>{ const m=pesoMetalDoItem(it); return m ? 'Metal: <b>'+PESO_METAL_NOME[m]+'</b> · vai para o saldo da Fábrica quando a via for enviada para a fábrica' : (it.produto ? 'Produto sem metal definido (ouro ou prata): o peso fica só anotado na via' : 'Peso da peça, se quiser registrar'); })()}</span>
+            ${itemProdutoMetal(it) ? `<label><span>Vai pedra ou acessório? *</span><select data-itfield="acessorio" ${soVePeso()?'disabled':''}><option value="">Escolha</option><option value="nao" ${it.acessorio==='nao'?'selected':''}>Não</option><option value="sim" ${it.acessorio==='sim'?'selected':''}>Sim</option></select></label>` : ''}
+            <label data-lbentrada ${itemProdutoMetal(it) && it.acessorio!=='sim' && !pesoTem(it.pesoEntrada) ? 'style="display:none;"' : ''}><span>${itemProdutoMetal(it) ? 'Peso da pedra/acessório (g)' : 'Peso de entrada (g)'}</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoEntrada" placeholder="${(it.tipoItem==='servico' && pesoMetalDoItem(it)) || itemProdutoMetal(it) ? 'obrigatório' : 'opcional'}" value="${pesoTem(it.pesoEntrada)?it.pesoEntrada:''}" ${soVePeso()?'disabled':''}></label>
+            <label><span>Peso de saída (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoSaida" placeholder="a loja lança ao receber" value="${pesoTem(it.pesoSaida)?it.pesoSaida:''}" ${soVePeso()?'disabled':''}></label>
+            <span class="muted" data-pesometal>${(()=>{ const m=pesoMetalDoItem(it); return soVePeso() ? 'Quem lança o peso é a loja. A Fábrica só confere.' : m ? 'Metal: <b>'+PESO_METAL_NOME[m]+'</b> · ' + (itemProdutoMetal(it) ? 'se o cliente deixou pedra ou acessório, pese e lance aqui; o peso de saída a loja lança ao receber da Fábrica' : 'pese a joia do cliente: o peso é obrigatório em cada item') : (it.produto ? 'Produto sem metal definido (ouro ou prata): o peso fica só anotado na via' : 'Peso da peça, se quiser registrar'); })()}</span>
           </div>`}
           ${_grav ? `<div class="item-row-topo grav-valores">${_valDescHtml}</div>` : ''}
           <div class="item-row-fotos" style="margin-top:8px;">
@@ -5886,6 +5902,7 @@ function recalcularValorAjustado(it){
           recalcularAjusteNovo(it, idx, row); return;
         }
         if(field==='observacaoItem'){ it.observacaoItem=el.value; return; }
+        if(field==='acessorio'){ it.acessorio = el.value; const lb = row.querySelector('[data-lbentrada]'), inp = row.querySelector('[data-itfield="pesoEntrada"]'); if(el.value!=='sim'){ it.pesoEntrada=''; if(inp) inp.value=''; } if(lb) lb.style.display = el.value==='sim' ? '' : 'none'; if(el.value==='sim' && inp) try{ inp.focus(); }catch(x){} return; }
         if(field==='pesoEntrada' || field==='pesoSaida'){ const n = el.value==='' ? '' : parseFloat(el.value); it[field] = (n==='' || !(n>0)) ? '' : Math.round(n*10000)/10000; it.pesoMetal = pesoMetalDoItem(it) || ''; it.semMetal = semMetalDoItem(it); return; }
         it[field]=el.value; updateTotalHint();
       });
@@ -6348,6 +6365,7 @@ function renderNovaOrdem(main){
       fotos: tempFotoHolder.fotos,
       infoInterna: (document.getElementById('f_infoInterna')?.value||'').trim(),
       pesoObrigatorio: true,   // 06/12 (R-175): via nova — pesos obrigatórios (entrada do serviço, saída da fábrica, conferência na loja)
+      pesoRegra: 2,            // R-406: a loja lança os pesos; a Fábrica só confere
       criadoEm: Date.now()
     };
     addHistorico(rascunho, 'Rascunho criado');
@@ -6536,6 +6554,7 @@ function renderNovaOrdem(main){
       fotos: tempFotoHolder.fotos,
       infoInterna: (document.getElementById('f_infoInterna')?.value||'').trim(),
       pesoObrigatorio: true,   // 06/12 (R-175): via nova — pesos obrigatórios (entrada do serviço, saída da fábrica, conferência na loja)
+      pesoRegra: 2,            // R-406: a loja lança os pesos; a Fábrica só confere
       creditoUsado: totalCredOS,
       creditoGerado: creditoGeradoOS || 0,
       creditoGeradoAutorizadoPor: _sobraOuroPor || undefined,
@@ -6820,7 +6839,7 @@ function openEditModalCompleto(order, opts){
   mountFotos(document.getElementById('fotoContainerEdit'), order, true, somenteLeitura);
   mountObservacoes(document.getElementById('obsContainerEdit'), order, !somenteLeitura);
   // ── ITENS EDITÁVEIS (igual Nova Ordem) ──
-  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', variacao:it.variacao||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, semMetal:it.semMetal, pesoLoja:it.pesoLoja, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
+  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', variacao:it.variacao||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, semMetal:it.semMetal, pesoLoja:it.pesoLoja, acessorio:it.acessorio, pesoEntradaLoja:it.pesoEntradaLoja, pesoCorrigido:it.pesoCorrigido, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
   if(!editItensHolder.itens.length) editItensHolder.itens.push({ id:uid('it'), produto:'', metal:'', quantidade:1, valorUnitario:'', produtoEstoqueId:'', precoOriginal:'', ajusteTipo:'nenhum', ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'', observacaoItem:'', _modo:'editar' });
   (order.itens||[]).forEach((src, i)=>{ const h = editItensHolder.itens[i]; if(h && src && src.trocarPeloPadrao && !src.produtoEstoqueId){ h.trocarPeloPadrao = true; h.nomeCliente = src.nomeCliente || src.produto || ''; h.produto = ''; h.avulso = false; h._modo = 'editar'; } });   // 07/12 (R-191)
   window.__itensHolder = editItensHolder;
@@ -7119,7 +7138,7 @@ function openEditModalCompleto(order, opts){
     if(status !== 'rascunho' && status !== 'cancelado'){
       if(!validarCatalogoItensOs(editItensHolder, itensApiEdit, estoqueLojaIdDaOrdem(order))) return;
       if(!validarValorItensOs(editItensHolder, itensApiEdit)) return;   // R-170
-      if(order.pesoObrigatorio && !validarPesoEntradaOs(editItensHolder, itensApiEdit)) return;   // R-175
+      if(order.pesoObrigatorio && !validarPesoEntradaOs(editItensHolder, itensApiEdit, order.pesoRegra===2)) return;   // R-175
       { const trP = status!==order.status ? bloqueioPesoStatus(Object.assign({}, order, { itens: itensOsParaSalvar(editItensHolder) }), status) : ''; if(trP){ showToast(trP + DICA_MUDAR_STATUS); return; } }   // R-175
       if(editPagHolder && editPagHolder._excede > 0 && currentUser.nivel!=='oficina'){ showToast('Os pagamentos passam do total da via em ' + fmtMoeda(editPagHolder._excede) + '. Corrija os valores antes de salvar.'); return; }   // R-172
       if(!order.estoqueBaixadoEm){
@@ -8005,7 +8024,7 @@ function ligarLeitorLote(leitor, itens, atualiza, aoMarcar){
 }
 const LEITOR_LOTE_HTML = (id)=> `<input id="${id}" placeholder="Leia ou digite o código da via e tecle Enter" autocomplete="off" autocapitalize="characters" spellcheck="false" style="width:100%;min-height:44px;font-size:16px;font-weight:700;letter-spacing:.04em;padding:10px 12px;border:2px solid var(--accent);border-radius:10px;margin-bottom:10px;">`;
 /** 07/12 (R-190): FÁBRICA bipa as vias — a cada código lido o status muda na hora (sem botão OK).
- *  receber: ENVIADO P/ FÁBRICA → EM PRODUÇÃO (lista as vias esperadas) · enviar: EM PRODUÇÃO → LIBERADO FÁBRICA (lista; pede o peso de saída da via nova) · pendencia: → PENDÊNCIA (sem lista, só o leitor). */
+ *  receber: ENVIADO P/ FÁBRICA → EM PRODUÇÃO (lista as vias esperadas; R-406: confere o peso da loja, Concordo / Não concordo) · enviar: EM PRODUÇÃO → LIBERADO FÁBRICA (lista; R-406: sem peso, a loja lança a saída ao receber) · pendencia: → PENDÊNCIA (sem lista, só o leitor). */
 function abrirBipagemFabrica(modo, aoConcluir){
   const CFG = {
     receber:  { titulo:'RECEBER DAS LOJAS', de:['enviado_fabrica'], para:'em_producao', txt:'Leia o código de cada via que chegou das lojas. Ao ler, a via passa para EM PRODUÇÃO.', vazio:'Nenhuma via ENVIADA P/ FÁBRICA esperando.' },
@@ -8040,29 +8059,56 @@ function abrirBipagemFabrica(modo, aoConcluir){
     const trP = bloqueioPesoStatus(o, CFG.para); if(trP){ resultado(o, cod, false, trP); return; }
     o.status = CFG.para; o.statusEm = Date.now(); sincronizarLocalPorStatus(o);
     addHistorico(o, 'Status: ' + statusLabel(anterior) + ' → ' + statusLabel(CFG.para) + ' (leitor da Fábrica)');
-    try{ await saveOrders(); }catch(e){ console.error(e); o.status = anterior; resultado(o, cod, false, 'Não foi possível salvar a via ' + cod + '. Leia de novo.'); return; }
+    try{ await saveOrders(); }catch(e){ console.error(e); o.status = anterior; delete o.pesoConferidoFabrica; resultado(o, cod, false, 'Não foi possível salvar a via ' + cod + '. Leia de novo.'); return; }
     feitas++; qtd();
     resultado(o, cod, true, 'Via ' + cod + ' → ' + statusLabel(CFG.para) + '.');
     if(aoConcluir) try{ aoConcluir(); }catch(x){}
   };
-  const pedirPeso = (o, cod, itens)=> new Promise(resolve=>{
+  /* R-406: a Fábrica não lança peso. Ao receber a via, vê o peso que a loja lançou e responde CONCORDO ou NÃO CONCORDO.
+     Não concordou: corrige ali, passa a valer o peso da Fábrica e a vendedora, a gerência da loja e a diretoria são avisadas. */
+  const conferirPeso = (o, cod, itens)=> new Promise(resolve=>{
     const box = document.getElementById('fbPesoBox');
-    box.style.display = '';
-    box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Via ${escapeHtml(cod)} — pese e digite o peso de saída (g) de cada item:</div>`
-      + itens.map(it=>`<div style="display:flex;gap:8px;align-items:center;margin:4px 0;"><span style="flex:1;">${escapeHtml(nomeItemOs(it,0))}</span><input type="number" min="0" step="0.01" inputmode="decimal" data-fbpeso="${escapeHtml(it.id||'')}" style="width:110px;min-height:40px;font-size:16px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:8px;"></div>`).join('')
-      + `<div style="display:flex;gap:8px;margin-top:8px;"><button class="btn btn-accent" id="fbPesoOk">Confirmar peso</button><button class="btn btn-ghost" id="fbPesoCancel">Cancelar</button></div>`;
-    const inputs = [...box.querySelectorAll('[data-fbpeso]')];
-    setTimeout(()=>{ try{ inputs[0].focus(); }catch(x){} }, 40);
-    const fim = ok=>{ box.style.display='none'; box.innerHTML=''; resolve(ok); };
-    const confirmar = ()=>{
-      for(const inp of inputs){ const v = parseFloat(String(inp.value).replace(',','.')); if(!(v>0)){ showToast('Digite o peso de saída de cada item.'); inp.focus(); return; } }
-      itens.forEach((it,i)=>{ const v = parseFloat(String(inputs[i].value).replace(',','.')); it.pesoSaida = Math.round(v*10000)/10000; it.pesoMetal = pesoMetalDoItem(it) || ''; it.semMetal = semMetalDoItem(it); });
-      fim(true);
+    const rot = it=> it.acessorio==='sim' || itemProdutoMetal(it) ? 'pedra/acessório' : 'peça';
+    const fim = r=>{ box.style.display='none'; box.innerHTML=''; resolve(r); };
+    const passo1 = ()=>{
+      box.style.display = '';
+      box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Via ${escapeHtml(cod)} — confira o peso que a loja lançou:</div>`
+        + itens.map(it=>`<div style="display:flex;gap:8px;align-items:baseline;margin:4px 0;"><span style="flex:1;">${escapeHtml(nomeItemOs(it,0))} <span class="muted">· ${rot(it)}</span></span><b style="font-size:17px;font-variant-numeric:tabular-nums;">${pesoFmt(it.pesoEntrada)}</b></div>`).join('')
+        + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn btn-accent" id="fbConcordo">Concordo</button><button class="btn btn-ghost" id="fbNaoConcordo">Não concordo</button><button class="btn btn-ghost" id="fbPesoCancel">Cancelar</button></div>`;
+      document.getElementById('fbConcordo').addEventListener('click', ()=> fim({ concordou:true }));
+      document.getElementById('fbNaoConcordo').addEventListener('click', passo2);
+      document.getElementById('fbPesoCancel').addEventListener('click', ()=> fim(null));
+      setTimeout(()=>{ try{ document.getElementById('fbConcordo').focus(); }catch(x){} }, 40);
     };
-    document.getElementById('fbPesoOk').addEventListener('click', confirmar);
-    document.getElementById('fbPesoCancel').addEventListener('click', ()=> fim(false));
-    inputs.forEach((inp,i)=> inp.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); if(i<inputs.length-1) inputs[i+1].focus(); else confirmar(); } }));
+    const passo2 = ()=>{
+      box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Via ${escapeHtml(cod)} — pese e digite o peso certo (g). Passa a valer o peso da Fábrica e a loja é avisada:</div>`
+        + itens.map(it=>`<div style="display:flex;gap:8px;align-items:center;margin:4px 0;"><span style="flex:1;">${escapeHtml(nomeItemOs(it,0))} <span class="muted">· loja lançou ${pesoFmt(it.pesoEntrada)}</span></span><input type="number" min="0" step="0.01" inputmode="decimal" data-fbpeso="${escapeHtml(it.id||'')}" value="${it.pesoEntrada}" style="width:110px;min-height:40px;font-size:16px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:8px;"></div>`).join('')
+        + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"><button class="btn btn-accent" id="fbPesoOk">Confirmar peso da Fábrica</button><button class="btn btn-ghost" id="fbPesoVoltar">Voltar</button></div>`;
+      const inputs = [...box.querySelectorAll('[data-fbpeso]')];
+      setTimeout(()=>{ try{ inputs[0].focus(); inputs[0].select(); }catch(x){} }, 40);
+      const confirmar = ()=>{
+        const v = inputs.map(inp=> parseFloat(String(inp.value).replace(',','.')));
+        const mau = v.findIndex(x=> !(x>0)); if(mau>=0){ showToast('Digite o peso de cada item.'); inputs[mau].focus(); return; }
+        const difs = itens.map((it,i)=>({ it, de: Number(it.pesoEntrada), para: Math.round(v[i]*10000)/10000 })).filter(d=> Math.abs(d.de - d.para) > 0.0001);
+        if(!difs.length){ showToast('Os pesos estão iguais aos da loja. Mude o que estiver diferente ou volte e clique em Concordo.'); return; }
+        fim({ concordou:false, difs });
+      };
+      document.getElementById('fbPesoOk').addEventListener('click', confirmar);
+      document.getElementById('fbPesoVoltar').addEventListener('click', passo1);
+      inputs.forEach((inp,i)=> inp.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); if(i<inputs.length-1) inputs[i+1].focus(); else confirmar(); } }));
+    };
+    passo1();
   });
+  const gravarConferencia = (o, r)=>{
+    const quem = String((currentUser && currentUser.nome) || 'FÁBRICA').toUpperCase();
+    o.pesoConferidoFabrica = { em: Date.now(), por: quem, concordou: !!r.concordou };
+    if(r.concordou){ addHistorico(o, 'Peso conferido pela Fábrica: concordo'); return; }
+    r.difs.forEach(d=>{ if(d.it.pesoEntradaLoja==null) d.it.pesoEntradaLoja = d.de; d.it.pesoEntrada = d.para; d.it.pesoCorrigido = { de: d.de, para: d.para, por: quem, em: Date.now() }; d.it.pesoMetal = pesoMetalDoItem(d.it) || ''; d.it.semMetal = semMetalDoItem(d.it); });
+    const txt = r.difs.map(d=> nomeItemOs(d.it,0) + ': a loja lançou ' + pesoFmt(d.de) + ' e a Fábrica pesou ' + pesoFmt(d.para)).join(' · ');
+    o.observacoes = o.observacoes || [];
+    o.observacoes.push({ id: uid('obs'), nome: quem, descricao: ('PESO CORRIGIDO PELA FÁBRICA — ' + txt + '. PASSA A VALER O PESO DA FÁBRICA.').toUpperCase(), notificarPara: avisarPesoCorrigido(o), criadoEm: Date.now(), ciente:false, cienteNome:null, cienteEm:null, fotos:[], origem:'oficina' });
+    addHistorico(o, 'Peso corrigido pela Fábrica: ' + txt);
+  };
   const processar = async ()=>{
     if(ocupado) return;
     const cod = chave(leitor.value); leitor.value = '';
@@ -8077,9 +8123,9 @@ function abrirBipagemFabrica(modo, aoConcluir){
         resultado(o, cod, false, ja ? 'A via ' + cod + ' já está ' + statusLabel(CFG.para) + '.' : 'A via ' + cod + ' está ' + statusLabel(o.status) + ' e não pode ir para ' + statusLabel(CFG.para) + ' por aqui.');
         return;
       }
-      if(modo==='enviar' && o.pesoObrigatorio){
-        const falta = (o.itens||[]).filter(it=> itemDeMetal(it) && !pesoTem(it.pesoSaida));
-        if(falta.length){ if(!(await pedirPeso(o, cod, falta))) { resultado(o, cod, false, 'Via ' + cod + ' não liberada: falta o peso de saída.'); return; } }
+      if(modo==='receber' && !o.pesoConferidoFabrica){   // R-406
+        const comPeso = (o.itens||[]).filter(it=> itemDeMetal(it) && pesoTem(it.pesoEntrada));
+        if(comPeso.length){ const r = await conferirPeso(o, cod, comPeso); if(!r){ resultado(o, cod, false, 'Via ' + cod + ' não recebida: falta conferir o peso.'); return; } gravarConferencia(o, r); }
       }
       await aplicar(o, cod);
     } finally { ocupado = false; try{ leitor.focus(); }catch(x){} }
@@ -8186,8 +8232,8 @@ function abrirBipagemLoja(modo, aoConcluir){
   const pedirPesoLoja = (o, cod)=> new Promise(resolve=>{   // R-175: via nova — conferência do peso de cada item na loja (obrigatória)
     const itens = (o.itens||[]).filter(itemDeMetal), box = document.getElementById('blPesoBox');
     box.style.display = '';
-    box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Via ${escapeHtml(cod)} — pese cada item na balança da loja e digite o peso (g):</div>`
-      + itens.map(it=>`<div style="display:flex;gap:8px;align-items:center;margin:4px 0;"><span style="flex:1;">${escapeHtml(nomeItemOs(it,0))} <span class="muted">· saiu da Fábrica com ${pesoTem(it.pesoSaida)?pesoFmt(it.pesoSaida):'—'}</span></span><input type="number" min="0" step="0.01" inputmode="decimal" data-blpeso style="width:100px;min-height:40px;font-size:16px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:8px;"></div>`).join('')
+    box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Via ${escapeHtml(cod)} — pese cada item na balança da loja e digite o peso de saída (g). Peça com pedra: pese inteira:</div>`
+      + itens.map(it=>`<div style="display:flex;gap:8px;align-items:center;margin:4px 0;"><span style="flex:1;">${escapeHtml(nomeItemOs(it,0))} <span class="muted">· ${pesoTem(it.pesoEntrada) ? (itemProdutoMetal(it) ? 'pedra/acessório ' : 'entrou com ') + pesoFmt(it.pesoEntrada) : 'sem peso de entrada'}${pesoTem(it.pesoSaida) ? ' · já lançado ' + pesoFmt(it.pesoSaida) : ''}</span></span><input type="number" min="0" step="0.01" inputmode="decimal" data-blpeso style="width:100px;min-height:40px;font-size:16px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:8px;"></div>`).join('')
       + `<div style="display:flex;gap:8px;margin-top:8px;"><button class="btn btn-accent" id="blPesoOk">Confirmar peso</button><button class="btn btn-ghost" id="blPesoCancel">Cancelar</button></div>`;
     const inputs = [...box.querySelectorAll('[data-blpeso]')];
     setTimeout(()=>{ try{ inputs[0].focus(); }catch(x){} }, 40);
@@ -8219,9 +8265,10 @@ function abrirBipagemLoja(modo, aoConcluir){
       if(!env && o.pesoObrigatorio && (o.itens||[]).some(itemDeMetal)){ pesos = await pedirPesoLoja(o, cod); if(!pesos){ aviso(cod, 'Via ' + cod + ' não recebida: falta conferir o peso.'); return; } }
       const anterior = o.status;
       if(pesos){
-        const fabrica = ((config && config.users) || []).filter(u=> u && u.nivel==='oficina' && !u.bloqueado).map(u=>u.id), difs = [];
-        pesos.forEach(({it,v})=>{ it.pesoLoja = v; if(pesoTem(it.pesoSaida) && Math.abs(v - Number(it.pesoSaida)) > 0.0001) difs.push(nomeItemOs(it,0) + ': saiu da Fábrica com ' + pesoFmt(it.pesoSaida) + ' e chegou com ' + pesoFmt(v)); });
-        if(difs.length){ o.observacoes = o.observacoes || []; o.observacoes.push({ id: uid('obs'), nome: String(currentUser.nome||'LOJA').toUpperCase(), descricao: 'CONFERÊNCIA DE PESO NA LOJA — ' + difs.join(' · ').toUpperCase() + '. CONFIRA E CORRIJA SE PRECISAR (VALE O PESO DA FÁBRICA).', notificarPara: fabrica, criadoEm: Date.now(), ciente:false, cienteNome:null, cienteEm:null, fotos:[], origem:'loja' }); }
+        /* R-406: o peso de saída é o que a LOJA pesa ao receber (a Fábrica não lança mais). */
+        const difs = [];
+        pesos.forEach(({it,v})=>{ if(pesoTem(it.pesoSaida) && Math.abs(v - Number(it.pesoSaida)) > 0.0001) difs.push(nomeItemOs(it,0) + ': estava ' + pesoFmt(it.pesoSaida) + ', a loja pesou ' + pesoFmt(v)); it.pesoSaida = v; it.pesoLoja = v; it.pesoMetal = pesoMetalDoItem(it) || ''; it.semMetal = semMetalDoItem(it); });
+        addHistorico(o, 'Peso de saída lançado pela loja: ' + pesos.map(({it,v})=> nomeItemOs(it,0) + ' ' + pesoFmt(v)).join(' · ') + (difs.length ? ' (trocou: ' + difs.join(' · ') + ')' : ''));
       }
       o.status = para; o.statusEm = Date.now();
       if(env){ o.enviadoFabricaEm = Date.now(); o.enviadoFabricaPor = (currentUser && currentUser.nome) || ''; }

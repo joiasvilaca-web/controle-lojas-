@@ -7,6 +7,10 @@
 // insumos-api v21 (13/12, Felipe — REGRAS.md R-311): link da via para FÁBRICA TERCEIRIZADA. op `viaLink` (com sessão, quem vê as vias) cria/reaproveita
 //   um link de 30 dias (tabela via_links); `viaLinkRevogar` desativa; `viaPublica` (SEM sessão, só com o token) devolve o cartão da via para quem é de fora:
 //   código, tipo, entrega (1 dia antes), descrição, informação interna, itens, observações e fotos — NUNCA valores, pagamento, cliente, telefone, CPF ou vendedora.
+// insumos-api v28 (29/12, Felipe — REGRAS.md R-406 etapa 2): a FÁBRICA NÃO LANÇA PESO. Quem lança é a loja (entrada no pedido, saída ao receber).
+//   viaAtualizar: ao receber a via a Fábrica confere o peso de entrada (conferencia: { concordo:true } ou { pesos:[{id,entrada}] }); se corrigir,
+//   vale o peso dela e a vendedora, a gerência da loja e a diretoria são avisadas. Saiu a trava do peso de saída para liberar a via.
+//   op recuperado: ouro/prata recuperado na purificação entra na bancada (só diretoria) e abate a quebra real do período.
 // insumos-api v20 (06/12, Felipe — REGRAS.md R-175): FÁBRICA (ex-Fábrica) — via nova (pesoObrigatorio) só sai da fábrica (LIBERADO PELA FÁBRICA)
 //   com o peso de saída de todo item de metal. SERVIÇO: perda de acabamento = entrada × perdaAcabamentoPct (_config, padrão 4%) sai do saldo
 //   da fábrica para o local "purificacao" (recupera no fim do ano: PERDA_ACABAMENTO, par); ajuste = saída − (entrada − perda): positivo =
@@ -273,8 +277,10 @@ Deno.serve(async (req: Request) => {
     };
     /** R-406: quebra lançada (e o peso trabalhado) de um metal desde uma data. */
     const quebraPeriodo = async (insumoId: string, desde: string) => {
-      const out = { servico: 0, pedido: 0, baseServico: 0, basePedido: 0 };
+      const out = { servico: 0, pedido: 0, baseServico: 0, basePedido: 0, recuperado: 0 };
       if (!desde) return out;
+      { const { data: rec } = await admin.from("insumos_movimentos").select("quantidade,payload").eq("insumo_id", insumoId).eq("tipo", "AJUSTE").gte("created_at", desde).limit(1000);
+        for (const m of rec || []) if (m.payload && m.payload.purificacao && !m.payload.estornado) out.recuperado = r4(out.recuperado + Number(m.quantidade)); }
       for (let de = 0; de < 100000; de += 1000) {
         const { data, error } = await admin.from("insumos_movimentos").select("finalidade,quantidade,payload").eq("insumo_id", insumoId).eq("tipo", "QUEBRA").gte("created_at", desde).order("id").range(de, de + 999);
         if (error) throw error;
@@ -450,6 +456,21 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, metais, quebraServicoPct: pctCfg(cfg.quebraServicoPct), quebraPedidoPct: pctCfg(cfg.quebraPedidoPct), controleOuroDesde: cfg.controleOuroDesde || null, diretoria: (user.nivel || "") === "diretoria" });
     }
 
+    if (op === "recuperado") {   // R-406: ouro/prata recuperado na purificação volta para a bancada
+      soDiretoria();
+      const ins = await insumoExiste(texto(p.insumoId, 60));
+      if (!ins || ins.id === "_config" || ins.payload.categoria !== "metal") return json({ error: "Escolha o metal recuperado." }, 400);
+      const q = num(p.quantidade);
+      if (!(q > 0)) return json({ error: "Informe quantos gramas foram recuperados." }, 400);
+      const pos = await posicaoOuro(ins.id);
+      const lojasReais = lojas.filter((l: any) => !l.interna).map((l: any) => l.id);
+      const alvo = (Object.entries(pos.porLoja).filter(([lj, v]) => v > 0 && lojasReais.includes(lj)).sort((a, b) => b[1] - a[1])[0] || [])[0] || lojasReais[0];
+      if (!alvo) return json({ error: "Sem loja para lançar o metal recuperado." }, 400);
+      const obs = texto(p.obs, 200);
+      await inserir([{ insumo_id: ins.id, loja_id: alvo, local: "oficina", tipo: "AJUSTE", quantidade: r4(q), payload: { por: quem, purificacao: true, obs: "Recuperado na purificação" + (obs ? " — " + obs : "") } }]);
+      return json({ ok: true, quantidade: r4(q) });
+    }
+
     if (op === "contar" && Number(p.modelo) === 2) {   // R-406: inventário da bancada (devo ter × tenho)
       soDiretoria();
       const ins = await insumoExiste(texto(p.insumoId, 60));
@@ -462,7 +483,7 @@ Deno.serve(async (req: Request) => {
       const qb = await quebraPeriodo(ins.id, desde);
       const falta = r4(pos.bancada - r4(real));
       const pS = pctCfg(cfg.quebraServicoPct), pP = pctCfg(cfg.quebraPedidoPct);
-      const sugestao = inicial ? null : sugestaoQuebra(pS, pP, qb.servico, qb.pedido, qb.baseServico, qb.basePedido, falta);
+      const sugestao = inicial ? null : sugestaoQuebra(pS, pP, qb.servico, qb.pedido, qb.baseServico, qb.basePedido, r4(falta - qb.recuperado));   // o recuperado na purificação abate a quebra real
       const payload = { por: quem, obs: texto(p.obs, 300), modelo: 2, inicial, total: pos.total, emProcesso: pos.emProcesso, vias: pos.vias, desde: desde || null, quebra: qb, pct: { servico: pS, pedido: pP }, sugestao };
       const { data, error } = await admin.from("insumos_contagens").insert({ insumo_id: ins.id, quantidade_real: r4(real), saldo_sistema: pos.bancada, quebra_padrao_pct: 0, payload }).select("id").single();
       if (error) throw error;
@@ -732,14 +753,14 @@ Deno.serve(async (req: Request) => {
       const obs = Array.isArray(o.observacoes) ? o.observacoes : [];
       const itensRaw = Array.isArray(o.itens) ? o.itens : [];
       const itens = itensRaw.map((i: any, idx: number) => ({ id: String(i.id || ""), idx, descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1,
-        metal: String(i.metal || ""), obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, pesoSaida: pesoNum(i.pesoSaida) || null, pesoLoja: pesoNum(i.pesoLoja) || null, quebra: i.quebraServico || null, pesoMetal: metalDoItem(i),
+        metal: String(i.metal || ""), obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, pesoSaida: pesoNum(i.pesoSaida) || null, pesoLoja: pesoNum(i.pesoLoja) || null, tipoItem: String(i.tipoItem || ""), acessorio: String(i.acessorio || ""), pesoCorrigido: i.pesoCorrigido || null, quebra: i.quebraServico || null, pesoMetal: metalDoItem(i),
         fotos: (Array.isArray(i.fotos) ? i.fotos : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter(Boolean).slice(0, 8) }));
       const fotos = (Array.isArray(o.fotos) ? o.fotos : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter(Boolean).slice(0, 8);
       const v: any = { id: r.id, codigoVia: o.codigoVia || o.via || "", via: o.via || "", numero: o.numero || "", cliente: o.cliente || "", telefone: o.telefone || "",
         lojaId: o.lojaId || "", serviceTypeId: o.serviceTypeId || "",
         serviceTypeName: o.serviceTypeName || "", data: o.data || "", status: o.status || "", descricao: o.descricao || "", infoInterna: o.infoInterna || "", localAtual: o.localAtual || "loja",
         terceirizado: o.terceirizado ? { nome: String(o.terceirizado.nome || ""), retorno: !!o.terceirizado.retorno, pronto: !!o.terceirizado.pronto } : null,   // R-312
-        criadoEm: o.criadoEm || null, pesoObrigatorio: !!o.pesoObrigatorio, vendedora: o.vendedora || "", encaixe: !!o.encaixe, finalidade: finalidadeDoTipo(o.serviceTypeName || ""), itens, fotos,
+        criadoEm: o.criadoEm || null, pesoObrigatorio: !!o.pesoObrigatorio, pesoConferido: !!o.pesoConferidoFabrica, vendedora: o.vendedora || "", encaixe: !!o.encaixe, finalidade: finalidadeDoTipo(o.serviceTypeName || ""), itens, fotos,
         observacoes: obs.map((x: any) => ({ id: x.id, nome: x.nome, descricao: x.descricao, criadoEm: x.criadoEm, ciente: !!x.ciente, cienteNome: x.cienteNome || null, avisaLoja: (x.notificarPara || []).length > 0, origem: x.origem || "" })),
         historicoOficina: Array.isArray(o.historicoOficina) ? o.historicoOficina.slice(-20) : [],
         historicoLocal: Array.isArray(o.historicoLocal) ? o.historicoLocal.slice(-20) : [] };
@@ -807,6 +828,7 @@ Deno.serve(async (req: Request) => {
       const agora = Date.now();
       const hist = Array.isArray(o.historicoOficina) ? o.historicoOficina : [];
       const mudou: string[] = [];
+      const statusAntes = String(o.status || "");
       if (p.status !== undefined && p.status !== o.status) {
         // a Fábrica só marca Fábrica pronto ou Pendência (em vias ainda abertas); pronto/entregue/cancelado são da loja
         // aguardando também é aceito: a peça chegou na Fábrica sem a loja ter marcado "Enviado p/ fábrica"
@@ -826,19 +848,38 @@ Deno.serve(async (req: Request) => {
         o.historicoLocal.push({ local: p.localAtual, em: agora, por: quem.nome });
         mudou.push("local");
       }
-      // v14: a Fábrica informa o peso de saída de cada item na baixa (vazio = sem peso; não é obrigatório)
-      if (Array.isArray(p.pesos) && Array.isArray(o.itens)) {
-        let alterou = false;
-        for (const x of p.pesos.slice(0, 60)) {
-          const it = o.itens.find((y: any) => x && x.id && String(y.id || "") === String(x.id)) || (Number.isInteger(x && x.idx) ? o.itens[x.idx] : null);
-          if (!it || x.saida === undefined) continue;
-          const bruto = String(x.saida ?? "").trim();
-          const novo = bruto === "" ? null : num(bruto);
-          if (novo !== null && !(novo >= 0)) return json({ error: "Peso de saída inválido. Use só números, em gramas (ex.: 3,25)." }, 400);
-          const gravar = novo === null || novo === 0 ? "" : r4(novo);
-          if (String(it.pesoSaida ?? "") !== String(gravar)) { it.pesoSaida = gravar; if (!it.pesoMetal) { const mt = metalDoItem(it); if (mt) it.pesoMetal = mt; } alterou = true; }
+      /* R-406: a Fábrica não lança peso (quem lança é a loja). Ao receber a via (ENVIADO P/ FÁBRICA → EM PRODUÇÃO) ela confere o peso
+         de entrada: CONCORDO, ou NÃO CONCORDO e corrige — passa a valer o peso da Fábrica e a vendedora, a gerência da loja e a diretoria são avisadas. */
+      if (mudou.includes("status") && o.status === "em_producao" && statusAntes === "enviado_fabrica" && !o.pesoConferidoFabrica && Array.isArray(o.itens)) {
+        const comPeso = o.itens.filter((it: any) => it && !it.devolvido && metalDoItem(it) && pesoNum(it.pesoEntrada));
+        if (comPeso.length) {
+          const c = p.conferencia || {};
+          if (c.concordo !== true && !Array.isArray(c.pesos)) return json({ error: "Confira o peso que a loja lançou (Concordo / Não concordo) antes de receber a via.", conferir: true }, 400);
+          o.pesoConferidoFabrica = { em: agora, por: quem.nome, concordou: c.concordo === true };
+          if (c.concordo === true) hist.push({ em: agora, por: quem.nome, de: "peso", para: "concordo" });
+          else {
+            const difs: string[] = [];
+            for (const x of c.pesos.slice(0, 60)) {
+              const it = comPeso.find((y: any) => x && x.id && String(y.id || "") === String(x.id)) || (Number.isInteger(x && x.idx) && comPeso.includes(o.itens[x.idx]) ? o.itens[x.idx] : null);
+              if (!it) continue;
+              const novo = pesoNum(x.entrada), de = pesoNum(it.pesoEntrada);
+              if (!novo) return json({ error: "Peso inválido. Use só números, em gramas (ex.: 3,25)." }, 400);
+              if (Math.abs(novo - de) < 0.00005) continue;
+              if (it.pesoEntradaLoja == null) it.pesoEntradaLoja = de;
+              it.pesoEntrada = novo; it.pesoCorrigido = { de, para: novo, por: quem.nome, em: agora };
+              if (!it.pesoMetal) { const mt = metalDoItem(it); if (mt) it.pesoMetal = mt; }
+              difs.push(`${String(it.produto || "item").replace(/^\d+\s*-?\s*/, "")}: a loja lançou ${de} g e a Fábrica pesou ${novo} g`);
+            }
+            if (!difs.length) return json({ error: "Os pesos estão iguais aos da loja. Mude o que estiver diferente ou clique em Concordo." }, 400);
+            const lojaVia = o.lojaId, vend = String(o.vendedora || "").toUpperCase();
+            const avisar = (config.users || []).filter((u: any) => !u.bloqueado && (u.nivel === "diretoria" || (u.nivel === "gerente" && Array.isArray(u.lojas) && u.lojas.includes(lojaVia))
+              || (o.vendedoraId ? u.id === o.vendedoraId : (!!vend && String(u.nome || "").toUpperCase() === vend)))).map((u: any) => u.id);
+            o.observacoes = Array.isArray(o.observacoes) ? o.observacoes : [];
+            o.observacoes.push({ id: "obs_" + crypto.randomUUID().slice(0, 12), nome: quem.nome, descricao: ("PESO CORRIGIDO PELA FÁBRICA — " + difs.join(" · ") + ". PASSA A VALER O PESO DA FÁBRICA.").toUpperCase(),
+              notificarPara: avisar, criadoEm: agora, ciente: false, cienteNome: null, cienteEm: null, fotos: [], origem: "oficina" });
+            o.pesoSinc = true; mudou.push("peso corrigido (loja avisada)");
+          }
         }
-        if (alterou) { o.pesoSinc = true; mudou.push("peso de saída"); }
       }
       const txt = texto(p.observacao, 1000).toUpperCase();
       if (txt) {
@@ -851,18 +892,13 @@ Deno.serve(async (req: Request) => {
           notificarPara: avisar, criadoEm: agora, ciente: false, cienteNome: null, cienteEm: null, fotos: [], origem: "oficina" });
         mudou.push(avisar.length ? "observação (loja avisada)" : "observação");
       }
-      // v20: via nova (pesoObrigatorio) só sai da fábrica com o peso de saída de todo item de metal
-      if (o.pesoObrigatorio && o.status === "oficina_pronto" && mudou.includes("status")) {
-        const falta = (Array.isArray(o.itens) ? o.itens : []).filter((it: any) => it && !it.devolvido && metalDoItem(it) && !pesoNum(it.pesoSaida)).map((it: any) => String(it.produto || "item").replace(/^\d+\s*-?\s*/, ""));
-        if (falta.length) return json({ error: "Peso de saída obrigatório para liberar a via: " + falta.join(", ") + ". Pese cada peça e informe em gramas." }, 400);
-      }
       if (!mudou.length) return json({ ok: true, via: resumoVia(row), nada: true });
       o.historicoOficina = hist.slice(-50);
       const { error } = await admin.from("ordens_servico").update({ payload: o, updated_at: new Date().toISOString() }).eq("id", id);
       if (error) throw error;
       // v14: status ou peso mudou → acerta o saldo de metal da Fábrica (falha aqui não desfaz a via; a tela avisa)
       let peso: any = null;
-      if (mudou.includes("status") || mudou.includes("peso de saída")) { try { peso = await reconciliarPeso(id); } catch (e) { console.error("peso da via", e); peso = { ok: false, erro: "A via foi salva, mas o peso não entrou no saldo da Fábrica. Abra a via e salve de novo." }; } }
+      if (mudou.includes("status") || o.pesoSinc) { try { peso = await reconciliarPeso(id); } catch (e) { console.error("peso da via", e); peso = { ok: false, erro: "A via foi salva, mas o peso não entrou no saldo da Fábrica. Abra a via e salve de novo." }; } }
       return json({ ok: true, mudou, via: resumoVia({ id, payload: o }), peso });
     }
 

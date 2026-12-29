@@ -870,3 +870,9 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - `insumos-api.ts` v27: QUEBRA por via (serviço e pedido), `resumoOuro`, inventário (contar modelo 2 / acertarContagem), percentuais só com a diretoria.
 - `insumos.html` (aba Saldos): Resumo do ouro, dois percentuais, Inventário da bancada; saíram a quebra padrão de 5% e a perda de acabamento de 4%.
 - Etapa 2 (pendente): loja lança os pesos, Fábrica confere; pedra no pedido; via impressa; Ordem de Produção.
+
+### 29/12 — R-406 etapa 2: a loja lança os pesos; a Fábrica só confere
+- Pedido: pergunta da pedra/acessório no item de ouro/prata (peso obrigatório se vai); peso de saída lançado pela loja ao receber da Fábrica.
+- Fábrica: Concordo / Não concordo ao receber a via (leitor e Fábrica › Vias); corrigiu, vale o peso dela e avisa vendedora, gerência e diretoria. Não lança mais peso de saída nem ouro/prata no gasto de material.
+- Via impressa: só o DESENHO no topo; peso escrito em cada item. Ordem de Produção com a quebra do pedido. Lançamento de recuperado na purificação.
+- `insumos-api.ts` v28, `producao-api.ts`, `painel-ordens.html`, `insumos.html`, `cupom.js`. Testes 323 (novo), 118, 127, 33, 92 ajustados para a regra nova.

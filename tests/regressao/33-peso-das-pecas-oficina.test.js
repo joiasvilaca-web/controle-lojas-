@@ -26,15 +26,15 @@ module.exports = { casos: [
   } },
   { nome: 'Telas: Pedido tem peso de entrada e saída por item (opcionais); a baixa da Oficina abre os itens com o peso de saída', bug: 'sem onde informar o peso', rodar: async ({ t, ler }) => {
     const p = ler('painel-ordens.html');
-    t.ok(/data-itfield="pesoEntrada"/.test(p) && /data-itfield="pesoSaida"/.test(p) && /placeholder="opcional"/.test(p), 'campos no item do Pedido');
+    t.ok(/data-itfield="pesoEntrada"/.test(p) && /data-itfield="pesoSaida"/.test(p) && /placeholder="a loja lança ao receber"/.test(p), 'campos no item do Pedido');
     t.ok(/pesoEntrada:it\.pesoEntrada, pesoSaida:it\.pesoSaida, pesoMetal:it\.pesoMetal/.test(p), 'editar o pedido mantém os pesos');
     t.ok(/for\(const id of comPeso\) await sincronizarPesoOficina\(id\)/.test(p) && /op:'pesoVia'/.test(p), 'salvar o pedido acerta o saldo da Oficina');
-    t.ok(/it\.tipoItem===\'servico\' && pesoMetalDoItem\(it\) \? \'obrigatório\' : \'opcional\'/.test(p), 'peso: opcional, exceto serviço de metal na via nova (R-175)');
+    t.ok(/\(it\.tipoItem===\'servico\' && pesoMetalDoItem\(it\)\) \|\| itemProdutoMetal\(it\) \? \'obrigatório\' : \'opcional\'/.test(p), 'peso: opcional, exceto serviço de metal (R-175) e pedra do pedido (R-406)');
     const o = ler('insumos.html');
-    t.ok(/function pesosItensHtml\(v\)/.test(o) && /\$\{pesosItensHtml\(v\)\}/.test(o) && /status:'oficina_pronto', avisarLoja:false, pesos/.test(o), 'baixa da Oficina manda o peso de saída de cada item');
+    t.ok(/function pesosItensHtml\(v\)/.test(o) && /\$\{pesosItensHtml\(v\)\}/.test(o) && /status:'oficina_pronto', avisarLoja:false \}\)/.test(o) && !/class="mpPeso" inputmode="decimal" placeholder/.test(o), 'R-406: a baixa da Fábrica mostra o peso lançado pela loja e não manda mais peso de saída');
     t.ok(/pesoParse/.test(o) && /aceita 3,25 e 3\.25/.test(o), 'aceita vírgula e ponto');
     const api = ler('insumos-api.ts');
-    t.ok(/if \(op === "pesoVia"\)/.test(api) && /Array\.isArray\(p\.pesos\)/.test(api) && /Peso de peça não se estorna aqui/.test(api), 'ops do servidor');
+    t.ok(/if \(op === "pesoVia"\)/.test(api) && /Array\.isArray\(c\.pesos\)/.test(api) && !/x\.saida/.test(api) && /Peso de peça não se estorna aqui/.test(api), 'ops do servidor');
     t.ok(/'PECA_ENTRADA','PECA_SAIDA'/.test(ler('sql/insumos-peso-pecas.sql')), 'tipos novos no banco');
   } },
 ] };

@@ -57,17 +57,11 @@
 
   /* 01/12 (Felipe): topo da VIA FÁBRICA — peso de entrada (já preenchido ao lançar a via), peso de saída (a mão, ao sair),
    * quadro para esboço da peça e quadrado SOBRA. Fica acima do código de barras. */
-  function topoFabrica(pesoEntradaTxt){
-    /* 01/12 (Felipe): organizado — linha 1: PESO ENTRADA | PESO SAÍDA lado a lado; linha 2: DESENHO / ESBOÇO (largo) | SOBRA (quadrado). */
+  function topoFabrica(){
+    /* R-406 (29/12, Felipe): só o DESENHO, menor. O peso já sai escrito em cada item da via; saíram o peso à mão, o peso de saída e a SOBRA. */
     var caixa = 'border:1.5px solid #000; border-radius:4px; box-sizing:border-box;';
     var lab = 'font-weight:800; font-size:11px; letter-spacing:.02em; margin:0 0 1px;';
-    var pe = pesoEntradaTxt ? esc(pesoEntradaTxt) : '';
-    var peso = function(rot, v){ return '<div style="flex:1;"><div style="'+lab+'">'+rot+'</div><div style="'+caixa+' height:9mm; display:flex; align-items:center; justify-content:flex-end; padding:0 2mm; font-weight:800;">'+v+'&nbsp;g</div></div>'; };
-    return '<div style="display:flex; gap:2mm; margin:0 0 2mm;">'+peso('PESO ENTRADA:', pe)+peso('PESO SAÍDA:', '')+'</div>'
-      + '<div style="display:flex; gap:2mm; align-items:stretch; margin:0 0 2mm;">'
-      +   '<div style="flex:1; '+caixa+' min-height:26mm; padding:1mm 1.5mm;"><div style="'+lab+'">DESENHO / ESBOÇO DA PEÇA:</div></div>'
-      +   '<div style="width:24mm;"><div style="'+lab+'">SOBRA:</div><div style="'+caixa+' width:24mm; height:24mm;"></div></div>'
-      + '</div>';
+    return '<div style="'+caixa+' min-height:18mm; padding:1mm 1.5mm; margin:0 0 2mm;"><div style="'+lab+'">DESENHO:</div></div>';
   }
   function desenharCodigo(win, codigoVia, depois){
     if(!codigoVia){ setTimeout(depois, 150); return; }

@@ -6,10 +6,12 @@ module.exports = { casos: [
     t.ok(/Math\.ceil\(h \* 25\.4 \/ 96\), Number\(c\.larguraBobina\) \+ 1\)/.test(c), 'altura exata do conteúdo (mínimo = largura, para não sair virado)');
     t.ok(!/Math\.min\(54/.test(c), 'Via Caixa na mesma largura das outras');
   } },
-  { nome: 'Via fábrica: topo com PESO ENTRADA (automático), PESO SAÍDA, DESENHO/ESBOÇO e SOBRA', bug: 'via fábrica sem campos', rodar: async ({ t, ler }) => {
+  { nome: 'Via fábrica (R-406): topo só com o DESENHO, menor; o peso sai escrito em cada item; sem peso à mão, peso de saída e SOBRA', bug: 'via fábrica sem campos', rodar: async ({ t, ler }) => {
     const c = ler('cupom.js'), p = ler('painel-ordens.html');
-    t.ok(/PESO ENTRADA:/.test(c) && /PESO SAÍDA:/.test(c) && /DESENHO \/ ESBOÇO DA PEÇA:/.test(c) && /SOBRA:/.test(c), 'campos do topo');
-    t.ok(/Cupom\.topoFabrica\(pesoEntradaTotal/.test(p) && /pesoTem\(it && it\.pesoEntrada\)/.test(p), 'peso de entrada vem dos itens da via');
+    const topo = c.slice(c.indexOf('function topoFabrica'), c.indexOf('function desenharCodigo'));
+    t.ok(/DESENHO:/.test(topo) && /min-height:18mm/.test(topo), 'topo só com o desenho, menor (18 mm; era 26 mm)');
+    t.ok(!/PESO ENTRADA:|PESO SAÍDA:|SOBRA:/.test(topo), 'saíram o peso à mão, o peso de saída e a SOBRA');
+    t.ok(/if\(fabrica && pesoTem\(it\.pesoEntrada\)\) linhas\.push/.test(p) && /PESO DE ENTRADA/.test(p) && /PEDRA\/ACESSÓRIO/.test(p), 'o peso lançado pela loja sai escrito em cada item da via da Fábrica');
   } },
   { nome: 'Ordem de produção também imprime via fábrica com o mesmo topo', bug: 'via da oficina sem peso/esboço/sobra', rodar: async ({ t, ler }) => {
     const p = ler('producao.html');

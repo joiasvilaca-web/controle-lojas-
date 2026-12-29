@@ -99,7 +99,7 @@ Deno.serve(async (req: Request) => {
           });
         }
       }
-      const { data: ex } = await admin.from("insumos").select("id").in("id", [...new Set(Object.keys(quer).map((k) => k.split("|")[0]))].concat(["-"]));
+      const { data: ex } = await admin.from("insumos").select("id,payload").in("id", [...new Set(Object.keys(quer).map((k) => k.split("|")[0]))].concat(["-"]));
       const existe = new Set((ex || []).map((x: any) => x.id));
       const { data: movs, error } = await admin.from("insumos_movimentos").select("insumo_id,loja_id,quantidade").eq("os_id", row.id).eq("tipo", "PECA_SAIDA");
       if (error) throw error;
@@ -116,7 +116,28 @@ Deno.serve(async (req: Request) => {
           payload: { por: quem, peso: true, ordemProducao: true, tipoOrdem: TIPO_ORDEM, status: o.status || "", obs: d < 0 ? "Peso de saída da ordem de produção" : "Acerto do peso de saída da ordem de produção" } });
       }
       if (rows.length) { const { error: e2 } = await admin.from("insumos_movimentos").insert(rows); if (e2) throw e2; }
-      return { lancados: rows.length, semInsumo };
+      /* R-406 (29/12, Felipe): a Ordem de Produção segue a regra do pedido — QUEBRA padrão (perda definitiva) = peso de saída × quebra do pedido (%).
+         Só metal, só depois do saldo inicial do controle de ouro, e só para ordem que ganhou o peso de saída depois dele. Acertada pela diferença. */
+      const { data: cfgI } = await admin.from("insumos").select("payload").eq("id", "_config").maybeSingle();
+      const cq = (cfgI && cfgI.payload) || {}; const pn = Number(cq.quebraPedidoPct); const pctP = Number.isFinite(pn) && pn >= 0 && pn <= 30 ? pn : 0;
+      const desdeQ = String(cq.controleOuroDesde || "");
+      const metal = new Set((ex || []).filter((x: any) => x.payload && x.payload.categoria === "metal").map((x: any) => x.id));
+      const { data: movQ } = await admin.from("insumos_movimentos").select("insumo_id,loja_id,quantidade,payload").eq("os_id", row.id).eq("tipo", "QUEBRA");
+      const jaQ: Record<string, { q: number; base: number }> = {};
+      for (const m of movQ || []) { const a = (jaQ[`${m.insumo_id}|${m.loja_id}`] ||= { q: 0, base: 0 }); a.q = r4(a.q - Number(m.quantidade)); a.base = r4(a.base + Number((m.payload && m.payload.base) || 0)); }
+      const { data: prim } = await admin.from("insumos_movimentos").select("created_at").eq("os_id", row.id).eq("tipo", "PECA_SAIDA").order("created_at", { ascending: true }).limit(1);
+      const valeQ = !!desdeQ && (Object.keys(jaQ).length > 0 || !(prim && prim.length) || String(prim[0].created_at) >= desdeQ);
+      const quebraRows: any[] = [];
+      for (const k of new Set([...Object.keys(jaQ), ...Object.keys(quer)])) {
+        const [ins, loja] = k.split("|");
+        const base = valeQ && metal.has(ins) ? r4(-(quer[k] || 0)) : 0, q = r4(base * pctP / 100);
+        const d = r4(q - ((jaQ[k] && jaQ[k].q) || 0)), dBase = r4(base - ((jaQ[k] && jaQ[k].base) || 0));
+        if (Math.abs(d) < 0.00005 && Math.abs(dBase) < 0.00005) continue;
+        quebraRows.push({ insumo_id: ins, loja_id: loja, local: "oficina", tipo: "QUEBRA", quantidade: -d, os_id: row.id, codigo_via: o.codigo || "", finalidade: "fabricacao",
+          payload: { por: quem, peso: true, quebra: true, ordemProducao: true, base: dBase, pct: pctP, obs: d > 0 ? "Quebra padrão do pedido (perda definitiva) — ordem de produção" : "Acerto da quebra padrão — ordem de produção" } });
+      }
+      if (quebraRows.length) { const { error: e3 } = await admin.from("insumos_movimentos").insert(quebraRows); if (e3) throw e3; }
+      return { lancados: rows.length + quebraRows.length, semInsumo };
     };
     const carregar = async (id: string) => {
       const { data } = await admin.from("ordens_producao").select("id,payload,updated_at").eq("id", id).maybeSingle();

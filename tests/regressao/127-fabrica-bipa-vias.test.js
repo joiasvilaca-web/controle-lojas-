@@ -28,21 +28,19 @@ module.exports = { casos: [
     t.igual(await p.evaluate(() => orders.slice(0, 3).filter(o => o.status === 'em_producao').length), 1, 'código inexistente não muda nada');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
-  { nome: 'Enviar para a loja: lista EM PRODUÇÃO; bipou, vira LIBERADO FÁBRICA; via nova pede o peso de saída', rodar: async ({ t, abrir }) => {
+  { nome: 'Enviar para a loja: lista EM PRODUÇÃO; bipou, vira LIBERADO FÁBRICA; R-406: a Fábrica não lança peso de saída', rodar: async ({ t, abrir }) => {
     const p = await abrir('painel-ordens.html'); await p.waitForTimeout(500);
     const cods = await prep(p, 'em_producao'); await p.waitForTimeout(400);
     await p.evaluate(() => { const o = orders[0]; o.pesoObrigatorio = true; o.itens = [{ id: 'x1', produto: '1 - SERVIÇO OURIVESARIA OURO 18K', tipoItem: 'servico', quantidade: 1, valorUnitario: 80, pesoEntrada: 2 }]; });
     await p.locator('#btnFabEnviar').click(); await p.waitForTimeout(400);
     t.igual(await p.locator('.fbLinha').count(), 3, 'lista as 3 vias em produção');
     await p.locator('#fbLeitor').fill(cods[1]); await p.locator('#fbLeitor').press('Enter'); await p.waitForTimeout(700);
-    t.igual(await p.evaluate(() => orders[1].status), 'oficina_pronto', 'via sem exigência de peso libera na hora');
-    await p.locator('#fbLeitor').fill(cods[0]); await p.locator('#fbLeitor').press('Enter'); await p.waitForTimeout(500);
-    t.igual(await p.locator('#fbPesoBox input:visible').count(), 1, 'via nova de ouro pede o peso de saída');
-    t.igual(await p.evaluate(() => orders[0].status), 'em_producao', 'sem o peso não libera');
-    await p.locator('#fbPesoBox input').fill('1.92'); await p.locator('#fbPesoOk').click(); await p.waitForTimeout(800);
+    t.igual(await p.evaluate(() => orders[1].status), 'oficina_pronto', 'via libera na hora');
+    await p.locator('#fbLeitor').fill(cods[0]); await p.locator('#fbLeitor').press('Enter'); await p.waitForTimeout(800);
+    t.igual(await p.locator('#fbPesoBox input:visible').count(), 0, 'via nova de ouro não pede peso de saída à Fábrica');
     const o = await p.evaluate(() => ({ st: orders[0].status, s: orders[0].itens[0].pesoSaida }));
-    t.igual(o.st, 'oficina_pronto', 'com o peso, libera');
-    t.igual(o.s, 1.92, 'peso de saída gravado na via');
+    t.igual(o.st, 'oficina_pronto', 'libera sem peso de saída');
+    t.ok(!o.s, 'a Fábrica não grava peso de saída (a loja lança ao receber)');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
   { nome: 'Pendência: não lista vias; bipou, a via vai para PENDÊNCIA; via que não está na Fábrica só avisa', rodar: async ({ t, abrir }) => {

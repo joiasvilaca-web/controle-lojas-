@@ -10,7 +10,7 @@ module.exports = { casos: [
         sem: validarPesoEntradaOs({ itens: [it({})] }),
         com: validarPesoEntradaOs({ itens: [it({ pesoEntrada: 2 })] }),
         relogio: validarPesoEntradaOs({ itens: [it({ produto: '1 - SERVIÇO RELÓGIO (ASSISTÊNCIA TÉCNICA)' })] }),
-        produto: validarPesoEntradaOs({ itens: [it({ tipoItem: 'produto', produto: '8 ANEL F1,0 OURO 18K' })] }),
+        produto: validarPesoEntradaOs({ itens: [it({ tipoItem: 'produto', produto: '8 ANEL F1,0 OURO 18K' })] }, null, false),   // via antiga: sem a pergunta da pedra
       };
       currentUser.nivel = 'oficina'; out.fabrica = validarPesoEntradaOs({ itens: [it({})] }); currentUser.nivel = 'diretoria';
       return { out, msgs };
@@ -19,28 +19,28 @@ module.exports = { casos: [
     t.ok(r.out.relogio && r.out.produto && r.out.fabrica, 'relógio, produto e a Fábrica não são barrados');
     t.ok(r.msgs.some(m => /Peso de entrada obrigatório/.test(m)), 'mensagem explica');
   } },
-  { nome: 'Status: sair da Fábrica exige peso de saída; PRONTO exige conferência na loja; via antiga não exige', rodar: async ({ t, abrir }) => {
+  { nome: 'Status: R-406 sair da Fábrica não exige peso; PRONTO exige o peso lançado na loja; via antiga não exige', rodar: async ({ t, abrir }) => {
     const p = await abrir('painel-ordens.html'); await p.waitForTimeout(400);
     const r = await p.evaluate(() => {
       const it = x => Object.assign({ id: 'a', produto: '1 - SERVIÇO OURIVESARIA OURO 18K', tipoItem: 'servico', pesoEntrada: 2 }, x);
       return {
-        saidaFalta: bloqueioPesoStatus({ pesoObrigatorio: true, itens: [it({})] }, 'oficina_pronto'),
+        saidaFalta: bloqueioPesoStatus({ pesoObrigatorio: true, itens: [it({})] }, 'oficina_pronto'),   // R-406: a Fábrica não lança mais peso de saída
         saidaOk: bloqueioPesoStatus({ pesoObrigatorio: true, itens: [it({ pesoSaida: 1.92 })] }, 'oficina_pronto'),
         prontoFalta: bloqueioPesoStatus({ pesoObrigatorio: true, itens: [it({ pesoSaida: 1.92 })] }, 'pronto'),
         prontoOk: bloqueioPesoStatus({ pesoObrigatorio: true, itens: [it({ pesoSaida: 1.92, pesoLoja: 1.9 })] }, 'pronto'),
         antiga: bloqueioPesoStatus({ itens: [it({})] }, 'pronto'),
       };
     });
-    t.ok(/Peso de saída obrigatório/.test(r.saidaFalta) && !r.saidaOk, 'sem peso de saída não sai da Fábrica');
+    t.ok(!r.saidaFalta && !r.saidaOk, 'R-406: a via sai da Fábrica sem peso de saída (quem lança é a loja, ao receber)');
     t.ok(/Receber da Fábrica/.test(r.prontoFalta) && !r.prontoOk, 'PRONTO só com a conferência do peso na loja');
     t.igual(r.antiga, '', 'via antiga (sem pesoObrigatorio) segue como antes');
   } },
-  { nome: 'Receber da Fábrica: peso de cada item obrigatório; diferença grava aviso para a Fábrica', bug: 'peça voltava sem conferir o peso', rodar: async ({ t, abrir }) => {
+  { nome: 'Receber da Fábrica: peso de cada item obrigatório; R-406: o peso da loja é o peso de saída da via', bug: 'peça voltava sem conferir o peso', rodar: async ({ t, abrir }) => {
     const p = await abrir('painel-ordens.html'); await p.waitForTimeout(500);
     const cod = await p.evaluate(() => {
       orders.forEach(o => { o.status = 'entregue'; });
       const o = orders[0]; o.status = 'oficina_pronto'; o.lojaId = 'loja_mc'; o.pesoObrigatorio = true;
-      o.itens = [{ id: 'x1', produto: '1 - SERVIÇO OURIVESARIA OURO 18K', tipoItem: 'servico', quantidade: 1, valorUnitario: 80, pesoEntrada: 2, pesoSaida: 1.92 }];
+      o.itens = [{ id: 'x1', produto: '1 - SERVIÇO OURIVESARIA OURO 18K', tipoItem: 'servico', quantidade: 1, valorUnitario: 80, pesoEntrada: 2 }];
       config.users = (config.users || []).concat([{ id: 'uFab', nivel: 'oficina' }]);
       window.alert = () => {}; renderView(); return o.codigoVia;
     }); await p.waitForTimeout(400);
@@ -52,16 +52,16 @@ module.exports = { casos: [
     t.igual(await p.evaluate(() => orders[0].status), 'oficina_pronto', 'sem o peso conferido não recebe');
     await p.locator('#rfLeitor').fill(cod); await p.locator('#rfLeitor').press('Enter'); await p.waitForTimeout(300);
     await p.locator('#blPesoBox input').fill('1.90'); await p.locator('#blPesoOk').click(); await p.waitForTimeout(800);
-    const o = await p.evaluate(() => ({ st: orders[0].status, L: orders[0].itens[0].pesoLoja, obs: (orders[0].observacoes || []).map(x => x.descricao + '|' + (x.notificarPara || []).join(',')) }));
+    const o = await p.evaluate(() => ({ st: orders[0].status, L: orders[0].itens[0].pesoLoja, S: orders[0].itens[0].pesoSaida, h: JSON.stringify(orders[0].historico || orders[0].history || []), obs: (orders[0].observacoes || []).map(x => x.descricao + '|' + (x.notificarPara || []).join(',')) }));
     t.igual(o.st, 'pronto', 'com o peso conferido, vira PRONTO');
-    t.igual(o.L, 1.9, 'peso conferido na loja gravado na via (o da Fábrica continua valendo)');
-    t.ok(o.obs.some(x => /CONFERÊNCIA DE PESO NA LOJA/.test(x) && /uFab/.test(x)), 'diferença gera aviso para a Fábrica');
+    t.ok(o.L === 1.9 && o.S === 1.9, 'R-406: o peso que a loja pesou vira o peso de saída da via');
+    t.ok(!o.obs.some(x => /uFab/.test(x)), 'a Fábrica não é mais cobrada pelo peso de saída');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
-  { nome: 'Fábrica (insumos): peso de saída obrigatório na via nova antes de liberar; quebra do serviço configurável (R-406 trocou a perda de 4%)', rodar: async ({ t, ler }) => {
+  { nome: 'Fábrica (insumos): R-406 não lança peso nem ouro/prata no gasto de material; quebra do serviço e do pedido configuráveis', rodar: async ({ t, ler }) => {
     const s = ler('insumos.html'), api = ler('insumos-api.ts');
-    t.ok(/v\.pesoObrigatorio\)\{   \/\/ 06\/12 \(R-175\)/.test(s) && /Peso de saída obrigatório/.test(s), 'tela da Fábrica barra antes de lançar material e status');
+    t.ok(!/Peso de saída obrigatório/.test(s) && /A Fábrica não lança peso/.test(s) && /x\.categoria!=='metal'/.test(s), 'tela da Fábrica só mostra o peso e não lança ouro/prata como material');
     t.ok(/quebraServicoPct/.test(s) && /quebraPedidoPct/.test(s) && /A recuperar<span class="sub">purificação/.test(s), 'campos da quebra do serviço e do pedido; coluna A recuperar (purificação) continua para o que já existia');
-    t.ok(/tipo: "QUEBRA"/.test(api) && /quebra_extra/.test(api) && /Peso de saída obrigatório para liberar/.test(api), 'servidor: quebra padrão, quebra acima do padrão e trava da saída');
+    t.ok(/tipo: "QUEBRA"/.test(api) && /quebra_extra/.test(api) && !/Peso de saída obrigatório para liberar/.test(api), 'servidor: quebra padrão, quebra acima do padrão e sem a trava da saída');
   } },
 ] };
