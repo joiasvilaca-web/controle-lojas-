@@ -421,6 +421,10 @@
   .cli-tag-op.solo .cli-tag-nome{cursor:default;}
   .cli-tag-op .cli-tag-ed{padding:4px 8px 4px 0; opacity:.75; font-size:12px;}
   .cli-tag-op .cli-tag-ed:hover{opacity:1;}
+  .cli-fraude{border:1px solid #991B1B;border-radius:12px;padding:12px 14px;margin:0 0 14px;background:var(--surface);}
+  .cli-fraude textarea{width:100%;resize:vertical;}
+  .cli-fraude-item{border-top:1px solid var(--line);margin-top:10px;padding-top:8px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;}
+  .cli-fraude-item b{font-size:12px;}
   .cli-tag-painel{border:1px solid var(--line); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:10px; background:var(--t-surface-2);}
   .cli-tag-cores{display:flex; gap:8px; flex-wrap:wrap;}
   .cli-tag-cores button{width:26px; height:26px; border-radius:50%; border:3px solid transparent; cursor:pointer; box-shadow:0 0 0 1px rgba(0,0,0,.15);}
@@ -4630,7 +4634,16 @@ function onlyDigitsCli(s){ return String(s||'').replace(/\D/g,''); }
    só os ids (cliente.tags). Renomear/recolorir vale pra todos os clientes na hora.
    ============================================================ */
 const TAG_CORES = ['#7C3AED','#2563EB','#0F766E','#16A34A','#CA8A04','#EA580C','#DC2626','#DB2777','#475569'];
-function tagsClientesLista(){ return Array.isArray(config && config.tagsClientes) ? config.tagsClientes : []; }
+/* R-404 (29/12, Felipe): FRAUDE é tag fixa do sistema (não se renomeia nem exclui). Se alguém já criou uma tag com esse nome, vale a dela. */
+const TAG_FRAUDE = { id:'tag_fraude', nome:'FRAUDE', cor:'#991B1B' };
+function ehTagFraude(t){ return !!t && (t.id===TAG_FRAUDE.id || String(t.nome||'').trim().toUpperCase()===TAG_FRAUDE.nome); }
+function tagsClientesLista(){ const l = Array.isArray(config && config.tagsClientes) ? config.tagsClientes : []; return l.some(ehTagFraude) ? l : [...l, TAG_FRAUDE]; }
+function temTagFraude(ids){ return [...(ids||[])].some(id=>ehTagFraude(tagClienteInfo(id))); }
+/* Histórico do que aconteceu: cliente.fraudeInfos [{em, por, texto}] — só soma, não apaga. */
+function fraudeInfosHtml(c){
+  const l = Array.isArray(c && c.fraudeInfos) ? c.fraudeInfos : [];
+  return l.slice().reverse().map(x=>`<div class="cli-fraude-item"><b>${escapeHtml(x.em ? new Date(x.em).toLocaleString('pt-BR',{ timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '')} · ${escapeHtml(x.por||'')}</b><div>${escapeHtml(x.texto||'')}</div></div>`).join('');
+}
 function tagClienteInfo(id){ return tagsClientesLista().find(t=>t.id===id) || null; }
 function tagChipHtml(t, extra){
   return `<span class="cli-tag" style="--tc:${escapeHtml(t.cor||'#475569')};" ${extra||''}>${escapeHtml(t.nome)}</span>`;
@@ -4661,7 +4674,7 @@ function montarTagsEditor(box, sel, opcoes){
             const on = sel && sel.has(t.id);
             return `<span class="cli-tag-op ${on?'on':''} ${sel?'':'solo'}" style="--tc:${escapeHtml(t.cor||'#475569')};">
               <button type="button" class="cli-tag-nome" data-tagsel="${escapeHtml(t.id)}" ${sel?'':'tabindex="-1"'}>${escapeHtml(t.nome)}</button>
-              ${podeEditar ? `<button type="button" class="cli-tag-ed" data-tagedit="${escapeHtml(t.id)}" title="Editar tag ${escapeHtml(t.nome)}" aria-label="Editar tag ${escapeHtml(t.nome)}">${cadIco('lapis')}</button>` : ''}
+              ${podeEditar && !ehTagFraude(t) ? `<button type="button" class="cli-tag-ed" data-tagedit="${escapeHtml(t.id)}" title="Editar tag ${escapeHtml(t.nome)}" aria-label="Editar tag ${escapeHtml(t.nome)}">${cadIco('lapis')}</button>` : ''}
             </span>`;
           }).join('') : `<span style="color:var(--muted);font-size:12.5px;">${sel?'Nenhuma tag criada ainda. Crie no botão "Tags" da lista de clientes.':'Nenhuma tag criada ainda. Clique em "Nova tag" para começar.'}</span>`}
           ${podeEditar ? `<button type="button" class="btn btn-ghost btn-sm" data-tagnova="1">${cadIco('mais')} Nova tag</button>` : ''}
@@ -4671,7 +4684,7 @@ function montarTagsEditor(box, sel, opcoes){
     box.querySelectorAll('[data-tagsel]').forEach(b=> b.addEventListener('click', ()=>{
       if(!sel) return; const id = b.dataset.tagsel;
       if(sel.has(id)) sel.delete(id); else sel.add(id);
-      desenhar();
+      desenhar(); if(opcoes.aoMarcar) opcoes.aoMarcar();
     }));
     box.querySelectorAll('[data-tagedit]').forEach(b=> b.addEventListener('click', ()=>{ editando = b.dataset.tagedit; corEsc = (tagClienteInfo(editando)||{}).cor || TAG_CORES[0]; desenhar(); }));
     const nova = box.querySelector('[data-tagnova]'); if(nova) nova.addEventListener('click', ()=>{ editando = '__nova__'; corEsc = TAG_CORES[0]; desenhar(); });
@@ -4879,6 +4892,12 @@ function clienteModalHtml(c){
     </div>
     <div class="section-label">Tags e observações</div>
     <div class="field"><label>Tags <span class="muted" style="font-weight:400;">— clique para marcar ou desmarcar</span></label><div id="ccTagsBox"></div></div>
+    <div class="cli-fraude" id="ccFraudeBox" style="display:none;">
+      <div class="field" id="ccFraudeCampo" style="margin:0;"><label for="ccFraudeInfo">Informações da fraude</label>
+        <textarea id="ccFraudeInfo" rows="3" maxlength="2000" placeholder="O que aconteceu, data, valor, código da via, boletim de ocorrência…"></textarea>
+        <span class="muted" style="font-size:12px;">Escreva só o que aconteceu de fato. Fica registrado com seu nome e a data.</span></div>
+      <div id="ccFraudeHist">${fraudeInfosHtml(c)}</div>
+    </div>
     <div class="field"><label for="ccObs">Observações</label><textarea id="ccObs" rows="3" maxlength="2000" placeholder="Preferências, cuidados, combinados com o cliente…" style="width:100%;resize:vertical;">${escapeHtml(c.observacoes||'')}</textarea></div>`;
 }
 /* ============================================================
@@ -5441,7 +5460,11 @@ function openClienteModalCadastro(cli, somenteVer){
     Cashback.buscarCliente(gatewayCall, cli.id).then(f=>{ const b = document.querySelector('#ccBtnCashback b'); if(f && b) b.innerHTML = cbChipTexto(f); }).catch(()=>{});
   }
   const tagsSel = new Set((cli && cli.tags) || []);
-  montarTagsEditor(document.getElementById('ccTagsBox'), somenteVer ? null : tagsSel, { aoMudar: ()=>{ renderClientesTable(null); } });
+  const mostrarFraude = ()=>{ const on = temTagFraude(tagsSel), tem = !!(cli && (cli.fraudeInfos||[]).length);   // R-404
+    document.getElementById('ccFraudeBox').style.display = (on || tem) ? '' : 'none';
+    document.getElementById('ccFraudeCampo').style.display = (on && !somenteVer) ? '' : 'none'; };
+  montarTagsEditor(document.getElementById('ccTagsBox'), somenteVer ? null : tagsSel, { aoMudar: ()=>{ renderClientesTable(null); }, aoMarcar: mostrarFraude });
+  mostrarFraude();
   if(somenteVer){ document.getElementById('ccTagsBox').innerHTML = (cli && (cli.tags||[]).map(tagClienteInfo).filter(Boolean).map(t=>tagChipHtml(t)).join('')) || '<span style="color:var(--muted);font-size:12.5px;">Sem tags.</span>'; }
   (function(){
     const dddInp = document.getElementById('ccTelDDD'), numInp = document.getElementById('ccTelNum');
@@ -5564,6 +5587,8 @@ function openClienteModalCadastro(cli, somenteVer){
       observacoes: document.getElementById('ccObs').value.trim(),
       tags: [...tagsSel].filter(id=>tagClienteInfo(id)),
     };
+    { const _tx = temTagFraude(tagsSel) ? document.getElementById('ccFraudeInfo').value.trim() : '';   // R-404
+      if(_tx) novo.fraudeInfos = [...((cli && cli.fraudeInfos)||[]), { em:new Date().toISOString(), por:(currentUser&&currentUser.nome)||'', texto:_tx }]; }
     { const _cpfD = onlyDigitsCli(novo.cpf);
       if(_cpfD.length===11){
         let dono = (clientesCacheIdx||[]).find(x=> x.id!==novo.id && onlyDigitsCli(x.cpf)===_cpfD);
@@ -5700,6 +5725,7 @@ function mesclarGrupo(itens){
     // observações: junta (sem repetir); tags: união
     const obsA = String(base.observacoes||'').trim(), obsB = String(outro.observacoes||'').trim();
     if(obsB && !obsA.includes(obsB)) base.observacoes = obsA ? obsA+'\n'+obsB : obsB;
+    if(Array.isArray(outro.fraudeInfos) && outro.fraudeInfos.length) base.fraudeInfos = [...(base.fraudeInfos||[]), ...outro.fraudeInfos].sort((a,b)=>String(a.em||'').localeCompare(String(b.em||'')));   // R-404
     if(Array.isArray(outro.tags) && outro.tags.length) base.tags = [...new Set([...(base.tags||[]), ...outro.tags])];
   }
   // nome: fica o mais completo (mais partes) — ex.: "MARIA SILVA" vira "MARIA APARECIDA SILVA"

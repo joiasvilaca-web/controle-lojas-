@@ -858,3 +858,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 ### 28/12 — R-403: FIADO na forma de pagamento do Pedido
 - Caso RJ131P: R$ 9.711,00 lançado em DÉBITO (cartão) por engano; corrigido em produção para fiado, com o débito no cadastro (backups `bkp_20261228_rj131p_pedido` e `bkp_20261228_rj131p_cliente`).
 - `painel-ordens.html`: opção FIADO e débito do cliente acertado também na edição.
+
+### 29/12 — R-404: tag FRAUDE e informações no cadastro do cliente
+- `index.html`: tag fixa FRAUDE e histórico `fraudeInfos` (quem, quando, texto) no cadastro do cliente.
