@@ -864,3 +864,9 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ### 29/12 — R-405: alerta de FRAUDE ao escolher o cliente
 - `fraude-aviso.js` (novo), ligado no campo de cliente de `vendas.html`, `painel-ordens.html` e `orcamentos.html`.
+
+### 29/12 — R-406: controle de ouro simples (etapa 1: quebra padrão, resumo e inventário)
+- Diagnóstico em produção: a perda de 4% (R-175) não estava sendo lançada (2 de 279 serviços), nenhuma contagem feita, consumo de serviço parado desde 02/12.
+- `insumos-api.ts` v27: QUEBRA por via (serviço e pedido), `resumoOuro`, inventário (contar modelo 2 / acertarContagem), percentuais só com a diretoria.
+- `insumos.html` (aba Saldos): Resumo do ouro, dois percentuais, Inventário da bancada; saíram a quebra padrão de 5% e a perda de acabamento de 4%.
+- Etapa 2 (pendente): loja lança os pesos, Fábrica confere; pedra no pedido; via impressa; Ordem de Produção.

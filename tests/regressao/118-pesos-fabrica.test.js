@@ -58,10 +58,10 @@ module.exports = { casos: [
     t.ok(o.obs.some(x => /CONFERÊNCIA DE PESO NA LOJA/.test(x) && /uFab/.test(x)), 'diferença gera aviso para a Fábrica');
     t.igual(p.errosJs.length, 0, 'sem erro de JavaScript: ' + p.errosJs.join(' | '));
   } },
-  { nome: 'Fábrica (insumos): peso de saída obrigatório na via nova antes de liberar; perda de acabamento configurável', rodar: async ({ t, ler }) => {
+  { nome: 'Fábrica (insumos): peso de saída obrigatório na via nova antes de liberar; quebra do serviço configurável (R-406 trocou a perda de 4%)', rodar: async ({ t, ler }) => {
     const s = ler('insumos.html'), api = ler('insumos-api.ts');
     t.ok(/v\.pesoObrigatorio\)\{   \/\/ 06\/12 \(R-175\)/.test(s) && /Peso de saída obrigatório/.test(s), 'tela da Fábrica barra antes de lançar material e status');
-    t.ok(/perdaAcabamentoPct/.test(s) && /A recuperar<span class="sub">purificação/.test(s), 'campo da perda de acabamento e coluna A recuperar (purificação)');
-    t.ok(/PERDA_ACABAMENTO/.test(api) && /quebra_extra/.test(api) && /Peso de saída obrigatório para liberar/.test(api), 'servidor: perda de acabamento, quebra acima do esperado e trava da saída');
+    t.ok(/quebraServicoPct/.test(s) && /quebraPedidoPct/.test(s) && /A recuperar<span class="sub">purificação/.test(s), 'campos da quebra do serviço e do pedido; coluna A recuperar (purificação) continua para o que já existia');
+    t.ok(/tipo: "QUEBRA"/.test(api) && /quebra_extra/.test(api) && /Peso de saída obrigatório para liberar/.test(api), 'servidor: quebra padrão, quebra acima do padrão e trava da saída');
   } },
 ] };

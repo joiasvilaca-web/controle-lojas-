@@ -1,3 +1,8 @@
+// insumos-api v27 (29/12, Felipe — REGRAS.md R-406): CONTROLE DE OURO SIMPLES. Sai a perda de acabamento de 4% para "A recuperar".
+//   Entrada e saída da peça seguem como débito e crédito normais (PECA_ENTRADA / PECA_SAIDA). Ao ter o peso de saída, lança a QUEBRA
+//   (perda definitiva, sai da bancada): serviço = peso de entrada × quebraServicoPct; pedido (8) = (saída − acessório/pedra) × quebraPedidoPct.
+//   Só vale depois do saldo inicial (_config.controleOuroDesde). Ops novas: resumoOuro (devo ter na bancada = Fábrica − peças em processo)
+//   e inventário (contar/acertarContagem com modelo 2: devo ter × tenho, corrige o saldo e guarda a sugestão de percentual).
 // insumos-api v26 (13/12, R-312): resumoVia devolve `terceirizado` (tag na Oficina).
 // insumos-api v21 (13/12, Felipe — REGRAS.md R-311): link da via para FÁBRICA TERCEIRIZADA. op `viaLink` (com sessão, quem vê as vias) cria/reaproveita
 //   um link de 30 dias (tabela via_links); `viaLinkRevogar` desativa; `viaPublica` (SEM sessão, só com o token) devolve o cartão da via para quem é de fora:
@@ -108,6 +113,42 @@ function alvoPesos(o: any, mapa: Record<string, string>) {
   }
   return { alvo, semMetal, conta };
 }
+/* QUEBRA-CORE:inicio (funções puras; o teste 322 roda este trecho) */
+/** R-406: quebra da via. quer["insumo|finalidade"] = { q, base } em gramas. Só item com peso de saída. */
+function quebraDaVia(o: any, mapa: any, pctS: any, pctP: any) {
+  const quer: any = {};
+  if (!STATUS_PESO.includes(String((o && o.status) || ""))) return quer;
+  const viaServ = finalidadeDoTipo((o && o.serviceTypeName) || "") === "servico";
+  for (const it of (o && Array.isArray(o.itens) ? o.itens : [])) {
+    if (!it || it.devolvido) continue;
+    const e = pesoNum(it.pesoEntrada), sd = pesoNum(it.pesoSaida);
+    if (!sd) continue;
+    const ins = mapa[metalDoItem(it)];
+    if (!ins) continue;
+    const serv = it.tipoItem ? it.tipoItem === "servico" : viaServ;
+    const base = serv ? e : r4(Math.max(0, sd - e));   // pedido: o peso de entrada é o do acessório/pedra
+    if (!(base > 0)) continue;
+    const k = ins + "|" + (serv ? "servico" : "fabricacao");
+    const a = (quer[k] ||= { q: 0, base: 0 });
+    a.base = r4(a.base + base); a.q = r4(a.q + base * (serv ? pctS : pctP) / 100);
+  }
+  return quer;
+}
+/** R-406: o inventário mostra a quebra real do período e sugere os percentuais. falta = devo ter − tenho (negativo = sobra). */
+function sugestaoQuebra(pctS: any, pctP: any, lancS: any, lancP: any, baseS: any, baseP: any, falta: any) {
+  const base = baseS + baseP, lanc = lancS + lancP, real = r4(lanc + falta);
+  if (!(base > 0)) return null;
+  const r2 = (n: any) => Math.min(30, Math.max(0, Math.round(n * 100) / 100));
+  let servico = pctS, pedido = pctP;
+  if (lanc > 0) { const f = Math.max(0, real / lanc); servico = r2(pctS * f); pedido = r2(pctP * f); }
+  else if (real > 0) { const x = r2(real / base * 100); if (baseS > 0) servico = x; if (baseP > 0) pedido = x; }
+  return { servico, pedido, realG: real, realPct: Math.round(real / base * 10000) / 100, lancadoG: r4(lanc), baseG: r4(base) };
+}
+/* QUEBRA-CORE:fim */
+const pctCfg = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 30 ? n : 0; };
+/** Status em que a peça está em poder da Fábrica (conta como "em processo" enquanto não tem peso de saída). */
+const NA_FABRICA = ["enviado_fabrica", "em_producao", "pendencia", "oficina_pronto"];
+
 /** Diferença entre o que a via pede e o que já está lançado → linhas a lançar. atual/quer: chave "insumo|loja|tipo" → gramas (saída negativa). */
 function deltaPesos(atual: Record<string, number>, quer: Record<string, number>) {
   const out: { insumo: string; loja: string; tipo: string; q: number }[] = [];
@@ -143,7 +184,7 @@ function permissoes(user: any) {
 async function todosMovimentos(filtro?: (q: any) => any) {
   const linhas: any[] = [];
   for (let de = 0; de < 200000; de += 1000) {
-    let q = admin.from("insumos_movimentos").select("id,insumo_id,loja_id,local,tipo,quantidade,valor_unit").order("id", { ascending: true }).range(de, de + 999);
+    let q = admin.from("insumos_movimentos").select("id,insumo_id,loja_id,local,tipo,quantidade,valor_unit,os_id").order("id", { ascending: true }).range(de, de + 999);
     if (filtro) q = filtro(q);
     const { data, error } = await q;
     if (error) throw error;
@@ -212,6 +253,42 @@ Deno.serve(async (req: Request) => {
       for (const [lj, v] of Object.entries(s) as any) { porLoja[lj] = Number(v.oficina || 0); total += Number(v.oficina || 0); }
       return { total: Math.round(total * 10000) / 10000, porLoja };
     };
+    /** R-406: posição de um metal na Fábrica. bancada (devo ter) = total em poder da Fábrica − peças em processo (entraram e ainda não têm peso de saída). */
+    const posicaoOuro = async (insumoId: string) => {
+      const movs = await todosMovimentos((q) => q.eq("insumo_id", insumoId).eq("local", "oficina"));
+      const porLoja: Record<string, number> = {}; const pecas: Record<string, { ent: number; sai: number }> = {};
+      let total = 0;
+      for (const m of movs) {
+        const q = Number(m.quantidade); total += q; porLoja[m.loja_id] = r4((porLoja[m.loja_id] || 0) + q);
+        if (m.os_id && (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA")) { const a = (pecas[m.os_id] ||= { ent: 0, sai: 0 }); if (m.tipo === "PECA_ENTRADA") a.ent += q; else a.sai -= q; }
+      }
+      const abertas = Object.entries(pecas).filter(([, a]) => a.ent > 0.00005 && a.sai < 0.00005).map(([id]) => id);
+      let emProcesso = 0, vias = 0;
+      for (let i = 0; i < abertas.length; i += 150) {
+        const { data } = await admin.from("ordens_servico").select("id,st:payload->>status").in("id", abertas.slice(i, i + 150));
+        for (const r of data || []) if (NA_FABRICA.includes(String((r as any).st || ""))) { emProcesso += pecas[(r as any).id].ent; vias++; }
+      }
+      total = r4(total); emProcesso = r4(emProcesso);
+      return { total, porLoja, emProcesso, vias, bancada: r4(total - emProcesso) };
+    };
+    /** R-406: quebra lançada (e o peso trabalhado) de um metal desde uma data. */
+    const quebraPeriodo = async (insumoId: string, desde: string) => {
+      const out = { servico: 0, pedido: 0, baseServico: 0, basePedido: 0 };
+      if (!desde) return out;
+      for (let de = 0; de < 100000; de += 1000) {
+        const { data, error } = await admin.from("insumos_movimentos").select("finalidade,quantidade,payload").eq("insumo_id", insumoId).eq("tipo", "QUEBRA").gte("created_at", desde).order("id").range(de, de + 999);
+        if (error) throw error;
+        for (const m of data || []) { const s = m.finalidade === "servico"; const b = Number((m.payload && m.payload.base) || 0);
+          if (s) { out.servico = r4(out.servico - Number(m.quantidade)); out.baseServico = r4(out.baseServico + b); } else { out.pedido = r4(out.pedido - Number(m.quantidade)); out.basePedido = r4(out.basePedido + b); } }
+        if (!data || data.length < 1000) break;
+      }
+      return out;
+    };
+    const ultimoInventario = async (insumoId: string) => {
+      const { data } = await admin.from("insumos_contagens").select("*").eq("insumo_id", insumoId).eq("acertada", true).order("id", { ascending: false }).limit(20);
+      return (data || []).find((c: any) => c.payload && c.payload.modelo === 2) || null;
+    };
+    const soDiretoria = () => { if ((user.nivel || "") !== "diretoria") throw Object.assign(new Error("Só a diretoria faz o inventário do ouro e muda os percentuais de quebra."), { status: 403 }); };
     const inserir = async (rows: any[]) => {
       const { data, error } = await admin.from("insumos_movimentos").insert(rows).select("id");
       if (error) throw error;
@@ -231,7 +308,8 @@ Deno.serve(async (req: Request) => {
       const { alvo, semMetal } = alvoPesos(o, mapa);
       const { data: existentes } = await admin.from("insumos").select("id").in("id", Object.keys(alvo).length ? Object.keys(alvo) : ["-"]);
       const existe = new Set((existentes || []).map((x: any) => x.id));
-      const { data: movs, error } = await admin.from("insumos_movimentos").select("insumo_id,loja_id,tipo,quantidade").eq("os_id", osRef.id).in("tipo", ["PECA_ENTRADA", "PECA_SAIDA"]);
+      const { data: movs, error } = await admin.from("insumos_movimentos").select("insumo_id,loja_id,tipo,quantidade,created_at").eq("os_id", osRef.id).in("tipo", ["PECA_ENTRADA", "PECA_SAIDA"]);
+      const saidaMaisAntiga = (movs || []).filter((m: any) => m.tipo === "PECA_SAIDA").map((m: any) => String(m.created_at || "")).sort()[0] || "";
       if (error) throw error;
       const atual: Record<string, number> = {};
       for (const m of movs || []) { const k = `${m.insumo_id}|${m.loja_id}|${m.tipo}`; atual[k] = r4((atual[k] || 0) + Number(m.quantidade)); }
@@ -249,7 +327,8 @@ Deno.serve(async (req: Request) => {
       let perdaRows: any[] = [];
       const ehServico = finalidadeDoTipo(o.serviceTypeName || "") === "servico" || (Array.isArray(o.itens) && o.itens.some((it: any) => it && it.tipoItem === "servico"));
       const conta = STATUS_PESO.includes(String(o.status || ""));
-      const pct = await perdaAcabamento();
+      const cfgQ = await cfgInsumos();
+      const pct = pctCfg(cfgQ.quebraServicoPct);   // R-406: quebra do serviço (antes: perda de acabamento de 4%)
       const querPerda: Record<string, number> = {};
       const alertas: string[] = [];
       const antesQ = JSON.stringify((Array.isArray(o.itens) ? o.itens : []).map((i: any) => (i && i.quebraServico) || null));
@@ -262,10 +341,9 @@ Deno.serve(async (req: Request) => {
           const perda = r4(e * pct / 100);
           const ajuste = r4(sd - (e - perda));
           it.quebraServico = { pct, perdaEsperada: perda, ajuste, tipo: ajuste > 0.00005 ? "metal_colocado" : ajuste < -0.00005 ? "quebra_extra" : "ok" };
-          if (conta) querPerda[ins] = r4((querPerda[ins] || 0) + perda);
           if (ajuste < -0.00005 && !it.avisoQuebraEm) {
             it.avisoQuebraEm = Date.now();
-            alertas.push(`${String(it.produto || "item").replace(/^\d+\s*-?\s*/, "")}: entrou ${e} g, saiu ${sd} g; perda esperada ${perda} g (${pct}%), quebra acima do esperado ${r4(-ajuste)} g`);
+            alertas.push(`${String(it.produto || "item").replace(/^\d+\s*-?\s*/, "")}: entrou ${e} g, saiu ${sd} g; quebra padrão ${perda} g (${pct}%), quebra acima do padrão ${r4(-ajuste)} g`);
           }
         }
       }
@@ -280,6 +358,22 @@ Deno.serve(async (req: Request) => {
         perdaRows.push({ insumo_id: ins, loja_id: lojaId, local: "purificacao", tipo: "PERDA_ACABAMENTO", quantidade: d, os_id: osRef.id, codigo_via: codigoVia, finalidade: "servico", payload: pl });
       }
       if (perdaRows.length) await inserir(perdaRows);
+      // R-406: QUEBRA (perda definitiva) — sai da bancada; acertada pela diferença. Só depois do saldo inicial e para via que ganhou o peso de saída depois dele.
+      const desdeQ = String(cfgQ.controleOuroDesde || "");
+      const { data: movQ } = await admin.from("insumos_movimentos").select("insumo_id,finalidade,quantidade,payload").eq("os_id", osRef.id).eq("tipo", "QUEBRA");
+      const jaQ: Record<string, { q: number; base: number }> = {};
+      for (const m of movQ || []) { const a = (jaQ[`${m.insumo_id}|${m.finalidade}`] ||= { q: 0, base: 0 }); a.q = r4(a.q - Number(m.quantidade)); a.base = r4(a.base + Number((m.payload && m.payload.base) || 0)); }
+      const valeQ = !!desdeQ && lojaValida(lojaId) && (Object.keys(jaQ).length > 0 || !saidaMaisAntiga || saidaMaisAntiga >= desdeQ);
+      const querQ: Record<string, { q: number; base: number }> = valeQ ? quebraDaVia(o, Object.fromEntries(Object.entries(mapa).filter(([, ins]) => existe.has(ins))), pct, pctCfg(cfgQ.quebraPedidoPct)) : {};
+      const quebraRows: any[] = [];
+      for (const k of new Set([...Object.keys(jaQ), ...Object.keys(querQ)])) {
+        const d = r4(((querQ[k] && querQ[k].q) || 0) - ((jaQ[k] && jaQ[k].q) || 0)), dBase = r4(((querQ[k] && querQ[k].base) || 0) - ((jaQ[k] && jaQ[k].base) || 0));
+        if (Math.abs(d) < 0.00005 && Math.abs(dBase) < 0.00005) continue;
+        const [ins, fin] = k.split("|");
+        quebraRows.push({ insumo_id: ins, loja_id: lojaId, local: "oficina", tipo: "QUEBRA", quantidade: -d, os_id: osRef.id, codigo_via: codigoVia, finalidade: fin,
+          payload: { por: quem, peso: true, quebra: true, base: dBase, pct: fin === "servico" ? pct : pctCfg(cfgQ.quebraPedidoPct), obs: d > 0 ? `Quebra padrão do ${fin === "servico" ? "serviço" : "pedido"} (perda definitiva)` : "Acerto da quebra padrão" } });
+      }
+      if (quebraRows.length) await inserir(quebraRows);
       const mudouQ = antesQ !== JSON.stringify((Array.isArray(o.itens) ? o.itens : []).map((i: any) => (i && i.quebraServico) || null));
       if (o.pesoObrigatorio && ehServico && os && (mudouQ || alertas.length)) {
         if (alertas.length) {
@@ -290,7 +384,7 @@ Deno.serve(async (req: Request) => {
         }
         await admin.from("ordens_servico").update({ payload: o }).eq("id", osRef.id);
       }
-      return { ok: true, lancados: rows.length + perdaRows.length, semMetal, quebraExtra: alertas };
+      return { ok: true, lancados: rows.length + perdaRows.length + quebraRows.length, semMetal, quebraExtra: alertas };
     };
 
     if (op === "pesoVia") {   // qualquer pessoa com o módulo: os valores vêm da via gravada, não da tela
@@ -304,7 +398,7 @@ Deno.serve(async (req: Request) => {
       if (!perm.cadastro) q = q.eq("ativo", true);
       const { data, error } = await q;
       if (error) throw error;
-      return json({ ok: true, perm, lojas, quebraPadraoPct: await quebraPadrao(), perdaAcabamentoPct: await perdaAcabamento(), insumos: (data || []).map((r: any) => ({ id: r.id, ativo: r.ativo, ...r.payload })) });
+      return json({ ok: true, perm, lojas, quebraPadraoPct: await quebraPadrao(), perdaAcabamentoPct: await perdaAcabamento(), ...(await (async () => { const c = await cfgInsumos(); return { quebraServicoPct: pctCfg(c.quebraServicoPct), quebraPedidoPct: pctCfg(c.quebraPedidoPct), controleOuroDesde: c.controleOuroDesde || null, ouroDiretoria: (user.nivel || "") === "diretoria" }; })()), insumos: (data || []).map((r: any) => ({ id: r.id, ativo: r.ativo, ...r.payload })) });
     }
 
     if (op === "salvarInsumo") {
@@ -331,9 +425,48 @@ Deno.serve(async (req: Request) => {
       const novo: any = { ...atual };
       if (p.quebraPadraoPct !== undefined) { const v = num(p.quebraPadraoPct); if (!(v >= 0 && v <= 100)) return json({ error: "Informe a quebra padrão entre 0 e 100%." }, 400); novo.quebraPadraoPct = v; }
       if (p.perdaAcabamentoPct !== undefined) { const v = num(p.perdaAcabamentoPct); if (!(v >= 0 && v <= 30)) return json({ error: "Informe a perda de acabamento entre 0 e 30%." }, 400); novo.perdaAcabamentoPct = v; }
+      for (const k of ["quebraServicoPct", "quebraPedidoPct"]) if (p[k] !== undefined) {   // R-406: só a diretoria
+        soDiretoria();
+        const v = num(p[k]); if (!(v >= 0 && v <= 30)) return json({ error: "Informe a quebra entre 0 e 30%." }, 400);
+        novo[k] = v;
+      }
       const { error } = await admin.from("insumos").upsert({ id: "_config", payload: novo, ativo: false, updated_at: new Date().toISOString() });
       if (error) throw error;
-      return json({ ok: true, quebraPadraoPct: novo.quebraPadraoPct, perdaAcabamentoPct: novo.perdaAcabamentoPct });
+      return json({ ok: true, quebraPadraoPct: novo.quebraPadraoPct, perdaAcabamentoPct: novo.perdaAcabamentoPct, quebraServicoPct: pctCfg(novo.quebraServicoPct), quebraPedidoPct: pctCfg(novo.quebraPedidoPct) });
+    }
+
+    if (op === "resumoOuro") {   // R-406
+      precisa("saldos");
+      const cfg = await cfgInsumos();
+      const { data: mets } = await admin.from("insumos").select("id,payload,ativo").neq("id", "_config").eq("ativo", true);
+      const metais: any[] = [];
+      for (const m of (mets || []).filter((x: any) => x.payload && x.payload.categoria === "metal").sort((a: any, b: any) => String(a.payload.nome).localeCompare(String(b.payload.nome)))) {
+        const pos = await posicaoOuro(m.id), ult = await ultimoInventario(m.id);
+        const desde = String((ult && ult.created_at) || cfg.controleOuroDesde || "");
+        if (!pos.total && !pos.emProcesso && !ult) continue;
+        metais.push({ id: m.id, nome: m.payload.nome, unidade: m.payload.unidade || "g", total: pos.total, emProcesso: pos.emProcesso, vias: pos.vias, bancada: pos.bancada, desde: desde || null, quebra: await quebraPeriodo(m.id, desde),
+          ultimo: ult ? { id: ult.id, em: ult.created_at, devo: Number(ult.saldo_sistema), tenho: Number(ult.quantidade_real), por: (ult.payload.por && ult.payload.por.nome) || "", inicial: !!ult.payload.inicial } : null });
+      }
+      return json({ ok: true, metais, quebraServicoPct: pctCfg(cfg.quebraServicoPct), quebraPedidoPct: pctCfg(cfg.quebraPedidoPct), controleOuroDesde: cfg.controleOuroDesde || null, diretoria: (user.nivel || "") === "diretoria" });
+    }
+
+    if (op === "contar" && Number(p.modelo) === 2) {   // R-406: inventário da bancada (devo ter × tenho)
+      soDiretoria();
+      const ins = await insumoExiste(texto(p.insumoId, 60));
+      if (!ins || ins.id === "_config" || ins.payload.categoria !== "metal") return json({ error: "Escolha o metal do inventário." }, 400);
+      const real = num(p.quantidade);
+      if (!(real >= 0)) return json({ error: "Informe quanto você pesou na bancada." }, 400);
+      const cfg = await cfgInsumos(), pos = await posicaoOuro(ins.id), ult = await ultimoInventario(ins.id);
+      const inicial = !cfg.controleOuroDesde;
+      const desde = String((ult && ult.created_at) || cfg.controleOuroDesde || "");
+      const qb = await quebraPeriodo(ins.id, desde);
+      const falta = r4(pos.bancada - r4(real));
+      const pS = pctCfg(cfg.quebraServicoPct), pP = pctCfg(cfg.quebraPedidoPct);
+      const sugestao = inicial ? null : sugestaoQuebra(pS, pP, qb.servico, qb.pedido, qb.baseServico, qb.basePedido, falta);
+      const payload = { por: quem, obs: texto(p.obs, 300), modelo: 2, inicial, total: pos.total, emProcesso: pos.emProcesso, vias: pos.vias, desde: desde || null, quebra: qb, pct: { servico: pS, pedido: pP }, sugestao };
+      const { data, error } = await admin.from("insumos_contagens").insert({ insumo_id: ins.id, quantidade_real: r4(real), saldo_sistema: pos.bancada, quebra_padrao_pct: 0, payload }).select("id").single();
+      if (error) throw error;
+      return json({ ok: true, id: data.id, devo: pos.bancada, tenho: r4(real), falta, inicial, sugestao });
     }
 
     if (op === "contar") {
@@ -367,6 +500,29 @@ Deno.serve(async (req: Request) => {
       // só vale se for a contagem mais recente do insumo e o saldo do sistema não mudou desde então
       const { data: mais } = await admin.from("insumos_contagens").select("id").eq("insumo_id", c.insumo_id).gt("id", c.id).limit(1);
       if (mais && mais.length) return json({ error: "Há uma contagem mais recente deste insumo. Acerte a mais recente." }, 409);
+      if (c.payload && c.payload.modelo === 2) {   // R-406: corrige a bancada para o que foi pesado (falta = PERDA dividida entre as lojas; sobra = AJUSTE)
+        soDiretoria();
+        const pos = await posicaoOuro(c.insumo_id);
+        if (Math.abs(pos.bancada - Number(c.saldo_sistema)) > 0.0001) return json({ error: `O saldo mudou desde o inventário (era ${c.saldo_sistema} g, agora ${pos.bancada} g). Faça um novo inventário.` }, 409);
+        const dif2 = r4(Number(c.quantidade_real) - pos.bancada);
+        const rot = c.payload.inicial ? "Saldo inicial do controle de ouro" : `Inventário #${c.id}`;
+        const rows2: any[] = [];
+        const lojasReais = lojas.filter((l: any) => !l.interna).map((l: any) => l.id);
+        const comSaldo = Object.entries(pos.porLoja).filter(([lj, v]) => v > 0 && lojasReais.includes(lj)).sort((a, b) => b[1] - a[1]);
+        if (dif2 < 0 && comSaldo.length) {
+          const soma = comSaldo.reduce((t, [, v]) => t + v, 0); let resto = -dif2;
+          comSaldo.forEach(([lj, v], i) => { const parte = i === comSaldo.length - 1 ? resto : r4((-dif2) * (v / soma)); resto = r4(resto - parte);
+            if (parte > 0) rows2.push({ insumo_id: c.insumo_id, loja_id: lj, local: "oficina", tipo: "PERDA", quantidade: -parte, payload: { por: quem, obs: `${rot}: falta na bancada`, quebra: true, inventario: true, contagemId: c.id } }); });
+        } else if (dif2 !== 0) {
+          const alvo2 = (comSaldo[0] && comSaldo[0][0]) || lojasReais[0];
+          if (!alvo2) return json({ error: "Sem loja para lançar o ajuste." }, 400);
+          rows2.push({ insumo_id: c.insumo_id, loja_id: alvo2, local: "oficina", tipo: "AJUSTE", quantidade: dif2, payload: { por: quem, obs: `${rot}: ${dif2 > 0 ? "sobra" : "falta"} na bancada`, inventario: true, contagemId: c.id } });
+        }
+        if (rows2.length) await inserir(rows2);
+        await admin.from("insumos_contagens").update({ acertada: true }).eq("id", c.id);
+        if (c.payload.inicial) { const cfg = await cfgInsumos(); if (!cfg.controleOuroDesde) await admin.from("insumos").upsert({ id: "_config", payload: { ...cfg, controleOuroDesde: new Date().toISOString() }, ativo: false, updated_at: new Date().toISOString() }); }
+        return json({ ok: true, lancamentos: rows2.length, ajuste: dif2, inicial: !!c.payload.inicial });
+      }
       const { total, porLoja } = await totalOficina(c.insumo_id);
       if (Math.abs(total - Number(c.saldo_sistema)) > 0.0001) return json({ error: `O saldo da Fábrica mudou desde a contagem (era ${c.saldo_sistema}, agora ${total}). Faça uma nova contagem.` }, 409);
       const dif = Math.round((Number(c.quantidade_real) - total) * 10000) / 10000; // negativo = quebra
@@ -514,7 +670,7 @@ Deno.serve(async (req: Request) => {
       if (!m) return json({ error: "Lançamento não encontrado." }, 404);
       precisa(m.tipo === "CONSUMO" ? "baixaVia" : "movimentos");
       if (m.tipo === "ESTORNO") return json({ error: "Um estorno não pode ser estornado." }, 400);
-      if (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA" || m.tipo === "PERDA_ACABAMENTO") return json({ error: "Peso de peça não se estorna aqui: corrija o peso no item da via (Pedido ou baixa da Fábrica) e o lançamento se acerta sozinho." }, 400);
+      if (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA" || m.tipo === "PERDA_ACABAMENTO" || m.tipo === "QUEBRA") return json({ error: "Peso de peça não se estorna aqui: corrija o peso no item da via (Pedido ou baixa da Fábrica) e o lançamento se acerta sozinho." }, 400);
       // movimentos em par (envio/retorno) são estornados juntos
       let alvo: any[] = [m];
       if (m.payload && m.payload.par) {
@@ -537,7 +693,7 @@ Deno.serve(async (req: Request) => {
       const { data: m } = await admin.from("insumos_movimentos").select("*").eq("id", id).maybeSingle();
       if (!m) return json({ error: "Lançamento não encontrado." }, 404);
       if (m.tipo === "ESTORNO") return json({ error: "Um estorno não pode ser editado." }, 400);
-      if (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA" || m.tipo === "PERDA_ACABAMENTO") return json({ error: "Peso de peça se corrige no item da via (Pedido ou baixa da Fábrica)." }, 400);
+      if (m.tipo === "PECA_ENTRADA" || m.tipo === "PECA_SAIDA" || m.tipo === "PERDA_ACABAMENTO" || m.tipo === "QUEBRA") return json({ error: "Peso de peça se corrige no item da via (Pedido ou baixa da Fábrica)." }, 400);
       if (m.payload && m.payload.estornado) return json({ error: "Esse lançamento já foi estornado ou editado. Edite o lançamento novo." }, 409);
       const pode = perm.oficina || (m.tipo === "CONSUMO" ? perm.baixaVia : m.tipo === "ENVIO_FELIPE" ? (perm.envioFelipe || perm.movimentos) : perm.movimentos);
       if (!perm.ativo || !pode) return json({ error: "Seu acesso não permite editar este lançamento." }, 403);
