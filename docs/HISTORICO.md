@@ -890,3 +890,8 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 ### 29/12 — R-409: pedido separa ouro de acessório
 - Seleção por item (nada / acessório / ouro / os dois) com o peso de cada um; acessório não entra no saldo.
 - Débito da bancada e base da quebra = peso de saída − acessório. Teste 326 (novo); 323 com o texto novo da mensagem.
+
+### 29/12 — R-410 e R-411: conferência do peso não trava; via da Fábrica com código de barras e sem cabeçalho/rodapé
+- R-410: a Fábrica recebe sem conferir; confere depois (leitor ou botão CONFERIR PESO); ao liberar sem conferir vale Concordo automático.
+- R-411: código de barras local (jsbarcode.min.js) e folha sem margem também na tela principal. Não foi possível reproduzir na impressora da loja: conferir na próxima via.
+- Teste 327 (novo); 323 ajustado à regra nova.

@@ -634,9 +634,11 @@ async function buscarVias(){
 }
 function botoesVia(v){
   // 04/11: via que a loja não marcou "ENVIADO P/ FÁBRICA" (ficou em APROVADO) também pode ser recebida pela Fábrica ao ler o código
-  if(v.status==='enviado_fabrica') return `<button class="btn btn-accent" type="button" data-acao="recebido" data-id="${escapeHtml(v.id)}">RECEBIDO</button>`;
-  if(v.status==='em_producao') return `<button class="btn btn-ghost" type="button" data-acao="pendencia" data-id="${escapeHtml(v.id)}">PENDÊNCIA</button><button class="btn btn-accent" type="button" data-acao="produzido" data-id="${escapeHtml(v.id)}">LIBERADO FÁBRICA</button>`;
-  if(v.status==='pendencia') return `<button class="btn btn-ghost" type="button" data-acao="recebido" data-id="${escapeHtml(v.id)}">EM PRODUÇÃO</button><button class="btn btn-accent" type="button" data-acao="produzido" data-id="${escapeHtml(v.id)}">LIBERADO FÁBRICA</button>`;
+  /* R-410: a conferência do peso não trava a via; fica um botão enquanto a Fábrica não conferiu (ao liberar sem conferir vale Concordo). */
+  const cf = itensParaConferir(v).length ? `<button class="btn btn-ghost" type="button" data-acao="conferir" data-id="${escapeHtml(v.id)}">CONFERIR PESO</button>` : '';
+  if(v.status==='enviado_fabrica') return cf + `<button class="btn btn-accent" type="button" data-acao="recebido" data-id="${escapeHtml(v.id)}">RECEBIDO</button>`;
+  if(v.status==='em_producao') return cf + `<button class="btn btn-ghost" type="button" data-acao="pendencia" data-id="${escapeHtml(v.id)}">PENDÊNCIA</button><button class="btn btn-accent" type="button" data-acao="produzido" data-id="${escapeHtml(v.id)}">LIBERADO FÁBRICA</button>`;
+  if(v.status==='pendencia') return cf + `<button class="btn btn-ghost" type="button" data-acao="recebido" data-id="${escapeHtml(v.id)}">EM PRODUÇÃO</button><button class="btn btn-accent" type="button" data-acao="produzido" data-id="${escapeHtml(v.id)}">LIBERADO FÁBRICA</button>`;
   return '';
 }
 function tabelaVias(lista){
@@ -750,7 +752,7 @@ async function soltarVia(id, destino){
   if(destino==='enviado_fabrica'){ showToast('A Fábrica não devolve a via para ENVIADO P/ FÁBRICA.', 3500); return; }
   if(destino==='pendencia'){ abrirPendencia(v); return; }          // pede a descrição da pendência
   if(destino==='oficina_pronto'){ abrirProduzido(v); return; }     // pede o material e finaliza (a pendência sai sozinha)
-  const cf = await conferirPesoVia(v); if(!cf) return;
+  const cf = {};   // R-410: recebe sem conferir o peso (a conferência fica no botão CONFERIR PESO)
   try{ const r = await api('viaAtualizar', Object.assign({ id: v.id, status:'em_producao', avisarLoja:false }, cf)); showToast('Via ' + (v.codigoVia||'') + ' → EM PRODUÇÃO.' + (cf.conferencia && cf.conferencia.pesos ? ' Peso corrigido, loja avisada.' : '')); aposMovimento(v, r.via); }
   catch(e){ showToast(e.message, 4500); }
 }
@@ -782,7 +784,13 @@ async function acaoVia(acao, id, btn){
   const v = viasCache.find(x=>x.id===id) || (viaSel && viaSel.id===id ? viaSel : null); if(!v) return;
   if(acao==='pendencia'){ abrirPendencia(v); return; }
   if(acao==='produzido'){ abrirProduzido(v); return; }
-  const cf = await conferirPesoVia(v); if(!cf) return;
+  if(acao==='conferir'){   // R-410: conferência do peso a qualquer hora, sem mudar o status
+    const c = await conferirPesoVia(v); if(!c || !c.conferencia) return;
+    try{ const r = await api('viaAtualizar', Object.assign({ id: v.id }, c)); showToast('Via ' + (v.codigoVia||'') + ': ' + (c.conferencia.pesos ? 'peso corrigido, loja avisada.' : 'peso conferido (concordo).')); aposMovimento(v, r.via); }
+    catch(e){ showToast(e.message, 4500); }
+    return;
+  }
+  const cf = {};   // R-410: recebe sem conferir o peso
   btn.disabled = true; const txt = btn.textContent; btn.textContent = 'Salvando…';
   try{
     const r = await api('viaAtualizar', Object.assign({ id: v.id, status:'em_producao', avisarLoja:false }, cf));

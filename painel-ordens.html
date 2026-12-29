@@ -963,7 +963,16 @@ function bolinhaLocalHtml(o){
   const l = LOCAL_INFO[localDaOrdem(o)];
   return `<span class="bolinha-local" style="--local-cor:${l.cor}" title="Via: ${l.nome}" aria-label="Via: ${l.nome}">${l.sigla}</span>`;
 }
+/* R-410: via LIBERADA PELA FÁBRICA sem a conferência do peso = CONCORDO automático (a via nunca fica presa por causa disso). */
+function autoConcordoPeso(o){
+  if(!o || o.status!=='oficina_pronto' || !o.pesoObrigatorio || o.pesoConferidoFabrica) return false;
+  if(!(o.itens||[]).some(it=> it && !it.devolvido && it.pesoEntrada!=='' && it.pesoEntrada!=null && Number(it.pesoEntrada)>0)) return false;
+  o.pesoConferidoFabrica = { em: Date.now(), por: String((typeof currentUser!=='undefined' && currentUser && currentUser.nome) || 'SISTEMA').toUpperCase(), concordou: true, auto: true };
+  try{ addHistorico(o, 'Peso conferido pela Fábrica: concordo (automático ao liberar)'); }catch(e){}
+  return true;
+}
 function sincronizarLocalPorStatus(o){
+  try{ autoConcordoPeso(o); }catch(e){}
   const alvo = localDaOrdem(o);
   if((o.localAtual||'loja')===alvo) return;
   o.localAtual = alvo; o.historicoLocal = o.historicoLocal || [];
@@ -4587,7 +4596,7 @@ function printOrderBase(order, tipoVia){
     (order.itens||[]).forEach((it,i)=>{
       const nome = it.produto || (typeof nomeItemOs==='function' ? nomeItemOs(it,i) : '') || 'Item';
       linhas.push(`<div>${escapeHtml(nome)} x${it.quantidade||1}${fabrica ? '' : it.semCobranca ? ' — '+(it.semCobranca==='cortesia'?'CORTESIA':'GARANTIA')+' (sem cobrança)' : (it.valorUnitario!==''&&it.valorUnitario!=null ? ' — '+fmtMoeda(it.valorUnitario) : '')}</div>`);
-      if(fabrica && pesoTem(it.pesoEntrada)) linhas.push(`<div class="destaque">${it.acessorio==='sim' || (it.tipoItem!=='servico' && it.tipoItem) ? rotEntradaPedido(it).toUpperCase() : 'PESO DE ENTRADA'}: ${pesoFmt(it.pesoEntrada)}</div>`); if(fabrica && it.acessorio==='ambos' && pesoTem(it.pesoAcessorio)) linhas.push(`<div class="destaque">ACESSÓRIO: ${pesoFmt(it.pesoAcessorio)}</div>`);   // R-406: o peso já sai escrito na via da Fábrica
+      if(fabrica && pesoTem(it.pesoEntrada)) linhas.push(`<div class="destaque">${it.acessorio==='sim' || (it.tipoItem!=='servico' && it.tipoItem) ? (rotEntradaPedido(it)==='Ouro' ? 'OURO' : 'PEDRA/ACESSÓRIO') : 'PESO DE ENTRADA'}: ${pesoFmt(it.pesoEntrada)}</div>`); if(fabrica && it.acessorio==='ambos' && pesoTem(it.pesoAcessorio)) linhas.push(`<div class="destaque">ACESSÓRIO: ${pesoFmt(it.pesoAcessorio)}</div>`);   // R-406: o peso já sai escrito na via da Fábrica
       linhas.push(CondPag.obsItemHtml(it, escapeHtml));
     });
   }
@@ -5381,7 +5390,7 @@ function bloqueioPesoStatus(o, novo){
   if(!o || !o.pesoObrigatorio) return '';
   const itens = (o.itens||[]).filter(itemDeMetal);
   /* R-406: a Fábrica não lança mais peso de saída (a loja lança ao receber); ao receber a via, a Fábrica confere o peso de entrada. */
-  if(novo==='em_producao' && o.status==='enviado_fabrica' && soVePeso() && !o.pesoConferidoFabrica && itens.some(it=> pesoTem(it.pesoEntrada))) return 'Confira o peso da via pelo botão RECEBER DAS LOJAS (Concordo / Não concordo).';
+  /* R-410 (29/12, Felipe): a conferência do peso NÃO trava mais a via. A Fábrica recebe e confere quando puder; ao liberar sem conferir, vale CONCORDO automático. */
   if(novo==='pronto'){ const f = itens.filter(it=> !pesoTem(it.pesoLoja)); if(f.length) return 'Para marcar PRONTO, lance o peso de saída de cada item na loja: use "Receber da Fábrica" (' + f.map(it=>nomeItemOs(it,0)).join(', ') + ').'; }
   return '';
 }
@@ -8050,7 +8059,7 @@ function abrirBipagemFabrica(modo, aoConcluir){
     <div class="muted" style="margin:6px 0;"><b><span id="fbQtd">0</span></b> ${modo==='pendencia'?'via(s) em pendência':'feita(s)'}${modo==='pendencia'?'':' de '+lista.length}</div>
     ${modo==='pendencia' ? '<div id="fbLog" style="max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:10px;"></div>' : (lista.length ? `<div id="fbLista" style="max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:10px;">${lista.map(linhaHtml).join('')}</div>` : `<p class="muted">${CFG.vazio}</p>`)}
     <div class="modal-actions"><button class="btn btn-accent" id="fbFechar">Concluir</button></div>`);
-  const leitor = document.getElementById('fbLeitor'); let feitas = 0, ocupado = false;
+  const leitor = document.getElementById('fbLeitor'); let feitas = 0, ocupado = false, fecharConf = null;
   const qtd = ()=>{ document.getElementById('fbQtd').textContent = feitas; };
   const resultado = (o, cod, ok, msg)=>{
     showToast(msg);
@@ -8075,13 +8084,15 @@ function abrirBipagemFabrica(modo, aoConcluir){
      Não concordou: corrige ali, passa a valer o peso da Fábrica e a vendedora, a gerência da loja e a diretoria são avisadas. */
   const conferirPeso = (o, cod, itens)=> new Promise(resolve=>{
     const box = document.getElementById('fbPesoBox');
+    if(fecharConf) fecharConf();
     const rot = it=> it.acessorio==='sim' || itemProdutoMetal(it) ? rotEntradaPedido(it).toLowerCase() + (it.acessorio==='ambos' && pesoTem(it.pesoAcessorio) ? ' (acessório à parte: ' + pesoFmt(it.pesoAcessorio) + ')' : '') : 'peça';
-    const fim = r=>{ box.style.display='none'; box.innerHTML=''; resolve(r); };
+    const fim = r=>{ fecharConf = null; box.style.display='none'; box.innerHTML=''; resolve(r); };
+    fecharConf = ()=> fim(null);
     const passo1 = ()=>{
       box.style.display = '';
-      box.innerHTML = `<div style="font-weight:700;margin-bottom:6px;">Via ${escapeHtml(cod)} — confira o peso que a loja lançou:</div>`
+      box.innerHTML = `<div style="font-weight:700;margin-bottom:2px;">Via ${escapeHtml(cod)} recebida — confira o peso que a loja lançou:</div><div class="muted" style="margin-bottom:6px;">Pode conferir agora ou depois (leia a via de novo). Se liberar sem conferir, vale Concordo.</div>`
         + itens.map(it=>`<div style="display:flex;gap:8px;align-items:baseline;margin:4px 0;"><span style="flex:1;">${escapeHtml(nomeItemOs(it,0))} <span class="muted">· ${rot(it)}</span></span><b style="font-size:17px;font-variant-numeric:tabular-nums;">${pesoFmt(it.pesoEntrada)}</b></div>`).join('')
-        + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn btn-accent" id="fbConcordo">Concordo</button><button class="btn btn-ghost" id="fbNaoConcordo">Não concordo</button><button class="btn btn-ghost" id="fbPesoCancel">Cancelar</button></div>`;
+        + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button class="btn btn-accent" id="fbConcordo">Concordo</button><button class="btn btn-ghost" id="fbNaoConcordo">Não concordo</button><button class="btn btn-ghost" id="fbPesoCancel">Conferir depois</button></div>`;
       document.getElementById('fbConcordo').addEventListener('click', ()=> fim({ concordou:true }));
       document.getElementById('fbNaoConcordo').addEventListener('click', passo2);
       document.getElementById('fbPesoCancel').addEventListener('click', ()=> fim(null));
@@ -8116,10 +8127,22 @@ function abrirBipagemFabrica(modo, aoConcluir){
     o.observacoes.push({ id: uid('obs'), nome: quem, descricao: ('PESO CORRIGIDO PELA FÁBRICA — ' + txt + '. PASSA A VALER O PESO DA FÁBRICA.').toUpperCase(), notificarPara: avisarPesoCorrigido(o), criadoEm: Date.now(), ciente:false, cienteNome:null, cienteEm:null, fotos:[], origem:'oficina' });
     addHistorico(o, 'Peso corrigido pela Fábrica: ' + txt);
   };
+  /* R-410: a conferência não segura a via. Recebe primeiro; o quadro Concordo / Não concordo aparece depois e pode ficar para outra hora. */
+  const paraConferir = o=> modo==='receber' && !o.pesoConferidoFabrica ? (o.itens||[]).filter(it=> itemDeMetal(it) && pesoTem(it.pesoEntrada)) : [];
+  const conferirDepois = (o, cod)=>{
+    conferirPeso(o, cod, paraConferir(o)).then(async r=>{
+      if(!r) return;
+      gravarConferencia(o, r);
+      try{ await saveOrders(); showToast('Via ' + cod + ': ' + (r.concordou ? 'peso conferido (concordo).' : 'peso corrigido, loja avisada.')); }
+      catch(e){ console.error(e); delete o.pesoConferidoFabrica; showToast('Não foi possível salvar a conferência da via ' + cod + '. Leia a via de novo.'); }
+      try{ leitor.focus(); }catch(x){}
+    });
+  };
   const processar = async ()=>{
     if(ocupado) return;
     const cod = chave(leitor.value); leitor.value = '';
     if(!cod) return;
+    if(fecharConf) fecharConf();
     ocupado = true;
     try{
       const o = orders.find(x=> x && chave(x.codigoVia||viaTxt(x)||'')===cod);
@@ -8127,14 +8150,12 @@ function abrirBipagemFabrica(modo, aoConcluir){
       if(!viaVisivelParaFabrica(o)){ resultado(null, cod, false, 'A via ' + cod + ' é assistência técnica e não passa pela Fábrica.'); return; }   // R-363
       if(!CFG.de.includes(o.status)){
         const ja = o.status===CFG.para;
+        if(ja && paraConferir(o).length){ conferirDepois(o, cod); return; }   // R-410: via já recebida e ainda sem conferir
         resultado(o, cod, false, ja ? 'A via ' + cod + ' já está ' + statusLabel(CFG.para) + '.' : 'A via ' + cod + ' está ' + statusLabel(o.status) + ' e não pode ir para ' + statusLabel(CFG.para) + ' por aqui.');
         return;
       }
-      if(modo==='receber' && !o.pesoConferidoFabrica){   // R-406
-        const comPeso = (o.itens||[]).filter(it=> itemDeMetal(it) && pesoTem(it.pesoEntrada));
-        if(comPeso.length){ const r = await conferirPeso(o, cod, comPeso); if(!r){ resultado(o, cod, false, 'Via ' + cod + ' não recebida: falta conferir o peso.'); return; } gravarConferencia(o, r); }
-      }
       await aplicar(o, cod);
+      if(o.status===CFG.para && paraConferir(o).length) conferirDepois(o, cod);
     } finally { ocupado = false; try{ leitor.focus(); }catch(x){} }
   };
   leitor.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); processar(); } });

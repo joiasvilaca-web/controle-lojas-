@@ -31,6 +31,8 @@
    * Com a largura cheia da bobina o texto era cortado nas bordas (ex.: "liente:" em vez de "Cliente:"). */
   function areaImpressaoMm(larg){ larg = Number(larg)||80; return larg>=80 ? larg-8 : (larg>=58 ? larg-10 : Math.max(30, larg-4)); }
   var LOGO_IMP = 'data:image/png;base64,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';
+  /* R-411: endereço do jsbarcode.min.js = a mesma pasta deste cupom.js (vale em qualquer página que o carregue). */
+  var JSB_LOCAL = (function(){ try{ var src = (document.currentScript && document.currentScript.src) || ''; return src.replace(/[^\/]*$/, '') + 'jsbarcode.min.js'; }catch(e){ return '/jsbarcode.min.js'; } })();
   function html(c, titulo, conteudoHtml, codigoVia, topoHtml){
     var px = ESCALA[c.escalaTexto] || ESCALA.media;
     var peso = c.negrito ? 700 : 400;
@@ -40,7 +42,9 @@
     var alturaCss = c.alturaMm > 0 ? 'height:'+c.alturaMm+'mm; overflow:hidden;' : '';
     var codigoHtml = codigoVia ? '<div class="linha"></div><div class="barcode-wrap"><svg id="barcodeSvg"></svg></div><div style="text-align:center; font-weight:900; letter-spacing:.06em; font-size:22px; line-height:1.15; margin-top:4px;">VIA '+esc(codigoVia)+'</div>' : '';
     return '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>'+esc(titulo)+'</title>'
-      + (codigoVia ? '<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"><\/script>' : '')
+      /* R-411 (29/12): o código de barras vem do próprio site (jsbarcode.min.js); a internet de fora (CDN) fica só de reserva.
+         Antes dependia só do CDN: se ele demorasse, a via saía SEM o código de barras. */
+      + (codigoVia ? '<script src="'+JSB_LOCAL+'" onerror="var s=document.createElement(\'script\');s.src=\'https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js\';document.head.appendChild(s);"><\/script>' : '')
       + '<style>@page{ margin:0; } *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }'
       + 'body{ font-family:"Courier New", monospace; box-sizing:border-box; width:'+areaImpressaoMm(c.larguraBobina)+'mm; margin:0 auto; padding:'+c.margemSupMm+'mm 0 '+c.margemInfMm+'mm; '+alturaCss+' color:#000; font-weight:'+peso+'; font-size:'+px.base+'px; line-height:1.42; -webkit-font-smoothing:none; '+reforco+' }'
       + '.titulo{ font-size:'+px.titulo+'px; font-weight:800; text-align:center; letter-spacing:.02em; } .sub{ font-size:'+px.sub+'px; color:#000; text-align:center; }'
@@ -67,7 +71,7 @@
     if(!codigoVia){ setTimeout(depois, 150); return; }
     var tent = 0;
     (function espera(){
-      if(win.JsBarcode || tent++ > 25){
+      if(win.JsBarcode || tent++ > 50){
         try{ if(win.JsBarcode) win.JsBarcode(win.document.getElementById('barcodeSvg'), codigoVia, { format:'CODE128', width:2, height:42, displayValue:false, margin:0 }); }catch(e){}
         setTimeout(depois, 150);
       } else setTimeout(espera, 120);
@@ -95,7 +99,11 @@
         /* 27/11: o Chrome usa o @page do documento PRINCIPAL ao imprimir um iframe (por isso saía folha grande, com data e endereço no papel).
            Repete a regra aqui, só durante a impressão. */
         var pg = document.createElement('style'); pg.setAttribute('data-cupom-page','1'); pg.textContent = '@page{ size:'+c.larguraBobina+'mm '+mm+'mm; margin:0; }'; document.head.appendChild(pg);
-        var tirar = function(){ try{ pg.remove(); }catch(e){} };
+        /* R-411: o módulo roda dentro da tela principal (index). Sem a mesma regra LÁ, o navegador usa a folha padrão dela:
+           saía com margem, com a data e o título em cima, o endereço do app embaixo e papel sobrando. */
+        var pgTopo = null;
+        try{ if(window.top && window.top !== window && window.top.document){ pgTopo = window.top.document.createElement('style'); pgTopo.setAttribute('data-cupom-page','1'); pgTopo.textContent = pg.textContent; window.top.document.head.appendChild(pgTopo); } }catch(e){ pgTopo = null; }
+        var tirar = function(){ try{ pg.remove(); }catch(e){} try{ if(pgTopo) pgTopo.remove(); }catch(e){} };
         try{ w.addEventListener('afterprint', function(){ setTimeout(tirar, 500); }); }catch(e){}
         setTimeout(tirar, 120000);
       }catch(e){}

@@ -856,11 +856,16 @@ Deno.serve(async (req: Request) => {
       }
       /* R-406: a Fábrica não lança peso (quem lança é a loja). Ao receber a via (ENVIADO P/ FÁBRICA → EM PRODUÇÃO) ela confere o peso
          de entrada: CONCORDO, ou NÃO CONCORDO e corrige — passa a valer o peso da Fábrica e a vendedora, a gerência da loja e a diretoria são avisadas. */
-      if (mudou.includes("status") && o.status === "em_producao" && statusAntes === "enviado_fabrica" && !o.pesoConferidoFabrica && Array.isArray(o.itens)) {
+      /* R-410 (29/12, Felipe): a conferência NÃO trava mais a via. A Fábrica recebe sem conferir e manda a conferência quando puder
+         (com a via em ENVIADO P/ FÁBRICA, EM PRODUÇÃO ou PENDÊNCIA); se liberar (LIBERADO PELA FÁBRICA) sem conferir, vale CONCORDO automático. */
+      if (!o.pesoConferidoFabrica && Array.isArray(o.itens)) {
         const comPeso = o.itens.filter((it: any) => it && !it.devolvido && metalDoItem(it) && pesoNum(it.pesoEntrada));
-        if (comPeso.length) {
-          const c = p.conferencia || {};
-          if (c.concordo !== true && !Array.isArray(c.pesos)) return json({ error: "Confira o peso que a loja lançou (Concordo / Não concordo) antes de receber a via.", conferir: true }, 400);
+        const c = p.conferencia || {};
+        if (comPeso.length && mudou.includes("status") && o.status === "oficina_pronto") {
+          o.pesoConferidoFabrica = { em: agora, por: quem.nome, concordou: true, auto: true };
+          hist.push({ em: agora, por: quem.nome, de: "peso", para: "concordo (automático ao liberar)" });
+        } else if (comPeso.length && (c.concordo === true || Array.isArray(c.pesos)) && ["enviado_fabrica", "em_producao", "pendencia"].includes(String(o.status || ""))) {
+          if (!mudou.includes("status")) mudou.push("peso conferido");
           o.pesoConferidoFabrica = { em: agora, por: quem.nome, concordou: c.concordo === true };
           if (c.concordo === true) hist.push({ em: agora, por: quem.nome, de: "peso", para: "concordo" });
           else {

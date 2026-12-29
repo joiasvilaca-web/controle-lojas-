@@ -36,14 +36,14 @@ module.exports = { casos: [
   { nome: 'R-406 Fábrica recebe a via: vê o peso da loja; CONCORDO muda o status; cancelar não recebe', rodar: async ({ t, abrir }) => {
     const p = await abrir('painel-ordens.html'); await p.waitForTimeout(500);
     const cod = await prep(p, 'enviado_fabrica'); await p.waitForTimeout(400);
-    t.ok(/RECEBER DAS LOJAS/.test(await p.evaluate(() => bloqueioPesoStatus(orders[0], 'em_producao'))), 'a Fábrica não pula a conferência mudando o status à mão');
+    t.igual(await p.evaluate(() => bloqueioPesoStatus(orders[0], 'em_producao')), '', 'R-410: a conferência do peso não trava mais a mudança de status');
     await p.locator('#btnFabReceber').click(); await p.waitForTimeout(400);
     await bipar(p, cod);
     const txt = (await p.innerText('#fbPesoBox')).replace(/\s+/g, ' ');
     t.ok(/2 g/.test(txt) && await p.locator('#fbConcordo:visible').count() === 1 && await p.locator('#fbNaoConcordo:visible').count() === 1, 'mostra o peso lançado pela loja com Concordo e Não concordo: ' + txt);
     t.igual(await p.locator('#fbPesoBox input').count(), 0, 'a Fábrica não digita peso para concordar');
     await p.locator('#fbPesoCancel').click(); await p.waitForTimeout(300);
-    t.igual(await p.evaluate(() => orders[0].status), 'enviado_fabrica', 'sem conferir, a via não é recebida');
+    t.ok(await p.evaluate(() => orders[0].status === 'em_producao' && !orders[0].pesoConferidoFabrica), 'R-410: a via é recebida mesmo sem conferir (a conferência fica para depois)');
     await bipar(p, cod); await p.locator('#fbConcordo').click(); await p.waitForTimeout(800);
     const o = await p.evaluate(() => ({ st: orders[0].status, c: orders[0].pesoConferidoFabrica, e: orders[0].itens[0].pesoEntrada, obs: (orders[0].observacoes || []).filter(x => /PESO CORRIGIDO/.test(x.descricao)).length }));
     t.ok(o.st === 'em_producao' && o.c && o.c.concordou === true && o.e === 2 && o.obs === 0, 'concordou: via EM PRODUÇÃO, peso da loja mantido, sem aviso');
@@ -57,7 +57,7 @@ module.exports = { casos: [
     await bipar(p, cod); await p.locator('#fbNaoConcordo').click(); await p.waitForTimeout(300);
     t.igual(await p.inputValue('#fbPesoBox input'), '2', 'abre o campo já com o peso da loja para corrigir');
     await p.locator('#fbPesoOk').click(); await p.waitForTimeout(300);
-    t.igual(await p.evaluate(() => orders[0].status), 'enviado_fabrica', 'não concordou e não mudou o peso: não recebe');
+    t.ok(await p.evaluate(() => orders[0].status === 'em_producao' && !orders[0].pesoConferidoFabrica), 'não concordou e não mudou o peso: a via segue (R-410), mas a conferência não é gravada');
     await p.locator('#fbPesoBox input').fill('2.2'); await p.locator('#fbPesoOk').click(); await p.waitForTimeout(800);
     const o = await p.evaluate(() => { const o = orders[0], it = o.itens[0], ob = (o.observacoes || []).find(x => /PESO CORRIGIDO PELA FÁBRICA/.test(x.descricao)) || {};
       return { st: o.status, e: it.pesoEntrada, loja: it.pesoEntradaLoja, cor: it.pesoCorrigido, c: o.pesoConferidoFabrica, txt: ob.descricao || '', av: (ob.notificarPara || []).filter(id => /^u[A-Z]/.test(id)).sort().join(',') }; });
@@ -70,13 +70,13 @@ module.exports = { casos: [
   { nome: 'R-406 Fábrica › Vias: mesma conferência ao receber; liberar não pede peso nem ouro; recuperado na purificação volta para a bancada', rodar: async ({ t, browser, ler }) => {
     const env = [], via = st => ({ id: 'os1', codigoVia: 'MC900P', cliente: 'CLIENTE', lojaId: 'loja_mc', serviceTypeName: 'SERVIÇO', status: st, pesoObrigatorio: true, pesoConferido: false, observacoes: [], historicoOficina: [], historicoLocal: [], fotos: [], busca: 'mc900p',
       itens: [{ id: 'x1', idx: 0, descricao: 'SERVIÇO OURIVESARIA OURO 18K', qtd: 1, pesoEntrada: 2, pesoSaida: null, pesoMetal: 'ouro', tipoItem: 'servico', fotos: [] }] });
-    let st = 'enviado_fabrica';
+    let st = 'enviado_fabrica', conf = false;
     const servidor = b => {
       const p = b.params || {};
       if (b.op === 'init') return { ok: true, perm: { ativo: true, vias: true, saldos: true, movimentos: true, cadastro: false, baixaVia: true }, lojas: H.cfg.lojas,
         insumos: [{ id: 'ins_ouro750', nome: 'OURO 18K (750)', categoria: 'metal', unidade: 'g', ativo: true }, { id: 'ins_solda', nome: 'SOLDA', categoria: 'outro', unidade: 'g', ativo: true }] };
       if (b.op === 'vias') return { ok: true, vias: [via(st)] };
-      if (b.op === 'viaAtualizar') { env.push(p); if (p.status === 'em_producao' && !p.conferencia) return { error: 'Confira o peso' }; st = p.status; return { ok: true, via: Object.assign(via(st), { pesoConferido: true }) }; }
+      if (b.op === 'viaAtualizar') { env.push(p); if (p.status) st = p.status; if (p.conferencia) conf = true; return { ok: true, via: Object.assign(via(st), { pesoConferido: conf }) }; }   /* R-410: recebe sem conferir */
       if (b.op === 'saldos') return { ok: true, saldos: {} };
       if (b.op === 'resumoOuro') return { ok: true, diretoria: true, quebraServicoPct: 2, quebraPedidoPct: 5, controleOuroDesde: '2027-01-02T12:00:00Z', metais: [{ id: 'ins_ouro750', nome: 'OURO 18K (750)', unidade: 'g', total: 100, emProcesso: 0, vias: 0, bancada: 100, desde: '2027-01-02T12:00:00Z', quebra: { servico: 1, pedido: 1, baseServico: 50, basePedido: 20, recuperado: 0.5 }, ultimo: null }] };
       if (b.op === 'contagens') return { ok: true, contagens: [] };
@@ -89,10 +89,14 @@ module.exports = { casos: [
     await p.evaluate(() => window.postMessage({ type: 'auth', user: { id: 'u1', nome: 'TESTE', nivel: 'diretoria', senha: 'sess_x' } }, '*'));
     await p.waitForSelector('[data-via="os1"]', { timeout: 6000 }); await p.evaluate(() => setTab('vias'));
     await p.click('[data-via="os1"]'); await p.waitForSelector('#vmAcoes [data-acao="recebido"]');
-    await p.click('#vmAcoes [data-acao="recebido"]'); await p.waitForSelector('#cfSim');
-    t.ok(/2 g/.test(await p.innerText('#viaModal2Box')) && await p.locator('#viaModal2Box input').count() === 0, 'RECEBIDO abre a conferência com o peso da loja, sem campo para digitar');
+    await p.click('#vmAcoes [data-acao="recebido"]'); await p.waitForSelector('#vmAcoes [data-acao="conferir"]');
+    t.ok(env.length === 1 && env[0].status === 'em_producao' && env[0].conferencia === undefined, 'R-410: RECEBIDO muda o status sem pedir a conferência');
+    env.shift();
+    await p.click('#vmAcoes [data-acao="conferir"]'); await p.waitForSelector('#cfSim');
+    t.ok(/2 g/.test(await p.innerText('#viaModal2Box')) && await p.locator('#viaModal2Box input').count() === 0, 'CONFERIR PESO abre a conferência com o peso da loja, sem campo para digitar');
     await p.click('#cfNao'); await p.waitForSelector('#cfOk'); await p.fill('#cfPesos .mpPeso', '2,3'); await p.click('#cfOk'); await p.waitForTimeout(600);
-    t.ok(env.length === 1 && env[0].status === 'em_producao' && env[0].conferencia.pesos[0].entrada === 2.3 && env[0].conferencia.pesos[0].id === 'x1', 'não concordou: manda o peso corrigido junto com a mudança de status');
+    t.ok(env.length === 1 && env[0].status === undefined && env[0].conferencia.pesos[0].entrada === 2.3 && env[0].conferencia.pesos[0].id === 'x1', 'não concordou: manda o peso corrigido, sem mexer no status');
+    t.igual(await p.locator('#vmAcoes [data-acao="conferir"]').count(), 0, 'conferido: o botão CONFERIR PESO some');
     await p.waitForSelector('#vmAcoes [data-acao="produzido"]'); await p.click('#vmAcoes [data-acao="produzido"]'); await p.waitForSelector('#mpSalvar');
     const opc = await p.locator('#mpLinhas .mpIns option').allInnerTexts();
     t.ok(opc.length === 1 && /SOLDA/.test(opc[0]) && await p.locator('#viaModal2Box .mpPeso').count() === 0, 'LIBERADO FÁBRICA: sem campo de peso e sem ouro/prata no gasto de material: ' + opc.join('|'));
@@ -106,7 +110,7 @@ module.exports = { casos: [
     if (process.env.FOTO) await p.screenshot({ path: process.env.FOTO + 'saldos2.png', fullPage: true });
     await p.context().close();
     const api = ler('insumos-api.ts'), op = ler('producao-api.ts');
-    t.ok(/statusAntes === "enviado_fabrica" && !o\.pesoConferidoFabrica/.test(api) && /conferir: true \}, 400\)/.test(api) && /PASSA A VALER O PESO DA FÁBRICA/.test(api), 'servidor: sem conferir não recebe; corrigiu, vale o peso da Fábrica');
+    t.ok(!/conferir: true \}, 400\)/.test(api) && /concordou: true, auto: true/.test(api) && /PASSA A VALER O PESO DA FÁBRICA/.test(api), 'servidor (R-410): recebe sem conferir, concordo automático ao liberar; corrigiu, vale o peso da Fábrica');
     t.ok(/u\.nivel === "diretoria" \|\| \(u\.nivel === "gerente" && Array\.isArray\(u\.lojas\) && u\.lojas\.includes\(lojaVia\)\)\s*\|\| \(o\.vendedoraId \? u\.id === o\.vendedoraId/.test(api), 'servidor avisa vendedora, gerência da loja e diretoria');
     t.ok(/if \(op === "recuperado"\) \{[^\n]*\n\s*soDiretoria\(\);/.test(api) && /purificacao: true/.test(api) && /r4\(falta - qb\.recuperado\)/.test(api), 'recuperado: só a diretoria; abate a quebra real do inventário');
     t.ok(/tipo: "QUEBRA"/.test(op) && /quebraPedidoPct/.test(op) && /controleOuroDesde/.test(op) && /metal\.has\(ins\)/.test(op), 'Ordem de Produção lança a quebra do pedido, só em metal e só depois do saldo inicial');
