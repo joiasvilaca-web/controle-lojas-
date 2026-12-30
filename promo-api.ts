@@ -715,7 +715,7 @@ async function opVer() {
   const comSaldo = lojas.filter((l) => s.porLoja[l] > 0);
   const vendedora = comSaldo[0] || null;
   return { ok: true, ativa: true, promo: { id: promo.id, titulo: promo.titulo, descricao: promo.descricao, precoPromo: num(promo.preco_promo), precoCheio: num(promo.preco_cheio), midias: promo.midias || [], tipo: promo.tipo_provador, fim: promo.fim },
-    restam: s.restam, esgotado: s.restam <= 0, envio: !!vendedora,
+    restam: s.restam, esgotado: s.restam <= 0, envio: !!vendedora, cadastroObrigatorio: pc.cadastroObrigatorio === true,
     limitePecas: Math.max(0, Math.floor(num(pc.limitePorCpf))), maxEnvio: Math.max(0, ...lojas.map((l) => s.porLoja[l] || 0)), maxPedido: MAX_PECAS_PEDIDO,
     indicacoes: indicacoesLista(cfg),
     retirada: comSaldo.filter((l) => l !== LOJA_EC && pc.lojas[l] && pc.lojas[l].retirada).map((l) => ({ id: l, nome: nomeLoja(l), restam: s.porLoja[l] })),
@@ -789,6 +789,13 @@ async function marcarRepetidas(peds: any[]) {
     if (outros.length) p.repetida = { com: outros.map((o: any) => ({ numero: o.numero, origem: o.origem })), confirmadaPelaCliente: !!((p.envio || {}).repeticaoConfirmada), ok: (p.pagamento || {}).repeticaoOk || null };
   }
 }
+// R-416: a compra só segue com o cadastro confirmado por código (online-conta compraSalvar)
+async function cadastroConfirmado(token: any, cpf: string): Promise<boolean> {
+  const t = String(token || ""); if (t.length < 32) return false;
+  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const { data } = await admin.from("clientes_pend").select("tipo,etapa,dados,usado,expira_em").eq("token_hash", h).maybeSingle();
+  return !!(data && !data.usado && data.tipo === "compra" && data.etapa === "ok" && data.dados && data.dados.cpf === cpf && new Date(data.expira_em).getTime() > Date.now());
+}
 async function opReservar(b: any) {
   const pc = await promoConfig(); const promo = await promoAtiva(); if (!promo) return { error: "A promoção não está ativa." };
   const c = b.cliente || {}; const telD = so(c.telefone); const telN = ((telD.length === 12 || telD.length === 13) && telD.startsWith("55")) ? telD.slice(2) : telD;   // R-256: "+55" digitado não vai para a adquirente
@@ -797,6 +804,7 @@ async function opReservar(b: any) {
   if (cliente.telefone.length !== 11 || cliente.telefone[2] !== "9") return { error: "Celular inválido: informe o DDD e o número com o 9 (11 números), ex.: (32) 99999-9999." };   // R-291: sem o 9 os Correios recusam a etiqueta
   if (!cpfOk(cliente.cpf)) return { error: "CPF inválido." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cliente.email)) return { error: "E-mail inválido." };
+  if (pc.cadastroObrigatorio === true && !(await cadastroConfirmado(b.cadToken, cliente.cpf))) return { error: "Confirme o seu cadastro para continuar.", precisaCadastro: true };   // R-416
   const qtd = Math.floor(num(b.qtd)) || 1; if (qtd < 1 || qtd > MAX_PECAS_PEDIDO) return { error: "Quantidade inválida (de 1 a " + MAX_PECAS_PEDIDO + " peças)." };
   const limCpf = Math.max(0, Math.floor(num(pc.limitePorCpf))); if (limCpf > 0 && qtd > limCpf) return { error: "O limite é de " + limCpf + " peça(s) por CPF." };
   // R-379: compra repetida — pago nas últimas 24 h pede confirmação; pedido em aberto continua nele (ou é fechado antes do novo)
@@ -1095,7 +1103,7 @@ async function opAdm(op: string, b: any, user: any) {
       if (querVender && gateway === "vindi" && !ant.vindiTestadoEm) return { error: "Antes de ligar a venda em " + id + ", teste a conexão da Vindi dessa loja." };
       lojas[id] = { ...ant, gateway, vende: querVender, retirada: id === LOJA_EC ? false : !!l.retirada, vindiChavePublica: txt(l.vindiChavePublica ?? ant.vindiChavePublica, 200) };
     }
-    const nova = { ...atual, lojas, parcelasMax: Math.max(1, Math.min(12, num(n.parcelasMax) || 1)), freteGratisAcima: n.freteGratisAcima ? num(n.freteGratisAcima) : null,
+    const nova = { ...atual, lojas, cadastroObrigatorio: n.cadastroObrigatorio === undefined ? atual.cadastroObrigatorio === true : !!n.cadastroObrigatorio, parcelasMax: Math.max(1, Math.min(12, num(n.parcelasMax) || 1)), freteGratisAcima: n.freteGratisAcima ? num(n.freteGratisAcima) : null,
       lembretes: { ...(atual.lembretes || {}), ligado: n.lembretesLigado === undefined ? (atual.lembretes || {}).ligado !== false : !!n.lembretesLigado },
       prazoPostagemDias: n.prazoPostagemDias === undefined || n.prazoPostagemDias === "" ? prazoPostagem(atual) : prazoPostagem({ prazoPostagemDias: n.prazoPostagemDias }), limitePorCpf: Math.max(0, Math.floor(num(n.limitePorCpf))), reservaMin: Math.max(5, Math.min(60, num(n.reservaMin) || 15)),
       pacote: { pesoG: num(n.pacote && n.pacote.pesoG) || 300, comprimento: num(n.pacote && n.pacote.comprimento) || 16, largura: num(n.pacote && n.pacote.largura) || 11, altura: num(n.pacote && n.pacote.altura) || 5 },

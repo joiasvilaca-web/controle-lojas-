@@ -898,3 +898,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ### 30/12 — R-415: botão Devolver na conta do cliente (pedidos da Promoção)
 - online-conta devolve token, devolucao e devolverAte; conta.js abre o card do pedido. Publicar: online-conta + tela. Teste 331.
+
+### 30/12 — R-416: cadastro obrigatório na compra da Promoção (teste)
+- Código por WhatsApp ou e-mail, cadastro preenchido para conferir/editar, chave desligada por padrão. Publicar: online-conta, promo-api e telas. Teste 332.
