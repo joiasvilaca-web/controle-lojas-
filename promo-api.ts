@@ -5,6 +5,7 @@
 // preço/frete sempre calculados aqui; venda no PDV só nasce com o pagamento CONFIRMADO pela Vindi.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { regraCartao, dadosProva, comTentativa, registrarTentativa, motivosRisco, textoTrava } from "./antifraude.ts";   // R-417
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -132,6 +133,7 @@ function pixDaBill(bill: any) {
 
 // ---------- Yapay Intermediador (docs: developers.vindi.com.br/reference/criacao-de-transacoes) ----------
 let ipReq = "";
+let navReq = "";   // R-417: navegador do cliente (prova para a defesa)
 async function tokenWebhookYapay(): Promise<string> { let t = await segredo("yapay_webhook_token"); if (!t) { t = crypto.randomUUID().replace(/-/g, ""); await admin.from("site_segredos").upsert({ chave: "yapay_webhook_token", valor: t, updated_at: new Date().toISOString() }); } return t; }
 const yapayBase = (pc: any) => pc.yapayAmbiente === "sandbox" ? "https://api.intermediador.sandbox.yapay.com.br" : "https://api.intermediador.yapay.com.br";
 async function yapayToken(lojaId: string): Promise<string> { const t = await segredo("yapay_token_" + lojaId); if (!t) throw new Error("Pagamento desta loja ainda não configurado."); return t; }
@@ -397,6 +399,8 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const itens: any[] = Array.from({ length: qtd }, (_, i) => ({ id: "it_" + vendaId.slice(6) + (i ? "_" + (i + 1) : ""), produto: it.nome, produtoEstoqueId: it.produtoId, quantidade: 1, precoOriginal: num(it.precoCheio) || num(it.preco), valorUnitario: r2(num(it.preco) + (i === 0 ? num(p.frete) : 0)), avulso: false, observacaoItem: "PROMOÇÃO ONLINE #" + p.numero + (qtd > 1 ? " (" + (i + 1) + "/" + qtd + ")" : ""), estoqueConsumidoItem: { [it.produtoId]: 1 } }));
   // R-215: o frete NÃO é item separado — entra no valor da peça (a loja não tem produto "frete"; o valor varia por pedido)
   const cli = p.cliente || {};
+  // R-417: sinais de risco (antes de sincronizar o cadastro) — travam a postagem até a loja liberar
+  let risco: any = null; try { const mot = await motivosRisco(admin, p); if (mot.length) risco = { em: new Date().toISOString(), motivos: mot }; } catch (e) { console.error("risco", e); }
   let clienteId: string | null = null; try { clienteId = await sincronizarCliente(cli, env, p.loja_id); } catch (e) { console.error("sync cliente", e); }
   const adquirente = pg.gateway === "yapay" ? "Yapay" : "Vindi"; const valorPago = num(pg.totalCobrado) || num(p.total);
   const payload = { id: vendaId, data: hojeBR(), lojaId: p.loja_id, loja: loja.nome || "", status: "ativa", cliente: String(cli.nome || "").toUpperCase(), telefone: cli.telefone || "", cpf: cli.cpf || "",
@@ -410,9 +414,9 @@ async function confirmarPago(pedidoId: string, origem: string) {
   const { error: ev } = await admin.from("vendas_pdv").insert({ id: vendaId, payload }); if (ev) throw ev;
   await admin.rpc("registrar_movimento_estoque", { p_produto_id: it.produtoId, p_loja_id: p.loja_id, p_tipo_movimento: "venda", p_quantidade: -qtd, p_usuario: "PROMOÇÃO ONLINE", p_referencia_id: vendaId, p_observacao: "Promoção online #" + p.numero });
   await admin.from("estoque_reservas").update({ status: "baixada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
-  const hist = [...(p.historico || []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""}) — venda ${codigoVia} no PDV` }];
+  const hist = [...(p.historico || []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""}) — venda ${codigoVia} no PDV` }, ...(risco ? [{ em: risco.em, por: "SISTEMA", acao: "PEDIDO TRAVADO para conferência antes de postar: " + risco.motivos.join("; ") }] : [])];
   const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(Math.floor(100000 + Math.random() * 900000)) } : env;
-  await admin.from("site_pedidos").update({ historico: hist, envio, pagamento: { ...pg, pagoEm: new Date().toISOString(), vendaId, codigoVia, clienteId }, updated_at: new Date().toISOString() }).eq("id", p.id);
+  await admin.from("site_pedidos").update({ historico: hist, envio, pagamento: { ...pg, pagoEm: new Date().toISOString(), vendaId, codigoVia, clienteId, ...(risco ? { risco } : {}) }, updated_at: new Date().toISOString() }).eq("id", p.id);
   try { await notificarCompra({ ...p, envio }, codigoVia, vendaId); } catch (e) { console.error("aviso compra", e); }
   return { ok: true, codigoVia };
 }
@@ -515,6 +519,7 @@ async function processarPosVenda() {
 async function registrarRecusaCartao(pedidoId: string, texto: string) {
   const { data: pr } = await admin.from("site_pedidos").select("status,pagamento,historico").eq("id", pedidoId).maybeSingle(); if (!pr || !["reservado", "aguardando_pagamento"].includes(pr.status)) return false;
   const pgr = pr.pagamento || {}; const ag = new Date().toISOString(); const viva = pgr.expiraEm && new Date(pgr.expiraEm).getTime() > Date.now();
+  { const tc: any[] = pgr.tentativasCartao || []; if (tc.length) pgr.tentativasCartao = tc.map((t: any, i: number) => i === tc.length - 1 && t.resultado === "enviado" ? { ...t, resultado: "recusado" } : t); }   // R-417
   await admin.from("site_pedidos").update({ status: viva ? "reservado" : "expirado", pagamento: { ...pgr, cartaoRecusado: ag }, historico: [...(pr.historico || []), { em: ag, por: "SISTEMA", acao: "Cartão não aprovado (" + texto + ") — " + (viva ? "reserva mantida, cliente pode tentar de novo" : "reserva já vencida: pedido pode ser continuado") }], updated_at: ag }).eq("id", pedidoId);
   if (!viva) await admin.from("estoque_reservas").update({ status: "liberada", updated_at: ag }).eq("origem_tipo", "promo").eq("origem_id", String(pedidoId)).eq("status", "ativa");
   return true;
@@ -588,11 +593,25 @@ async function conferirAdquirente() {
       await admin.from("site_pedidos").update({ pagamento: { ...semAlerta, adqConferidoEm: ag, adqStatus: g.texto }, historico: pg.alertaAdquirente ? [...hist, { em: ag, por: "SISTEMA", acao: "Adquirente voltou a confirmar o pagamento (" + g.texto + ") — alerta retirado" }] : hist }).eq("id", p.id);
     }
   }
+  // R-417: depois de postado/entregue o aviso da adquirente pode não chegar — confere 1x por dia, por 180 dias, as duas lojas on line
+  const { data: idos } = await admin.from("site_pedidos").select("*").in("origem", ["promo", "online"]).in("status", ["enviado", "entregue"]).eq("pagamento->>metodo", "cartao").gte("created_at", new Date(Date.now() - 180 * 86400e3).toISOString()).order("pagamento->>adqConferidoEm", { ascending: true, nullsFirst: true }).limit(25);
+  for (const p of idos || []) {
+    const pg = p.pagamento || {}; if (!(pg.yapayToken || pg.vindiBillId) || pg.estorno) continue;
+    if (pg.adqConferidoEm && Date.now() - new Date(pg.adqConferidoEm).getTime() < 24 * 3600e3) continue;
+    const g = await consultarGateway(pc, p); if (!g.ok) continue;
+    const ag = new Date().toISOString();
+    if (g.negado || g.contestado) {
+      const novo = !pg.alertaAdquirente || pg.alertaAdquirente.texto !== g.texto;
+      await admin.from("site_pedidos").update({ pagamento: { ...pg, adqConferidoEm: ag, adqStatus: g.texto, alertaAdquirente: novo ? { em: ag, texto: g.texto, sid: g.sid ?? null } : pg.alertaAdquirente }, ...(novo ? { historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: "ALERTA DE CONTESTAÇÃO: a adquirente informa \"" + g.texto + "\" em pedido já enviado — montar o dossiê de defesa" }], updated_at: ag } : {}) }).eq("id", p.id);
+      if (novo) out.alertas++;
+    } else await admin.from("site_pedidos").update({ pagamento: { ...pg, adqConferidoEm: ag, adqStatus: g.texto } }).eq("id", p.id);
+  }
   return out;
 }
 // trava antes de postar/entregar: confere AO VIVO na adquirente
 async function pagamentoConfirmadoAoVivo(p: any): Promise<string> {
   const pg = p.pagamento || {}; if (pg.alertaAdquirente) return "Pagamento com ALERTA da adquirente (" + pg.alertaAdquirente.texto + "). Não poste: a diretoria precisa resolver.";
+  const trava = textoTrava(pg); if (trava) return trava;   // R-417
   const pc = await promoConfig(); const g = await consultarGateway(pc, p);
   if (!g.ok) return "Não consegui confirmar o pagamento na adquirente agora (" + g.texto + "). Tente de novo em instantes.";
   if (!g.aprovado) { const ag = new Date().toISOString(); await admin.from("site_pedidos").update({ pagamento: { ...pg, adqConferidoEm: ag, adqStatus: g.texto, alertaAdquirente: { em: ag, texto: g.texto, sid: g.sid ?? null } }, historico: [...(p.historico || []), { em: ag, por: "SISTEMA", acao: "ALERTA na hora de postar: adquirente informa \"" + g.texto + "\" — bloqueado" }], updated_at: ag }).eq("id", p.id); return "A adquirente NÃO confirma este pagamento (" + g.texto + "). Bloqueado: não poste."; }
@@ -796,6 +815,11 @@ async function cadastroConfirmado(token: any, cpf: string): Promise<boolean> {
   const { data } = await admin.from("clientes_pend").select("tipo,etapa,dados,usado,expira_em").eq("token_hash", h).maybeSingle();
   return !!(data && !data.usado && data.tipo === "compra" && data.etapa === "ok" && data.dados && data.dados.cpf === cpf && new Date(data.expira_em).getTime() > Date.now());
 }
+async function contatosProvados(token: any): Promise<any[]> {
+  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(token || ""))))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const { data } = await admin.from("clientes_pend").select("dados").eq("token_hash", h).maybeSingle();
+  return ((data && data.dados && data.dados.provados) || []).map((c: any) => ({ tipo: c.tipo, v: c.v }));
+}
 async function opReservar(b: any) {
   const pc = await promoConfig(); const promo = await promoAtiva(); if (!promo) return { error: "A promoção não está ativa." };
   const c = b.cliente || {}; const telD = so(c.telefone); const telN = ((telD.length === 12 || telD.length === 13) && telD.startsWith("55")) ? telD.slice(2) : telD;   // R-256: "+55" digitado não vai para a adquirente
@@ -835,6 +859,7 @@ async function opReservar(b: any) {
       endereco: { cep, logradouro: txt(e.logradouro, 120), numero: txt(e.numero, 20), complemento: txt(e.complemento, 60), bairro: txt(e.bairro, 80), cidade: txt(e.cidade, 80), uf: txt(e.uf, 2).toUpperCase() } };
     if (!envio.endereco.logradouro || !envio.endereco.numero || !envio.endereco.cidade || envio.endereco.uf.length !== 2) return { error: "Endereço incompleto." };
   }
+  if (pc.cadastroObrigatorio === true) envio.contatoConfirmado = await contatosProvados(b.cadToken);   // R-417: prova para a defesa
   if (repConf) envio.repeticaoConfirmada = repConf;   // R-379: a cliente confirmou que quer comprar de novo
   const { data: prod } = await admin.from("produtos_estoque").select("payload").eq("id", promo.produto_id).maybeSingle();
   const preco = num(promo.preco_promo);
@@ -864,6 +889,11 @@ async function opPagar(b: any) {
   }
 }
 async function opPagarCobrar(b: any, p: any, pc: any, metodo: string) {
+  const prova = dadosProva({ ...b, metodo }, ipReq, navReq);
+  if (metodo === "cartao") {   // R-417: cartão só no nome do comprador e entrega só no endereço do cadastro — antes de mexer em qualquer cobrança
+    const barra = regraCartao(p, ((pc.lojas || {})[p.loja_id] || {}).gateway === "yapay" ? (b.cartao || {}).nome : b.cartaoNome);
+    if (barra) { await registrarTentativa(admin, p, prova, barra.motivo); return { error: barra.erro, regraCartao: true }; }
+  }
   // R-240: o Pix nasce ao reservar. Repetir o pedido de Pix devolve o MESMO código (sem cobrança duplicada); tentar o cartão cancela o Pix pendente.
   let tentativas: any[] = ((p.pagamento || {}).tentativas || []);
   { const pg0 = p.pagamento || {};
@@ -911,12 +941,14 @@ async function opPagarCobrar(b: any, p: any, pc: any, metodo: string) {
       cartao = { nome: txt(c.nome, 60), numero: so(c.numero), mes: m[1].padStart(2, "0"), ano: m[2], cvv: so(c.cvv), metodoId: METODO_CARTAO[String(c.bandeira || "")] || "3" };
     }
     const rr: any = await yapayCobrar(pc, p, metodo, parcelas, cartao, txt(b.fingerprint, 200));
+    if (rr.erro && metodo === "cartao") await registrarTentativa(admin, p, prova, "recusado");
     if (rr.erro) return { error: metodo === "cartao" ? "Cartão não aprovado: " + rr.erro : "Não foi possível gerar o Pix: " + rr.erro };
     const sid = num(rr.t.status_id); const pay = rr.pay || {};
     const a = String(pay.qrcode_path || ""), bq = String(pay.qrcode_original_path || "");
     const img = /^https?:/i.test(a) ? a : (/^https?:/i.test(bq) ? bq : ""); const copia = [a, bq].find((x) => x && !/^https?:/i.test(x)) || "";
     const pix = metodo === "pix" ? { copiaCola: copia, qrImagem: img } : null;
-    const pagamento = { ...(p.pagamento || {}), gateway: "yapay", metodo, parcelas, cartaoRecusado: null, tentativas, totalCobrado: metodo === "cartao" ? totalCartaoPedido(p) : num(p.total), yapayToken: rr.t.token_transaction, yapayId: rr.t.transaction_id, yapayStatus: sid, pix };
+    let pagamento: any = { ...(p.pagamento || {}), prova, gateway: "yapay", metodo, parcelas, cartaoRecusado: null, tentativas, totalCobrado: metodo === "cartao" ? totalCartaoPedido(p) : num(p.total), yapayToken: rr.t.token_transaction, yapayId: rr.t.transaction_id, yapayStatus: sid, pix };
+    if (metodo === "cartao") pagamento = comTentativa(pagamento, prova, YAPAY_NEGADA.includes(sid) ? "recusado" : "enviado");
     await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento, updated_at: new Date().toISOString() }).eq("id", p.id);
     if (sid === 6) { await confirmarPago(p.id, "yapay aprovado na hora"); return { ok: true, pago: true }; }
     if (metodo === "cartao" && YAPAY_NEGADA.includes(sid)) { await admin.from("site_pedidos").update({ status: "reservado", pagamento: { ...pagamento, cartaoRecusado: new Date().toISOString() }, updated_at: new Date().toISOString() }).eq("id", p.id); return { error: "O cartão foi recusado. Tente outro cartão ou o Pix." }; }
@@ -931,7 +963,8 @@ async function opPagarCobrar(b: any, p: any, pc: any, metodo: string) {
   if (metodo === "cartao") { if (!b.gatewayToken) return { error: "Cartão não informado." }; bill.payment_profile = { gateway_token: String(b.gatewayToken) }; }
   const r = await vindi(pc, p.loja_id, "POST", "/bills", bill); const bl = r.bill || {};
   const pix = metodo === "pix" ? pixDaBill(bl) : null;
-  const pagamento = { ...(p.pagamento || {}), metodo, parcelas, cartaoRecusado: null, tentativas, totalCobrado: metodo === "cartao" ? totalCartaoPedido(p) : num(p.total), vindiBillId: bl.id, vindiStatus: bl.status, pix };
+  let pagamento: any = { ...(p.pagamento || {}), prova, metodo, parcelas, cartaoRecusado: null, tentativas, totalCobrado: metodo === "cartao" ? totalCartaoPedido(p) : num(p.total), vindiBillId: bl.id, vindiStatus: bl.status, pix };
+  if (metodo === "cartao") pagamento = comTentativa(pagamento, prova, ["canceled", "rejected"].includes(String(bl.status)) ? "recusado" : "enviado");
   await admin.from("site_pedidos").update({ status: "aguardando_pagamento", pagamento, updated_at: new Date().toISOString() }).eq("id", p.id);
   if (bl.status === "paid") { await confirmarPago(p.id, "cartão aprovado na hora"); return { ok: true, pago: true }; }
   if (metodo === "cartao" && ["canceled", "rejected"].includes(String(bl.status))) return { error: "O cartão foi recusado. Tente outro cartão ou o Pix." };
@@ -1058,6 +1091,14 @@ async function etiquetasAutomaticas() {
 }
 async function opAdm(op: string, b: any, user: any) {
   const diretoria = user.nivel === "diretoria";
+  if (op === "admRiscoLiberar") {   // R-417: a gestão conferiu com o cliente e libera a postagem
+    const { data: p } = await admin.from("site_pedidos").select("*").eq("id", txt(b.id, 60)).maybeSingle(); if (!p) return { error: "Pedido não encontrado." };
+    const pg = p.pagamento || {}; if (!pg.risco || pg.risco.liberado) return { ok: true };
+    const obs = txt(b.obs, 300); if (obs.length < 5) return { error: "Escreva como o pedido foi conferido." };
+    const ag = new Date().toISOString();
+    await admin.from("site_pedidos").update({ pagamento: { ...pg, risco: { ...pg.risco, liberado: { em: ag, por: user.nome, obs } } }, historico: [...(p.historico || []), { em: ag, por: user.nome, acao: "Pedido travado LIBERADO após conferência: " + obs }], updated_at: ag }).eq("id", p.id);
+    return { ok: true };
+  }
   if (op === "admInit") {
     const pc = await promoConfig(); const cfg = await gestaoConfig();
     const { data: promos } = await admin.from("promocoes").select("*").order("created_at", { ascending: false }).limit(30);
@@ -1386,7 +1427,7 @@ Deno.serve(async (req: Request) => {
       }
       return json({ ok: true });
     }
-    ipReq = String(req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+    ipReq = String(req.headers.get("x-forwarded-for") || "").split(",")[0].trim(); navReq = String(req.headers.get("user-agent") || "");
     if (url.searchParams.has("yapay")) {
       const tok = await segredo("yapay_webhook_token"); if (!tok || url.searchParams.get("yapay") !== tok) return json({ error: "não autorizado" }, 401);
       const raw = await req.text(); const f = new URLSearchParams(raw); let tt = f.get("token_transaction") || f.get("transaction[transaction_token]") || "";

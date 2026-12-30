@@ -294,7 +294,9 @@ async function marcarRepetidas(peds: any[]) {
 const numsRep = (r: any) => ((r && r.com) || []).map((o: any) => "#" + o.numero + (o.origem === "promo" ? " (Promoção)" : "")).join(", ");
 function situacaoPed(p: any, via: any): { cod: string; texto: string } {
   const pg = p.pagamento || {}; const env = p.envio || {};
+  if (pg.alertaAdquirente && ["enviado", "entregue"].includes(p.status)) return { cod: "alerta", texto: "CONTESTAÇÃO no cartão — monte o dossiê de defesa" };   // R-417
   if (pg.alertaAdquirente) return { cod: "alerta", texto: "ALERTA da adquirente — diretoria precisa resolver" };
+  if (pg.risco && !pg.risco.liberado && ["pago", "conferido", "separado"].includes(p.status)) return { cod: "alerta", texto: "TRAVADO para conferência: " + (pg.risco.motivos || []).join("; ") };   // R-417
   if (pg.estornoPendente) return { cod: "alerta", texto: "Estorno pedido à Yapay — aguardando a confirmação" };   // R-283
   if (p.status === "cancelado") return pg.alertaNota ? { cod: "nota_cancelar", texto: "CANCELADO e estornado — cancele a NF-e nº " + (pg.alertaNota.numero || "") + " no emissor" } : { cod: "cancelado", texto: "Cancelado e estornado" };
   if (p.status === "entregue") return { cod: "recebido", texto: env.tipo === "retirada" ? "Retirado na loja" : "Recebido pela cliente" };
@@ -392,6 +394,7 @@ async function gerarEtiquetaPed(p: any, por: string): Promise<any> {
 type Acesso = { lojas: string[] | null; gestao: boolean; site: boolean };   // lojas null = todas (diretoria)
 const PEND_COD = ["alerta", "agenda", "nota", "etiqueta_falta", "etiqueta", "retirada", "nota_cancelar"];   // o que espera ação de alguém da loja
 const SO_GESTAO = ["ped_nota", "ped_nota_chave", "ped_etiqueta", "ped_postado", "ped_etiqueta_pdf", "ped_etiqueta_impressa", "ped_cancelar", "ped_nota_cancelada", "ped_nota_xml"];
+SO_GESTAO.push("ped_risco_liberar", "ped_dossie");   // R-417
 async function pedidosVisiveis(ac: Acesso) {
   let q = sb.from("site_pedidos").select("id,numero,status,total,frete,cliente,itens,envio,pagamento,loja_id,origem_link,created_at,updated_at").eq("origem", "online").in("status", PAGOS).order("numero", { ascending: false }).limit(200);
   if (ac.lojas) { if (!ac.lojas.length) return []; q = q.in("loja_id", ac.lojas); }
@@ -464,6 +467,7 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
       out.push({ id: p.id, numero: p.numero, codigo: pg.codigoVia || null, telefone: ((p.cliente || {}).telefone || ""), cpf: ((p.cliente || {}).cpf || ""), rastreio: env.codigoRastreio || null, adq: pg.yapayId || null, pagoEm: pg.pagoEm || null, metodo: pg.metodo || null, cod: sit.cod, indicacao: indicacaoDe(p), status: p.status, loja: p.loja_id, cliente: ((p.cliente || {}).nome || ""), total: num(p.total), criado: p.created_at,
         itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: qtdDe(i), entrega: i.entrega })), envio: { tipo: env.tipo, servico: env.servico || null, codigoRastreio: env.codigoRastreio || null },
         nota: { numero: notaDe(pg) || null, arquivo: !!pg.notaPdf, chave: !!pg.chaveNFe, cancelar: !!pg.alertaNota }, estornoPendente: !!pg.estornoPendente, danfeNaEtiqueta: !!env.danfeNaEtiqueta, xml: !!(pg.notaDados && pg.notaDados.protocolo), pagoEmCartao: pg.metodo === "cartao", via: via ? { codigo: via.codigoVia, status: via.status, data: via.data } : null, situacao: sit,
+        alerta: pg.alertaAdquirente ? String(pg.alertaAdquirente.texto || "") : null, risco: pg.risco ? { motivos: pg.risco.motivos || [], liberado: pg.risco.liberado || null } : null,
         repetida: p.repetida ? { texto: numsRep(p.repetida), confirmadaPelaCliente: !!env.repeticaoConfirmada, ok: pg.repeticaoOk || null } : null }); }
     return json({ ok: true, pedidos: out, contadores, gestao: ac.gestao });
   }
@@ -556,6 +560,14 @@ async function opPed(op: string, b: any, quem: string, ac: Acesso): Promise<Resp
     const r = await chamarCheckout("cancelarPago", { id: p.id, por: quem, motivo: String(b.motivo || "").slice(0, 200), estornadoManual: b.estornadoManual === true, postadoCiente: b.postadoCiente === true });
     return json(r.ok ? r : { error: r.erro || r.error || "Falha ao cancelar.", precisaManual: !!r.precisaManual }, r.ok ? 200 : 409);
   }
+  if (op === "ped_risco_liberar") {   // R-417: a gestão conferiu com o cliente e libera a postagem
+    const pg = p.pagamento || {}; if (!pg.risco || pg.risco.liberado) return json({ ok: true });
+    const obs = txt(b.obs, 300); if (obs.length < 5) return json({ error: "Escreva como o pedido foi conferido." }, 400);
+    const ag = new Date().toISOString();
+    await sb.from("site_pedidos").update({ pagamento: { ...pg, risco: { ...pg.risco, liberado: { em: ag, por: quem, obs } } }, historico: [...(p.historico || []), { em: ag, por: quem, acao: "Pedido travado LIBERADO após conferência: " + obs }], updated_at: ag }).eq("id", p.id);
+    return json({ ok: true });
+  }
+  if (op === "ped_dossie") return json({ ok: true, pedido: p });   // R-417: dados completos para o dossiê de defesa (só gestão)
   if (op === "ped_repeticao_ok") {   // R-379: a loja falou com a cliente — a compra repetida está certa (ou já foi resolvida); some o alerta
     const ag = new Date().toISOString(); const obs = txt(b.obs, 200);
     await sb.from("site_pedidos").update({ pagamento: { ...(p.pagamento || {}), repeticaoOk: { em: ag, por: quem, obs } }, historico: [...(p.historico || []), { em: ag, por: quem, acao: "Compra repetida conferida com a cliente" + (obs ? ": " + obs : "") }], updated_at: ag }).eq("id", p.id);

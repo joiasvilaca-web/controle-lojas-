@@ -2,6 +2,7 @@
    Preço, estoque, frete e total vêm SEMPRE do servidor; aqui só se guarda "qual peça e quantas" no aparelho. */
 (function(){
   var API = window.SUPABASE_URL + '/functions/v1/online-checkout';
+  function aparelho(){ try { var a = localStorage.getItem('vilaca_aparelho'); if (!a) { a = 'ap_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); localStorage.setItem('vilaca_aparelho', a); } return a; } catch(e) { return ''; } }   // R-417
   var CHAVE = 'vilaca_sacola_v1';
   var FORCADO = null;   // /live: a compra é de UMA peça só (não mexe na sacola da loja)
   function ler(){ if(FORCADO) return FORCADO.slice(); try { var v = JSON.parse(localStorage.getItem(CHAVE) || '[]'); return Array.isArray(v) ? v.filter(function(x){ return x && x.id && x.qtd > 0; }).slice(0, 10) : []; } catch(e){ return []; } }
@@ -87,7 +88,7 @@
       var pg = h('div', { class:'form' }, [
         h('label', { class:'lb ck' }, [ h('input', { type:'radio', name:'met', value:'pix', checked: st.metodo==='pix' ? 'checked' : null, onclick:function(){ st.metodo='pix'; trocaMetodo(); } }), ' Pix — melhor preço' ]),
         h('label', { class:'lb ck', style: H.live ? 'display:none' : null }, [ h('input', { type:'radio', name:'met', value:'cartao', checked: st.metodo==='cartao' ? 'checked' : null, onclick:function(){ st.metodo='cartao'; trocaMetodo(); } }), ' Cartão em até ' + r.parcelasMax + 'x' ]),
-        h('div', { id:'boxCartao', class:'form', style:'display:' + (st.metodo==='cartao' ? 'block' : 'none') }, [ campo('Número do cartão','kNum',{ inputmode:'numeric', autocomplete:'cc-number' }), campo('Nome como no cartão','kNome',{ autocomplete:'cc-name' }),
+        h('div', { id:'boxCartao', class:'form', style:'display:' + (st.metodo==='cartao' ? 'block' : 'none') }, [ h('p', { id:'avisoCartao', text:'No cartão: só cartão no seu próprio nome (o mesmo de “Seus dados”). Cartão de outra pessoa? Pague por Pix.' }), campo('Número do cartão','kNum',{ inputmode:'numeric', autocomplete:'cc-number' }), campo('Nome como no cartão','kNome',{ autocomplete:'cc-name' }),
           campo('Validade (MM/AAAA)','kVal',{ placeholder:'MM/AAAA', autocomplete:'cc-exp' }), campo('CVV','kCvv',{ inputmode:'numeric', autocomplete:'cc-csc' }),
           h('label', { class:'lb' }, [ 'Parcelas', h('select', { id:'kParc', class:'cp' }, Array.apply(null, { length: r.parcelasMax }).map(function(_, i){ return h('option', { value:String(i+1), text:(i+1)+'x' }); })) ]) ]) ]);
       raiz.appendChild(pg);
@@ -149,7 +150,7 @@
         if(r.fila){ st.ocupado = false; try { S.limpar(); } catch(e){} esperarVez(r.filaToken); return; }
         st.reserva = r; bt.textContent = 'Processando o pagamento…';
         var cartao = st.metodo === 'cartao' ? { numero:v('kNum'), nome:v('kNome'), validade:v('kVal'), cvv:v('kCvv'), bandeira:bandeira(v('kNum')) } : null;
-        return chamar('pagar', { tokens:r.pedidos.map(function(p){ return p.token; }), metodo:st.metodo, parcelas:Number(v('kParc')||1), cartao:cartao, fingerprint:fp() }).then(function(pg){
+        return chamar('pagar', { tokens:r.pedidos.map(function(p){ return p.token; }), metodo:st.metodo, parcelas:Number(v('kParc')||1), cartao:cartao, fingerprint:fp(), aparelho:aparelho() }).then(function(pg){
           st.ocupado = false; try { S.limpar(); } catch(e){} resultado(r, pg);
         });
       }).catch(function(){ st.ocupado = false; var b2 = document.getElementById('btFim'); if(b2){ b2.disabled = false; b2.textContent = st.rotulo; } erro('Não foi possível agora. Se o pagamento foi iniciado, confira "Meus pedidos" antes de tentar de novo.'); });
