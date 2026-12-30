@@ -513,6 +513,7 @@ async function checkout(op, dados){
 }
 let pagView = null, pagTimer = null, pagServicos = [], fpCarregado = false;
 function carregarFp(){ if(fpCarregado) return; fpCarregado = true; const sc = document.createElement('script'); sc.src = 'https://static.traycheckout.com.br/js/finger_print.js'; sc.onload = ()=>{ try{ if(window.yapay && window.yapay.FingerPrint) window.yapay.FingerPrint({}); }catch(x){} }; document.head.appendChild(sc); }
+function aparelho(){ try { var a = localStorage.getItem('vilaca_aparelho'); if (!a) { a = 'ap_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); localStorage.setItem('vilaca_aparelho', a); } return a; } catch(e) { return ''; } }   // R-417
 function fingerprint(){ try{ const e = document.querySelector('[name="finger_print"],#finger_print,[name="transaction[finger_print]"]'); return e ? e.value : ''; }catch(x){ return ''; } }
 function bandeira(n){ n = String(n).replace(/\D/g,''); if(/^4/.test(n)) return 'visa'; if(/^(5[1-5]|2[2-7])/.test(n)) return 'mastercard'; if(/^3[47]/.test(n)) return 'american_express'; if(/^(4011|4312|4389|4514|4576|5041|5066|5067|509|6277|6362|6363|650|6516|6550)/.test(n)) return 'elo'; if(/^(606282|3841)/.test(n)) return 'hipercard'; return ''; }
 function pararPag(){ if(pagTimer){ clearInterval(pagTimer); pagTimer = null; } }
@@ -541,6 +542,7 @@ function renderPagamento(){
     <div class="label">Forma de pagamento</div>
     <div class="radios" id="pgMetodo"><label class="radio"><input type="radio" name="pgMet" value="pix" checked> Pix</label><label class="radio" id="pgMetCartao"><input type="radio" name="pgMet" value="cartao"> Cartão em até ${c.parcelasMax}x</label></div>
     <div id="pgCartao" class="hide">
+      <p class="muted" id="avisoCartao">No cartão: <b>só cartão no seu próprio nome</b> e entrega no endereço do seu cadastro. Cartão de outra pessoa? Pague por Pix.</p>
       <label class="label" for="pgkNum">Número do cartão</label><input class="input" id="pgkNum" inputmode="numeric" maxlength="23" autocomplete="cc-number">
       <label class="label" for="pgkNome">Nome impresso no cartão</label><input class="input" id="pgkNome" maxlength="60" autocomplete="cc-name">
       <div class="row"><div><label class="label" for="pgkVal">Validade (MM/AAAA)</label><input class="input" id="pgkVal" inputmode="numeric" maxlength="7" placeholder="MM/AAAA" autocomplete="cc-exp"></div><div><label class="label" for="pgkCvv">CVV</label><input class="input" id="pgkCvv" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>
@@ -592,7 +594,7 @@ async function pagar(c, sv, val){
       cliente: { nome: sv('pgNome'), cpf: sv('pgCpf'), email: sv('pgMail'), telefone: sv('pgTel') },
       endereco: ent==='correios' ? { cep: sv('pgCep'), logradouro: sv('pgRua'), numero: sv('pgNum'), complemento: sv('pgCompl'), bairro: sv('pgBairro'), cidade: sv('pgCidade'), uf: sv('pgUf') } : {},
       entrega: { tipo: ent, codigo: val('pgSv') } });
-    const pg = await checkout('pagarOrc', { tokens: r.reserva.tokens, metodo: met, parcelas: Number(sv('pgkParc')||1), cartao, fingerprint: fingerprint() });
+    const pg = await checkout('pagarOrc', { tokens: r.reserva.tokens, metodo: met, parcelas: Number(sv('pgkParc')||1), cartao, fingerprint: fingerprint(), aparelho: aparelho() });
     const res = (pg.resultados||[])[0] || {};
     pagView = null; const novo = await api('publicConsultar', { token: tokenAtual }); renderAcomp(novo.pedido);
     if(res.error && !res.pago) await dialogo({ titulo:'Pagamento não concluído', texto: res.error, okTxt:'Entendi', soAviso:true });

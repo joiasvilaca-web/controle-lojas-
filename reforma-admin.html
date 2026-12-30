@@ -1239,9 +1239,9 @@ async function abrirFilaUnica(origem){
     const pg = p.pagamento||{}; const dup = (pg.duplicidade||[]).some(d=>!d.resolvido);
     const col = p.status==='pago' ? 'nota' : p.status==='conferido' ? 'etiqueta' : p.status==='separado' ? 'postar' : '';
     const repA = p.repetida && !p.repetida.ok && !p.repetida.confirmadaPelaCliente && !!col;   /* R-379 */
-    const falta = pg.alertaAdquirente ? '⚠ Alerta da adquirente — não postar' : dup ? '⚠ Cobrança em dobro para estornar' : repA ? '⚠ Possível compra repetida — fale com a cliente' : col==='nota' ? 'Falta nota fiscal (financeiro)' : col==='etiqueta' ? 'Falta etiqueta / separar' : col==='postar' ? 'Falta postar / entregar' : '';
+    const falta = pg.alertaAdquirente ? (['enviado','entregue'].includes(p.status) ? '⚠ Contestação no cartão — montar o dossiê' : '⚠ Alerta da adquirente — não postar') : ['pago','conferido','separado'].includes(p.status) && afTravado(p) ? '⚠ Pedido travado — conferir antes de postar' : dup ? '⚠ Cobrança em dobro para estornar' : repA ? '⚠ Possível compra repetida — fale com a cliente' : col==='nota' ? 'Falta nota fiscal (financeiro)' : col==='etiqueta' ? 'Falta etiqueta / separar' : col==='postar' ? 'Falta postar / entregar' : '';
     if(!falta || ['cancelado','expirado','entregue','enviado'].includes(p.status) && !dup && !pg.alertaAdquirente) return;
-    linhas.push({ origem:'promo', rot:'Promoção', num:'#'+p.numero, cliente: String((p.cliente&&p.cliente.nome)||'').split(' ')[0], loja: p.loja_id, falta, desde: pg.pagoEm || p.created_at, alerta: !!(pg.alertaAdquirente||dup||repA), abrir: ()=> pmIr('pedidos', col||'nota') });
+    linhas.push({ origem:'promo', rot:'Promoção', num:'#'+p.numero, cliente: String((p.cliente&&p.cliente.nome)||'').split(' ')[0], loja: p.loja_id, falta, desde: pg.pagoEm || p.created_at, alerta: !!(pg.alertaAdquirente||dup||repA||(['pago','conferido','separado'].includes(p.status) && afTravado(p))), abrir: ()=> pmIr('pedidos', col||'nota') });
   });
   ((ro && ro.itens) || []).forEach(i=>{ linhas.push({ origem:'loja', rot:'Loja', num:'#'+i.numero, cliente:i.cliente||'', loja:i.loja, falta:i.texto, desde:i.desde, alerta:i.cod==='alerta', abrir: ()=>{ __olDestaque = i.id; setTab('lojaol'); } }); });
   if(ro && ro.live) linhas.push({ origem:'live', rot:'Live', num:'', cliente:'', loja:'', falta:'Ao vivo agora — '+(Number(ro.live.pagando)||0)+' pagando, '+(Number(ro.live.fila)||0)+' na fila', desde:'', alerta:false, abrir: olAbrirLive });
@@ -1311,6 +1311,8 @@ async function renderPedOl(soDesenhar){
     if(correios && e.codigoRastreio) bt.push(`<button class="btn btn-ghost btn-sm" data-po="rastrear" data-id="${escapeHtml(p.id)}">Rastrear</button>`);
     if(e.tipo==='retirada' && p.status!=='entregue') bt.push(`<button class="btn btn-accent btn-sm" data-po="retirada" data-id="${escapeHtml(p.id)}">Confirmar retirada</button>`);
     const rp = p.repetida, repAlerta = rp && !rp.ok && !rp.confirmadaPelaCliente && ['pago','conferido','separado'].includes(p.status);   /* R-379 */
+    if(g && p.pagoEmCartao && p.pagoEm) bt.push(`<button class="btn btn-ghost btn-sm" data-po="dossie" data-id="${escapeHtml(p.id)}">Dossiê de defesa</button>`);   /* R-417 */
+    if(g && ['pago','conferido','separado'].includes(p.status) && afTravado(p)) bt.unshift(`<button class="btn btn-accent btn-sm" data-po="liberar-risco" data-id="${escapeHtml(p.id)}">Conferi — liberar</button>`);
     if(repAlerta) bt.unshift(`<button class="btn btn-accent btn-sm" data-po="repeticao-ok" data-id="${escapeHtml(p.id)}">Falei com a cliente — pode seguir</button>`);
     const repHtml = rp ? `<div style="margin:6px 0;padding:6px 10px;border-radius:8px;font-size:13px;${repAlerta?'background:rgba(180,35,24,.08);color:#b42318;font-weight:600;':'background:#f2f4f7;color:#475467;'}">${repAlerta?'⚠ Possível compra repetida':'Compra repetida'}: mesmo CPF e mesma peça no ${escapeHtml(rp.texto)}${rp.confirmadaPelaCliente?' — a cliente confirmou no site que queria outra':rp.ok?' — conferido por '+escapeHtml(rp.ok.por||'')+(rp.ok.obs?' ('+escapeHtml(rp.ok.obs)+')':''):' — fale com a cliente antes de enviar (pode ter pago duas vezes sem querer)'}</div>` : '';
     return `<div class="card" data-ol-ped="${escapeHtml(p.id)}" style="padding:12px;margin-bottom:8px;${__olDestaque===p.id?'outline:2px solid var(--wait);':''}"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span><b>Pedido #${Number(p.numero)||0}</b>${p.codigo?` <span class="muted">(${escapeHtml(p.codigo)})</span>`:''} <span style="display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:700;color:#fff;background:${(OL_TAGS[p.cod]||['','#667085'])[1]}">${escapeHtml((OL_TAGS[p.cod]||[p.cod])[0])}</span> · ${escapeHtml(p.cliente||'')} · ${pmMoeda(p.total)} · ${escapeHtml(lojaNome(p.loja))}<br>
@@ -1514,6 +1516,8 @@ function olArquivoB64(f){ return new Promise((ok, ko)=>{ const r = new FileReade
 async function acaoPedOl(a, id){
   try{
     if(a==='etiqueta'){ const r = await olApi('ped_etiqueta', { id }); showToast('Etiqueta gerada — rastreio '+r.codigoRastreio, 5000); return renderPedOl(); }
+    if(a==='dossie'){ const r = await olApi('ped_dossie', { id }); return afDossie(r.pedido, 'Loja On Line'); }
+    if(a==='liberar-risco'){ if(await afLiberar(x=> olApi('ped_risco_liberar', x), id)) return renderPedOl(); return; }
     if(a==='postado'){ await olApi('ped_postado', { id }); showToast('Marcado como postado.'); return renderPedOl(); }
     if(a==='rastrear'){ const r = await olApi('ped_rastrear', { id }); showToast(r.entregue ? 'Entregue.' : ((r.eventos||[]).length ? 'Em trânsito.' : 'Sem eventos ainda.')); return renderPedOl(); }
     if(a==='xml'){ const alvo = document.querySelector('[data-ol-form="'+CSS.escape(id)+'"]'); if(!alvo) return;
@@ -2839,11 +2843,13 @@ async function pmPedidos(soRender){
       ${((p.pagamento&&p.pagamento.duplicidade)||[]).filter(d=>!d.resolvido).map(d=>`<div role="alert" style="background:#b42318;color:#fff;padding:7px 10px;border-radius:8px;margin:6px 0;font-weight:700;">⚠ COBRANÇA EM DOBRO — transação ${escapeHtml(String(d.transacao))}${d.valor?' ('+pmMoeda(d.valor)+')':''} foi aprovada na Vindi além do pagamento deste pedido. Estorne no painel da Vindi. <button class="btn btn-sm" data-pmdup="${p.id}|${escapeHtml(String(d.transacao))}" type="button" style="margin-left:6px;">Já estornei</button></div>`).join('')}
       <div>${Number(it.quantidade)>1?escapeHtml(String(it.quantidade))+'x ':''}${escapeHtml(it.nome||'')} · ${pmMoeda(p.total)}${Number(p.frete)?' (frete '+pmMoeda(p.frete)+')':''} · sai de ${escapeHtml(pmNomeLoja(p.loja_id))}</div>
       <div class="muted">${escapeHtml(c.nome||'')} · ${escapeHtml(c.telefone||'')} · ${escapeHtml(c.email||'')}</div>
+      ${(()=>{ const rk = ['pago','conferido','separado'].includes(p.status) && afTravado(p); return rk ? '<div role="alert" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#b42318;color:#fff;font-weight:700;">⚠ TRAVADO — não postar antes de conferir: '+escapeHtml(rk.motivos.join('; '))+' <button class="btn btn-sm" data-pmlib="'+p.id+'" type="button" style="background:#fff;color:#b42318;margin-left:6px;">Conferi — liberar</button></div>' : ''; })()}
       ${(()=>{ const r = pmPagResumo(p); return '<div><b style="color:'+r.cor+'">'+escapeHtml(r.sit)+'</b><div class="muted">'+escapeHtml(r.forma)+'</div></div>'; })()}
       <div class="muted">${e.tipo==='correios' ? 'Correios '+escapeHtml(e.servico||'')+' → '+escapeHtml([e.endereco&&e.endereco.logradouro, e.endereco&&e.endereco.numero, e.endereco&&e.endereco.bairro, e.endereco&&e.endereco.cidade, e.endereco&&e.endereco.uf, e.endereco&&e.endereco.cep].filter(Boolean).join(', '))+(e.codigoRastreio?' · rastreio <b>'+escapeHtml(e.codigoRastreio)+'</b>':'') : 'Retira na '+escapeHtml(pmNomeLoja(e.lojaRetiradaId))}${p.pagamento&&p.pagamento.codigoVia?' · venda '+escapeHtml(p.pagamento.codigoVia):''}${p.pagamento&&p.pagamento.numeroNota?' · nota nº '+escapeHtml(p.pagamento.numeroNota):''}${p.pagamento&&p.pagamento.estorno?' · <b>dinheiro devolvido</b>':''}</div>
       ${(p.historico||[]).length ? '<details class="muted"><summary>Histórico</summary>'+(p.historico||[]).map(x=>'<div>'+escapeHtml(String(x.em||'').replace('T',' ').slice(0,16))+' · '+escapeHtml(x.acao||'')+(x.por?' ('+escapeHtml(x.por)+')':'')+'</div>').join('')+'</details>' : ''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
         <button class="btn btn-ghost btn-sm" data-pmver="${p.id}" type="button">Ver dados completos</button>
+        ${(p.pagamento||{}).metodo==='cartao' && (p.pagamento||{}).pagoEm ? `<button class="btn btn-ghost btn-sm" data-pmdos="${p.id}" type="button">Dossiê de defesa</button>` : ''}
         ${['pago','conferido','separado'].includes(p.status) && !(p.pagamento&&p.pagamento.chaveNFe) && (p.pagamento&&p.pagamento.notaPdf) ? `<button class="btn btn-ghost btn-sm" data-pmchave="${p.id}" type="button" style="border-color:#b42318;color:#b42318;">⚠ Informar chave da nota</button>` : ''}
         ${(p.pagamento&&p.pagamento.etiquetaAutoApos&&!(p.envio||{}).codigoRastreio) ? `<span class="muted" style="font-size:12px;">⏱ etiqueta automática ~${new Date(p.pagamento.etiquetaAutoApos).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'})}</span>` : ''}
         ${['pago','conferido','separado','enviado','entregue'].includes(p.status) ? ((p.pagamento&&p.pagamento.notaPdf) ? `<button class="btn btn-ghost btn-sm" data-pmnotaver="${p.id}" type="button">📄 Ver nota fiscal</button><button class="btn btn-ghost btn-sm" data-pmnotaanx="${p.id}" type="button" title="Trocar o arquivo da nota">↻</button>` : `<button class="btn btn-ghost btn-sm" data-pmnotaanx="${p.id}" type="button" style="border-color:#b45309;color:#b45309;">📎 Anexar nota fiscal</button>`) : ''}
@@ -2881,6 +2887,8 @@ async function pmPedidos(soRender){
   { const rb = document.getElementById('pmRelPost'); if(rb) rb.onclick = ()=> pmRelatorioPostagem(); }
   const acao = async (fn, msg)=>{ try{ await fn(); showToast(msg); pmPedidos(); }catch(e){ showToast(e.message, 6000); } };
   box.querySelectorAll('[data-pmver]').forEach(b=> b.onclick = ()=> pmDadosCompletos((r.pedidos||[]).find(x=>x.id===b.dataset.pmver), nomes));
+  box.querySelectorAll('[data-pmdos]').forEach(b=> b.onclick = ()=> afDossie((r.pedidos||[]).find(x=>x.id===b.dataset.pmdos), 'Promoção'));
+  box.querySelectorAll('[data-pmlib]').forEach(b=> b.onclick = async ()=>{ try{ if(await afLiberar(x=> pmApi('admRiscoLiberar', x), b.dataset.pmlib)) pmPedidos(); }catch(e){ showToast(e.message, 6000); } });
   box.querySelectorAll('[data-pmet]').forEach(b=> b.onclick = async ()=>{ try{ await pmApi('admEtiqueta', { id:b.dataset.pmet }); showToast('Etiqueta gerada.'); await pmPedidos(); pmImprimirEtiqueta(b.dataset.pmet, 'PADRAO'); }catch(e){ showToast(e.message, 6000); } });
   const btEt = document.getElementById('pmEtiqTodas'); if(btEt) btEt.onclick = async ()=>{   /* R-292 */
     const w = window.open('', '_blank'); if(w) w.document.write('<p style="font-family:sans-serif">Juntando todas as etiquetas dos Correios… (pode levar 1 minuto)</p>'); btEt.disabled = true;
@@ -2997,6 +3005,30 @@ function pmModalNota(id, atual, msgOk){
   inp.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); salvar(); } });
 }
 /* R-218: "Ver dados completos" do pedido da Promoção */
+/* R-417: trava de pedido suspeito e dossiê de defesa contra contestação no cartão (Promoção e Loja On Line) */
+function afTravado(p){ const r = (p.risco || (p.pagamento||{}).risco); return r && (r.motivos||[]).length && !r.liberado ? r : null; }
+function afDossie(p, loja){
+  const pg = p.pagamento||{}, c = p.cliente||{}, e = p.envio||{}, pv = pg.prova||{}, E = escapeHtml;
+  const q = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'medium', timeZone:'America/Sao_Paulo' }) : '—';
+  const fim = x=> x ? E([x.logradouro, x.numero, x.complemento, x.bairro, x.cidade, x.uf, x.cep?'CEP '+x.cep:''].filter(Boolean).join(', ')) : '—';
+  const bloco = (t, linhas)=> '<h3 style="margin:14px 0 4px;">'+t+'</h3><table style="width:100%;">'+linhas.map(l=> '<tr><th style="text-align:left;width:34%;">'+l[0]+'</th><td>'+l[1]+'</td></tr>').join('')+'</table>';
+  const nao = 'não registrado';
+  abrirImpressao('Dossiê de defesa — pedido '+p.numero, '<h2>Dossiê de defesa — pedido #'+E(String(p.numero))+' ('+loja+')</h2><div class="sub">Vilaça Joias · gerado em '+q(new Date())+'</div>'
+    + bloco('Comprador', [['Nome', E(c.nome||'—')], ['CPF', E(c.cpf||'—')], ['E-mail', E(c.email||'—')], ['Celular', E(c.telefone||'—')], ['Endereço do cadastro', fim(c.endereco)],
+        ['Contato confirmado por código', (e.contatoConfirmado||[]).length ? E(e.contatoConfirmado.map(x=>x.v).join(' · ')) : nao]])
+    + bloco('Compra', [['Itens', (p.itens||[]).map(i=> E((Number(i.quantidade)||1)+' x '+(i.nome||''))).join('<br>')], ['Total', pmMoeda(Number(pg.totalCobrado)||Number(p.total))], ['Pedido feito em', q(p.created_at)], ['Pagamento aprovado em', q(pg.pagoEm)],
+        ['Adquirente', E((pg.gateway==='vindi'?'Vindi':'Yapay')+' · transação '+(pg.yapayId||pg.vindiBillId||'—'))], ['Parcelas', E(String(pg.parcelas||1))], ['Nome no cartão', E(pv.nomeCartao||nao)], ['Final do cartão', E(pv.finalCartao ? pv.finalCartao+' ('+(pv.bandeira||'')+')' : nao)]])
+    + bloco('Origem da compra', [['Endereço IP', E(pv.ip||nao)], ['Navegador', E(pv.navegador||nao)], ['Identificação do aparelho', E(pv.aparelho||nao)], ['Data e hora do pagamento enviado', pv.em ? q(pv.em) : nao]])
+    + bloco('Nota fiscal', [['Número', E(pg.numeroNota||pg.notaFiscal||'—')], ['Chave', E(pg.chaveNFe||'—')]])
+    + bloco('Entrega', [['Forma', e.tipo==='retirada' ? 'Retirada na loja' : 'Correios '+E(e.servico||'')], ['Endereço de entrega', e.tipo==='retirada' ? '—' : fim(e.endereco)], ['Rastreio', E(e.codigoRastreio||'—')],
+        ['Eventos dos Correios', (e.eventos||[]).length ? e.eventos.map(x=> E(q(x.em)+' — '+(x.descricao||'')+(x.local?' — '+x.local:''))).join('<br>') : '—']])
+    + bloco('Histórico do pedido', (p.historico||[]).map(x=> [q(x.em), E((x.acao||'')+(x.por?' ('+x.por+')':''))]))
+    + '<p style="margin-top:16px;">Anexar junto: nota fiscal, comprovante de entrega do site dos Correios e conversas com o cliente.</p>');
+}
+async function afLiberar(fn, id){
+  const obs = prompt('Antes de liberar: confirme com o cliente (ligue no celular do pedido e confira documento e endereço). Escreva como conferiu:'); if(obs===null) return false;
+  await fn({ id, obs }); showToast('Pedido liberado para postar.'); return true;
+}
 function pmPagResumo(p){
   /* R-237: forma e situação do pagamento, para o financeiro saber se o cliente já pagou, como e em quantas vezes */
   const pg = p.pagamento||{}, hm = t=> t ? new Date(t).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short', timeZone:'America/Sao_Paulo' }) : '';
@@ -3004,7 +3036,8 @@ function pmPagResumo(p){
   const forma = pg.metodo==='cartao' ? 'Cartão de crédito em '+par+'x de '+pmMoeda(tot/par)+' (total '+pmMoeda(tot)+')' : pg.metodo==='pix' ? 'Pix à vista ('+pmMoeda(tot)+')' : 'Ainda não escolheu a forma de pagamento';
   const pagou = ['pago','conferido','separado','enviado','entregue'].includes(p.status);
   let sit, cor;
-  if(pg.alertaAdquirente){ sit = '⚠ ALERTA — a adquirente mudou o pagamento para "'+(pg.alertaAdquirente.texto||'?')+'" em '+hm(pg.alertaAdquirente.em)+'. NÃO POSTAR: diretoria precisa resolver (estorno/cancelamento).'; cor='#b42318'; }   // R-256
+  if(pg.alertaAdquirente && ['enviado','entregue'].includes(p.status)){ sit = '⚠ CONTESTAÇÃO — a adquirente informa "'+(pg.alertaAdquirente.texto||'?')+'" em '+hm(pg.alertaAdquirente.em)+'. Abra o Dossiê de defesa e responda à adquirente.'; cor='#b42318'; }
+  else if(pg.alertaAdquirente){ sit = '⚠ ALERTA — a adquirente mudou o pagamento para "'+(pg.alertaAdquirente.texto||'?')+'" em '+hm(pg.alertaAdquirente.em)+'. NÃO POSTAR: diretoria precisa resolver (estorno/cancelamento).'; cor='#b42318'; }   // R-256
   else if(pagou){ sit = 'PAGO'+(pg.pagoEm?' em '+hm(pg.pagoEm):'')+' — confirmado pela intermediadora'+(pg.adqConferidoEm?' (reconferido '+hm(pg.adqConferidoEm)+')':''); cor='#1a7f37'; }
   else if(p.status==='cancelado'){ sit = 'NÃO PAGO — pedido cancelado'; cor='#b42318'; }
   else if(p.status==='expirado'){ sit = 'NÃO PAGO — reserva expirou'+(pg.expiraEm?' em '+hm(pg.expiraEm):''); cor='#b42318'; }

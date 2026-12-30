@@ -901,3 +901,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ### 30/12 — R-416: cadastro obrigatório na compra da Promoção (teste)
 - Código por WhatsApp ou e-mail, cadastro preenchido para conferir/editar, chave desligada por padrão. Publicar: online-conta, promo-api e telas. Teste 332.
+
+### 30/12 — R-417: proteção contra contestação no cartão (teste)
+- `antifraude.ts` (usado por promo-api e online-checkout): nome do cartão, endereço, prova, sinais de risco e trava. Monitor em `conferirAdquirente`; ops `admRiscoLiberar`, `ped_risco_liberar`, `ped_dossie`; dossiê e liberação em reforma-admin. Publicar: antifraude.ts (vai junto pelo endereço do stub), promo-api, online-checkout, online-api e telas. Teste 333.
