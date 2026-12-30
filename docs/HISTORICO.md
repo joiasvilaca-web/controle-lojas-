@@ -900,3 +900,9 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - Pedido aceita produto 9 junto com serviço ou produto 8; aviso ao escolher; 9 sozinho não salva (é venda).
 - Fora do controle de peso; no fechamento o valor do 9 vai para Representante ouro/prata (rateio por item só quando há 9 na via).
 - Teste 328.
+
+### 30/12 — R-413: NOVA VENDA (tela única de venda + pedido), só em teste
+- tela-unica.js sobre a tela do Pedido; destino por item; ajuste como serviço ligado; venda direta segue para vendas.html.
+- estoque-api: op entradaFabricada; lancamentos-api: via telaUnica rateia por item; insumos-api: peça de vitrine fora da Fábrica.
+- Para publicar: publicar as 3 funções no real e tirar a trava do cartão em index.html (subPdvPermitidos).
+- Teste 329.

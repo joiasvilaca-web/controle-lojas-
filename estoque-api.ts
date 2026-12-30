@@ -173,6 +173,30 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, saldoNovo: Number(saldo) });
     }
 
+    // R-413: peça fabricada (tela única) cancelada/devolvida já pronta entra no estoque da loja; uma vez por item da via
+    if (b.op === "entradaFabricada") {
+      if (tipo !== "os") return json({ error: "entrada só vale para pedido" }, 400);
+      const produtoId = String(b.produtoId || ""), lojaId = String(b.lojaId || ""), itemId = String(b.itemId || "").slice(0, 60);
+      const qtd = Number(b.quantidade);
+      if (!produtoId || !lojaId || !itemId || !isFinite(qtd) || qtd <= 0 || qtd > 100) return json({ error: "produto, loja, item e quantidade são obrigatórios" }, 400);
+      const { data: os, error: eo } = await admin.from("ordens_servico").select("payload").eq("id", origemId).maybeSingle();
+      if (eo) throw eo;
+      const p: any = os && (os as any).payload;
+      const it = p && p.telaUnica && Array.isArray(p.itens) ? p.itens.find((x: any) => x && String(x.id) === itemId) : null;
+      if (!it || it.destino !== "fabricar" || String(it.produtoEstoqueId) !== produtoId || qtd > (Number(it.quantidade) || 1)) return json({ ok: false, error: "item da via não confere" }, 409);
+      const marca = "peça fabricada " + itemId;
+      const { data: ja, error: ej } = await admin.from("estoque_movimentos").select("id").eq("referencia_id", origemId).like("observacao", "%" + marca + "%").limit(1);
+      if (ej) throw ej;
+      if (ja && ja.length) return json({ ok: false, error: "esta peça já entrou no estoque" }, 409);
+      const vr = String(b.variacao || "").replace(/@@/g, "").slice(0, 80);
+      const { data: saldo, error: em } = await admin.rpc("registrar_movimento_estoque", {
+        p_produto_id: produtoId, p_loja_id: lojaId, p_tipo_movimento: "CANCELAMENTO_PEDIDO",
+        p_quantidade: qtd, p_usuario: nome, p_referencia_id: origemId, p_observacao: (vr ? "@@VAR:" + vr + "@@" : "") + marca,
+      });
+      if (em) return json({ ok: false, error: em.message }, 500);
+      return json({ ok: true, saldoNovo: Number(saldo) });
+    }
+
     return json({ error: "op inválida" }, 400);
   } catch (e) { console.error(e); return json({ error: String((e as any)?.message || e) }, 500); }
 });

@@ -1611,6 +1611,7 @@ const SIDEBAR_MODULES = [
 // PDV (id interno 'pdvg'): o balcão. Cada cartão abre o mesmo módulo de antes; os iframes continuam com a chave 'caixa_<sub>' (chaveIframeSub).
 const PDV_SUBMODULOS = {
   pdv:    { label:'Venda', icon:'🛒', src:'vendas.html', permModulo:'vendas' },
+  nova:   { label:'Nova venda', icon:'✨', src:'painel-ordens.html?modo=unica', permModulo:'os' },   // R-413: tela única de venda + pedido
   os:     { label:'Pedido', icon:'🧾', src:'painel-ordens.html', permModulo:'os' },
   orc:    { label:'Orçamento', icon:'📝', src:'orcamentos.html', permModulo:'orcamentos' },
   resumo: { label:'Resumo do caixa', icon:'💰', src:'caixa.html', permModulo:'caixa' },
@@ -1658,6 +1659,7 @@ function subPdvPermitidos(){
   const ativo = k=> !!(currentPermissoes[k] && currentPermissoes[k].ativo);
   if(currentUser && currentUser.nivel==='oficina') return [];
   const out = [];
+  if(ativo('vendas') && ativo('os') && location.hostname!=='vilaca.app' && location.hostname!=='www.vilaca.app') out.push('nova');   // R-413: por enquanto só no ambiente de teste/treino
   if(ativo('vendas')) out.push('pdv');
   if(ativo('os')) out.push('os');
   if(ativo('orcamentos')) out.push('orc');
@@ -2551,6 +2553,7 @@ const ICONE_MODULO = { dashboard:'chart', pdvg:'cart', vendas:'cart', atendiment
 /* Cartões da tela inicial de cada grupo (um por sub-tela liberada pra pessoa). */
 const GRUPO_CARDS = {
   pdvg: { titulo:'PDV', sub:'Balcão: venda, pedido, orçamento, resumo do caixa, reserva e busca de via. Cancelar venda ou pedido: cartão CANCELAMENTO.', itens:{
+    nova:  { icone:'cart',      titulo:'NOVA VENDA',     desc:'Uma tela só: venda e pedido (em teste)' },
     pdv:   { icone:'cart',      titulo:'VENDA',          desc:'Registrar e consultar vendas' },
     os:    { icone:'clipboard', titulo:'PEDIDO',         desc:'Abrir e acompanhar ordens de serviço' },
     orc:   { icone:'file',      titulo:'ORÇAMENTO',      desc:'Montar orçamentos e acompanhar os atrasados' },
@@ -3622,6 +3625,7 @@ window.addEventListener('message', (ev)=>{
     if(mod==='meusdados' && iframesCriados['config_meusdados']) return iframesCriados['config_meusdados'];
     if((mod==='vendas'||mod==='pdv') && iframesCriados['caixa_pdv']) return iframesCriados['caixa_pdv'];
     if(mod==='reserva' && iframesCriados['caixa_reserva']) return iframesCriados['caixa_reserva'];
+    if(mod==='nova' && iframesCriados['caixa_nova']) return iframesCriados['caixa_nova'];
     if(mod==='cancelamento' && iframesCriados['caixa_cancel']) return iframesCriados['caixa_cancel'];   // R-357: cartão CANCELAMENTO (PDV; mesma chave caixa_cancel)
     if((mod==='cancelamento' || mod==='cancelamento_venda') && iframesCriados['caixa_cancv']) return iframesCriados['caixa_cancv'];
     if(mod==='cancelamento_pedido' && iframesCriados['caixa_cancp']) return iframesCriados['caixa_cancp'];
@@ -3680,10 +3684,10 @@ window.addEventListener('message', (ev)=>{
     // Atalho pro próprio grupo (ex.: 'caixa'): abre direto numa sub-tela, não nos cartões.
     if(GRUPOS_COM_CARDS.includes(d.alvo)) abrirGrupoDireto(d.alvo);
     else selecionarModulo(d.alvo);
-    if(d.converterOrcamento || d.converterReserva){
+    if(d.converterOrcamento || d.converterReserva || d.telaUnicaVenda){
       // Orçamento/Reserva → Venda/Pedido: entrega o id ao módulo de destino, que
       // carrega cliente e itens e liga os dois registros ao salvar.
-      const msgC = d.converterReserva ? { type:'converterReserva', id:String(d.converterReserva) } : { type:'converterOrcamento', id:String(d.converterOrcamento) };
+      const msgC = d.telaUnicaVenda ? { type:'telaUnicaVenda', dados: d.telaUnicaVenda } : d.converterReserva ? { type:'converterReserva', id:String(d.converterReserva) } : { type:'converterOrcamento', id:String(d.converterOrcamento) };
       const permAlvo = d.alvo==='pdv' ? 'vendas' : d.alvo;
       const iframeC = acharIframe(permAlvo);
       if(jaExistia && iframeC && iframeC.contentWindow) iframeC.contentWindow.postMessage(msgC, '*');

@@ -176,7 +176,8 @@ function catDoPedido(o: any): string {
 }
 /** fatias do valor de um registro por categoria (soma = 1) */
 function fatias(reg: any, origem: "venda" | "os", base: any): Record<string, number> {
-  if (origem === "os") {
+  // R-413: via da tela única conta por ITEM (8 = Fabricação/Aliança, serviço e ajuste = Serviço, 9 = Representante), como na venda
+  if (origem === "os" && !reg.telaUnica) {
     // R-412 (29/12, Felipe): produto 9 (joia de representante) dentro de um pedido entra na categoria DELE (Repres. ouro/prata),
     // pelo peso do valor do item; o resto da via (serviço, produto 8) segue na categoria do tipo de ordem. Sem item 9, nada muda.
     const cp = catDoPedido(reg);
@@ -191,7 +192,7 @@ function fatias(reg: any, origem: "venda" | "os", base: any): Record<string, num
     for (const i of its) o[i.cat] = (o[i.cat] || 0) + i.peso / tot;
     return o;
   }
-  const itens = (reg.itens || []).map((it: any) => ({ cat: catDoItemVenda(it, base), peso: Math.max(0, nb(it.quantidade || 1) * nb(it.valorUnitario)) }));
+  const itens = (reg.itens || []).filter((it: any) => it && !(reg.telaUnica && it.devolvido)).map((it: any) => ({ cat: catDoItemVenda(it, base), peso: Math.max(0, nb(it.quantidade || 1) * nb(it.valorUnitario)) }));
   const total = itens.reduce((a: number, i: any) => a + i.peso, 0);
   if (!itens.length || total <= 0) return { SERVICO: 1 };
   const out: Record<string, number> = {};

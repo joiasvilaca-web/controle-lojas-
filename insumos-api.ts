@@ -73,7 +73,7 @@ async function viaPublica(b: any): Promise<Response> {
   const { data: row } = await admin.from("ordens_servico").select("id,payload").eq("id", lk.os_id).maybeSingle();
   if (!row) return json({ error: "Via não encontrada." }, 404);
   const o: any = row.payload || {};
-  const itens = (Array.isArray(o.itens) ? o.itens : []).map((i: any) => ({ descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1, metal: String(i.metal || ""),
+  const itens = (Array.isArray(o.itens) ? o.itens : []).filter(itemDaFabrica).map((i: any) => ({ descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1, metal: String(i.metal || ""),
     obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, fotos: fotosDe(i.fotos),
     gravacao: i.gravacao && typeof i.gravacao === "object" && (i.gravacao.nome || i.gravacao.observacoes) ? { texto: String(i.gravacao.nome || ""), tipo: String(i.gravacao.tipo || ""), orientacao: String(i.gravacao.orientacao || ""), obs: String(i.gravacao.observacoes || "") } : null }));
   // 13/12 (Felipe): TODAS as observações da via, inclusive as internas (da loja, da fábrica e do sistema), com quem escreveu e as fotos de cada uma
@@ -92,6 +92,8 @@ const STATUS_PESO = ["enviado_fabrica", "em_producao", "pendencia", "oficina_pro
 const PESO_METAL_PADRAO: Record<string, string> = { ouro: "ins_ouro750", prata: "ins_prata925" };
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
 const pesoNum = (v: unknown) => { const n = num(v); return Number.isFinite(n) && n > 0 ? r4(n) : 0; };
+/** R-413: peça de vitrine (leva hoje / a própria peça do ajuste) não vai na via da Fábrica; no ajuste quem vai é o item AJUSTE. */
+const itemDaFabrica = (i: any) => !(i && (i.destino === "leva" || i.destino === "ajuste"));
 /** Metal do item: o que a tela gravou (pesoMetal) ou, sem isso, o nome do produto (… OURO …, … PRATA …). COURO não é ouro. */
 function metalDoItem(it: any): string {
   const m = String((it && it.pesoMetal) || "").toLowerCase();
@@ -758,7 +760,7 @@ Deno.serve(async (req: Request) => {
       const o = r.payload || {};
       const obs = Array.isArray(o.observacoes) ? o.observacoes : [];
       const itensRaw = Array.isArray(o.itens) ? o.itens : [];
-      const itens = itensRaw.map((i: any, idx: number) => ({ id: String(i.id || ""), idx, descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1,
+      const itens = itensRaw.map((i: any, idx: number) => [i, idx] as [any, number]).filter(([i]) => itemDaFabrica(i)).map(([i, idx]) => ({ id: String(i.id || ""), idx, descricao: String(i.produto || i.descricao || i.produtoNome || i.nome || ""), qtd: i.quantidade || i.qtd || 1,
         metal: String(i.metal || ""), obs: String(i.observacaoItem || ""), pesoEntrada: pesoNum(i.pesoEntrada) || null, pesoSaida: pesoNum(i.pesoSaida) || null, pesoLoja: pesoNum(i.pesoLoja) || null, tipoItem: String(i.tipoItem || ""), acessorio: String(i.acessorio || ""), pesoAcessorio: pesoNum(i.pesoAcessorio) || null, pesoCorrigido: i.pesoCorrigido || null, quebra: i.quebraServico || null, pesoMetal: metalDoItem(i),
         fotos: (Array.isArray(i.fotos) ? i.fotos : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter(Boolean).slice(0, 8) }));
       const fotos = (Array.isArray(o.fotos) ? o.fotos : []).map((f: any) => f && (f.driveUrl || f.url || f.thumb) || null).filter(Boolean).slice(0, 8);
