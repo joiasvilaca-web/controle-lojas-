@@ -906,3 +906,7 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - estoque-api: op entradaFabricada; lancamentos-api: via telaUnica rateia por item; insumos-api: peça de vitrine fora da Fábrica.
 - Para publicar: publicar as 3 funções no real e tirar a trava do cartão em index.html (subPdvPermitidos).
 - Teste 329.
+
+### 30/12 — R-414: gerente dá desconto em pedido com caixa fechado (MC299P)
+- Botão "Dar desconto" na via só leitura; limite = o que falta pagar; histórico + observação para a diretoria.
+- Teste 330.

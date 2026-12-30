@@ -6775,8 +6775,9 @@ async function openEditModal(orderId, somenteLeitura, soPagamento){
     openEditModalOficina(order);
   } else {
     /* 30/11 R-045: via paga com caixa fechado — só a diretoria edita (os demais abrem só para ver; status segue pela lista/quadro; receber saldo segue liberado) */
-    if(!somenteLeitura && !soPagamento && await CancRegras.bloqueioDiretoria(order, currentUser, 'editar', caixaFechadoEm, showToast)) somenteLeitura = true;
-    openEditModalCompleto(order, { somenteLeitura: !!somenteLeitura, soPagamento: !!soPagamento });
+    let travaCaixa = false;
+    if(!somenteLeitura && !soPagamento && await CancRegras.bloqueioDiretoria(order, currentUser, 'editar', caixaFechadoEm, showToast)) somenteLeitura = true, travaCaixa = true;
+    openEditModalCompleto(order, { somenteLeitura: !!somenteLeitura, soPagamento: !!soPagamento, travaCaixa });
   }
 }
 
@@ -6822,6 +6823,59 @@ function motivoSemEdicao(reg){
   if(!lojaAtiva) return 'Selecione uma loja no topo para editar.';
   const l = (config.lojas||[]).find(x=>x.id===(reg&&reg.lojaId));
   return 'Esta ordem é da loja ' + (l ? l.nome : 'outra') + ' — você pode visualizar e imprimir, mas não editar.';
+}
+
+/* R-414 (30/12, Felipe): com o caixa fechado (R-045), a GERENTE pode SÓ dar desconto em item do pedido, até o que falta pagar.
+   Não mexe em pagamento, item ou caixa; motivo obrigatório; fica no histórico e avisa a diretoria. */
+const itensComDesconto = o=> (o.itens||[]).map((it,i)=>({it,i})).filter(x=> !x.it.devolvido && !x.it.semCobranca && Number(x.it.valorUnitario)>0);
+function podeDescontoGerencia(o){
+  return !!(currentUser && currentUser.nivel==='gerente' && o && !['rascunho','cancelado','cancelada','abandonada'].includes(o.status)
+    && !o.fiadoDebitoId && !(o.pagamentos||[]).some(p=>p.formaId==='__fiado')
+    && !(o.descTotalTipo && o.descTotalTipo!=='nenhum') && itensComDesconto(o).length && valorAReceberDe(o) > 0.009);
+}
+async function abrirDescontoGerencia(order){
+  const falta = CondPag.r2(await saldoRealDaOrdem(order));
+  openModal(`
+    <h3>Dar desconto — pedido ${escapeHtml(viaTxt(order)||'')}</h3>
+    <p>O caixa deste pedido já fechou: aqui só o desconto muda. Falta pagar <b>${fmtMoeda(falta)}</b>, o máximo que o desconto pode ter.</p>
+    <div class="field"><label for="dgItem">Item</label><select id="dgItem">${itensComDesconto(order).map(x=>`<option value="${x.i}">${escapeHtml(x.it.produto||'Item')} — ${fmtMoeda(Number(x.it.valorUnitario)*(Number(x.it.quantidade)||1))}</option>`).join('')}</select></div>
+    <div class="field"><label for="dgTipo">Desconto em</label><select id="dgTipo"><option value="percentual">Porcentagem (%)</option><option value="valor">Reais (R$)</option></select></div>
+    <div class="field"><label for="dgValor">Desconto</label><input id="dgValor" type="number" min="0" step="0.01" inputmode="decimal"></div>
+    <div class="field"><label for="dgMotivo">Motivo</label><input id="dgMotivo" maxlength="140"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="dgVoltar">Voltar</button>
+      <button type="button" class="btn btn-accent" id="dgOk">Aplicar desconto</button>
+    </div>`);
+  document.getElementById('dgVoltar').addEventListener('click', closeModal);
+  document.getElementById('dgOk').addEventListener('click', async (ev)=>{
+    const i = Number(document.getElementById('dgItem').value), tipo = document.getElementById('dgTipo').value;
+    const n = Number(String(document.getElementById('dgValor').value).replace(',','.')), motivo = maiusc(document.getElementById('dgMotivo').value.trim());
+    const it = order.itens[i], qtd = Number(it.quantidade)||1, atual = Number(it.valorUnitario)||0;
+    if(!(n > 0)){ showToast('Informe o desconto.'); return; }
+    if(!motivo){ showToast('Informe o motivo.'); return; }
+    const unit = CondPag.r2((atual*qtd - (tipo==='percentual' ? CondPag.r2(atual*qtd*n/100) : n)) / qtd), desc = CondPag.r2((atual - unit)*qtd);
+    if(!(unit > 0)){ showToast('O item não pode ficar zerado.'); return; }
+    if(desc > falta + 0.009){ showToast('O desconto passa do que falta pagar (' + fmtMoeda(falta) + ').'); return; }
+    ev.target.disabled = true;
+    const antes = JSON.stringify(order);
+    const jaTinha = it.ajusteTipo && it.ajusteTipo!=='nenhum' && it.precoOriginal!=='' && it.precoOriginal!=null;
+    const base = jaTinha ? Number(it.precoOriginal) : atual;
+    it.precoOriginal = base; it.valorUnitario = unit; it.ajusteTipo = base > unit ? 'desconto' : 'nenhum';
+    if(!jaTinha && tipo==='percentual'){ it.ajusteModo = 'percentual'; it.ajustePerc = n; it.ajusteQtd = n; it.ajusteValR = ''; }
+    else { it.ajusteModo = 'valor'; it.ajusteValR = CondPag.r2(base-unit); it.ajusteQtd = it.ajusteValR; it.ajustePerc = ''; }
+    order.valorTotal = CondPag.r2((Number(order.valorTotal)||0) - desc);
+    if(order.valorAVista != null) order.valorAVista = CondPag.r2(Number(order.valorAVista) - desc);
+    const texto = 'Desconto da gerência de ' + fmtMoeda(desc) + ' em ' + (it.produto||'item') + ' (caixa fechado). Motivo: ' + motivo;
+    addHistorico(order, texto);
+    (order.observacoes = order.observacoes || []).push({ id: uid('obs'), nome: (currentUser.nome||''), descricao: maiusc(texto),
+      notificarPara: (config.users||[]).filter(u=>u.nivel==='diretoria').map(u=>u.id), criadoEm: Date.now(), ciente:false, cienteNome:null, cienteEm:null, fotos: [] });
+    try{ await saveOrders(); }catch(e){ console.error('desconto da gerência', e); }
+    if(__ordemSnap.get(order.id) !== JSON.stringify(order)){
+      const p = orders.findIndex(o=>o.id===order.id); if(p>-1) orders[p] = JSON.parse(antes);
+      showToast('Não consegui salvar o desconto. Tente de novo.'); closeModal(); return;
+    }
+    showToast('Desconto aplicado. A diretoria foi avisada.'); closeModal(); renderView();
+  });
 }
 
 function openEditModalCompleto(order, opts){
@@ -6894,6 +6948,7 @@ function openEditModalCompleto(order, opts){
       <span class="espaco"></span>
       ${(order.assistenciaTec && !['pronto','entregue','cancelado','abandonada'].includes(order.status) && !(currentUser && currentUser.nivel==='oficina')) ? `<button class="btn btn-accent" id="btnEnvTercRel">${order.terceirizadoRelogio ? 'Terceirizado: '+escapeHtml(order.terceirizadoRelogio.nome)+' (trocar)' : 'Enviar para terceirizado'}</button>` : ''}
       ${(somenteLeitura && !opts.soPagamento && order.emissaoNota==='sim' && !String(order.numeroNota||'').trim() && order.status!=='cancelada') ? `<button class="btn btn-accent" id="btnSoNota">Informar nº da nota</button>` : ''}
+      ${(opts.travaCaixa && podeDescontoGerencia(order)) ? `<button class="btn btn-accent" id="btnDescGerencia">Dar desconto</button>` : ''}
       <button class="btn btn-ghost" id="editCancel">${somenteLeitura ? 'Fechar' : 'Cancelar'}</button>
       ${somenteLeitura ? '' : `<button class="btn btn-accent" id="editSave">${opts.soPagamento ? 'Salvar pagamento' : 'Salvar alterações'}</button>`}
     </div>
@@ -6911,6 +6966,7 @@ function openEditModalCompleto(order, opts){
       try{ await saveOrders(); showToast('Via em terceirizado: ' + m + '.'); closeModal(); renderView(); }catch(e){ delete order.terceirizadoRelogio; showToast('Não consegui salvar. Tente de novo.'); }
     }));
   }); }
+  { const bd = document.getElementById('btnDescGerencia'); if(bd) bd.addEventListener('click', ()=> abrirDescontoGerencia(order)); }   // R-414
   /* 09/12 (R-200): via paga com caixa fechado abre só para ver, mas a vendedora pode INFORMAR O Nº DA NOTA (só esse campo) — R-045 segue valendo para o resto. */
   { const bn = document.getElementById('btnSoNota'); if(bn) bn.addEventListener('click', async ()=>{
     const n = String(prompt('Número da nota fiscal desta via (só números):')||'').replace(/\D/g,'');
@@ -7023,7 +7079,7 @@ function openEditModalCompleto(order, opts){
   if(somenteLeitura){
     document.querySelectorAll('#modalBox input, #modalBox select, #modalBox textarea').forEach(el=>{ el.disabled = true; });
     document.querySelectorAll('#modalBox button').forEach(el=>{
-      if(el.id !== 'editCancel' && el.id !== 'printBtnCompleto' && el.id !== 'btnLiberarEdicao' && el.id !== 'btnHistoricoVia') el.disabled = true;
+      if(el.id !== 'editCancel' && el.id !== 'printBtnCompleto' && el.id !== 'btnLiberarEdicao' && el.id !== 'btnHistoricoVia' && el.id !== 'btnDescGerencia') el.disabled = true;
     });
     document.getElementById('editCancel').addEventListener('click', closeModal);
     { const bl = document.getElementById('btnLiberarEdicao'); if(bl) bl.addEventListener('click', async ()=>{
