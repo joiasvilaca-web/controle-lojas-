@@ -57,6 +57,14 @@
   .destinos.cobranca{ grid-template-columns:auto 1fr 1fr; grid-auto-flow:row; }
   .destinos.cobranca .fixo{ display:grid; place-items:center; padding:0 12px; font-size:12px; font-weight:600; color:var(--t-info); background:var(--t-info-soft); border-right:1px solid var(--t-line-strong); }
   .destinos.cobranca .fixo + button{ border-left:0; }
+  .detalhe{ margin-top:12px; padding:12px; background:var(--t-surface-2); border-radius:var(--t-radius); display:grid; gap:12px; }
+  .detalhe textarea{ font:inherit; font-size:16px; width:100%; box-sizing:border-box; min-height:64px; padding:8px 12px; border:1px solid var(--t-field-line, var(--t-line-strong)); border-radius:var(--t-radius); background:var(--t-field, var(--t-surface)); color:var(--t-text); resize:vertical; }
+  .detalhe .fotos{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .detalhe .fotos .bt{ min-height:40px; padding:0 12px; font-size:13px; display:inline-flex; align-items:center; gap:6px; }
+  .detalhe .fotos .qtd{ font-size:13px; color:var(--t-muted); }
+  .detalhe .cobrar{ display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:end; }
+  .detalhe .destinos{ margin-top:0; background:var(--t-surface); }
+  .detalhe .semvalor{ font-size:13px; color:var(--t-text-soft); align-self:center; }
   .efeito{ font-size:12px; color:var(--t-muted); margin-top:6px; }
   .efeito.pendente{ color:var(--t-warning); }
   .alerta-item{ font-size:12px; color:var(--t-warning); margin-top:4px; }
@@ -141,7 +149,7 @@
     <div class="corpo">
       <div class="blocos" id="blocos"></div>
       <div class="total"><span>Total da via</span><span id="tot"></span></div>
-      <div class="minimo"><span>Mínimo hoje (itens de vitrine)</span><span id="min"></span></div>
+      <div class="minimo"><span>Mínimo hoje (peças de vitrine)</span><span id="min"></span></div>
       <div class="campos">
         <div class="campo"><label for="pago">Valor pago agora (R$)</label><input id="pago" inputmode="decimal"><div class="dica">Formas de pagamento iguais às de hoje.</div></div>
       </div>
@@ -176,9 +184,9 @@
   ];
   var DEST = {
     leva:    { rot:'Leva hoje', efeito:'Sai do estoque agora. Pago hoje.' },
-    ajuste:  { rot:'Ajuste', efeito:'Sai do estoque e vai para a Fábrica com o serviço. Pago hoje.' },
+    ajuste:  { rot:'Ajuste', efeito:'Sai do estoque e vai para a Fábrica. A peça é paga hoje; o ajuste pode ficar para a entrega.' },
     fabricar:{ rot:'Fabricar', efeito:'Peça nova: entra na agenda da Fábrica. Pode ficar saldo.' },
-    fabrica: { rot:'Serviço',        efeito:'Sem cobrança? Marque Cortesia ou Garantia.' }
+    fabrica: { rot:'Serviço', efeito:'Serviço sempre vai para a Fábrica.' }
   };
   var itens = [], seq = 0;
   var $ = function(id){ return document.getElementById(id); };
@@ -186,6 +194,27 @@
   var opcoes = function(it){ return it.tipo==='p8' ? ['leva','ajuste','fabricar'] : it.tipo==='p9' ? ['leva','ajuste'] : ['fabrica']; };
   var vaiFabrica = function(it){ return it.destino==='ajuste' || it.destino==='fabricar' || it.destino==='fabrica'; };
   var deVitrine = function(it){ return it.destino==='leva' || it.destino==='ajuste'; };
+  var num = function(v){ return Number(String(v||'').replace(/\./g,'').replace(',', '.')) || 0; };
+  var temServico = function(it){ return it.tipo==='serv' || it.destino==='ajuste'; };            /* tem mão de obra da Fábrica */
+  var vPeca = function(it){ return it.tipo==='serv' ? 0 : it.valor; };                            /* valor da peça (comissão pelo cadastro) */
+  var vServ = function(it){ return temServico(it) && !it.cortesia ? num(it.vServ) : 0; };          /* valor do serviço/ajuste (Oficina) */
+  var vItem = function(it){ return vPeca(it) + vServ(it); };
+  var rotServ = function(it){ return it.tipo==='serv' ? 'serviço' : 'ajuste'; };
+  function detalhe(it){
+    if(!vaiFabrica(it)) return '';
+    var fab = it.destino==='fabricar';
+    var h = '<div class="detalhe">'
+      + '<div class="campo"><label for="obs'+it.k+'">'+(fab ? 'Observação para a Fábrica' : 'O que fazer no '+rotServ(it)+' *')+'</label>'
+      + '<textarea id="obs'+it.k+'" data-obs="'+it.k+'" placeholder="'+(fab ? 'Medida, modelo, detalhes…' : 'Ex.: diminuir aro para 16, gravar nome…')+'">'+esc(it.obs||'')+'</textarea></div>'
+      + '<div class="fotos"><button class="bt" type="button" data-foto="'+it.k+'">'+ic('camera')+'Tirar foto</button><button class="bt" type="button" data-foto="'+it.k+'">'+ic('clipe')+'Anexar foto</button>'
+      + '<span class="qtd">'+(it.fotos ? it.fotos+(it.fotos===1 ? ' foto' : ' fotos') : 'Sem foto')+'</span></div>';
+    if(!fab) h += '<div class="cobrar">'
+      + (it.cortesia ? '<div class="semvalor">Sem cobrança. Entra nas métricas de '+it.cortesia+'.</div>'
+                     : '<div class="campo"><label for="vs'+it.k+'">Valor do '+rotServ(it)+' (R$) *</label><input id="vs'+it.k+'" data-vserv="'+it.k+'" inputmode="decimal" placeholder="0,00" value="'+esc(it.vServ||'')+'"></div>')
+      + '<div class="destinos" role="group" aria-label="Sem cobrança">'
+      + ['cortesia','garantia'].map(function(c){ return '<button type="button" data-semcob="'+c+'" data-k="'+it.k+'" aria-pressed="'+(it.cortesia===c)+'">'+(c==='cortesia' ? 'Cortesia' : 'Garantia')+'</button>'; }).join('') + '</div></div>';
+    return h + '</div>';
+  }
 
   var semAcento = function(t){ return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); };
   function desenharBusca(){
@@ -200,15 +229,13 @@
     $('itens').innerHTML = itens.length ? itens.map(function(it){
       var ops = opcoes(it), falta = !it.destino;
       return '<div class="item" data-item="'+it.k+'">'
-        + '<div class="linha1"><span class="nome">'+esc(it.nome)+'</span><span class="valor">'+(it.cortesia ? (it.cortesia==='garantia' ? 'Garantia' : 'Cortesia') : brl(it.valor))+'</span>'
+        + '<div class="linha1"><span class="nome">'+esc(it.nome)+'</span><span class="valor">'+(it.tipo==='serv' ? '<span class="selo fab">Fábrica</span>' : brl(it.valor))+'</span>'
         + '<button class="tirar" type="button" data-tirar="'+it.k+'" aria-label="Tirar '+esc(it.nome)+'">'+(ic('x') || 'Tirar')+'</button></div>'
-        + (it.tipo==='serv'
-          ? '<div class="destinos cobranca" role="group" aria-label="Cobrança do serviço"><span class="fixo">Fábrica</span>'
-            + ['cortesia','garantia'].map(function(c){ return '<button type="button" data-semcob="'+c+'" data-k="'+it.k+'" aria-pressed="'+(it.cortesia===c)+'">'+(c==='cortesia' ? 'Cortesia' : 'Garantia')+'</button>'; }).join('') + '</div>'
-          : '<div class="destinos'+(falta ? ' falta' : '')+'" role="group" aria-label="Para onde vai este item">'
+        + (it.tipo==='serv' ? '' : '<div class="destinos'+(falta ? ' falta' : '')+'" role="group" aria-label="Para onde vai este item">'
             + ops.map(function(d){ return '<button type="button" data-dest="'+d+'" data-k="'+it.k+'" aria-pressed="'+(it.destino===d)+'">'+DEST[d].rot+'</button>'; }).join('') + '</div>')
         + '<div class="efeito'+(falta ? ' pendente' : '')+'">'+(falta ? 'Escolha para onde vai este item.' : DEST[it.destino].efeito)+'</div>'
         + (it.tipo==='p8' && it.destino==='leva' ? '<div class="alerta-item">Peça 8 sem passar pela Fábrica. Precisa de ajuste ou gravação? Toque em Ajuste.</div>' : '')
+        + detalhe(it)
         + '</div>';
     }).join('') : '';
     $('r1').textContent = itens.length ? itens.length + (itens.length===1 ? ' item' : ' itens') : '';
@@ -217,8 +244,10 @@
     if(!itens.length) return 'Lance pelo menos um item.';
     var sem = itens.filter(function(it){ return !it.destino; });
     if(sem.length) return 'Escolha para onde vai: ' + sem.map(function(it){ return it.nome; }).join(', ') + '.';
-    if(itens.some(function(it){ return it.destino==='ajuste'; }) && !itens.some(function(it){ return it.tipo==='serv'; }))
-      return 'Tem peça em Ajuste, mas nenhum serviço na via. Busque o serviço (pode ser cortesia) para a Fábrica saber o que fazer.';
+    var semTxt = itens.filter(function(it){ return temServico(it) && !String(it.obs||'').trim(); });
+    if(semTxt.length) return 'Escreva o que fazer em: ' + semTxt.map(function(it){ return it.nome; }).join(', ') + '.';
+    var semVal = itens.filter(function(it){ return temServico(it) && !it.cortesia && !(num(it.vServ) > 0); });
+    if(semVal.length) return 'Informe o valor ou marque Cortesia/Garantia em: ' + semVal.map(function(it){ return it.nome; }).join(', ') + '.';
     return '';
   }
   function mostrarConfere(){
@@ -226,7 +255,7 @@
     var oito = itens.filter(function(it){ return it.tipo==='p8' && it.destino==='leva'; });
     c.className = 'confere' + (f.length ? ' tem' : '');
     c.innerHTML = (f.length
-        ? '<h3 id="confTit">Vai para a Fábrica: '+f.length+(f.length===1 ? ' item' : ' itens')+'</h3><ul>'+f.map(function(it){ return '<li><span>'+esc(it.nome)+'</span><span class="selo">'+DEST[it.destino].rot+'</span></li>'; }).join('')+'</ul>'
+        ? '<h3 id="confTit">Vai para a Fábrica: '+f.length+(f.length===1 ? ' item' : ' itens')+'</h3><ul>'+f.map(function(it){ return '<li><span>'+esc(it.nome)+(it.obs ? '<br><small>'+esc(it.obs)+'</small>' : '')+'</span><span class="selo">'+DEST[it.destino].rot+'</span></li>'; }).join('')+'</ul>'
         : '<h3 id="confTit">Nada vai para a Fábrica</h3><p style="margin:0">O cliente leva tudo hoje.</p>')
       + (oito.length ? '<p style="margin:8px 0 0"><b>Atenção:</b> '+oito.map(function(it){ return esc(it.nome); }).join('; ')+' '+(oito.length===1 ? 'sai' : 'saem')+' sem ajuste.</p>' : '')
       + '<div class="acoes"><button class="bt principal" type="button" id="confSim">'+'Confirmar'+'</button>'
@@ -260,13 +289,14 @@
   function prepararResumo(){
     var g = { leva:[], ajuste:[], fabricar:[], fabrica:[] };
     itens.forEach(function(it){ g[it.destino].push(it); });
-    var soma = function(l){ return l.reduce(function(a,it){ return a + (it.cortesia ? 0 : it.valor); }, 0); };
-    var bloco = function(tit, l, nota){ return l.length ? '<div class="bloco"><h3><span>'+tit+'</span><span>'+brl(soma(l))+'</span></h3><ul>'+l.map(function(it){ return '<li>'+esc(it.nome)+(it.cortesia ? ' ('+it.cortesia+')' : '')+'</li>'; }).join('')+'</ul><p class="nota">'+nota+'</p></div>' : ''; };
+    var soma = function(l){ return l.reduce(function(a,it){ return a + vItem(it); }, 0); };
+    var extra = function(it){ return temServico(it) ? (it.cortesia ? ' · '+rotServ(it)+' em '+it.cortesia : it.tipo==='serv' ? '' : ' · ajuste '+brl(vServ(it))) : ''; };
+    var bloco = function(tit, l, nota){ return l.length ? '<div class="bloco"><h3><span>'+tit+'</span><span>'+brl(soma(l))+'</span></h3><ul>'+l.map(function(it){ return '<li>'+esc(it.nome)+extra(it)+'</li>'; }).join('')+'</ul><p class="nota">'+nota+'</p></div>' : ''; };
     $('blocos').innerHTML = bloco('Leva hoje', g.leva, 'Consta como entregue hoje.')
-      + bloco('Ajuste', g.ajuste, 'Peça de vitrine, paga hoje. Volta da Fábrica para o cliente buscar.')
+      + bloco('Ajuste', g.ajuste, 'Peça paga hoje; o valor do ajuste pode ficar para a entrega.')
       + bloco('Fabricar', g.fabricar, 'Pode ficar saldo a receber na entrega.')
       + bloco('Serviços', g.fabrica, 'Pode ficar saldo a receber na entrega.');
-    var total = soma(itens), minimo = soma(itens.filter(deVitrine));
+    var total = soma(itens), minimo = itens.filter(deVitrine).reduce(function(a,it){ return a + vPeca(it); }, 0);
     $('tot').textContent = brl(total); $('min').textContent = brl(minimo);
     $('pago').value = String(total.toFixed(2)).replace('.', ',');
     $('pago').dataset.total = total; $('pago').dataset.minimo = minimo;
@@ -280,7 +310,11 @@
     var letra = soServ ? 'S' : temFab ? 'P' : 'V';
     var temVenda = itens.some(function(it){ return it.tipo!=='serv'; });
     var cat = {};
-    itens.forEach(function(it){ if(it.cortesia) return; var c = it.tipo==='p8' ? (it.grupo==='Aliança' ? 'Aliança (Fábrica)' : 'Fabricação (Fábrica)') : it.tipo==='serv' ? 'Serviço (Fábrica)' : it.grupo; cat[c] = (cat[c]||0) + it.valor; });
+    itens.forEach(function(it){
+      if(it.tipo!=='serv'){ var c = it.tipo==='p8' ? (it.grupo==='Aliança' ? 'Aliança (Fábrica)' : 'Fabricação (Fábrica)') : it.grupo; cat[c] = (cat[c]||0) + it.valor; }
+      if(vServ(it) > 0) cat['Serviço (Oficina)'] = (cat['Serviço (Oficina)']||0) + vServ(it);
+    });
+    var semCob = itens.filter(function(it){ return temServico(it) && it.cortesia; });
     var linhas = function(l){ return l.length ? l.map(function(it){ return esc(it.nome); }).join('; ') : 'nenhum'; };
     $('final').innerHTML =
         '<dt>Código da via</dt><dd><span class="codigo">MC000'+letra+'</span> <span class="selo">'+(letra==='V' ? 'tudo venda direta' : letra==='S' ? 'só serviço' : 'tem item para a Fábrica')+'</span></dd>'
@@ -289,8 +323,9 @@
       + '<dt>Vai para a Fábrica (só estes aparecem no envio e na conferência)</dt><dd>'+linhas(itens.filter(vaiFabrica))+'</dd>'
       + '<dt>Caixa</dt><dd>Entra hoje '+brl(pago)+(total - pago > 0.005 ? '; a receber na entrega '+brl(total - pago) : '; via quitada')+'.</dd>'
       + '<dt>Comissão e relatórios (pelo cadastro de cada item)</dt><dd>'+Object.keys(cat).map(function(c){ return esc(c)+': '+brl(cat[c]); }).join(' · ')+'</dd>'
+      + '<dt>Cortesia e garantia (entram nas métricas, sem valor)</dt><dd>'+(semCob.length ? semCob.map(function(it){ return esc(it.nome)+': '+it.cortesia; }).join('; ') : 'nenhuma')+'</dd>'
       + '<dt>WhatsApp ao cliente</dt><dd>'+(temVenda ? 'Mensagem de venda (a venda vale mais que o serviço).' : 'Mensagem de serviço.')+(temFab ? ' Depois, o aviso de peça pronta para o que foi à Fábrica.' : '')+' <span class="selo">neste modelo nada é enviado</span></dd>';
-    var li = function(l){ return l.length ? '<ul>'+l.map(function(it){ return '<li>'+esc(it.nome)+(it.cortesia ? ' ('+it.cortesia+')' : '')+'</li>'; }).join('')+'</ul>' : '<ul><li>nenhum</li></ul>'; };
+    var li = function(l){ return l.length ? '<ul>'+l.map(function(it){ return '<li>'+esc(it.nome)+(it.obs ? '<br><small>'+(it.destino==='fabricar' ? 'Obs.' : it.cortesia ? rotServ(it)+' ('+it.cortesia+')' : rotServ(it))+': '+esc(it.obs)+'</small>' : '')+(it.fotos ? ' <small>· '+it.fotos+(it.fotos===1 ? ' foto' : ' fotos')+'</small>' : '')+'</li>'; }).join('')+'</ul>' : '<ul><li>nenhum</li></ul>'; };
     var entregues = itens.filter(function(it){ return it.destino==='leva'; }), naFab = itens.filter(vaiFabrica);
     $('final').innerHTML += '<dt>Vias impressas</dt><dd><div class="vias">'
       + '<div class="viaPapel"><h4>Via do cliente e da loja</h4><div class="grupo">Entregue hoje</div>'+li(entregues)+'<div class="grupo">Foi para a Fábrica</div>'+li(naFab)+'</div>'
@@ -305,7 +340,8 @@
   document.addEventListener('click', function(ev){
     var b = ev.target.closest('button'); if(!b) return;
     if(b.dataset.add || b.dataset.tirar || b.dataset.dest || b.dataset.semcob) esconderConfere();
-    if(b.dataset.add){ $('busca').value = ''; $('achados').innerHTML = ''; var p = CAT.find(function(x){ return x.id===b.dataset.add; }); itens.push({ k:++seq, nome:p.nome, tipo:p.tipo, valor:p.valor, prazo:p.prazo, grupo:p.grupo, destino: p.tipo==='p9' ? 'leva' : p.tipo==='serv' ? 'fabrica' : '', cortesia:'' }); desenharItens(); erro('err1',''); return; }
+    if(b.dataset.add){ $('busca').value = ''; $('achados').innerHTML = ''; var p = CAT.find(function(x){ return x.id===b.dataset.add; }); itens.push({ k:++seq, nome:p.nome, tipo:p.tipo, valor:p.valor, prazo:p.prazo, grupo:p.grupo, destino: p.tipo==='p9' ? 'leva' : p.tipo==='serv' ? 'fabrica' : '', cortesia:'', obs:'', fotos:0, vServ: p.tipo==='serv' ? String(p.valor.toFixed(2)).replace('.', ',') : '' }); desenharItens(); erro('err1',''); return; }
+    if(b.dataset.foto){ var ft = itens.find(function(x){ return x.k === Number(b.dataset.foto); }); ft.fotos = (ft.fotos||0) + 1; desenharItens(); return; }
     if(b.dataset.tirar){ itens = itens.filter(function(it){ return it.k !== Number(b.dataset.tirar); }); desenharItens(); return; }
     if(b.dataset.dest){ var it = itens.find(function(x){ return x.k === Number(b.dataset.k); }); it.destino = b.dataset.dest; desenharItens(); erro('err1',''); return; }
     if(b.dataset.semcob){ var s = itens.find(function(x){ return x.k === Number(b.dataset.k); }); s.cortesia = s.cortesia===b.dataset.semcob ? '' : b.dataset.semcob; desenharItens(); return; }
@@ -333,6 +369,12 @@
     if(b.id==='reiniciar'){ itens = []; esconderConfere(); desenharItens(); ['e2','e3','e4'].forEach(function(id){ $(id).dataset.estado = 'travada'; $(id).hidden = false; }); $('e5').hidden = true; ['r2','r3','r4'].forEach(function(id){ $(id).textContent = ''; }); abrir(1); }
   });
   $('busca').addEventListener('input', desenharBusca);
+  $('itens').addEventListener('input', function(ev){
+    var c = ev.target, k = Number(c.dataset.obs || c.dataset.vserv); if(!k) return;
+    var it = itens.find(function(x){ return x.k === k; }); if(!it) return;
+    if(c.dataset.obs) it.obs = c.value; else it.vServ = c.value;
+    esconderConfere(); erro('err1','');
+  });
   desenharItens();
 })();
 </script>
