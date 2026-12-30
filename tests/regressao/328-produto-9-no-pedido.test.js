@@ -12,6 +12,9 @@ module.exports = { casos: [
       const out = { so9: bloqueioItemNove([nove]), com8: bloqueioItemNove([nove, oito]), comServ: bloqueioItemNove([nove, serv]), sem9: bloqueioItemNove([oito]), serv9: bloqueioItemNove([it({ produto: '9 SERVIÇO X', tipoItem: 'servico' })]),
         salvaSo9: validarValorItensOs({ itens: [nove] }), salvaComServ: validarValorItensOs({ itens: [nove, serv] }),
         metal9: pesoMetalDoItem(nove), semMetal9: semMetalDoItem(nove), metal8: pesoMetalDoItem(oito), pesoOk: validarPesoEntradaOs({ itens: [nove, serv] }) };
+      out.classe9 = classeItemAgenda(nove); out.classeServ = classeItemAgenda(serv);
+      const tipoServ = (config.serviceTypes || []).find(x => /^SERVI/i.test(x.nome)); const idsMistos = idsAgendaPermitidos([nove, serv]);
+      out.agendaOk = !tipoServ || (Array.isArray(idsMistos) && idsMistos.includes(tipoServ.id));
       avisoItemNove('9 ANEL OURO 18K');
       out.aviso = (document.getElementById('avisoItemNove') || {}).innerText || '';
       document.getElementById('avisoItemNoveOk').click();
@@ -23,7 +26,9 @@ module.exports = { casos: [
     t.ok(o.salvaSo9 === false && o.salvaComServ === true && r.msgs.some(m => /lance em Vendas/.test(m)), 'ao salvar: 9 sozinho não salva e explica; 9 + serviço salva');
     t.ok(o.metal9 === '' && o.semMetal9 === true && o.metal8 === 'ouro' && o.pesoOk === true, '9 no pedido fica fora do controle de peso (não pede "O que vai para a Fábrica?"); o 8 continua');
     t.ok(/montagem ou ajuste na Fábrica/.test(o.aviso) && /Vendas/.test(o.aviso) && o.fechou, 'aviso explica e fecha no Entendi: ' + o.aviso.replace(/\s+/g, ' ').slice(0, 120));
+    t.ok(o.classe9 === null && o.classeServ === 'servico' && o.agendaOk, '9 + serviço cabem na mesma via: o 9 fica fora da regra de vias separadas e da agenda (R-023)');
     const s = ler('painel-ordens.html');
+    t.ok(/map\(classeItemAgenda\)\.filter\(Boolean\)\);\s*if\(_cl\.size > 1\)/.test(s) && /const outros = itemNove\(it\) \? \[\]/.test(s), 'salvar e incluir item não barram o 9 junto de serviço ou de produto 8');
     t.ok(/\/\^\[89\]\/\.test\(String\(p\.nome\|\|''\)\.trim\(\)\)/.test(s) && /if\(itemNove\(it\)\)\{[^\n]*avisoItemNove\(produto\.nome\)/.test(s), 'lista do pedido mostra 8 e 9; escolher um 9 abre o aviso');
     await p.context().close();
   } },

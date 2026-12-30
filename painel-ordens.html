@@ -4342,6 +4342,7 @@ function classeTipoAgenda(nome){
   return null;   // tipo criado depois pelo cadastro: continua aparecendo sempre
 }
 function classeItemAgenda(it){
+  if(itemNove(it)) return null;   // R-412: produto 9 não entra na agenda nem na regra de "produto e serviço em vias separadas" (R-023)
   const n = semAcento(it && it.produto);
   if(it && it.tipoItem==='servico' && n.includes('RELOGIO')) return n.includes('JUIZ DE FORA') ? 'rel_jf' : 'rel_aut';
   return (it && it.tipoItem==='servico') ? 'servico' : 'produto';
@@ -4350,7 +4351,7 @@ function classeItemAgenda(it){
 function idsAgendaPermitidos(itens){
   const com = (itens||[]).filter(it=> it && it._modo!=='editar' && itemOsPreenchido(it) && String(it.produto||'').trim());
   if(!com.length) return null;
-  const classes = new Set(com.map(classeItemAgenda));
+  const classes = new Set(com.map(classeItemAgenda).filter(Boolean));
   const rel = ['rel_jf','rel_aut'].filter(c=>classes.has(c));
   const vale = rel.length ? new Set(rel) : classes;
   return (config.serviceTypes||[]).filter(s=>{ const c = classeTipoAgenda(s.nome); return c===null || vale.has(c); }).map(s=>s.id);
@@ -5738,7 +5739,7 @@ function recalcularValorAjustado(it){
           it.observacaoItem = gravObsTexto(it);
         }
         const tipoDe = x=> x.tipoItem==='servico' ? 'servico' : 'produto';
-        const outros = holder.itens.filter(x=> x!==it && x._modo==='ok');
+        const outros = itemNove(it) ? [] : holder.itens.filter(x=> x!==it && x._modo==='ok' && !itemNove(x));   // R-412: o 9 acompanha serviço ou produto 8
         const conflito = outros.some(x=> tipoDe(x)!==tipoDe(it)) || (tipoDe(it)==='produto' && outros.some(x=> tipoDe(x)==='produto'));
         /* 27/11 (Felipe): produto e serviço (e os relógios) têm prazos diferentes — NÃO podem ficar na mesma via. */
         if(!opts.semAvisoVias && outros.some(x=> classeItemAgenda(x)!==classeItemAgenda(it))){
@@ -6445,7 +6446,7 @@ function renderNovaOrdem(main){
     if(window.PendCorr && !(await PendCorr.podeLancar(gatewayCall, currentUser, alert, 'pedido'))) return;   // R-171/R-172: bloqueada até resolver as pendências
     if(!(await CaixaRegras.podeLancar(loja, gatewayCall, alert, window.__diaTelaPedido))) return;   // R-147
     if(await bloqueadoPorCaixaFechado(loja)) return;
-    { const _cl = new Set(itensOsParaSalvar(tempItensHolder).map(classeItemAgenda));
+    { const _cl = new Set(itensOsParaSalvar(tempItensHolder).map(classeItemAgenda).filter(Boolean));
       if(_cl.size > 1){ showToast('Produto e serviço (ou relógio) não podem ficar na mesma via: prazos diferentes. Separe em vias diferentes.'); return; } }
 
     // ── Highlight visual dos campos faltando ──────────────────────
