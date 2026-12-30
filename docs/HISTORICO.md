@@ -906,3 +906,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - estoque-api: op entradaFabricada; lancamentos-api: via telaUnica rateia por item; insumos-api: peça de vitrine fora da Fábrica.
 - Para publicar: publicar as 3 funções no real e tirar a trava do cartão em index.html (subPdvPermitidos).
 - Teste 329.
+
+### 30/12 — R-415: botão Devolver na conta do cliente (pedidos da Promoção)
+- online-conta devolve token, devolucao e devolverAte; conta.js abre o card do pedido. Publicar: online-conta + tela. Teste 331.

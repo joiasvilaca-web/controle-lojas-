@@ -213,7 +213,14 @@
         raiz.appendChild(h('div', { class:'tit', style:'font-size:19px;padding-top:18px', text:'Meus pedidos da promoção' }));
         r.promo.forEach(function(p){ var cx = h('div', { class:'cx' }, [ h('div', { class:'cx-t', text:'Pedido #' + p.numero }), h('div', { class:'suave', text:p.status }) ]);
           p.itens.forEach(function(i){ cx.appendChild(h('div', { class:'suave', text:i.quantidade + ' × ' + i.nome })); });
-          if(p.rastreio) cx.appendChild(h('div', { class:'aviso', text:'Código de rastreio: ' + p.rastreio })); raiz.appendChild(cx); });
+          if(p.rastreio) cx.appendChild(h('div', { class:'aviso', text:'Código de rastreio: ' + p.rastreio }));
+          // R-415: Devolver (7 dias da entrega) ou acompanhar a devolução, no card do próprio pedido
+          if(p.token){
+            var rot = p.devolverAte ? 'Devolver' : p.devolucao ? 'Acompanhar devolução' : 'Ver pedido';
+            if(p.devolverAte) cx.appendChild(h('div', { class:'suave', text:'Você pode devolver até ' + new Date(p.devolverAte).toLocaleDateString('pt-BR', { timeZone:'America/Sao_Paulo' }) + '.' }));
+            cx.appendChild(h('button', { class:p.devolverAte ? 'bt' : 'bt sec', type:'button', text:rot, onclick:function(){ location.href = '/promo?pedido=' + encodeURIComponent(p.token); } }));
+          }
+          raiz.appendChild(cx); });
       }
       if(r.promoPendente) blocoCodigo(raiz, 'Não encontrou um pedido?', 'Se você comprou na promoção, enviamos um código ao contato daquela compra para confirmar que o pedido é seu.', function(){ return chamar('promoProvar', { sessao:sessao() }); }, function(c){ return chamar('promoProvarConfirmar', { sessao:sessao(), codigo:c }); });
       if(r.servicos.length){

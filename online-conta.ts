@@ -212,6 +212,14 @@ async function contaDaSessao(sessao: any): Promise<any> {
   const { data: conta } = await admin.from("clientes_contas").select("*").eq("id", s.conta_id).maybeSingle(); return conta || null;
 }
 const humano = (s: string) => { const t = String(s || "").replace(/_/g, " ").trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : ""; };
+// R-415: até quando o pedido da Promoção aceita devolução (mesma regra da promo-devolucao: 7 dias da entrega, só Correios). Quem decide de novo é a promo-devolucao.
+function devolverAte(p: any): string | null {
+  const env = p.envio || {}; if (env.tipo !== "correios" || p.devolucao || p.status !== "entregue") return null;
+  const ent: any = [...(env.eventos || [])].sort((a: any, c: any) => String(a.em || "").localeCompare(String(c.em || ""))).find((e: any) => /entregue ao destinat/i.test(e.descricao || ""));
+  const h: any = (p.historico || []).find((x: any) => /^Status: entregue/.test(String(x.acao || "")));
+  const d = new Date((ent && ent.em) || (h && h.em) || p.updated_at); if (isNaN(d.getTime())) return null;
+  const lim = new Date(d.getTime() + 7 * 864e5); return lim.getTime() < Date.now() ? null : lim.toISOString();
+}
 async function opEu(b: any) {
   const conta = await contaDaSessao(b.sessao); if (!conta) return { error: "sessao", sessaoExpirada: true };
   const { data: peds } = await admin.from("site_pedidos").select("token,numero,status,total,frete,itens,envio,pagamento,created_at,loja_id").eq("origem", "online").eq("conta_id", conta.id).order("created_at", { ascending: false }).limit(30);
@@ -239,10 +247,10 @@ async function opEu(b: any) {
   try {
     const provas: any[] = Array.isArray(conta.provas) ? conta.provas : [];
     const okEmail = new Set(provas.filter((p) => p.tipo === "email").map((p) => String(p.v).toLowerCase())), okTel = new Set(provas.filter((p) => p.tipo === "tel").map((p) => so(p.v)));
-    const { data: pp } = await admin.from("site_pedidos").select("numero,status,itens,envio,cliente,created_at").eq("origem", "promo").eq("cliente->>cpf", conta.cpf).order("created_at", { ascending: false }).limit(20);
+    const { data: pp } = await admin.from("site_pedidos").select("token,numero,status,itens,envio,cliente,created_at,updated_at,historico,devolucao").eq("origem", "promo").eq("cliente->>cpf", conta.cpf).order("created_at", { ascending: false }).limit(20);
     for (const p of pp || []) {
       const em = String((p.cliente || {}).email || "").toLowerCase(), tl = celOk((p.cliente || {}).telefone) || so((p.cliente || {}).telefone);
-      if ((em && okEmail.has(em)) || (tl && okTel.has(tl))) promo.push({ numero: p.numero, status: humano(p.status), itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: Math.max(1, num(i.quantidade)) })), rastreio: (p.envio || {}).codigoRastreio || null, criadoEm: p.created_at });
+      if ((em && okEmail.has(em)) || (tl && okTel.has(tl))) promo.push({ numero: p.numero, status: humano(p.status), itens: (p.itens || []).map((i: any) => ({ nome: i.nome, quantidade: Math.max(1, num(i.quantidade)) })), rastreio: (p.envio || {}).codigoRastreio || null, criadoEm: p.created_at, token: p.token, devolucao: (p.devolucao || {}).status || null, devolverAte: devolverAte(p) });
       else promoPendente = true;
     }
   } catch (_e) { /* promoção fora do ar: a conta continua funcionando */ }
