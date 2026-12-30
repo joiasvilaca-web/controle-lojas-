@@ -895,3 +895,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - R-410: a Fábrica recebe sem conferir; confere depois (leitor ou botão CONFERIR PESO); ao liberar sem conferir vale Concordo automático.
 - R-411: código de barras local (jsbarcode.min.js) e folha sem margem também na tela principal. Não foi possível reproduzir na impressora da loja: conferir na próxima via.
 - Teste 327 (novo); 323 ajustado à regra nova.
+
+### 30/12 — R-415: botão Devolver na conta do cliente (pedidos da Promoção)
+- online-conta devolve token, devolucao e devolverAte; conta.js abre o card do pedido. Publicar: online-conta + tela. Teste 331.
