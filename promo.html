@@ -282,7 +282,89 @@ var VC = (function(){
 
   // ---------- passo 1: dados ----------
   function passosHtml(n){ return '<ol class="passos" aria-label="Etapas da compra">' + ['Dados e entrega','Pagamento','Pronto!'].map(function(t, i){ var k = i + 1; return '<li class="' + (k < n ? 'feito' : (k === n ? 'agora' : '')) + '"' + (k === n ? ' aria-current="step"' : '') + '>' + t + '</li>'; }).join('') + '</ol>'; }
+  // R-416: cadastro obrigatório — código no celular (WhatsApp) ou e-mail antes dos dados
+  function chamarConta(corpo){
+    return fetch(window.SUPABASE_URL + '/functions/v1/online-conta', { method:'POST', headers:{ 'Content-Type':'application/json', apikey: window.SUPABASE_ANON_KEY, Authorization:'Bearer '+window.SUPABASE_ANON_KEY }, body: JSON.stringify(corpo) })
+      .then(function(r){ return r.json().catch(function(){ return { error:'Sem conexão.' }; }); })
+      .catch(function(){ return { error:'Sem conexão. Confira a internet e tente de novo.' }; });
+  }
+  function caixaCodigo(box, aoConfirmar){
+    box.innerHTML = '<label for="cadCod">Código de 6 números</label><input id="cadCod" inputmode="numeric" autocomplete="one-time-code" maxlength="6"><button class="bt vinho" type="button" id="cadOk">Confirmar código</button>';
+    $('cadCod').focus();
+    $('cadOk').onclick = function(){ var c = $('cadCod').value.replace(/\D/g,''); if (c.length !== 6) { $('mCad').textContent = 'O código tem 6 números.'; return; } $('cadOk').disabled = true; $('mCad').textContent = ''; aoConfirmar(c, function(){ if ($('cadOk')) $('cadOk').disabled = false; }); };
+  }
+  function passoCadastro(){
+    $('btComprar').classList.add('oculto'); VC.passo('dados');
+    [].forEach.call(document.querySelectorAll('.comofunc,.seguro'), function(x){ x.classList.add('oculto'); });
+    $('checkout').innerHTML = '<form class="card" id="fCad">' + passosHtml(1) + '<h2>Você já tem cadastro na Vilaça?</h2>'
+      + '<div class="dupla"><label class="opc" data-tem="1"><input type="radio" name="tem"> Sim</label><label class="opc" data-tem="0"><input type="radio" name="tem"> Não</label></div>'
+      + '<div id="cadContato" class="oculto"><p class="muted" id="cadTexto"></p><label for="cadCt">Celular (WhatsApp) ou e-mail</label><input id="cadCt" maxlength="120" autocomplete="email"><button class="bt vinho" type="submit" id="cadEnviar">Enviar código</button></div>'
+      + '<div id="cadCodigo"></div><p class="msg" id="mCad" role="alert"></p></form>';
+    [].forEach.call(document.querySelectorAll('.opc[data-tem]'), function(o){ o.onclick = function(){
+      [].forEach.call(document.querySelectorAll('.opc[data-tem]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true;
+      $('cadTexto').textContent = o.getAttribute('data-tem') === '1' ? 'Informe o celular ou o e-mail do seu cadastro. Vamos enviar um código para você conferir e atualizar os dados.' : 'O cadastro é rápido. Informe o celular ou o e-mail para receber o código.';
+      $('cadContato').classList.remove('oculto'); $('cadCt').focus();
+    }; });
+    var token = '';
+    function entrar(codigo, solta, cpf){
+      chamarConta({ op:'compraConfirmar', token:token, codigo:codigo, cpf:cpf }).then(function(r){
+        solta();
+        if (r.recomecar) { passoCadastro(); $('mCad').textContent = r.error; return; }
+        if (r.error) { $('mCad').textContent = r.error; return; }
+        if (r.escolher) {
+          $('cadCodigo').innerHTML = '<label for="cadCpf">Há mais de um cadastro com esse contato. Qual é o seu CPF?</label><input id="cadCpf" inputmode="numeric"><button class="bt vinho" type="button" id="cadCpfOk">Continuar</button>';
+          $('cadCpfOk').onclick = function(){ var v = $('cadCpf').value.replace(/\D/g,''); if (v.length !== 11) { $('mCad').textContent = 'O CPF tem 11 números.'; return; } entrar('', function(){}, v); };
+          return;
+        }
+        st.cad = { token:token, dados:r.dados, contato:$('cadCt').value };
+        passoDados();
+        $('mDados').textContent = r.achou ? 'Confira os seus dados. Se algo mudou, é só alterar.' : 'Não achamos cadastro com esse contato. Preencha os dados para se cadastrar.';
+      });
+    }
+    $('fCad').onsubmit = function(e){ e.preventDefault();
+      var ct = $('cadCt').value.trim(); if (!ct) return;
+      $('cadEnviar').disabled = true; $('mCad').textContent = '';
+      chamarConta({ op:'compraCodigo', contato:ct }).then(function(r){
+        $('cadEnviar').disabled = false;
+        if (r.error) { $('mCad').textContent = r.error; return; }
+        token = r.token; $('mCad').textContent = r.texto; caixaCodigo($('cadCodigo'), function(c, solta){ entrar(c, solta); });
+      });
+    };
+    try { $('checkout').scrollIntoView({ behavior:'smooth', block:'start' }); } catch(e){}
+  }
+  function preencherDados(){
+    var d = st.cad && st.cad.dados, ct = (st.cad && st.cad.contato) || '';
+    if (!d) { d = ct.indexOf('@') > 0 ? { email:ct } : { telefone:ct }; }
+    [['dNome','nome'],['dTel','telefone'],['dCpf','cpf'],['dEmail','email']].forEach(function(p){ if ($(p[0]) && !$(p[0]).value && d[p[1]]) $(p[0]).value = d[p[1]]; });
+  }
+  function preencherEnd(){
+    var d = st.cad && st.cad.dados; if (!d || !d.cep || !$('eCep')) return;
+    [['eCep','cep'],['eRua','logradouro'],['eNum','numero'],['eComp','complemento'],['eBairro','bairro'],['eCid','cidade'],['eUf','uf']].forEach(function(p){ $(p[0]).value = d[p[1]] || ''; });
+    var cep = String(d.cep).replace(/\D/g,''); if (cep.length === 8) calcularFrete(cep);
+  }
+  // salva o cadastro (e confirma o contato novo, se mudou) antes de reservar
+  function salvarCadastro(cliente, depois){
+    var end = cliente.endereco || {};
+    chamarConta({ op:'compraSalvar', token:st.cad.token, dados:{ nome:cliente.nome, cpf:cliente.cpf, telefone:cliente.telefone, email:cliente.email, cep:end.cep, logradouro:end.logradouro, numero:end.numero, complemento:end.complemento, bairro:end.bairro, cidade:end.cidade, uf:end.uf } }).then(function(r){
+      if (r.recomecar) { st.cad = null; passoCadastro(); $('mCad').textContent = r.error; return; }
+      if (r.confirmar) {
+        var box = $('cadNovo'); if (!box) { box = document.createElement('div'); box.id = 'cadNovo'; box.innerHTML = '<p class="msg" id="mCad" role="alert"></p><div id="cadNovoCod"></div>'; $('mDados').parentNode.insertBefore(box, $('mDados')); }
+        chamarConta({ op:'compraCodigo', token:st.cad.token, contato:r.confirmar.v }).then(function(c){
+          $('btReservar').disabled = false;
+          if (c.error) { $('mCad').textContent = c.error; return; }
+          $('mCad').textContent = 'Você trocou o ' + (r.confirmar.tipo === 'email' ? 'e-mail' : 'celular') + '. ' + c.texto;
+          caixaCodigo($('cadNovoCod'), function(cod, solta){
+            chamarConta({ op:'compraConfirmar', token:st.cad.token, codigo:cod }).then(function(x){ solta(); if (x.error) { $('mCad').textContent = x.error; return; } box.remove(); reservar(); });
+          });
+        });
+        return;
+      }
+      if (r.error) { $('btReservar').disabled = false; $('mDados').textContent = r.error; return; }
+      depois();
+    });
+  }
 function passoDados(){
+    if (P.cadastroObrigatorio && !st.cad) { passoCadastro(); return; }
     $('btComprar').classList.add('oculto');
     VC.passo('dados');
     [].forEach.call(document.querySelectorAll('.comofunc,.seguro'), function(x){ x.classList.add('oculto'); });
@@ -300,7 +382,7 @@ function passoDados(){
     (P.retirada||[]).forEach(function(l){ op += '<label class="opc" data-r="retirada:'+esc(l.id)+'"><input type="radio" name="rec"> Retirar na '+esc(l.nome)+'</label>'; });
     $('opcRec').innerHTML = op; st.receber = P.envio ? 'correios' : ((P.retirada||[])[0] ? 'retirada:'+P.retirada[0].id : '');
     [].forEach.call(document.querySelectorAll('.opc[data-r]'), function(o){ o.onclick = function(){ [].forEach.call(document.querySelectorAll('.opc[data-r]'), function(x){ x.classList.toggle('sel', x===o); }); o.querySelector('input').checked = true; st.receber = o.getAttribute('data-r'); boxEndereco(); desenharQtd(); }; });
-    boxEndereco(); desenharQtd();
+    boxEndereco(); desenharQtd(); preencherDados();
     try { $('checkout').scrollIntoView({ behavior:'smooth', block:'start' }); } catch(e){}
     $('fDados').onsubmit = function(e){ e.preventDefault(); reservar(); };
   }
@@ -366,6 +448,7 @@ function passoDados(){
       cepFrete();
     }; });
     [].forEach.call($('boxEnt').querySelectorAll('input'), function(i){ i.required = false; });
+    preencherEnd();
   }
   function reservar(){
     var cliente = { nome:$('dNome').value, telefone:$('dTel').value, cpf:$('dCpf').value, email:$('dEmail').value };
@@ -379,12 +462,16 @@ function passoDados(){
     if (receber.tipo === 'correios' && !st.servico) { $('mDados').textContent = 'Informe o CEP e espere o frete aparecer.'; return; }
     $('btReservar').disabled = true; $('mDados').textContent = '';
     if ($('repAviso')) $('repAviso').remove();
-    chamar('reservar', Object.assign({ cliente:cliente, receber:receber, qtd:st.qtd, indicacao:indic }, st.rep || {})).then(function(r){
-      $('btReservar').disabled = false;
-      if (r && r.repetida) { avisoRepetida(r.repetida); return; }   /* R-379 */
-      if (!r || r.error) { $('mDados').textContent = (r && r.error) || 'Não foi possível continuar.'; return; }
-      st.token = r.token; st.numero = r.numero; passoPagar(r);
-    });
+    function enviar(){
+      chamar('reservar', Object.assign({ cliente:cliente, receber:receber, qtd:st.qtd, indicacao:indic, cadToken:st.cad && st.cad.token }, st.rep || {})).then(function(r){
+        $('btReservar').disabled = false;
+        if (r && r.precisaCadastro) { st.cad = null; passoCadastro(); $('mCad').textContent = r.error; return; }
+        if (r && r.repetida) { avisoRepetida(r.repetida); return; }   /* R-379 */
+        if (!r || r.error) { $('mDados').textContent = (r && r.error) || 'Não foi possível continuar.'; return; }
+        st.token = r.token; st.numero = r.numero; passoPagar(r);
+      });
+    }
+    if (P.cadastroObrigatorio && st.cad) salvarCadastro(cliente, enviar); else enviar();
   }
   /* R-379: compra repetida — mesmo CPF e mesma peça nas últimas 24 h. Pedido em aberto: continua nele. Já pago: só segue se a cliente confirmar. */
   function linkPedido(x){ return x.origem === 'online' ? '/conta?pedido=' + encodeURIComponent(x.numero) : (x.token ? '/promocao?pedido=' + encodeURIComponent(x.token) : ''); }

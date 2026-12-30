@@ -174,6 +174,109 @@ async function enviarWhatsCodigo(tel: string, codigo: string, m: { nome: string;
   if (!r.ok) throw new Error("Meta " + r.status);
 }
 
+// ---------- R-416: cadastro obrigatório na compra da Promoção (código no celular ou e-mail) ----------
+// O código vai para o contato DIGITADO: quem prova o contato só enxerga o cadastro que já tem aquele contato. Chave própria (compra-*) não serve para entrar em /conta.
+const CAD_MIN = 60, WHATS_DIA = 300;
+const fmtCpfC = (c: string) => c.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+async function emitirCompra(c: { tipo: "email" | "tel"; v: string }, ip: string): Promise<{ chave?: string; erro?: string }> {
+  const chave = "compra-" + c.tipo + ":" + c.v; const agora = Date.now(); const muitos = { erro: "Muitos pedidos de código. Aguarde alguns minutos e tente de novo." };
+  const [{ count: porContato }, { count: porIp }] = await Promise.all([
+    admin.from("clientes_codigos").select("id", { count: "exact", head: true }).eq("contato", chave).gte("created_at", new Date(agora - 15 * 60e3).toISOString()),
+    ip ? admin.from("clientes_codigos").select("id", { count: "exact", head: true }).eq("ip", ip).gte("created_at", new Date(agora - 3600e3).toISOString()) : Promise.resolve({ count: 0 }),
+  ]);
+  if ((porContato || 0) >= 3 || (porIp || 0) >= 10) return muitos;
+  const simulado = await simulando(); let modelo: { nome: string; botao: boolean } | null = null;
+  if (c.tipo === "tel" && !simulado) {
+    modelo = await modeloWhats(); if (!modelo) return { erro: "O código pelo WhatsApp está indisponível. Informe o seu e-mail." };
+    const { count } = await admin.from("clientes_codigos").select("id", { count: "exact", head: true }).eq("canal", "whatsapp").gte("created_at", new Date(agora - 86400e3).toISOString());
+    if ((count || 0) >= WHATS_DIA) return { erro: "O código pelo WhatsApp está indisponível agora. Informe o seu e-mail." };
+  }
+  const codigo = codigo6(); const hash = await sha256((await pepper()) + "|" + chave + "|" + codigo);
+  await admin.from("clientes_codigos").update({ usado: true }).eq("contato", chave).eq("usado", false);
+  await admin.from("clientes_codigos").insert({ contato: chave, canal: c.tipo === "tel" ? "whatsapp" : "email", codigo_hash: hash, expira_em: new Date(agora + VALE_CODIGO_MIN * 60e3).toISOString(), ip: ip || null });
+  try {
+    if (simulado) { const { error } = await admin.from("teste_codigos").insert({ contato: chave, codigo }); if (error) throw new Error("teste_codigos indisponível"); }
+    else if (c.tipo === "tel") await enviarWhatsCodigo(c.v, codigo, modelo!);
+    else await enviarEmailCodigo(c.v, codigo);
+  } catch (e) { console.error("código da compra", String((e as any)?.message || e).slice(0, 80)); return { erro: "Não consegui enviar o código. Confira o contato ou tente o outro." }; }
+  return { chave };
+}
+async function cadastrosDoContato(c: { tipo: "email" | "tel"; v: string }): Promise<any[]> {
+  const q = admin.from("clientes_cadastro").select("id,payload,updated_at");
+  if (c.tipo === "email") { const { data } = await q.ilike("payload->>email", escLike(c.v)).limit(20); return data || []; }
+  const { data } = await q.ilike("payload->>telefone", "%" + c.v.slice(-4)).limit(1000);
+  const sem9 = c.v.slice(0, 2) + c.v.slice(3);
+  return (data || []).filter((r: any) => { const d = so(r.payload && r.payload.telefone).replace(/^55(\d{10,11})$/, "$1"); return d === c.v || d === sem9; });
+}
+async function cadastrosProvados(provados: any[]): Promise<any[]> {
+  const mapa = new Map<string, any>();
+  for (const c of provados) for (const r of await cadastrosDoContato(c)) mapa.set(r.id, r);
+  return [...mapa.values()].sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+}
+const dadosDoCadastro = (p: any) => ({ nome: p.nome || "", cpf: so(p.cpf), telefone: so(p.telefone), email: String(p.email || ""), cep: so(p.cep), logradouro: p.endereco || "", numero: p.numero || "", complemento: p.complemento || "", bairro: p.bairro || "", cidade: p.cidade || "", uf: p.estado || "" });
+
+async function opCompraCodigo(b: any, ip: string) {
+  const c = contatoDe(b.contato); if (!c || (c.tipo === "tel" && !celOk(c.v))) return { error: "Informe um e-mail ou um celular com DDD e o 9." };
+  const antigo = b.token ? await lerPend(b.token, "compra", ["codigo", "ok"]) : null;
+  const e = await emitirCompra(c, ip); if (e.erro) return { error: e.erro };
+  const provados = (antigo && antigo.dados.provados) || [];
+  const dados = { chave: e.chave, contato: c, provados, cpf: (antigo && antigo.dados.cpf) || "" };
+  let token = antigo ? String(b.token) : "";
+  if (antigo) await admin.from("clientes_pend").update({ dados }).eq("token_hash", antigo.token_hash);
+  else token = await criarPend("compra", "codigo", dados, ip);
+  return { ok: true, token, texto: "Enviamos um código de 6 números para " + (c.tipo === "tel" ? "o seu WhatsApp" : "o seu e-mail") + ". Ele vale " + VALE_CODIGO_MIN + " minutos." };
+}
+async function opCompraConfirmar(b: any) {
+  const p = await lerPend(b.token, "compra", ["codigo", "ok"]); if (!p) return { error: "Essa etapa venceu. Comece de novo.", recomecar: true };
+  const d = p.dados; let provados: any[] = d.provados || [];
+  if (so(b.codigo)) {
+    const v = await conferirCodigo(d.chave, b.codigo); if (!v.ok) return { error: v.erro };
+    if (!provados.some((x) => x.tipo === d.contato.tipo && x.v === d.contato.v)) provados = [...provados, d.contato];
+    await admin.from("clientes_pend").update({ etapa: "ok", dados: { ...d, provados }, expira_em: new Date(Date.now() + CAD_MIN * 60e3).toISOString() }).eq("token_hash", p.token_hash);
+  } else if (p.etapa !== "ok") return { error: "Digite o código de 6 números." };
+  const achados = await cadastrosProvados(provados); const cpfs = [...new Set(achados.map((r) => so(r.payload.cpf)))];
+  let alvo = achados[0] || null;
+  if (cpfs.length > 1) {
+    const cpf = so(b.cpf); if (!cpf) return { ok: true, escolher: true };
+    alvo = achados.find((r) => so(r.payload.cpf) === cpf) || null;
+  }
+  return { ok: true, achou: !!alvo, dados: alvo ? dadosDoCadastro(alvo.payload) : null };
+}
+async function opCompraSalvar(b: any) {
+  const p = await lerPend(b.token, "compra", ["ok"]); if (!p) return { error: "Essa etapa venceu. Comece de novo.", recomecar: true };
+  const x = b.dados || {}; const cpf = so(x.cpf), tel = celOk(x.telefone), email = txt(x.email, 120).toLowerCase(), nome = txt(x.nome, 120).toUpperCase();
+  if (nome.split(/\s+/).length < 2) return { error: "Informe o nome completo." };
+  if (!cpfOk(cpf)) return { error: "CPF inválido." }; if (!tel) return { error: "Informe um celular com DDD e o 9." }; if (!emailOk(email)) return { error: "Informe um e-mail válido." };
+  const novo: any = { nome, cpf, email, telefone: tel };
+  const cep = so(x.cep);
+  if (cep.length === 8) Object.assign(novo, { cep: cep.replace(/^(\d{5})(\d{3})$/, "$1-$2"), endereco: txt(x.logradouro, 120).toUpperCase(), numero: txt(x.numero, 20), complemento: txt(x.complemento, 60).toUpperCase(), bairro: txt(x.bairro, 80).toUpperCase(), cidade: txt(x.cidade, 80).toUpperCase(), estado: txt(x.uf, 2).toUpperCase() });
+  const provados: any[] = p.dados.provados || []; const achados = await cadastrosProvados(provados);
+  const alvo = achados.find((r) => so(r.payload.cpf) === cpf) || achados.find((r) => !so(r.payload.cpf)) || null;
+  const em = new Date().toISOString();
+  if (alvo) {
+    const a = alvo.payload || {};
+    // celular ou e-mail que JÁ existia e foi trocado só vale depois do código no contato novo
+    for (const [tipo, antes, depois] of [["email", String(a.email || "").toLowerCase(), email], ["tel", so(a.telefone).slice(-8), tel]] as const) {
+      const igual = tipo === "tel" ? antes === depois.slice(-8) : antes === depois;
+      if (antes && !igual && !provados.some((c) => c.tipo === tipo && c.v === depois)) return { confirmar: { tipo, v: depois } };
+    }
+    const mudou = Object.keys(novo).filter((k) => String(a[k] ?? "").toUpperCase() !== String(novo[k]).toUpperCase() && !(k === "cpf" && so(a.cpf) === cpf) && !(k === "telefone" && so(a.telefone) === tel));
+    if (mudou.length) {
+      const antes: any = {}; for (const k of mudou) antes[k] = a[k] ?? "";
+      const historicoCadastro = [...(a.historicoCadastro || []), { em, por: "CLIENTE (compra on line)", campos: mudou, antes }].slice(-20);
+      const { error } = await admin.from("clientes_cadastro").update({ payload: { ...a, ...novo, historicoCadastro }, updated_at: em }).eq("id", alvo.id); if (error) return { error: "Não consegui salvar o cadastro. Tente de novo." };
+    }
+  } else {
+    const { data: ja } = await admin.from("clientes_cadastro").select("id").or(`payload->>cpf.eq."${cpf}",payload->>cpf.eq."${fmtCpfC(cpf)}"`).limit(1);
+    if (!ja || !ja.length) {
+      const id = "cli_" + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+      const { error } = await admin.from("clientes_cadastro").insert({ id, payload: { id, ...novo, criadoEm: Date.now(), lojasImportadas: ["loja_ec"], origem: "PROMOÇÃO ONLINE" } }); if (error) return { error: "Não consegui salvar o cadastro. Tente de novo." };
+    }   // CPF já cadastrado com outro contato: nada é mostrado nem alterado aqui (o pagamento aprovado atualiza, como sempre)
+  }
+  await admin.from("clientes_pend").update({ dados: { ...p.dados, cpf } }).eq("token_hash", p.token_hash);
+  return { ok: true };
+}
+
 // ---------- ops ----------
 async function opConfig(fl: any) { return { ok: true, whatsapp: false, google: fl.google === true, cadastro: fl.cadastro === true }; }
 
@@ -415,6 +518,11 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
     const b = await req.json().catch(() => ({})); const op = String(b.op || "");
+    if (op.startsWith("compra")) {   // R-416: não depende da chave da conta (/conta)
+      const ipC = String(req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+      const r: any = op === "compraCodigo" ? await opCompraCodigo(b, ipC) : op === "compraConfirmar" ? await opCompraConfirmar(b) : op === "compraSalvar" ? await opCompraSalvar(b) : { error: "op desconhecida" };
+      return json(r, r.error && /Muitos pedidos|Muitas tentativas/.test(r.error) ? 429 : 200);
+    }
     const fl = await onlinePayload(); if (fl.ligada !== true) return json({ ligada: false, error: "A conta ainda não está aberta." }, 403);
     const ip = String(req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
     if (op === "config") return json(await opConfig(fl));
