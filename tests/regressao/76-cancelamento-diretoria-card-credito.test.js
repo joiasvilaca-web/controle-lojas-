@@ -1,16 +1,17 @@
 /* 30/11 (Felipe, REGRAS.md R-045, R-046, R-047, R-048):
- * via paga + caixa fechado → só a diretoria edita/cancela (senha de gerente não libera);
+ * via paga + caixa fechado → só a diretoria edita (30/12 R-418: cancelar/devolver liberados);
  * cancelar via/item paga → só no card Cancelamento; o valor pago vira crédito do cliente; card Cancelamento no PDV. */
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const RAIZ = path.join(__dirname, '..', '..');
 function regras(){ const avisos = []; const ctx = vm.createContext({ window:{ alert: m=> avisos.push(m), parent:{ postMessage(){} } }, Date, String, Number, Object, isFinite, JSON }); vm.runInContext(fs.readFileSync(path.join(RAIZ, 'cancelamento-regras.js'), 'utf8'), ctx); return { R: ctx.window.CancRegras, avisos }; }
 module.exports = { casos: [
-  { nome: 'R-045: via paga com caixa fechado — só diretoria', bug: 'vendedora/gerente editavam e cancelavam via de caixa fechado', rodar: async ({ t }) => {
+  { nome: 'R-045: via paga com caixa fechado — só diretoria edita', bug: 'vendedora/gerente editavam e cancelavam via de caixa fechado', rodar: async ({ t }) => {
     const { R, avisos } = regras();
     const fechado = { 'loja_mc:2026-11-25': { por:'CAMILA' } };
     const cx = async (l, d)=> fechado[l+':'+d] || null;
     const paga = { lojaId:'loja_mc', data:'2026-11-25', pagamentos:[{ formaId:'pt_pix', valor:100, data:'2026-11-25' }] };
-    t.ok(await R.bloqueioDiretoria(paga, { nivel:'vendedora' }, 'cancelar', cx, m=> avisos.push(m)), 'vendedora bloqueada');
+    t.ok(await R.bloqueioDiretoria(paga, { nivel:'vendedora' }, 'editar', cx, m=> avisos.push(m)), 'vendedora bloqueada para editar');
+    t.ok(!(await R.bloqueioDiretoria(paga, { nivel:'vendedora' }, 'cancelar', cx)), 'R-418 (30/12): cancelar e devolver liberados');
     t.ok(await R.bloqueioDiretoria(paga, { nivel:'gerente' }, 'editar', cx, m=> avisos.push(m)), 'gerente bloqueada');
     t.ok(!(await R.bloqueioDiretoria(paga, { nivel:'diretoria' }, 'editar', cx)), 'diretoria passa');
     t.ok(/Só a DIRETORIA/.test(avisos[0]) && /25\/11\/2026/.test(avisos[0]), 'mensagem com o dia');
