@@ -37,6 +37,26 @@
   var R = {
     DIAS_ORCAMENTO_ABERTO: DIAS_ORCAMENTO_ABERTO, DIAS_PRONTO_SEM_RETIRADA: DIAS_PRONTO_SEM_RETIRADA, STATUS_ORC_FECHADOS: STATUS_ORC_FECHADOS,
     hoje: hoje, diasDesde: diasDesde, diaUltimaMudancaOrc: diaUltimaMudancaOrc, obsOficina: obsOficina,
+    /* R-418: o que a gerência precisa saber — devolução de item e cancelamento de via paga dos últimos 7 dias. */
+    cancelamentosRecentes: function(vendas, ordens, agora){
+      var lim = (agora || Date.now()) - 7*86400000, out = [];
+      var brl = function(v){ return 'R$ ' + (Math.round((Number(v)||0)*100)/100).toLocaleString('pt-BR', { minimumFractionDigits:2, maximumFractionDigits:2 }); };
+      var ver = function(r, tipo){
+        var v = (r.codigoVia || 'sem via') + ' — ' + (r.cliente || 'Sem cliente');
+        (r.trocas||[]).forEach(function(t){
+          if(!t || t.tipoMov!=='devolucao' || t.desfeita || !(Number(t.criadoEm) >= lim)) return;
+          out.push({ id:t.id, em:Number(t.criadoEm), lojaId:r.lojaId, titulo:v, oque:(t.formaDiferenca==='__credito' ? 'Devolução com crédito' : 'Devolução em dinheiro/estorno') + ': ' + (t.itemAntigoDescricao||'item'), valor:brl(t.itemAntigoValor), por:t.feitoPor||'', saiDinheiro:t.formaDiferenca!=='__credito' });
+        });
+        var d = r.cancelamentoDestino, em = Number(r.canceladoEm)||0;
+        if(d && em >= lim && (r.status==='cancelada' || r.status==='cancelado')){
+          var rot = d.tipo==='credito' ? 'virou crédito' : d.tipo==='devolvido' ? 'dinheiro devolvido' : d.tipo==='duplicidade' ? 'lançada em duplicidade' : d.tipo==='nao_valeu' ? 'a venda não valeu' : 'devolvido';
+          out.push({ id:r.id, em:em, lojaId:r.lojaId, titulo:v, oque:tipo + ' cancelad' + (tipo==='Venda'?'a':'o') + ': ' + rot, valor:brl(d.valor), por:r.canceladoPor||'', saiDinheiro:d.tipo!=='credito' });
+        }
+      };
+      (vendas||[]).forEach(function(r){ if(r) ver(r, 'Venda'); });
+      (ordens||[]).forEach(function(r){ if(r) ver(r, 'Pedido'); });
+      return out.sort(function(a,b){ return b.em - a.em; });
+    },
     /* R-082: pendência com Ciente some para todos, menos a Fábrica */
     pendenciaResolvida: function(ob){ return !!(ob && ob.ciente===true); },   // 07/12 (R-185): SÓ o Ciente encerra (recado ao cliente não destrava mais; antes R-149 aceitava o recado)
     pendenciaVisivel: function(o, user){ if(o.status!=='pendencia') return false; var ob = obsOficina(o); return (user && user.nivel==='oficina') || !R.pendenciaResolvida(ob); },

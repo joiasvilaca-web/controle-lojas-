@@ -3,7 +3,7 @@ const CC = require('../../caixa-calc.js');
 const { cfg, servidor, TELAS, janela, acao, confirmar } = require('../lib/cancelar-via.js');
 const mov = (T, via) => CC.movimentos({ vendas: T.pre === 'cv' ? [via] : [], ordens: T.pre === 'co' ? [via] : [], gastos: [], formas: cfg.formasPagamento, lojas: [] }, '2000-01-01', '2999-01-01', '');
 module.exports = { casos: [
-  { nome: 'Cartão não passou: obriga escolher, pede senha, sem crédito e fora do caixa', bug: 'JN807V: cartão não passou e virou crédito de 849,60', rodar: async ({ t, abrir }) => {
+  { nome: 'Cartão não passou: obriga escolher e conferir, sem senha (R-418), sem crédito e fora do caixa', bug: 'JN807V: cartão não passou e virou crédito de 849,60', rodar: async ({ t, abrir }) => {
     for (const T of TELAS) for (const w of [1300, 360]) {
       const p = await abrir(T.arq, { w, h: 800, servidor }), pg = [['cart', 60], ['deb', 40]];
       await janela(p, T, pg);
@@ -13,10 +13,10 @@ module.exports = { casos: [
       await p.selectOption('#' + T.pre + '_porque', 'cartao_nao_passou'); f = await confirmar(p, T, false);
       t.ok(f.via.status !== T.status && !f.r.senha.length && /marque "Conferi"/.test(f.r.avisos.join()), 'não cancela sem conferir');
       if (process.env.FOTO) { await p.locator('#' + T.pre + '_ok').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); await p.screenshot({ path: process.env.FOTO + 'nv_' + T.pre + w + '.png' }); }
-      await p.evaluate(() => { window.__negar = true; }); f = await confirmar(p, T); t.ok(f.via.status !== T.status && !f.r.salvou, 'sem senha não cancela');
+      // 30/12 R-418: a vendedora cancela direto, sem senha; fica registrado quem lançou
       await janela(p, T, pg); await acao(p, T, 'nao_valeu'); await p.selectOption('#' + T.pre + '_porque', 'cartao_nao_passou'); f = await confirmar(p, T);
-      t.igual(f.via.status, T.status); t.igual(f.r.credito, 0, 'sem crédito'); t.igual(f.r.senha.join(), 'cancelar_nao_valeu'); t.igual(f.r.salvou, 1);
-      t.igual(f.via.caixaSaidaCancelamento, 0); t.igual(f.via.cancelamentoDestino.autorizadoPor, 'GERENTE');
+      t.igual(f.via.status, T.status); t.igual(f.r.credito, 0, 'sem crédito'); t.igual(f.r.senha.join(), '', 'sem senha'); t.igual(f.r.salvou, 1);
+      t.igual(f.via.caixaSaidaCancelamento, 0); t.ok(f.via.cancelamentoDestino.lancadoPor, 'registra quem lançou');
       const m = mov(T, f.via); t.igual(m.entradas.length + m.saidas.length, 0, 'como se não existisse');
       t.igual(p.errosJs.length, 0, p.errosJs.join()); await p.context().close();
     }

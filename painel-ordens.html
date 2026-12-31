@@ -2033,7 +2033,6 @@ async function aplicarCancelamentoOrdem(order, motivo, plano){
   let dest = null;
   if(recebido > 0.004){   // 28/12 (R-402): o que aconteceu + conferência vêm da janela de cancelar; crédito nunca é automático
     if(!plano){ showToast('Via já paga: cancele pelo cartão CANCELAMENTO, no PDV, para dizer para onde vai o dinheiro.'); return false; }
-    const senha = CancRegras.pedidoDeSenha(plano, 'o pedido '+(viaTxt(order)||''));
     if(plano.acao === 'credito'){
       const cliDest = await localizarClienteDaOrdem(order);
       if(!cliDest){ showToast('Para virar crédito o cliente precisa estar no cadastro. Cadastre ou vincule o cliente e tente de novo.'); return false; }
@@ -2044,7 +2043,7 @@ async function aplicarCancelamentoOrdem(order, motivo, plano){
         if(_lib.autorizadoPor){ dest.por = _lib.autorizadoPor; dest.outraVia = true; }
       }
     }else dest = { tipo: plano.tipo, plano };
-    if(!dest.por){ const a = await senhaGerenciaSempre(senha.acao, senha.resumo, order.id, order.lojaId); if(!a) return false; dest.por = a.nome || ''; }
+    if(!dest.por) dest.lancadoPor = currentUser.nome;   // 30/12 R-418: a vendedora faz direto; a gerência é avisada em Avisos
   }
   closeModal();   // 27/11: a janela fecha assim que o cancelamento é confirmado (antes ficava parada até tudo terminar)
   await reverterFiadoECreditoOrdem(order);
@@ -2057,7 +2056,7 @@ async function aplicarCancelamentoOrdem(order, motivo, plano){
   order.caixaSaidaCancelamento = recebido;
   addHistorico(order, 'Pedido cancelado' + (motivo?(': '+motivo):''));
   if(dest){
-    if(dest.plano) addHistorico(order, CancRegras.gravarDestino(order, dest.plano, dest.por));   // R-402
+    if(dest.plano) addHistorico(order, CancRegras.gravarDestino(order, dest.plano, dest.por, dest.lancadoPor));   // R-402
     else {
       order.cancelamentoDestino = { tipo: dest.tipo, valor: recebido };
       const cli = await localizarClienteDaOrdem(order);
@@ -5068,8 +5067,8 @@ async function abrirDevolverItemOrdem(order){
     <p>${escapeHtml(order.cliente||'Cliente não identificado')} · Via ${escapeHtml(viaTxt(order)||'—')} · <b>${fmtMoeda(order.valorTotal)}</b></p>
     <div class="campo"><label for="do_item">Item devolvido</label>
       <select id="do_item" style="width:100%">${disponiveis.map(x=>`<option value="${x.idx}">${escapeHtml(String(x.it.quantidade))}× ${escapeHtml(x.it.produto||'Item')}${x.it.metal?' ('+escapeHtml(x.it.metal)+')':''} — ${fmtMoeda(Number(x.it.quantidade)*Number(x.it.valorUnitario||0))}</option>`).join('')}</select></div>
-    <div class="campo"><label for="do_forma">Devolver o valor como</label>
-      ${semCredito ? `<select id="do_forma" style="width:100%"><option value="" selected>Escolha…</option>${opcDev.lista.map(o=>`<option value="__dev:${escapeHtml(o.formaId)}">${escapeHtml(o.rotulo)}</option>`).join('')}</select>` : soCredito ? `<select id="do_forma" style="width:100%" disabled><option value="__credito" selected>CRÉDITO DO CLIENTE (o valor pago vira crédito)</option></select>` : `<select id="do_forma" style="width:100%"><option value="" selected>Escolha…</option><option value="__credito">CRÉDITO DO CLIENTE (fica para a próxima compra)</option>${formas.map(f=>`<option value="${escapeHtml(f.id)}">${escapeHtml(String(f.nome||f.label||f.id).toUpperCase())}</option>`).join('')}</select>`}</div>
+    <div class="campo"><label for="do_forma">${semCredito ? 'O que aconteceu?' : 'Devolver o valor como'}</label>
+      ${semCredito ? `<select id="do_forma" style="width:100%"><option value="" selected>Escolha…</option><option value="__credito">VAI TROCAR (vira crédito)</option>${opcDev.lista.map(o=>`<option value="__dev:${escapeHtml(o.formaId)}">DESISTIU — ${escapeHtml(o.rotulo)}</option>`).join('')}</select>` : soCredito ? `<select id="do_forma" style="width:100%" disabled><option value="__credito" selected>CRÉDITO DO CLIENTE (o valor pago vira crédito)</option></select>` : `<select id="do_forma" style="width:100%"><option value="" selected>Escolha…</option><option value="__credito">CRÉDITO DO CLIENTE (fica para a próxima compra)</option>${formas.map(f=>`<option value="${escapeHtml(f.id)}">${escapeHtml(String(f.nome||f.label||f.id).toUpperCase())}</option>`).join('')}</select>`}</div>
     <div class="campo"><label for="do_qtd">Quantas peças desta linha voltam</label><input type="number" id="do_qtd" min="1" step="1" value="1" style="width:100%"></div>
     <div class="campo" id="do_estBox" style="display:none;"><label for="do_estValor">Valor estornado na operadora (R$)</label><input type="number" id="do_estValor" min="0.01" step="0.01" style="width:100%"><div style="font-size:12px;opacity:.75;">Já vem com o acréscimo do cartão, proporcional ao item. Confira com o que a operadora vai estornar.</div></div>
     <div class="campo"><label for="do_motivo">Motivo</label><input id="do_motivo" style="width:100%" placeholder="Ex.: cliente desistiu, defeito"></div>
@@ -5095,7 +5094,7 @@ async function abrirDevolverItemOrdem(order){
     if(Number(elQtd.value) > (Number(it.quantidade)||1)) elQtd.value = String(Number(it.quantidade)||1);
     const est = ehEstorno(); elEstBox.style.display = est ? '' : 'none';
     if(est && !elEstValor.dataset.mexeu) elEstValor.value = valorEstornoPadrao().toFixed(2);
-    elHint.innerHTML = `${ico('info')}<span>Valor a devolver: ${fmtMoeda(est ? (Number(elEstValor.value)||valorEstornoPadrao()) : valorDoItem())}</span>`;
+    elHint.innerHTML = `${ico('info')}<span>${elForma.value==='__credito' ? 'Crédito para o cliente' : 'Valor a devolver'}: ${fmtMoeda(est ? (Number(elEstValor.value)||valorEstornoPadrao()) : valorDoItem())}</span>`;
   };
   elItem.addEventListener('input', ()=>{ elQtd.value = '1'; delete elEstValor.dataset.mexeu; atualizarHint(); });
   elQtd.addEventListener('input', ()=>{ delete elEstValor.dataset.mexeu; atualizarHint(); });
@@ -5110,15 +5109,13 @@ async function abrirDevolverItemOrdem(order){
       const qtd = qtdDev(); let valor = valorDoItem(); let forma = elForma.value; const motivo = String(document.getElementById('do_motivo').value||'').trim();
       if(!(valor>0)){ showToast('Este item não tem valor — não há o que devolver.'); return; }
       if(!forma){ showToast('Escolha como devolver o valor: crédito do cliente ou a forma em que o dinheiro sai.'); return; }   // 30/11: sem forma pré-escolhida
-      let semCred = null;   // R-392: estorno na operadora / dinheiro do caixa — nunca vira crédito; sempre com senha da gerência
+      let semCred = null;   // R-392/R-418: "desistiu" devolve o valor (sem crédito); "vai trocar" gera crédito
       if(forma.indexOf('__dev:')===0){
         const op = opSel(); if(!op){ showToast('Escolha como devolver o valor.'); return; }
         const ehCart = ehEstorno();
         if(ehCart){ valor = Math.round((Number(elEstValor.value)||0)*100)/100; if(!(valor>0)){ showToast('Informe o valor estornado na operadora.'); return; } }
         if(valor > Math.round(op.pago*100)/100 + 0.005){ showToast('A devolução não pode passar do que foi pago em '+op.nome+' ('+fmtMoeda(op.pago)+').'); return; }
-        const _aE = await senhaGerenciaSempre('devolucao_sem_credito', (ehCart?'ESTORNO NO '+op.nome+' (operadora)':'DEVOLUÇÃO EM '+op.nome+' (sem crédito)')+' de '+fmtMoeda(valor)+' — '+qtd+'× '+(item.produto||'item')+' da via '+(viaTxt(order)||''), order.id, order.lojaId);
-        if(!_aE) return;
-        semCred = { tipo: ehCart ? 'cartao' : 'dinheiro', por: _aE.nome || '' };
+        semCred = { tipo: ehCart ? 'cartao' : 'dinheiro', por: (currentUser&&currentUser.nome)||'' };   // 30/12 R-418: sem senha; a gerência é avisada em Avisos
         forma = op.formaId;
       }
       let cliente = null;
@@ -5166,11 +5163,11 @@ async function abrirDevolverItemOrdem(order){
         data: hojeStr(), feitoPor: (currentUser&&currentUser.nome)||'', criadoEm: Date.now(),
         fiscal: fiscalDevolucaoDeOrdem(order),
       };
-      if(semCred){ reg.estornoOperadora = semCred.tipo==='cartao'; reg.semCredito = true; reg.autorizadoPor = semCred.por; }
+      if(semCred){ reg.estornoOperadora = semCred.tipo==='cartao'; reg.semCredito = true; reg.lancadoPor = semCred.por; }
       alvoDev.devolvido = true; alvoDev.trocado = true; alvoDev.trocaId = reg.id;
       if(!order.trocas) order.trocas = [];
       order.trocas.push(reg);
-      addHistorico(order, 'Devolução registrada: ' + reg.itemAntigoDescricao + (semCred ? (semCred.tipo==='cartao' ? ' — ESTORNO NO CARTÃO feito na operadora ('+fmtMoeda(valor)+')' : ' — devolvido em DINHEIRO pelo caixa ('+fmtMoeda(valor)+')') + ', sem crédito, autorizado por '+semCred.por : ''));
+      addHistorico(order, 'Devolução registrada: ' + reg.itemAntigoDescricao + (semCred ? (semCred.tipo==='cartao' ? ' — ESTORNO NO CARTÃO feito na operadora ('+fmtMoeda(valor)+')' : ' — devolvido em DINHEIRO pelo caixa ('+fmtMoeda(valor)+')') + ', sem crédito, lançado por '+semCred.por : ''));
       // Reserva: o item devolvido saiu de itensCatalogoDaOrdem, então re-sincronizar libera a parte dele.
       if(!order.estoqueBaixadoEm){ try{ await sincronizarReservasOrdem(order); }catch(e){ console.error('reserva após devolução', e); } }
       const rr = await gatewayCall({ op:'upsert', table:'ordens_servico', params:{ row:{ id:order.id, payload:order, updated_at:new Date().toISOString() } } });

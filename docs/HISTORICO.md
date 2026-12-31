@@ -915,3 +915,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ### 30/12 — R-417: proteção contra contestação no cartão (teste)
 - `antifraude.ts` (usado por promo-api e online-checkout): nome do cartão, endereço, prova, sinais de risco e trava. Monitor em `conferirAdquirente`; ops `admRiscoLiberar`, `ped_risco_liberar`, `ped_dossie`; dossiê e liberação em reforma-admin. Publicar: antifraude.ts (vai junto pelo endereço do stub), promo-api, online-checkout, online-api e telas. Teste 333.
+
+### 30/12 — R-418: devolução/cancelamento sem senha, com aviso à gerência (teste)
+- Item de via paga: opção "Vai trocar" (crédito) além de devolver. Senhas `devolucao_sem_credito` e `cancelar_*` retiradas; `lancadoPor` no registro. Aviso em avisos.html (`AvisosCore.regras.cancelamentosRecentes`). Caso JN788V corrigido no banco (bkp_20261230_jn788v_*).
