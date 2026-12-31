@@ -15,7 +15,7 @@ module.exports = { casos: [
       if (process.env.FOTO) { await p.locator('#' + T.pre + '_ok').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); await p.screenshot({ path: process.env.FOTO + 'dv_' + T.pre + w + '.png' }); }
       const fora = await p.evaluate(() => { const b = document.getElementById('modalBox').getBoundingClientRect(); return [...document.querySelectorAll('#modalBox .field, #modalBox .field *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > b.right + 1 || r.left < b.left - 1); }).map(e => e.tagName + '#' + e.id).join(); }); t.igual(fora, '', 'cabe na janela em ' + w);
       f = await confirmar(p, T);
-      t.igual(f.r.credito, 0); t.igual(f.r.senha.join(), 'cancelar_devolver'); t.igual(f.r.ouro, 0, 'ouro ficou na loja: não sai do estoque');
+      t.igual(f.r.credito, 0); t.igual(f.r.senha.join(), '', 'R-418: sem senha'); t.ok(f.via.cancelamentoDestino.lancadoPor, 'registra quem lançou'); t.igual(f.r.ouro, 0, 'ouro ficou na loja: não sai do estoque');
       const m = mov(T, f.via); t.igual(m.saidas.map(s => s.forma + s.valor).sort().join(), 'CARTÃO40,DINHEIRO40,PIX20'); t.igual(m.totSaidas, 100);
       t.igual(f.via.cancelamentoDestino.estornoCartao.valor, 40);
       await janela(p, T, MISTA); await acao(p, T, 'devolver'); await p.selectOption(ouro, 'ouro'); f = await confirmar(p, T);
@@ -23,12 +23,11 @@ module.exports = { casos: [
       t.igual(p.errosJs.length, 0, p.errosJs.join()); await p.context().close();
     }
   } },
-  { nome: 'Trocar: vira crédito só com senha; não valeu com Pix no meio não oferece motivo de cartão', bug: 'crédito saía sem senha', rodar: async ({ t, abrir }) => {
+  { nome: 'Trocar: vira crédito direto (R-418); não valeu com Pix no meio não oferece motivo de cartão', bug: 'vendedora não conseguia gerar o crédito da troca', rodar: async ({ t, abrir }) => {
     for (const T of TELAS) {
       const p = await abrir(T.arq, { servidor });
-      await janela(p, T, MISTA, { negar: true }); await acao(p, T, 'credito'); let f = await confirmar(p, T); t.ok(!f.r.credito && f.via.status !== T.status, 'sem senha, sem crédito');
-      await janela(p, T, MISTA); await acao(p, T, 'credito'); f = await confirmar(p, T);
-      t.igual(f.r.credito, 100); t.igual(f.r.senha.join(), 'cancelar_credito'); t.igual(f.via.cancelamentoDestino.tipo, 'credito'); t.igual(f.via.caixaSaidaCancelamento, 0);
+      await janela(p, T, MISTA, { negar: true }); await acao(p, T, 'credito'); let f = await confirmar(p, T);
+      t.igual(f.r.credito, 100); t.igual(f.r.senha.join(), '', 'R-418: sem senha'); t.igual(f.via.cancelamentoDestino.tipo, 'credito'); t.igual(f.via.caixaSaidaCancelamento, 0);
       await janela(p, T, MISTA); await acao(p, T, 'nao_valeu');
       t.igual((await p.locator('#' + T.pre + '_porque option').evaluateAll(l => l.map(o => o.value).join())), ',duplicada,erro');
       await p.selectOption('#' + T.pre + '_porque', 'erro'); await p.check('#' + T.pre + '_ok'); await acao(p, T, 'devolver'); await p.selectOption('#' + T.pre + '_ouro', 'pix');

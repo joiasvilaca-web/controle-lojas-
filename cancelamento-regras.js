@@ -202,15 +202,16 @@
     return { acao: 'cancelar_devolver', resumo: 'Cancelar ' + via + ' e DEVOLVER ao cliente: ' + pl.partes.map(function(p){ return p.nome + ' ' + moeda(p.valor) + ' (' + p.texto + ')'; }).join('; ') };
   }
   /** Grava o destino (menos crédito) na via já cancelada. Devolve o texto do histórico. */
-  function gravarDestino(reg, pl, por){
+  function gravarDestino(reg, pl, por, lancadoPor){
     var d = { tipo: pl.tipo, valor: pl.valor, autorizadoPor: por || '', partes: pl.partes.map(function(p){ return { formaId: p.formaId, nome: p.nome, valor: p.valor, como: p.como }; }) };
     if(pl.porque) d.porque = pl.porque;
+    if(!por && lancadoPor) d.lancadoPor = lancadoPor;   // R-418
     if(pl.semMovimento) d.semMovimento = true;   // CaixaCalc.anulada: não entra nem sai do caixa
     if(pl.cartao > 0) d.estornoCartao = { valor: pl.cartao, pendente: true };
     reg.cancelamentoDestino = d; reg.caixaSaidaCancelamento = pl.saida;
     var txt = pl.acao === 'nao_valeu' ? (pl.tipo === 'duplicidade' ? 'Lançamento em duplicidade' : 'A venda não valeu (' + PORQUES[pl.porque] + ')') + ': ' + moeda(pl.valor) + ' sem crédito' + (pl.semMovimento ? ' e fora do caixa' : ' e saída no caixa de hoje')
       : 'Devolvido ao cliente, sem crédito: ' + pl.partes.map(function(p){ return p.nome + ' ' + moeda(p.valor) + ' (' + p.texto + ')'; }).join('; ');
-    return txt + ' (autorizado por ' + (por || 'gerência') + ')';
+    return txt + (por ? ' (autorizado por ' + por + ')' : lancadoPor ? ' (lançado por ' + lancadoPor + ')' : ' (autorizado por gerência)');
   }
   /** Estorno no cartão ainda não conferido na operadora. */
   function estornoPendente(r){ var e = r && r.cancelamentoDestino && r.cancelamentoDestino.estornoCartao; return !!(e && e.pendente); }

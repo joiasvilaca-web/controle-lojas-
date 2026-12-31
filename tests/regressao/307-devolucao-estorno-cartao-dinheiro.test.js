@@ -34,12 +34,13 @@ module.exports = { casos: [
     const inteira = { quantidade: 2, valorUnitario: 10 };
     t.ok(w.CancRegras.dividirItem(inteira, 2, 'x') === inteira, 'devolver tudo não divide');
   } },
-  { nome: 'Venda e Pedido: opções sem crédito, quantidade, senha da gerência e marca na devolução', rodar: async ({ t }) => {
+  { nome: 'Venda e Pedido: opções sem crédito, quantidade, quem lançou e marca na devolução', rodar: async ({ t }) => {
     for (const [arq, forma, qtd] of [['vendas.html', 'dv_forma', 'dv_qtd'], ['painel-ordens.html', 'do_forma', 'do_qtd']]) {
       const s = ler(arq);
       t.ok(/__dev:/.test(s) && /opcDev\.lista\.map/.test(s), arq + ': uma opção de devolução para cada forma de pagamento da via');
       t.ok(new RegExp('id="' + qtd + '"').test(s), arq + ': campo da quantidade');
-      t.ok(/senhaGerenciaSempre\('devolucao_sem_credito'/.test(s), arq + ': sempre com senha da gerência');
+      t.ok(!/senhaGerenciaSempre\('devolucao_sem_credito'/.test(s) && /reg\.lancadoPor = semCred\.por/.test(s), arq + ': R-418 (30/12) sem senha, registra quem lançou');
+      t.ok(/<option value="__credito">VAI TROCAR/.test(s), arq + ': pode gerar crédito para troca');
       t.ok(/dividirItem\(item, qtd/.test(s) && /estornoOperadora/.test(s) && /semCredito = true/.test(s), arq + ': divide a linha e marca estorno/sem crédito');
       const i = s.indexOf("forma.indexOf('__dev:')===0");
       const j = s.indexOf("forma === '__credito'", i) > 0 ? s.indexOf("forma === '__credito'", i) : s.indexOf("forma==='__credito'", i);

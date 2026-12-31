@@ -259,6 +259,9 @@ function diasDesde(iso){ if(!iso) return null; const a=new Date(iso.slice(0,10)+
 function fmtDate(s){ if(!s) return '—'; const p=String(s).slice(0,10).split('-'); return p.length===3 ? `${p[2]}/${p[1]}/${p[0]}` : s; }
 function plural(n, s, p){ return n+' '+(n===1?s:p); }
 function nomeExibicaoFuncionario(f){ const ap=(f&&f.apelido||'').trim(); return ap || (f&&f.nome) || ''; }
+/* R-418: o que já teve Ciente neste aparelho (por usuário). */
+function chaveCienteCanc(){ return 'vilaca_ciente_canc_' + ((currentUser && (currentUser.funcionarioId || currentUser.nome)) || ''); }
+function cienteCanc(){ try{ const l = JSON.parse(localStorage.getItem(chaveCienteCanc())||'[]'); return Array.isArray(l) ? l : []; }catch(e){ return []; } }
 function ehGestao(){ return currentUser && (currentUser.nivel==='diretoria' || currentUser.nivel==='gerente'); }
 /** Nomes pelos quais o usuário logado pode aparecer como "vendedora" nos registros. */
 function meusNomes(){
@@ -341,6 +344,20 @@ async function calcularAvisos(){
       abrir:{ alvo:'os', registroId:o.id },
     }))});
     if(grupos.length) modulos.push({ nome:'CAIXA', icone:'dinheiro', abas:[{ nome:'Pedido', icone:'recibo', alvo:'os', grupos }] });
+  }
+
+  // ---------- R-418: cancelamentos e devoluções (só gerência/diretoria) ----------
+  if(souGestao){
+    const vendasAv = await lerTabela('vendas_pdv') || [];
+    const vistos = cienteCanc();
+    const lojaNome = id=>{ const l=(config.lojas||[]).find(x=>x.id===id); return l ? (l.abreviacao||l.nome) : (id||''); };
+    const lista = AvisosCore.regras.cancelamentosRecentes(vendasAv, ordens || [], Date.now()).filter(x=> vistos.indexOf(x.id) < 0);
+    if(lista.length) modulos.push({ nome:'CAIXA', icone:'dinheiro', abas:[{ nome:'Cancelamentos', icone:'devolver', alvo:'cancelamento', grupos:[{ titulo:'Canceladas e devolvidas (últimos 7 dias)', tipo:'wait', itens: lista.map(x=>({
+      titulo: x.titulo,
+      sub: `${lojaNome(x.lojaId)} · ${x.oque} · ${x.valor} · ${x.por || '—'} · ${new Date(x.em).toLocaleDateString('pt-BR')}`,
+      tag: x.saiDinheiro ? 'saiu dinheiro' : 'crédito', tagTipo: x.saiDinheiro ? 'danger' : 'wait',
+      cienteLocal: x.id,
+    })) }] }] });
   }
 
   // ---------- CAIXA › Orçamento ----------
@@ -503,7 +520,7 @@ function htmlItem(it, aba, escondido){
   const tipo = it.tagTipo || 'wait';
   const icoTag = tipo==='danger' ? ico('alerta') : (tipo==='wait' ? ico('relogio') : '');
   return `<div class="item"${escondido?' hidden':''} data-abrir='${escapeHtml(JSON.stringify(it.abrir||{alvo:aba.alvo}))}'>
-      <div class="txt"><b>${escapeHtml(it.titulo)}</b><span class="sub">${escapeHtml(it.sub||'')}</span>${it.falha?`<span class="sub falha">${ico('alerta')} ${escapeHtml(it.falha)}</span>`:''}${it.extraFn?it.extraFn():''}${it.ciente?`<button type="button" class="btn btn-sm item-ciente" data-agciente="${escapeHtml(it.ciente.agenda)}">${ico('check',{tam:14})} Ciente</button>`:''}</div>
+      <div class="txt"><b>${escapeHtml(it.titulo)}</b><span class="sub">${escapeHtml(it.sub||'')}</span>${it.falha?`<span class="sub falha">${ico('alerta')} ${escapeHtml(it.falha)}</span>`:''}${it.extraFn?it.extraFn():''}${it.ciente?`<button type="button" class="btn btn-sm item-ciente" data-agciente="${escapeHtml(it.ciente.agenda)}">${ico('check',{tam:14})} Ciente</button>`:''}${it.cienteLocal?`<button type="button" class="btn btn-sm item-ciente" data-cienteloc="${escapeHtml(it.cienteLocal)}">${ico('check',{tam:14})} Ciente</button>`:''}</div>
       ${it.tag ? `<span class="tag tag-${tipo}">${icoTag}${escapeHtml(cap(it.tag))}</span>` : '<span></span>'}
       <button class="btn btn-sm item-ver" type="button" aria-label="Abrir ${escapeHtml(it.titulo)}"><span class="ver-txt">${it.verVia?'Ver via':'Ver'}</span>${ico('direita')}</button>
     </div>`;
@@ -585,6 +602,11 @@ function render(modulos){
     const r = await agendaCall({ op:'agendaCiente', id:b.dataset.agciente });
     if(!r || !r.ok){ b.disabled = false; showToast((r && r.error) || 'Não foi possível dar o ciente. Tente de novo.'); return; }
     showToast('Ciente registrado.'); carregar();
+  }));
+  cont.querySelectorAll('[data-cienteloc]').forEach(b=> b.addEventListener('click', e=>{
+    e.stopPropagation(); b.disabled = true;
+    try{ localStorage.setItem(chaveCienteCanc(), JSON.stringify(cienteCanc().concat(b.dataset.cienteloc).slice(-300))); }catch(err){}
+    carregar();
   }));
   cont.querySelectorAll('[data-mais]').forEach(b=> b.addEventListener('click', ()=>{
     const grupo = b.closest('.grupo');
