@@ -417,7 +417,14 @@ async function vendasGet(){
 }
 async function vendaAtualizar(venda){
   try{
-    const r = await gatewayCall({ op:'upsert', table:'vendas_pdv', params:{ row:{ id: venda.id, payload: venda } } });
+    // R-424: relê a venda e grava SÓ o campo da conciliação (a cópia da tela pode estar horas atrasada: cancelamento, devolução, nota)
+    const at = await gatewayCall({ op:'selectOne', table:'vendas_pdv', params:{ column:'id', value: venda.id } });
+    if(!at || at.error) throw new Error((at && at.error) || 'falha ao reler');
+    const atual = at.data && at.data.payload;
+    if(!atual) return true;   // venda excluída: não recria
+    if(JSON.stringify(atual.conciliacao || null) === JSON.stringify(venda.conciliacao || null)) return true;
+    atual.conciliacao = venda.conciliacao;
+    const r = await gatewayCall({ op:'upsert', table:'vendas_pdv', params:{ row:{ id: venda.id, payload: atual } } });
     if(!r || r.error) throw new Error((r && r.error) || 'falha ao salvar');
     return true;
   }catch(e){ console.error('erro ao atualizar venda', e); return false; }
@@ -817,8 +824,9 @@ function rodarConciliacao(){
     const w = document.getElementById('cResultado');
     if(w) w.innerHTML = `<div class="card">${estadoHtml('cartao', 'Nenhuma venda no cartão nesse período', 'Só entram vendas pagas com uma forma que tenha taxa ou prazo em <b>Taxas e prazos</b>. Confira o período e as taxas.')}</div>`;
   }
-  Promise.all(vendasNoPeriodo.map(v=> vendaAtualizar(v))).then(()=>{
-    showToast('Conciliação concluída e salva.');
+  Promise.all(vendasNoPeriodo.map(v=> vendaAtualizar(v))).then(rs=>{
+    const falhas = rs.filter(x=> !x).length;
+    showToast(falhas ? 'Conciliação feita, mas '+falhas+' venda(s) não foram salvas. Rode de novo.' : 'Conciliação concluída e salva.');
   });
 }
 

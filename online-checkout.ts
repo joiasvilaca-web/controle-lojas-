@@ -441,8 +441,14 @@ async function opReservar(b: any, daFila = false, orc: any = null) {   // R-378:
   // R-270: a compra cria/atualiza a conta da cliente (CPF) e liga os pedidos a ela — nunca atrapalha o pedido se a tabela ainda não existir
   try {
     const contaId = "ct_" + cli.cpf; const agoraIso = new Date().toISOString();
-    await admin.from("clientes_contas").upsert({ id: contaId, cpf: cli.cpf, nome: cli.nome, telefone: cli.telefone, email: cli.email }, { onConflict: "id" });
-    await admin.from("site_pedidos").update({ conta_id: contaId, updated_at: agoraIso }).in("id", (data.pedidos || []).map((x: any) => x.id));
+    // R-424: a compra CRIA a conta se não existir, mas nunca troca o e-mail/telefone de conta que já existe (CPF sozinho não é prova);
+    // o pedido só entra na conta quando o e-mail da compra é o da conta (ou um e-mail já provado nela)
+    const { data: ja } = await admin.from("clientes_contas").select("id,email,provas").eq("id", contaId).maybeSingle();
+    const emailCompra = String(cli.email || "").trim().toLowerCase();
+    let liga = false;
+    if (!ja) { const { error: eIns } = await admin.from("clientes_contas").insert({ id: contaId, cpf: cli.cpf, nome: cli.nome, telefone: cli.telefone, email: cli.email }); liga = !eIns; }
+    else { const provados = (Array.isArray((ja as any).provas) ? (ja as any).provas : []).filter((p: any) => p && p.tipo === "email").map((p: any) => String(p.v || "").toLowerCase()); liga = !!emailCompra && (String((ja as any).email || "").trim().toLowerCase() === emailCompra || provados.includes(emailCompra)); }
+    if (liga) await admin.from("site_pedidos").update({ conta_id: contaId, updated_at: agoraIso }).in("id", (data.pedidos || []).map((x: any) => x.id));
   } catch (e) { console.error("conta da cliente", String((e as any)?.message || e).slice(0, 80)); }
   try { const ind = await indicacaoValida(b.indicacao, cfg); if (ind) await admin.from("site_pedidos").update({ origem_link: ind }).in("id", (data.pedidos || []).map((x: any) => x.id)); } catch (e) { console.error("indicação", String((e as any)?.message || e).slice(0, 80)); }   // R-274
   const out = (data.pedidos || []).map((x: any, i: number) => { const pd = pedidos[i]; return { token: x.token, numero: x.numero, lojaId: x.loja_id, lojaNome: lojaNome(cfg, x.loja_id), total: pd.total, totalCartao: totalCartaoPed({ itens: pd.itens, frete: pd.frete }), frete: pd.frete, retirada: pd.envio.tipo === "retirada", producao: !!pd.envio.producao }; });

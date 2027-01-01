@@ -4517,19 +4517,25 @@ async function abrirCancelarVenda(venda){
   `);
   const lerDestino = recebido>0 ? CancRegras.ligarDestino('cv', venda, config, anular) : null;
   document.getElementById('cv_fechar').addEventListener('click', closeModal);
-  document.getElementById('cv_confirmar').addEventListener('click', async ()=>{
+  document.getElementById('cv_confirmar').addEventListener('click', async ev=>{
+    const _bt = ev.currentTarget; if(_bt.dataset.emCurso) return;   // R-424: um clique só (o segundo gerava crédito e estoque em dobro)
+    _bt.dataset.emCurso = '1'; _bt.disabled = true;
+    try{ if(await confirmarCancelamentoVenda() === false){ delete _bt.dataset.emCurso; _bt.disabled = false; } }
+    catch(e){ delete _bt.dataset.emCurso; _bt.disabled = false; throw e; }
+  });
+  async function confirmarCancelamentoVenda(){
     const motivo = maiusc(document.getElementById('cv_motivo').value);
-    if(!motivo){ showToast('Escreva o motivo do cancelamento.'); return; }
+    if(!motivo){ showToast('Escreva o motivo do cancelamento.'); return false; }
     let dest = null;
     if(lerDestino){   // 28/12 (R-402): o que aconteceu + conferência; crédito nunca é automático
-      const plano = lerDestino(); if(plano.erro){ showToast(plano.erro); return; }
+      const plano = lerDestino(); if(plano.erro){ showToast(plano.erro); return false; }
       if(plano.acao === 'credito'){
         const cli = await localizarClienteDaVenda(venda);
-        if(!cli){ showToast('Para virar crédito o cliente precisa estar no cadastro. Cadastre ou vincule o cliente e tente de novo.'); return; }
+        if(!cli){ showToast('Para virar crédito o cliente precisa estar no cadastro. Cadastre ou vincule o cliente e tente de novo.'); return false; }
         dest = { tipo:'credito' };
         if(window.CreditoGuardas){   // 02/12 (R-156): cliente com outra via no mesmo dia — o aviso vai junto com a senha
           const _lib = await CreditoGuardas.liberarCreditoNoCancelamento(venda, recebido, { locais: vendas, tipoLocal:'venda', sessao: __gatewaySenha, pedirSenha: (acao, resumo)=> senhaGerenciaSempre(acao, resumo, venda.id, venda.lojaId) });
-          if(!_lib.ok) return;
+          if(!_lib.ok) return false;
           if(_lib.autorizadoPor){ dest.por = _lib.autorizadoPor; dest.outraVia = true; }
         }
       }else dest = { tipo: plano.tipo, plano };
@@ -4538,7 +4544,7 @@ async function abrirCancelarVenda(venda){
     closeModal();   // 27/11: fecha assim que confirma o destino; o resto roda por trás
     try{ await executarCancelamentoVenda(venda, motivo, dest); }
     catch(e){ console.error('cancelar venda', e); showToast('Não consegui concluir o cancelamento: '+((e&&e.message)||e)); renderTabs(); renderView(); }
-  });
+  }
 }
 async function localizarClienteDaVenda(venda){
   return await acharClienteDaVenda(venda);   // 05/11: busca no servidor por telefone e por nome (antes só achava quem estava em memória)
@@ -4658,7 +4664,14 @@ const registrarOuroDaVia = v=> OuroVia.registrar(v);
 const estornarOuroDaVia = v=> OuroVia.estornar(v);
 const refazerOuroDaVia = v=> OuroVia.refazer(v);
 
+const __cancelandoVendas = new Set();   // R-424: a mesma venda não é cancelada duas vezes (duplo clique, duas abas do modal)
 async function executarCancelamentoVenda(venda, motivo, dest){
+  if(!venda || venda.status === 'cancelada' || __cancelandoVendas.has(venda.id)) return;
+  __cancelandoVendas.add(venda.id);
+  try{ return await executarCancelamentoVendaDeFato(venda, motivo, dest); }
+  finally{ __cancelandoVendas.delete(venda.id); }
+}
+async function executarCancelamentoVendaDeFato(venda, motivo, dest){
   const recebido = valorRecebidoDe(venda);
   const clienteCadastro = await reverterEfeitosVenda(venda, 'Cancelamento');
   venda.status = 'cancelada';

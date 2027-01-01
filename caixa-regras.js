@@ -10,8 +10,9 @@
   function hoje(){ return ymd(agora()); }
   function diaDeMs(ms){ var d = new Date(Number(ms)); return (ms && !isNaN(d)) ? ymd(d) : ''; }
   function diasAnteriores(){
-    var out = [], h = hoje(), d = new Date(CORTE+'T12:00:00');
-    while(ymd(d) < h && out.length < MAX_DIAS){ out.push(ymd(d)); d.setDate(d.getDate()+1); }
+    // R-424: os MAX_DIAS dias MAIS RECENTES (de ontem para trás), nunca antes do CORTE; devolve em ordem crescente
+    var out = [], d = agora(); d = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12);
+    for(var i=0;i<MAX_DIAS;i++){ d.setDate(d.getDate()-1); var s = ymd(d); if(s < CORTE) break; out.unshift(s); }
     return out;
   }
   var cacheMov = null;

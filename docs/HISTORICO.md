@@ -939,3 +939,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 ### 01/01 — R-423: correções da conferência da Lançar via (teste)
 - db-gateway (carimbo do aviso de fiado), estoque-api (travas), lancamentos-api (abandono), SQL da agenda (conversões seguras). Teste 340.
 - 01/01 — R-423 (reconferência): editar não desfaz devolução de item; mínimo não zera sem total; abandono também no DP e na visão Venda do caixa.
+- 01/01 — R-424 (auditoria total, Lote 1): caixa-regras (62 dias recentes), pedido cancelado não reativa, cancelamento de venda sem duplo clique, conciliação só grava o próprio campo, conta da cliente (checkout não troca contato; Reforma com celular provado), campanha oficial no horário e cancelável. Funções: online-checkout, online-conta, acompanhamento-auto, disparo-cloud, marketing-disparo. Teste 341.

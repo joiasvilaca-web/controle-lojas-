@@ -378,7 +378,7 @@ Deno.serve(async (req: Request) => {
     }
     if (op === "cancelar") {
       const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter(Boolean) : [];
-      let q = admin.from("marketing_fila").update({ status: "cancelado", erro: "Cancelado por " + (user.apelido || user.nome || ""), atualizado_em: new Date().toISOString() }).eq("status", "pendente");
+      let q = admin.from("marketing_fila").update({ status: "cancelado", erro: "Cancelado por " + (user.apelido || user.nome || ""), atualizado_em: new Date().toISOString() }).in("status", ["pendente", "cloud_fila"]);   // R-424: cancela também o que já passou para a fila da API oficial
       if (ids.length) q = q.in("id", ids); else if (body.campanha) q = q.eq("campanha", String(body.campanha)); else if (body.todos !== true) return json({ error: "Diga o que cancelar." }, 400);
       const { data, error } = await q.select("id"); if (error) throw error;
       return json({ ok: true, qtd: (data || []).length });
