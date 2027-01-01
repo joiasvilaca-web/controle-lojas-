@@ -932,3 +932,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - Maior prazo manda na data; o resto vai junto sem autorização e ocupa a vaga do tipo dele. Itens lançados em caixas numeradas; valor e peso do ajuste alinhados. Testes 335 e 336.
 ### 01/01 — R-420: Serviço On Line e Loja On Line nas vagas da agenda normal (teste)
 - Para produção: rodar docs/agenda-vagas-unificada.sql ANTES, depois publicar reforma-api e online-checkout, junto com a Nova venda. Serviço de cravação na via já vale o prazo maior sem perguntar. Teste 337.
+### 01/01 — R-421: Nova venda, pagar depois só para o que ainda vai ficar pronto; fiado avisa gerência e diretoria (teste)
+- Testes 329 (mínimo sem a peça em ajuste) e 338.

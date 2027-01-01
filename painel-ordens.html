@@ -3190,6 +3190,8 @@ function mountPagamentos(container, holder, getLojaVendaId){
     const agora = holder.momentoPagamento==='na_encomenda' || depoisComPag;
     const subtotal = calcTotalItens();
     const totalFinal = calcTotalFinal(subtotal);
+    const levaHoje = minHoje(totalFinal) > 0.009;   // R-421: tem peça que o cliente leva hoje → só "Pagar agora"
+    if(levaHoje && holder.momentoPagamento!=='na_encomenda'){ holder.momentoPagamento = 'na_encomenda'; return draw(); }
     container.innerHTML = `
       <div class="section-label">Pagamento</div>
       <!-- Desconto sobre o total dos itens -->
@@ -3227,10 +3229,11 @@ function mountPagamentos(container, holder, getLojaVendaId){
               <label for="pagMomEnc">Pagar agora</label>
             </div>
             <div class="toggle-opt">
-              <input type="radio" name="pagMomento" id="pagMomVolta" value="na_volta" ${holder.momentoPagamento==='na_volta'?'checked':''}>
-              <label for="pagMomVolta">Pagar depois</label>
+              <input type="radio" name="pagMomento" id="pagMomVolta" value="na_volta" ${holder.momentoPagamento==='na_volta'?'checked':''} ${levaHoje?'disabled':''}>
+              <label for="pagMomVolta" ${levaHoje?'style="opacity:.45;cursor:not-allowed;" title="Tem item que o cliente leva hoje"':''}>Pagar depois</label>
             </div>
           </div>
+          ${levaHoje?'<div class="muted" style="font-size:12px;margin-top:4px;">Tem item que o cliente leva hoje: só "Pagar agora".</div>':''}
         </div>
         <!-- Nota fiscal -->
         
@@ -3318,6 +3321,9 @@ function mountPagamentos(container, holder, getLojaVendaId){
     const f=(config.paymentTypes||[]).find(x=>x.id===id); return f ? f.nome : '—';
   }
   function totalPag(){ return Number(holder.valorTotal)||calcTotalItens(); }
+  /* R-421 (Nova venda): quanto precisa ser pago agora = o que o cliente leva hoje. 0 fora dela, na edição e sem custo. */
+  function minHoje(total){ return window.TelaUnica && TelaUnica.ativa && !holder.permitirPagarDepois && window.__itensHolder && !(holder.pagamentos||[]).some(p=>p.formaId==='__sem_custo') ? TelaUnica.minimoHoje(window.__itensHolder.itens, total) : 0; }
+  function pagoHoje(digitando){ return CondPag.somaBase(holder.pagamentos, config, p=> TelaUnica.valeHoje(p) && (p._modo!=='editar' || !!(digitando && p.formaId && Number(p.valor)>0))); }
   function somaConf(){ return CondPag.somaBase(holder.pagamentos, config, p=>p._modo!=='editar'); }
   function drawRows(){
     if(CondPag.ajustarAuto) CondPag.ajustarAuto(holder.pagamentos, totalPag(), config);
@@ -3344,7 +3350,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
     wrap.innerHTML = editHtml + (okLista ? `<div class="pag-info-cel-label" style="margin:12px 0 0;">Lançado</div>${okLista}` : '');
     const ba = container.querySelector('#btnAddPagamento'); if(ba) ba.style.display = podeNovo ? '' : 'none';
     wrap.querySelectorAll('[data-pagform]').forEach(sel=>{
-      sel.addEventListener('change', ()=>{ const pg = holder.pagamentos[Number(sel.dataset.pagform)]; const eraCartao = CondPag.ehCartao(pg.formaId, config, pg); pg.formaId = sel.value; if(!formaEhPix(pg.formaId)) delete pg.pessoa;
+      sel.addEventListener('change', ()=>{ const pg = holder.pagamentos[Number(sel.dataset.pagform)]; const eraCartao = CondPag.ehCartao(pg.formaId, config, pg); pg.formaId = sel.value; delete pg.resto; if(!formaEhPix(pg.formaId)) delete pg.pessoa;
         if(pg.formaId==='__fiado'){ pg.saldoDepois = true; delete pg._auto; { const _f = CondPag.r2(totalPag() - somaConf()); if(_f>0.009) pg.valor = _f; } } else { delete pg.saldoDepois; delete pg.pendurado; }   // R-403: fiado já vem com o que falta
         // Cartão: sempre 20% acima do à vista (até 12x sem acréscimo) — já sugere o valor da maquininha
         const ehCart = CondPag.ehCartao(pg.formaId, config, pg);
@@ -3393,6 +3399,12 @@ function mountPagamentos(container, holder, getLojaVendaId){
     if(temSemCusto){ holder.valorTotal = 0; }
     const soma = somaConf();
     const total = temSemCusto ? 0 : (Number(holder.valorTotal)||calcTotalItens());
+    if(window.TelaUnica && TelaUnica.ativa){   // R-421
+      let hj = container.querySelector('#pagHoje'); if(!hj){ hj = document.createElement('div'); hj.id = 'pagHoje'; hj.setAttribute('aria-live','polite'); hint.parentNode.insertBefore(hj, hint); }
+      const m = minHoje(total), falta = CondPag.r2(m - pagoHoje(true)), depois = CondPag.r2(total - m);
+      hj.innerHTML = (m > 0.009 ? `<div class="aviso-linha ${falta > 0.01 ? 'falta' : 'completo'}">${ico(falta > 0.01 ? 'carteira' : 'check')}<span>O cliente leva hoje <b>${fmtMoeda(m)}</b>: esse valor é pago agora${falta > 0.01 ? ` (falta ${fmtMoeda(falta)})` : ''}. ${depois > 0.009 ? `Pode ficar para depois até ${fmtMoeda(depois)}, do que ainda vai ficar pronto.` : ''}</span></div>` : '')
+        + (TelaUnica.fiadoEscolhido(holder.pagamentos) ? `<div class="aviso-linha excede" role="alert">${ico('alerta')}<span><b>${TelaUnica.AVISO_FIADO}</b></span></div>` : '');
+    }
     if(holder.pagamentos.length === 0 && total <= 0){ hint.textContent = ''; return; }
     const saldo = total - soma; holder._excede = saldo < -0.009 ? Math.round(-saldo*100)/100 : 0;   // 06/12 (R-172)
     { const _ac = temSemCusto ? 0 : acrescPag(), _d = container.querySelector('#pagValorTotalDisplay'), _s = container.querySelector('.pag-saldo strong');
@@ -3418,7 +3430,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
       const digitando = p=> p._modo==='editar' && p.formaId && Number(p.valor)>0;
       const somaDig = CondPag.somaBase(holder.pagamentos, config, digitando);
       const saldoReal = total - soma - somaDig;
-      const podeSaldoDepois = !holder.permitirPagarDepois && !temSemCusto && (soma + somaDig) > 0.009 && saldoReal > 0.009;
+      const podeSaldoDepois = !holder.permitirPagarDepois && !temSemCusto && (soma + somaDig) > 0.009 && saldoReal > 0.009 && !(minHoje(total) > 0.009 && pagoHoje(true) < minHoje(total) - 0.01);
       hint.innerHTML = `<div class="aviso-linha falta">${ico('carteira')}<span>Falta lançar ${fmtMoeda(saldoReal > 0.009 ? saldoReal : saldo)} <span class="fraco">(total ${fmtMoeda(total)} · lançado ${fmtMoeda(soma + somaDig)})</span></span></div>`
         + (podeSaldoDepois ? `<div style="margin-top:6px;"><button type="button" class="btn btn-accent btn-sm" id="btnSaldoDepois">${ico('relogio',14)} Lançar restante (${fmtMoeda(saldoReal)}) como a pagar depois</button> <span class="fraco" style="font-size:12px;">fica no cadastro do cliente · a via só é entregue depois de pagar</span></div>` : '');
       const bsd = hint.querySelector('#btnSaldoDepois');
@@ -3431,7 +3443,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
         holder.pagamentos = holder.pagamentos.filter(x=> x._modo!=='editar' || (x.formaId && Number(x.valor)>0));
         holder.pagamentos.forEach(x=>{ delete x._modo; });
         const resto = Math.round((totalPag() - somaConf())*100)/100;
-        if(resto > 0.009) holder.pagamentos.push({ formaId:'__fiado', valor:resto, saldoDepois:true });
+        if(resto > 0.009) holder.pagamentos.push({ formaId:'__fiado', valor:resto, saldoDepois:true, resto:true });
         drawRows();
       });
     } else if(saldo < -0.009){
@@ -3551,7 +3563,7 @@ function mountPagamentosEdicao(container, holder){
     wrap.innerHTML = editHtml + (okLista ? `<div class="pag-info-cel-label" style="margin:12px 0 0;">Lançado</div>${okLista}` : '');
     const ba = container.querySelector('#btnAddPagamento'); if(ba) ba.style.display = podeNovo ? '' : 'none';
     wrap.querySelectorAll('[data-pagform]').forEach(sel=>{
-      sel.addEventListener('change', ()=>{ const pg = holder.pagamentos[Number(sel.dataset.pagform)]; const eraCartao = CondPag.ehCartao(pg.formaId, config, pg); pg.formaId = sel.value; if(!formaEhPix(pg.formaId)) delete pg.pessoa;
+      sel.addEventListener('change', ()=>{ const pg = holder.pagamentos[Number(sel.dataset.pagform)]; const eraCartao = CondPag.ehCartao(pg.formaId, config, pg); pg.formaId = sel.value; delete pg.resto; if(!formaEhPix(pg.formaId)) delete pg.pessoa;
         if(pg.formaId==='__fiado'){ pg.saldoDepois = true; delete pg._auto; { const _f = CondPag.r2(totalPag() - somaConf()); if(_f>0.009) pg.valor = _f; } } else { delete pg.saldoDepois; delete pg.pendurado; }   // R-403: fiado já vem com o que falta
         // Cartão: sempre 20% acima do à vista (até 12x sem acréscimo) — já sugere o valor da maquininha
         const ehCart = CondPag.ehCartao(pg.formaId, config, pg);
@@ -6595,11 +6607,11 @@ function renderNovaOrdem(main){
     }
     if(tempPagHolder.momentoPagamento!=='na_volta'){ const eNe = OuroPag.erroNota(tempPagHolder, config); if(eNe){ Destaque.marcar('#neEmitir', eNe); return; } }
     if(tempPagHolder.momentoPagamento!=='na_volta' && !(await validarOuroAntesDeSalvar(tempPagHolder))) return;
-    if(window.TelaUnica && TelaUnica.ativa){   // R-413: peça de vitrine é paga hoje; saldo só para o que vai para a Fábrica
+    if(window.TelaUnica && TelaUnica.ativa){   // R-421: o que o cliente leva hoje é pago agora; saldo só para o que ainda vai ficar pronto
       const minimo = TelaUnica.minimoHoje(itensOsParaSalvar(tempItensHolder), tempPagHolder.valorTotal);
-      const pago = tempPagHolder.momentoPagamento==='na_volta' ? 0 : CondPag.somaBase(tempPagHolder.pagamentos, config);
+      const pago = tempPagHolder.momentoPagamento==='na_volta' ? 0 : CondPag.somaBase(tempPagHolder.pagamentos, config, p=> p._modo!=='editar' && TelaUnica.valeHoje(p));
       const semCusto = (tempPagHolder.pagamentos||[]).some(p=>p.formaId==='__sem_custo');
-      if(!semCusto && pago < minimo - 0.01){ showToast('A peça que sai hoje precisa ser paga agora: no mínimo ' + fmtMoeda(minimo) + '.'); return; }
+      if(!semCusto && pago < minimo - 0.01){ TelaUnica.abrir('pagamento'); showToast('O que o cliente leva hoje precisa ser pago agora: no mínimo ' + fmtMoeda(minimo) + '. Só o que ainda vai ficar pronto pode ficar para depois.'); return; }
     }
     const res = checkSlot(sid, dt, null, qtdNovaVia());
     let encaixe = false;

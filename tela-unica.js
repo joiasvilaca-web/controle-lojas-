@@ -23,7 +23,7 @@
   const lista = itens => (itens || []).filter(it => cheio(it) && !it.devolvido);
 
   const opcoes = it => eh8(it) ? ['leva', 'ajuste', 'fabricar'] : eh9(it) ? ['leva', 'ajuste'] : [];
-  const ROTULO = { leva:['Leva hoje', 'Sai do estoque agora. Pago hoje.'], ajuste:['Ajuste', 'Sai do estoque e vai para a Fábrica. A peça é paga hoje; o ajuste pode ficar para a entrega.'], fabricar:['Fabricar', 'Peça nova: entra na agenda da Fábrica. Pode ficar saldo.'] };
+  const ROTULO = { leva:['Leva hoje', 'Sai do estoque agora. Pago hoje.'], ajuste:['Ajuste', 'Sai do estoque e vai para a Fábrica. Fica pronta depois: pode ser paga na entrega.'], fabricar:['Fabricar', 'Peça nova: entra na agenda da Fábrica. Pode ficar saldo.'] };
 
   /* Acerta o destino de cada item (9 já vem em Leva hoje; serviço sempre Fábrica; o que não é 8/9 nem serviço é material da Fábrica)
      e tira o ajuste que ficou sem a peça. */
@@ -106,14 +106,18 @@
   }
   const assinatura = itens => JSON.stringify(lista(itens).map(it => [it.id, it.destino, it.produto, it.quantidade, it.valorUnitario, it.semCobranca, it.produtoEstoqueId, it.pesoEntrada]));
   const naFabrica = itens => lista(itens).filter(vaiFabrica);
-  /* Peças que saem da vitrine hoje: o mínimo que precisa ser pago agora. */
+  /* R-421: só o que o cliente LEVA hoje é o mínimo de agora; ajuste, fabricação e serviço ficam prontos depois e podem ficar para pagar depois. */
   const minimoHoje = (itens, totalFinal) => {
     const soma = f => lista(itens).filter(f).reduce((a, it) => a + (it.semCobranca ? 0 : (Number(it.valorUnitario) || 0) * (Number(it.quantidade) || 1)), 0);
-    const bruto = soma(() => true), vitrine = soma(deVitrine);
+    const bruto = soma(() => true), vitrine = soma(it => it.destino === 'leva');
     const fator = bruto > 0 && Number(totalFinal) > 0 ? Number(totalFinal) / bruto : 1;   // desconto no total: rateado pelo valor de cada item
     return Math.round(vitrine * fator * 100) / 100;
   };
   /* Nome do tipo que decide a letra da via: só serviço = S; alguma peça = P. */
+  /* R-421: linhas que valem como pagamento de agora. "Restante a pagar depois" (resto) não vale; FIADO escolhido na lista vale. */
+  const valeHoje = p => !!p && !p.resto;
+  const fiadoEscolhido = pags => (pags || []).some(p => p && p.formaId === '__fiado' && !p.resto);
+  const AVISO_FIADO = 'Venda no FIADO: a gerente e o diretor vão ser notificados.';
   const tipoDaLetra = itens => lista(itens).every(it => it.tipoItem === 'servico') ? 'SERVIÇO' : 'FABRICAÇÃO';
 
   /* ---------- tela ---------- */
@@ -391,6 +395,6 @@
     return true;
   }
 
-  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado, abrir, aoCliente, desenharAgenda,
+  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, valeHoje, fiadoEscolhido, AVISO_FIADO, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado, abrir, aoCliente, desenharAgenda,
     _confirmar(itens){ confirmado = assinatura(itens); } };
 })();

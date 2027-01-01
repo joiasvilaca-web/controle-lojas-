@@ -54,7 +54,7 @@ module.exports = { casos: [
     t.ok(r.n === 2 && r.aj[0] === 'servico' && Number(r.aj[1]) === 90 && r.aj[2] === 'ouro' && Number(r.aj[3]) === 3.2, 'o ajuste é um item de serviço ligado à peça: ' + JSON.stringify(r));
     t.ok(r.semPeso === '' && r.agendaPeca === null && r.agendaAj === 'servico' && r.pesoOk === true, 'peça de vitrine fora do peso e da agenda; o ajuste agenda e pesa');
     t.ok(r.plano.join() === 'p8' && r.fabr === 0, 'só a peça de vitrine sai do estoque; fabricação não mexe');
-    t.ok(r.minimo === 1000 && r.minimoDesc === 900 && r.letra === 'FABRICAÇÃO' && r.pag, 'mínimo de hoje = a peça (desconto rateado); letra P; pagamento aparece depois de conferir');
+    t.ok(r.minimo === 0 && r.minimoDesc === 0 && r.letra === 'FABRICAÇÃO' && r.pag, 'R-421: peça em ajuste fica pronta depois, não entra no mínimo de hoje; letra P; pagamento aparece depois de conferir');
     const via = await p.evaluate(() => { let html = ''; const orig = window.abrirImpressaoBobina; window.abrirImpressaoBobina = (t, h) => { html = h; };
       const itens = TelaUnica.lista(window.__itensHolder.itens); const o = { id: 'x', telaUnica: true, itens, cliente: 'C', lojaId: 'loja_mc', data: '2027-01-10', pagamentos: [], valorTotal: 1090, status: 'aguardando' };
       printOrderBase(o, 'fabrica'); const fab = html; printOrderBase(o, 'cliente'); window.abrirImpressaoBobina = orig; return { fab, cli: html }; });
