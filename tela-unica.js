@@ -338,7 +338,8 @@
     const falta = !!(pl && pl.falta); campo.parentNode.style.display = falta || !pl ? 'none' : '';
     let tipos = []; try{ tipos = config.serviceTypes || []; }catch(x){}
     const nomeT = id => (tipos.find(t => t.id === id) || {}).nome || '', outros = pl ? Object.keys(pl.vagasTipo).filter(id => id !== pl.principal) : [];
-    cx.innerHTML = (pl && pl.temFabricacao ? `<p><b>A peça a fabricar tem cravação?</b></p><div class="tu-dois" role="group" aria-label="Tem cravação?">${[['nao', 'Não'], ['sim', 'Sim']].map(([v, r]) => `<button type="button" class="btn-ajuste ${cravacao === v ? 'ativo-semcob' : ''}" aria-pressed="${cravacao === v}" data-tucrav="${v}">${r}</button>`).join('')}</div>` : '')
+    if(pl && pl.crav) cravacao = pl.crav;
+    cx.innerHTML = (pl && pl.cravServ && pl.temFabricacao ? '<p>Tem serviço de cravação: vale o prazo <b>com cravação</b>.</p>' : pl && pl.temFabricacao ? `<p><b>A peça a fabricar tem cravação?</b></p><div class="tu-dois" role="group" aria-label="Tem cravação?">${[['nao', 'Não'], ['sim', 'Sim']].map(([v, r]) => `<button type="button" class="btn-ajuste ${cravacao === v ? 'ativo-semcob' : ''}" aria-pressed="${cravacao === v}" data-tucrav="${v}">${r}</button>`).join('')}</div>` : '')
       + (pl && pl.principal ? `<p>Data marcada sozinha pelo prazo maior: <b>${esc(nomeT(pl.principal))}</b>.</p>${outros.length ? `<ul><li>Vai junto, na mesma data: ${outros.map(id => esc(nomeT(id)) + ' (' + pl.vagasTipo[id] + ')').join(', ')}</li></ul>` : ''}` : '');
     cx.querySelectorAll('[data-tucrav]').forEach(b => b.addEventListener('click', () => aoResponder(b.dataset.tucrav)));
     resumos();

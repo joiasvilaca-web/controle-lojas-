@@ -4263,7 +4263,8 @@ function planoAgendaVia(itens, cravacao, fixo){
   const ehServ = it=> it.tipoItem==='servico', ehPedra = it=> !ehServ(it) && !/^\s*8/.test(String(it.produto||''));
   const pecas = l.filter(it=> !ehServ(it) && !ehPedra(it)), servs = l.filter(ehServ), pedras = l.filter(ehPedra);
   const temFabricacao = pecas.length>0;
-  const crav = cravacao || (pedras.length ? 'sim' : '');
+  const cravServ = servs.some(it=> semAcento(it.produto).includes('CRAVACAO'));   // tem serviço de cravação na via: é com cravação, prazo maior, sem perguntar
+  const crav = cravServ ? 'sim' : (cravacao || (pedras.length ? 'sim' : ''));
   if(temFabricacao && !crav && !fixo) return { principal:'', qtd:0, vagasTipo:{}, temFabricacao, falta:'cravacao' };
   const vagasTipo = {}, soma = (t,n)=>{ if(t) vagasTipo[t.id] = (vagasTipo[t.id]||0) + n; };
   const un = it=> Math.max(1, Math.floor(Number(it.quantidade)||1));
@@ -4277,7 +4278,7 @@ function planoAgendaVia(itens, cravacao, fixo){
   if(!principal) return null;
   const grupo = idsDoMesmoGrupo(principal);
   const total = grupo.reduce((a,id)=> a + (vagasTipo[id]||0), 0) || 1;
-  return { principal, qtd: Math.min(total, Math.max(1, Number(tipo(principal).maxPorDia)||1)), vagasTipo, temFabricacao, falta:'' };   // mais itens que o máximo do dia: pede um dia inteiro livre
+  return { principal, qtd: Math.min(total, Math.max(1, Number(tipo(principal).maxPorDia)||1)), vagasTipo, temFabricacao, falta:'', crav, cravServ };   // mais itens que o máximo do dia: pede um dia inteiro livre
 }
 /** Vagas que a via ocupa, por tipo de ordem (via antiga: tudo no tipo dela). */
 function vagasDaVia(o){ const v = o && o.vagasTipo; return v && Object.keys(v).length ? Object.keys(v).map(id=>[id, Number(v[id])||0]) : [[o.serviceTypeId, Number(o.vagas)||1]]; }
@@ -7128,7 +7129,7 @@ function openEditModalCompleto(order, opts){
   });
 
   function agendaEdit(){ return order.vagasTipo && editItensHolder && servicoSel.value ? planoAgendaVia(editItensHolder.itens, order.cravacao||'', servicoSel.value) : null; }   // R-419
-  function qtdEdit(){ const pl = agendaEdit(); if(pl) return pl.qtd; return editItensHolder ? qtdServicosVia(editItensHolder.itens) : (Number(order.vagas)||1); }
+  function qtdEdit(){ const pl = agendaEdit(); if(pl) return pl.qtd; const q = editItensHolder ? qtdServicosVia(editItensHolder.itens) : (Number(order.vagas)||1); return order.origem==='reforma' ? Math.max(q, Number(order.vagas)||1) : q; }   // R-420: via do Serviço On Line guarda 1 vaga por peça
   function sameAsOriginal(){
     return servicoSel.value===order.serviceTypeId && dataInp.value===order.data;
   }

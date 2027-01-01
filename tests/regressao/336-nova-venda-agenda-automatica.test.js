@@ -19,9 +19,9 @@ module.exports = { casos: [
     const r = await p.evaluate(() => {
       const v = (i, c, f) => { const x = planoAgendaVia(i, c, f); return x && [x.principal, x.qtd, JSON.stringify(x.vagasTipo), x.falta].join(' '); };
       const al = { id: 'a', produto: '8 ALIANÇA F5,0 OURO 18K', destino: 'fabricar', _modo: 'ok' }, leva = { id: 'l', produto: '8 ANEL', destino: 'leva', _modo: 'ok' };
-      return [v([F(), S(), S()], 'nao'), v([F(), S()], 'sim'), v([F()], ''), v([S(), S('1 SERVIÇO CRAVAÇÃO OURO')], ''), v([al, S()], 'nao'), v([al, F()], 'nao'), v([S('1 SERVIÇO GRAVAÇÃO JOIAS')], ''), v([leva], ''), v([F(), S(undefined, 5)], 'nao'), v([S(undefined, 5)], ''), v([F(), S()], '', 'fc'), v([S('1 SERVIÇO RELÓGIO (JUIZ DE FORA)'), S()], ''), v([S('1 SERVIÇO RELÓGIO (ASSISTÊNCIA TÉCNICA)'), F()], 'nao')];
+      return [v([F(), S(), S()], 'nao'), v([F(), S()], 'sim'), v([F()], ''), v([S(), S('1 SERVIÇO CRAVAÇÃO OURO')], ''), v([al, S()], 'nao'), v([al, F()], 'nao'), v([S('1 SERVIÇO GRAVAÇÃO JOIAS')], ''), v([leva], ''), v([F(), S(undefined, 5)], 'nao'), v([S(undefined, 5)], ''), v([F(), S()], '', 'fc'), v([F(), S('1 SERVIÇO CRAVAÇÃO OURO')], ''), v([F(), S('1 SERVIÇO CRAVAÇÃO OURO')], 'nao'), v([S('1 SERVIÇO RELÓGIO (JUIZ DE FORA)'), S()], ''), v([S('1 SERVIÇO RELÓGIO (ASSISTÊNCIA TÉCNICA)'), F()], 'nao')];
     });
-    t.igual(r.join(' | '), ['fs 1 {"fs":1,"ss":2} ', 'fc 1 {"fc":1,"ss":1} ', ' 0 {} cravacao', 'sc 2 {"ss":1,"sc":1} ', 'as 1 {"as":1,"ss":1} ', 'fs 1 {"as":1,"fs":1} ', 'gr 1 {"gr":1} ', '', 'fs 1 {"fs":1,"ss":5} ', 'ss 3 {"ss":5} ', 'fc 1 {"ss":1,"fc":1} ', 'rj 1 {"rj":1,"ss":1} ', 'ra 1 {"fs":1,"ra":1} '].join(' | '), 'planos');
+    t.igual(r.join(' | '), ['fs 1 {"fs":1,"ss":2} ', 'fc 1 {"fc":1,"ss":1} ', ' 0 {} cravacao', 'sc 2 {"ss":1,"sc":1} ', 'as 1 {"as":1,"ss":1} ', 'fs 1 {"as":1,"fs":1} ', 'gr 1 {"gr":1} ', '', 'fs 1 {"fs":1,"ss":5} ', 'ss 3 {"ss":5} ', 'fc 1 {"ss":1,"fc":1} ', 'fc 1 {"fc":1,"sc":1} ', 'fc 1 {"fc":1,"sc":1} ', 'rj 1 {"rj":1,"ss":1} ', 'ra 1 {"fs":1,"ra":1} '].join(' | '), 'planos');
     const d = await p.evaluate(() => {
       const dia = proximaDataDisponivel('fs', null, 1), base = { data: dia, status: 'aguardando' };
       const livre = id => { const x = checkSlot(id, dia, null, 1); return [x.ocupadas, x.quantidadeOk].join(); };
