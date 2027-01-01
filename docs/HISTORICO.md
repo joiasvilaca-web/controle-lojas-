@@ -934,3 +934,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - Para produção: rodar docs/agenda-vagas-unificada.sql ANTES, depois publicar reforma-api e online-checkout, junto com a Nova venda. Serviço de cravação na via já vale o prazo maior sem perguntar. Teste 337.
 ### 01/01 — R-421: Nova venda, pagar depois só para o que ainda vai ficar pronto; fiado avisa gerência e diretoria (teste)
 - Testes 329 (mínimo sem a peça em ajuste) e 338.
+### 01/01 — R-422: NOVA VENDA vira LANÇAR VIA; atalhos de consulta vão para a lista (teste)
+- Teste 329 (título) e 339.

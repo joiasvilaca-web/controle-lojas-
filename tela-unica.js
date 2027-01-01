@@ -76,7 +76,7 @@
   function erroItem(itens, it){
     const n = nome(it);
     if(!it.produtoEstoqueId && !(it.avulso && n)) return it.tipoItem === 'servico' ? 'Busque e escolha o serviço.' : 'Busque e escolha o produto.';
-    if(/REL[OÓ]GIO/i.test(n) && it.tipoItem === 'servico') return 'Assistência de relógio: toque em Acompanhar pedidos e lance por lá.';
+    if(/REL[OÓ]GIO/i.test(n) && it.tipoItem === 'servico') return 'Assistência de relógio: volte para a lista, toque em Acompanhar pedidos e lance por lá.';
     if(opcoes(it).length && !opcoes(it).includes(it.destino)) return 'Escolha Leva hoje, Ajuste ou Fabricar: ' + n + '.';
     if(semValor(it)) return 'Informe o valor, ou marque Cortesia ou Garantia: ' + n + '.';
     if(semPeso(it)) return 'Pese a peça do cliente e informe o peso de entrada: ' + n + '.';
@@ -165,14 +165,11 @@
   .tu-secao .crm-row input{ min-width:0; }
   #tuContinuar{ width:100%; margin-top:14px; min-height:44px; }`;
 
-  function iniciar(c){
+  /* R-422: Consultar vendas e Acompanhar pedidos ficam na LISTA (Lançados), não na tela de lançar. */
+  function atalhosLista(main){
     if(!ATIVA) return;
-    ctx = c; confirmado = '';
-    if(!document.getElementById('tuCss')){ const s = document.createElement('style'); s.id = 'tuCss'; s.textContent = CSS; document.head.appendChild(s); }
-    const main = c.main;
-    const h = main.querySelector('.page-title'); if(h) h.textContent = 'Nova venda';
-    const sub = main.querySelector('.page-sub'); if(sub) sub.textContent = 'Busque um item de cada vez. O que for para a Fábrica vira pedido; o resto é venda.';
-    if(sub && window.parent !== window && !main.querySelector('#tuAtalhos')){   // R-413: consulta das vias sem os cartões VENDA e PEDIDO
+    const sub = main.querySelector('.page-sub');
+    if(sub && window.parent !== window && !main.querySelector('#tuAtalhos')){
       const at = document.createElement('div'); at.id = 'tuAtalhos'; at.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px';
       [['pdv', 'Consultar vendas'], ['os', 'Acompanhar pedidos']].forEach(([alvo, rotulo]) => {
         const a = document.createElement('button'); a.type = 'button'; a.className = 'btn btn-ghost'; a.dataset.alvo = alvo; a.textContent = rotulo; a.style.minHeight = '40px';
@@ -181,6 +178,14 @@
       });
       sub.insertAdjacentElement('afterend', at);
     }
+  }
+  function iniciar(c){
+    if(!ATIVA) return;
+    ctx = c; confirmado = '';
+    if(!document.getElementById('tuCss')){ const s = document.createElement('style'); s.id = 'tuCss'; s.textContent = CSS; document.head.appendChild(s); }
+    const main = c.main;
+    const h = main.querySelector('.page-title'); if(h) h.textContent = 'Lançar via';
+    const sub = main.querySelector('.page-sub'); if(sub) sub.textContent = 'Busque um item de cada vez. O que for para a Fábrica vira pedido; o resto é venda.';
     const itens = main.querySelector('#itensContainerNova');
     if(itens && !main.querySelector('#tuContinuar')){
       const b = document.createElement('button'); b.type = 'button'; b.id = 'tuContinuar'; b.className = 'btn btn-accent'; b.textContent = 'Continuar';
@@ -395,6 +400,6 @@
     return true;
   }
 
-  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, valeHoje, fiadoEscolhido, AVISO_FIADO, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado, abrir, aoCliente, desenharAgenda,
+  window.TelaUnica = { ativa: ATIVA, atalhosLista, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, valeHoje, fiadoEscolhido, AVISO_FIADO, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado, abrir, aoCliente, desenharAgenda,
     _confirmar(itens){ confirmado = assinatura(itens); } };
 })();

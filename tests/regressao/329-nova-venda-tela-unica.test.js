@@ -21,7 +21,7 @@ module.exports = { casos: [
     await p.waitForTimeout(800); await p.evaluate(() => TelaUnica.abrir('itens'));
     const tela = await p.evaluate(() => ({ titulo: (document.querySelector('.page-title') || {}).textContent, continuar: !!document.getElementById('tuContinuar'),
       pagVisivel: !!(document.getElementById('pagamentoContainerNova') || {}).offsetParent, salvarVisivel: !!(document.getElementById('btnSalvarOrdem') || {}).offsetParent, prods: produtosEstoque.length }));
-    t.ok(tela.titulo === 'Nova venda' && tela.continuar && !tela.pagVisivel && !tela.salvarVisivel, 'abre direto em Nova venda, sem pagamento nem salvar antes de conferir: ' + JSON.stringify(tela));
+    t.ok(tela.titulo === 'Lançar via' && tela.continuar && !tela.pagVisivel && !tela.salvarVisivel, 'abre direto em Lançar via, sem pagamento nem salvar antes de conferir: ' + JSON.stringify(tela));
     const inp = p.locator('#itensContainerNova input.prod-ac-input').first();
     await inp.fill('8 ANEL'); await p.waitForTimeout(300); await inp.press('ArrowDown'); await inp.press('Enter'); await p.waitForTimeout(300);
     t.igual(await p.locator('[data-tudest]').allTextContents().then(a => a.join('|')), 'Leva hoje|Ajuste|Fabricar', 'produto 8 mostra os três botões');
