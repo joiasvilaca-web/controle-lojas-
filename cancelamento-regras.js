@@ -1,6 +1,6 @@
 /* cancelamento-regras.js (30/11/2026, ordem do Felipe — REGRAS.md R-045, R-046, R-047)
  * Regra ÚNICA usada por vendas.html (Venda e card Cancelamento) e painel-ordens.html (Pedido):
- *  R-045  Via já PAGA e com o CAIXA FECHADO (dia da via ou de algum pagamento): só a DIRETORIA edita ou cancela.
+ *  R-045  Via já PAGA e com o CAIXA FECHADO (dia da via ou de algum pagamento): só a DIRETORIA edita (cancelar e devolver: R-418 liberou).
  *         Senha de vendedora ou de gerente não libera.
  *  R-046  Cancelar a via ou um item de uma via já PAGA: só pelo card CANCELAMENTO (PDV).
  *  R-402  Cancelar a via INTEIRA já paga: a pessoa diz o que aconteceu e confere para onde vai cada valor, sempre com senha da gerência:
@@ -37,6 +37,7 @@
   /** true = bloqueado (e já avisou). acao: 'editar' | 'cancelar' | 'devolver o item'. */
   async function bloqueioDiretoria(r, user, acao, caixaFechadoEm, avisar){
     if(user && user.nivel === 'diretoria') return false;
+    if(acao === 'cancelar' || acao === 'devolver o item') return false;   // 30/12 R-418: a vendedora cancela e devolve mesmo com o caixa do dia fechado (o dia fechado não muda; a saída entra hoje). Editar segue só diretoria.
     var c = await caixaFechadoDaVia(r, caixaFechadoEm);
     if(!c) return false;
     var msg = 'Esta via já foi paga e o caixa de ' + fmt(c.dia) + ' já foi fechado' + (c.por ? ' (por ' + c.por + ')' : '') + '. Só a DIRETORIA pode ' + (acao || 'alterar') + ' esta via.';

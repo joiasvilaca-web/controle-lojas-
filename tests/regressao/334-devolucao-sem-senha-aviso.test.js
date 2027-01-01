@@ -15,6 +15,14 @@ module.exports = { casos: [
     const a = ler('avisos.html');
     t.ok(/if\(souGestao\)\{\n    const vendasAv/.test(a) && /data-cienteloc/.test(a), 'só gerência/diretoria, com Ciente');
   } },
+  { nome: 'Caixa fechado: vendedora cancela e devolve, mas não edita', bug: 'troca dias depois travava em "só a diretoria"', rodar: async ({ t, ler }) => {
+    const ctx = vm.createContext({ window:{}, Date, String, Number, Object, Math, Array, JSON, isFinite }); vm.runInContext(ler('cancelamento-regras.js'), ctx); const R = ctx.window.CancRegras;
+    const via = { lojaId:'l', data:'2026-12-20', pagamentos:[{ formaId:'pix', valor:100, data:'2026-12-20' }] }, cx = async () => ({ fechado:true, por:'ANA' }), u = { nivel:'vendedora' };
+    t.ok(!(await R.bloqueioDiretoria(via, u, 'cancelar', cx, () => {})), 'cancela');
+    t.ok(!(await R.bloqueioDiretoria(via, u, 'devolver o item', cx, () => {})), 'devolve item');
+    t.ok(await R.bloqueioDiretoria(via, u, 'editar', cx, () => {}), 'editar segue só diretoria');
+    t.ok(!(await R.podeAnular(via, cx)), 'o dia já fechado não muda');
+  } },
   { nome: 'Item de via paga em Pix: a janela oferece crédito para troca e a devolução', bug: 'JN788V: cliente ia trocar e a tela só devolvia o dinheiro', rodar: async ({ t, ler }) => {
     for (const [arq, id] of [['vendas.html','dv_forma'], ['painel-ordens.html','do_forma']]) {
       const s = ler(arq);

@@ -633,20 +633,41 @@ function resumoEstimativa(row: any) {
     envios: (p.envios || []).map((e: any) => e.canal), nFotos: (p.fotos || []).length, pesoReal: p.pesoReal?.valor ?? null };
 }
 
-/** Primeira data que respeita prazo e (se existir) limite diário do Tipo de Ordem. */
-async function sugerirData(config: any, serviceTypeId: string, prazoDias: number) {
-  const st = (config.serviceTypes || []).find((s: any) => s.id === serviceTypeId);
-  const prazoMin = st && Number(st.prazoMinimoDias) > 0 ? Number(st.prazoMinimoDias) : 0;
-  const maxDia = st && Number(st.maxPorDia) > 0 ? Number(st.maxPorDia) : 0;
-  let d = addDias(hojeBR(), Math.max(prazoDias || 0, prazoMin));
-  if (!maxDia) return { data: d, motivo: "prazo" };
-  for (let i = 0; i < 90; i++) {
-    const { count, error } = await admin.from("ordens_servico").select("id", { count: "exact", head: true }).eq("payload->>serviceTypeId", serviceTypeId).eq("payload->>data", d).eq("payload->>status", "aguardando");
-    if (error) throw error;
-    if ((count || 0) < maxDia) return { data: d, motivo: "vaga", ocupadas: count || 0, vagas: maxDia };
+/* R-420 (01/01/2027, Felipe): o Serviço On Line usa as MESMAS vagas da agenda normal (painel-ordens `checkSlot`): tipos de Produto › Tipos de ordem,
+ * vagas do grupo, todas as vias que ainda ocupam a Fábrica, serviços que vão junto com uma fabricação (`vagasTipo`), sem domingo nem feriado. */
+const OCUPA_VAGA = ["aguardando", "enviado_fabrica", "em_producao", "pendencia"];
+function tiposOrdem(config: any): any[] { const t = Array.isArray(config.tiposServico) && config.tiposServico.length ? config.tiposServico : (config.serviceTypes || []); return t.filter((x: any) => !x.soOnline); }
+function diaFechado(iso: string, extras: string[]) {
+  const dt = new Date(iso + "T12:00:00Z"); const y = dt.getUTCFullYear(); if (dt.getUTCDay() === 0) return true;
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  const pascoa = new Date(Date.UTC(y, mes - 1, dia)).toISOString().slice(0, 10);
+  return ["01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "11-20", "12-25"].map((x) => y + "-" + x).concat([addDias(pascoa, -48), addDias(pascoa, -47), addDias(pascoa, -2)], extras).includes(iso);
+}
+function vagasNoGrupo(o: any, ids: string[]): number {
+  const v = o.vagasTipo; if (v && typeof v === "object" && Object.keys(v).length) return ids.reduce((a, id) => a + (Number(v[id]) || 0), 0);
+  return ids.includes(o.serviceTypeId) ? (Number(o.vagas) || 1) : 0;
+}
+async function vagaNoDia(config: any, st: any, d: string, qtd: number) {
+  const todos: any[] = Array.isArray(config.tiposServico) ? config.tiposServico : []; const ids = st.grupoId ? todos.filter((t) => t.grupoId === st.grupoId).map((t) => t.id) : [st.id];
+  const vagas = Number(st.maxPorDia) > 0 ? Number(st.maxPorDia) : 0;
+  if (diaFechado(d, Array.isArray(config.feriados) ? config.feriados : [])) return { livre: false, ocupadas: 0, vagas };
+  if (!vagas) return { livre: true, ocupadas: 0, vagas };
+  const { data, error } = await admin.from("ordens_servico").select("serviceTypeId:payload->>serviceTypeId, vagas:payload->>vagas, vagasTipo:payload->vagasTipo").eq("payload->>data", d).in("payload->>status", OCUPA_VAGA);
+  if (error) throw error;
+  const ocupadas = (data || []).reduce((a: number, o: any) => a + vagasNoGrupo(o, ids), 0);
+  return { livre: ocupadas + Math.min(Math.max(1, qtd), vagas) <= vagas, ocupadas, vagas };
+}
+/** Primeira data com vaga na agenda da Fábrica, respeitando o prazo do tipo e o do orçamento. */
+async function sugerirData(config: any, serviceTypeId: string, prazoDias: number, qtd = 1) {
+  const st = tiposOrdem(config).find((s: any) => s.id === serviceTypeId);
+  let d = addDias(hojeBR(), Math.max(prazoDias || 0, Number(st?.prazoMinimoDias) || 0));
+  if (!st) return { data: d, motivo: "prazo" };
+  for (let i = 0; i < 120; i++) {
+    const v = await vagaNoDia(config, st, d, qtd);
+    if (v.livre) return v.vagas ? { data: d, motivo: "vaga", ocupadas: v.ocupadas, vagas: v.vagas } : { data: d, motivo: "prazo" };
     d = addDias(d, 1);
   }
-  return { data: d, motivo: "sem vaga em 90 dias" };
+  return { data: d, motivo: "sem vaga em 120 dias" };
 }
 /* R-285: cancelar o pedido do Serviço On Line também cancela a via (O.S.) no PDV/caixa.
  * Mesma regra do PDV (R-045/R-047): pago vira CRÉDITO do cliente, sem saída no caixa; caixa fechado só a diretoria.
@@ -831,7 +852,7 @@ Deno.serve(async (req: Request) => {
     if (op === "init") {
       const seg = gestaoTotal(user) ? await loadReformaRow("segredos") : {};
       return json({ ok: true, user: { ...usuarioPublico(user), lojas: lojasUser }, lojas: (config.lojas || []).map((l: any) => ({ id: l.id, nome: l.nome, abreviacao: l.abreviacao, cor: l.cor, cep: onlyDigits(l.cep || "") })),
-        serviceTypes: config.serviceTypes || [], servicos: servicosCfg(rcfg), config: rcfg, frete: fc, lojasPublicas: lojasPublicas(config, rcfg), gestao: gestaoTotal(user),
+        serviceTypes: tiposOrdem(config), servicos: servicosCfg(rcfg), config: rcfg, frete: fc, lojasPublicas: lojasPublicas(config, rcfg), gestao: gestaoTotal(user),
         whatsappNumero: WHATS_OFICIAL, metaisFab: METAIS_FAB, lojaEnvio: LOJA_ENVIO, whatsappInstancia: instanciaPadrao(config, rcfg), instanciasConhecidas: Object.keys(config.atendimentoInstancias || {}).filter((k) => !k.startsWith("ig_")),
         segredosStatus: { correios: !!(seg.correiosUsuario && seg.correiosCodigoAcesso && seg.correiosCartao), correiosUsuario: seg.correiosUsuario || "", correiosCartao: seg.correiosCartao || "" } });
     }
@@ -1072,7 +1093,7 @@ Deno.serve(async (req: Request) => {
       const p = row.payload; const texto = String(params.texto || "").trim().slice(0, 600); if (!texto) return json({ error: "Anotação vazia." }, 400);
       evento(p, "anotacao", por, texto); await salvarPedido(row, p); return json({ ok: true });
     }
-    if (op === "sugerirData") return json({ ok: true, ...(await sugerirData(config, String(params.serviceTypeId || ""), parseInt(params.prazoDias, 10) || 0)) });
+    if (op === "sugerirData") return json({ ok: true, ...(await sugerirData(config, String(params.serviceTypeId || ""), parseInt(params.prazoDias, 10) || 0, parseInt(params.qtd, 10) || 1)) });
     if (op === "checkin") {
       const row = await getPedido(String(params.id || "")); if (!row) return json({ error: "Pedido não encontrado." }, 404);
       const p = row.payload;
@@ -1119,8 +1140,9 @@ Deno.serve(async (req: Request) => {
       const fab = ehFab(p);
       // v6: a loja é a do pedido (a escolhida pelo cliente, ou o Ecommerce no envio); só a gestão troca. Quem dá o ciente é a vendedora da via.
       const lojaId = String((gestaoTotal(user) && params.lojaId) || p.lojaId); const loja = lojaDe(config, lojaId); if (!loja) return json({ error: "Loja inválida." }, 400);
-      const st = (config.serviceTypes || []).find((s: any) => s.id === params.serviceTypeId); if (!st) return json({ error: "Escolha o Tipo de Ordem." }, 400);
-      const data = /^\d{4}-\d{2}-\d{2}$/.test(String(params.data || "")) ? String(params.data) : (await sugerirData(config, st.id, p.orcamento.prazoDias)).data;
+      const st = tiposOrdem(config).find((s: any) => s.id === params.serviceTypeId); if (!st) return json({ error: "Escolha o Tipo de Ordem." }, 400);
+      const data = /^\d{4}-\d{2}-\d{2}$/.test(String(params.data || "")) ? String(params.data) : (await sugerirData(config, st.id, p.orcamento.prazoDias, aprov.length)).data;
+      if (!gestaoTotal(user) && !(await vagaNoDia(config, st, data, aprov.length)).livre) return json({ error: "Sem vaga na agenda da Fábrica em " + data.split("-").reverse().join("/") + ". Primeira data livre: " + (await sugerirData(config, st.id, p.orcamento.prazoDias, aprov.length)).data.split("-").reverse().join("/") + "." }, 400);
       const codigo = codigoDe(row.numero, p); const codigoVia = codigo;   // v7: a via usa o mesmo código do pedido (APP + número + F/S)
       const totais = calcularTotais(p, aprov);
       const todasFotos = aprov.flatMap((it: any) => [...(it.fotos || []), ...((it.custodia?.entrada?.fotos) || [])]);
@@ -1135,7 +1157,7 @@ Deno.serve(async (req: Request) => {
         id: uid("ord"), cliente: maiusc(p.cliente.nome), telefone: p.cliente.telefone || "", email: p.cliente.email || "", cpf: "", dataNascimento: "",
         cep: e.cep || "", endereco: e.logradouro || "", numero: e.numero || "", complemento: e.complemento || "", bairro: e.bairro || "", cidade: e.cidade || "", estado: e.uf || "",
         via: "", numeroNota: "", vendedora: maiusc((gestaoTotal(user) && params.vendedora) || por), descricao, lojaId, serviceTypeId: st.id, serviceTypeName: st.nome || "",
-        data, status: "aguardando", encaixe: false, autorizadoPor: null, valorTotal: totais.total, pagamentos: [], momentoPagamento: "na_volta", emissaoNota: "",
+        data, vagas: aprov.length, status: "aguardando", encaixe: false, autorizadoPor: null, valorTotal: totais.total, pagamentos: [], momentoPagamento: "na_volta", emissaoNota: "",
         lojaSaidaId: "", lojaPagamentoId: "", lojaNotaId: "", localAtual: "loja", historicoLocal: [{ local: "loja", em: Date.now(), por }], fotos: fotosOS,
         observacoes: [{ id: uid("obs"), nome: "SERVIÇO ON LINE", descricao: maiusc(`DESCRIÇÃO DO CLIENTE (${codigo}): ` + aprov.map((it: any, i: number) => `PEÇA ${i + 1} — ${fab ? "" : (it.servicoNome || it.servico) + ": "}${it.descricao || ""}${it.metal ? " · " + it.metal : ""}${it.medida ? " · medida " + it.medida : ""}`).join(" | ")).slice(0, 1500), criadoEm: Date.now(), notificarPara: [], fotos: [], travada: true }],   // R-191: texto do cliente, a vendedora não edita (pode escrever outras)
         infoInterna: [`GERADA PELO SERVIÇO ON LINE (${codigo}) — CIENTE DE ${por}`, totais.absorvido > 0 ? `FRETE ABSORVIDO PELA LOJA: ${fmtMoney(totais.absorvido)}${totais.gratis ? " (FRETE GRÁTIS)" : ""}${totais.reembolso ? " · REEMBOLSO ENVIO " + fmtMoney(totais.reembolso) : ""}` : "",

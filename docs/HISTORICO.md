@@ -896,6 +896,17 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - R-411: código de barras local (jsbarcode.min.js) e folha sem margem também na tela principal. Não foi possível reproduzir na impressora da loja: conferir na próxima via.
 - Teste 327 (novo); 323 ajustado à regra nova.
 
+### 29/12 — R-412: produto 9 no pedido
+- Pedido aceita produto 9 junto com serviço ou produto 8; aviso ao escolher; 9 sozinho não salva (é venda).
+- Fora do controle de peso; no fechamento o valor do 9 vai para Representante ouro/prata (rateio por item só quando há 9 na via).
+- Teste 328.
+
+### 30/12 — R-413: NOVA VENDA (tela única de venda + pedido), só em teste
+- tela-unica.js sobre a tela do Pedido; destino por item; ajuste como serviço ligado; venda direta segue para vendas.html.
+- estoque-api: op entradaFabricada; lancamentos-api: via telaUnica rateia por item; insumos-api: peça de vitrine fora da Fábrica.
+- Para publicar: publicar as 3 funções no real e tirar a trava do cartão em index.html (subPdvPermitidos).
+- Teste 329.
+
 ### 30/12 — R-415: botão Devolver na conta do cliente (pedidos da Promoção)
 - online-conta devolve token, devolucao e devolverAte; conta.js abre o card do pedido. Publicar: online-conta + tela. Teste 331.
 
@@ -907,3 +918,24 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 
 ### 30/12 — R-418: devolução/cancelamento sem senha, com aviso à gerência (teste)
 - Item de via paga: opção "Vai trocar" (crédito) além de devolver. Senhas `devolucao_sem_credito` e `cancelar_*` retiradas; `lancadoPor` no registro. Aviso em avisos.html (`AvisosCore.regras.cancelamentosRecentes`). Caso JN788V corrigido no banco (bkp_20261230_jn788v_*).
+- 30/12 (2): R-418 estendida — cancelar/devolver via paga com caixa fechado liberado à vendedora (`CancRegras.bloqueioDiretoria`); editar segue só diretoria. Teste 334.
+
+### 31/12 — R-413: NOVA VENDA vira o cartão único (teste)
+- Cartões VENDA e PEDIDO saem do PDV; atalhos Consultar vendas / Acompanhar pedidos dentro da tela única. Trava de ambiente retirada (publica junto quando aprovado). Teste 329.
+### 01/01 — R-413: Nova venda, item em linha e perguntas em um lugar só (teste)
+- Venda ou Serviço a cada item; OK vira linha; ajuste com serviço do cadastro; peso de entrada obrigatório no serviço e sem saída; observação única da via (impressa na via da Fábrica); presente/aro em seção própria; sem a cortesia repetida. O Pedido antigo não muda. Testes 329 e 335.
+### 01/01 — R-413: Nova venda em seções recolhidas (teste)
+- Uma seção aberta por vez, com resumo; produto 9 só com o botão Ajuste; botão Adicionar item menor. Testes 329 e 335.
+### 01/01 — R-413: foto só em serviço e fabricação (teste)
+- Na Nova venda, Leva hoje e Ajuste (8 ou 9) não mostram o campo de foto. Teste 335.
+### 01/01 — R-419: agendamento automático da Nova venda (teste)
+- Maior prazo manda na data; o resto vai junto sem autorização e ocupa a vaga do tipo dele. Itens lançados em caixas numeradas; valor e peso do ajuste alinhados. Testes 335 e 336.
+### 01/01 — R-420: Serviço On Line e Loja On Line nas vagas da agenda normal (teste)
+- Para produção: rodar docs/agenda-vagas-unificada.sql ANTES, depois publicar reforma-api e online-checkout, junto com a Nova venda. Serviço de cravação na via já vale o prazo maior sem perguntar. Teste 337.
+### 01/01 — R-421: Nova venda, pagar depois só para o que ainda vai ficar pronto; fiado avisa gerência e diretoria (teste)
+- Testes 329 (mínimo sem a peça em ajuste) e 338.
+### 01/01 — R-422: NOVA VENDA vira LANÇAR VIA; atalhos de consulta vão para a lista (teste)
+- Teste 329 (título) e 339.
+### 01/01 — R-423: correções da conferência da Lançar via (teste)
+- db-gateway (carimbo do aviso de fiado), estoque-api (travas), lancamentos-api (abandono), SQL da agenda (conversões seguras). Teste 340.
+- 01/01 — R-423 (reconferência): editar não desfaz devolução de item; mínimo não zera sem total; abandono também no DP e na visão Venda do caixa.

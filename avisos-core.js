@@ -57,6 +57,21 @@
       (ordens||[]).forEach(function(r){ if(r) ver(r, 'Pedido'); });
       return out.sort(function(a,b){ return b.em - a.em; });
     },
+    /* R-421: vendas no FIADO dos últimos 7 dias. Pedido: só da Nova venda e só o fiado escolhido (o "restante a pagar depois" não é fiado de venda). */
+    fiadosRecentes: function(vendas, ordens, agora){
+      var lim = (agora || Date.now()) - 7*86400000, out = [];
+      var ver = function(r, tipo){
+        var av = r && r.fiadoAviso;   // R-423: carimbo do servidor
+        if(!r || !(Number(av ? av.em : r.criadoEm) >= lim) || ['cancelada','cancelado','rascunho','abandonada'].indexOf(String(r.status||''))>=0 || r.tipo==='recebimentoFiado' || r.tipo==='recargaCredito') return;
+        var v = (r.pagamentos||[]).reduce(function(a,p){ return a + (p && p.formaId==='__fiado' && !p.resto ? (Number(p.valor)||0) : 0); }, 0);
+        if(av) v = Number(av.valor)||0;
+        if(v > 0.009) out.push({ id:'fiado:'+r.id, em:Number(av ? av.em : r.criadoEm), lojaId:r.lojaId, titulo:(r.codigoVia||'sem via') + ' — ' + (r.cliente||'Sem cliente'), oque:tipo + ' no fiado', por:r.vendedora||'',
+          valor:'R$ ' + (Math.round(v*100)/100).toLocaleString('pt-BR', { minimumFractionDigits:2, maximumFractionDigits:2 }) });
+      };
+      (vendas||[]).forEach(function(r){ ver(r, 'Venda'); });
+      (ordens||[]).forEach(function(r){ if(r && (r.telaUnica || r.fiadoAviso)) ver(r, 'Pedido'); });
+      return out.sort(function(a,b){ return b.em - a.em; });
+    },
     /* R-082: pendência com Ciente some para todos, menos a Fábrica */
     pendenciaResolvida: function(ob){ return !!(ob && ob.ciente===true); },   // 07/12 (R-185): SÓ o Ciente encerra (recado ao cliente não destrava mais; antes R-149 aceitava o recado)
     pendenciaVisivel: function(o, user){ if(o.status!=='pendencia') return false; var ob = obsOficina(o); return (user && user.nivel==='oficina') || !R.pendenciaResolvida(ob); },

@@ -692,7 +692,8 @@ async function agendarFabrica(pedidoId: string): Promise<{ ok: boolean; erro?: s
   const cfg = await gestaoConfig(); const loja = (cfg.lojas || []).find((l: any) => l.id === p.loja_id) || {}; const cli = p.cliente || {}; const env = p.envio || {};
   const tipos0: any[] = cfg.tiposServico || [];
   const grupos = tipos0.filter((t: any) => t.grupoId && t.id !== "st_ecommerce").map((t: any) => t.grupoId); const grupo = grupos.sort((x: string, y: string) => grupos.filter((v: string) => v === y).length - grupos.filter((v: string) => v === x).length)[0] || "";
-  const { data: tipo } = await admin.rpc("online_garantir_tipo_ecommerce", { p_grupo: grupo }); if (!tipo) return { ok: false, erro: "tipo E-commerce não criado" };
+  const grupoFab = (tipos0.find((t: any) => t.grupoId && /^FABRICA/i.test(String(t.nome || ""))) || {}).grupoId || grupo;   // R-420: peça de produção divide as vagas da FABRICAÇÃO
+  const { data: tipo } = await admin.rpc("online_garantir_tipo_ecommerce", { p_grupo: grupoFab }); if (!tipo) return { ok: false, erro: "tipo E-commerce não criado" };
   const { data: cfg2 } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle(); const todos: any[] = (cfg2 && cfg2.payload && cfg2.payload.tiposServico) || [];
   const tipoAtual = todos.find((t: any) => t.id === "st_ecommerce") || tipo;
   const idsGrupo = tipoAtual.grupoId ? todos.filter((t: any) => t.grupoId === tipoAtual.grupoId).map((t: any) => t.id) : ["st_ecommerce"];

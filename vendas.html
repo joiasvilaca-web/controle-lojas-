@@ -2443,6 +2443,8 @@ function mountPagamentos(container, holder, getLojaVendaId){
     const hint = container.querySelector('#pagSomaHint');
     if(!hint) return;
     { let cbEl = container.querySelector('#pagCashbackAviso'); if(!cbEl){ cbEl = document.createElement('div'); cbEl.id = 'pagCashbackAviso'; hint.parentNode.insertBefore(cbEl, hint); } cbEl.innerHTML = cbAvisoHtml(totalPag()); }
+    { let fEl = container.querySelector('#pagFiadoAviso'); if(!fEl){ fEl = document.createElement('div'); fEl.id = 'pagFiadoAviso'; fEl.setAttribute('role','alert'); hint.parentNode.insertBefore(fEl, hint); }   // R-421
+      fEl.innerHTML = holder.pagamentos.some(p=>p.formaId==='__fiado') ? `<div class="aviso aviso-danger">${ic('alerta')}<div><b>Venda no FIADO: a gerente e o diretor vão ser notificados.</b></div></div>` : ''; }
     const soma = somaConf();
     const total = Number(holder.valorTotal)||calcTotalItens();
     if(container.id==='pagamentoContainerNova') atualizarBarraPdv(total, soma);
@@ -2915,6 +2917,9 @@ if(EMBEDDED){
       document.getElementById('view-app').style.display = 'block';   // 15/12 (redesign F3): mostra o "Carregando vendas…" enquanto os dados chegam (antes a tela ficava em branco)
       await loadAll();
       enterApp();
+    } else if(ev.data.type === 'telaUnicaVenda'){   // R-413: NOVA VENDA sem nada para a Fábrica
+      pendingTelaUnica = ev.data.dados || null;
+      processarTelaUnicaPendente();
     } else if(ev.data.type === 'converterReserva'){
       pendingConverterResId = ev.data.id;
       processarConverterReservaPendente();
@@ -3010,6 +3015,8 @@ function enterApp(){
   __appPronto = true;
   if(pendingConverterOrcId) processarConverterOrcamentoPendente();
   if(pendingConverterResId) processarConverterReservaPendente();
+  try{ const tu = sessionStorage.getItem('tuVenda'); if(tu && !EMBEDDED){ sessionStorage.removeItem('tuVenda'); pendingTelaUnica = JSON.parse(tu); } }catch(e){}   // R-413 (tela aberta fora do app)
+  if(pendingTelaUnica) setTimeout(processarTelaUnicaPendente, 0);
 }
 
 /* ============================================================
@@ -3686,7 +3693,7 @@ function itensDoOrcamentoParaVenda(o){
     return {
       id: uid('it'), produto: trocar ? '' : (it.produto||''), trocarPeloPadrao: trocar, nomeCliente: trocar ? (it.nomeCliente||'') : '', metal: it.metal||'', quantidade: Number(it.quantidade)||1,
       valorUnitario: it.valorUnitario!==undefined && it.valorUnitario!==null ? it.valorUnitario : '',
-      produtoEstoqueId: vinculado, avulso: !vinculado && !!it.avulso,
+      produtoEstoqueId: vinculado, avulso: !vinculado && !!it.avulso, ...(it.variacao ? { variacao: it.variacao } : {}), ...(it.semCobranca ? { semCobranca: it.semCobranca } : {}),
       precoOriginal: it.precoOriginal!==undefined && it.precoOriginal!=='' ? it.precoOriginal : (it.valorUnitario!==undefined ? it.valorUnitario : ''),
       ajusteTipo: it.ajusteTipo||'nenhum', ajusteModo: it.ajusteModo||'percentual', ajusteQtd: it.ajusteQtd!==undefined ? it.ajusteQtd : '',
       ajustePerc: it.ajustePerc!==undefined ? it.ajustePerc : '', ajusteValR: it.ajusteValR!==undefined ? it.ajusteValR : '',
@@ -4011,6 +4018,17 @@ function renderReservas(main){
   desenhar();
   carregarListaReservas().then(()=>{ if(document.getElementById('resTabela')) desenhar(); });
 }
+/* R-413: itens vindos da tela NOVA VENDA (nada vai para a Fábrica) — a venda é lançada aqui, com as regras de sempre. */
+let pendingTelaUnica = null, __telaUnica = null;
+function processarTelaUnicaPendente(){
+  if(!pendingTelaUnica || !__appPronto) return;
+  __telaUnica = pendingTelaUnica; pendingTelaUnica = null;
+  { const ov = document.getElementById('modalOverlay'); if(ov && ov.classList.contains('show')) closeModal(); }
+  __conversaoOrcamento = null; __conversaoReserva = null;
+  modoNovaVenda = true;
+  renderView();
+  showToast('Nada vai para a Fábrica: é venda. Confira os itens e lance o pagamento.');
+}
 /* Card Vendas: abre a nova venda já preenchida com a reserva (Transformar em venda). */
 let pendingConverterResId = null;
 async function processarConverterReservaPendente(){
@@ -4106,6 +4124,7 @@ function renderNovaVenda(main){
   if(__conversaoOrcamento && __conversaoOrcamento.orcamento){
     tempItensHolder.itens.push(...itensDoOrcamentoParaVenda(__conversaoOrcamento.orcamento));
   }
+  if(__telaUnica) tempItensHolder.itens.push(...itensDoOrcamentoParaVenda(__telaUnica));   // R-413
   // Reserva: editar (card Reservar) ou transformar em venda (card Vendas) — aproveita os itens lançados
   { const _r = MODO_RESERVA ? __reservaEditando : (__conversaoReserva && __conversaoReserva.reserva); if(_r) tempItensHolder.itens.push(...itensDoOrcamentoParaVenda(_r)); }
   // Novo formulário = número de reservas fresco (outros módulos podem ter reservado).
@@ -4175,7 +4194,7 @@ function renderNovaVenda(main){
   }, 50);
 
   // Autocomplete inline de cliente
-  const clienteDaConversao = __conversaoOrcamento ? __conversaoOrcamento.cliente : (__conversaoReserva ? __conversaoReserva.cliente : (MODO_RESERVA && __reservaEditando ? { id: __reservaEditando.clienteId||undefined, nome: __reservaEditando.cliente, telefone: __reservaEditando.telefone||'', cpf: __reservaEditando.cpf||'' } : null));
+  const clienteDaConversao = __telaUnica && __telaUnica.cliente ? __telaUnica.cliente : __conversaoOrcamento ? __conversaoOrcamento.cliente : (__conversaoReserva ? __conversaoReserva.cliente : (MODO_RESERVA && __reservaEditando ? { id: __reservaEditando.clienteId||undefined, nome: __reservaEditando.cliente, telefone: __reservaEditando.telefone||'', cpf: __reservaEditando.cpf||'' } : null));
   if(clienteDaConversao){
     document.getElementById('v_cliente').value = clienteDaConversao.nome || '';
     document.getElementById('v_telefone').value = clienteDaConversao.telefone || '';
@@ -4197,6 +4216,7 @@ function renderNovaVenda(main){
   );
 
   document.getElementById('btnLimparVenda').addEventListener('click', ()=>{ __conversaoOrcamento = null; renderNovaVenda(main); });
+  if(__telaUnica){ const sv = document.getElementById('v_vendedora'); if(sv && __telaUnica.vendedora && [...(sv.options||[])].some(o=>o.value===__telaUnica.vendedora)) sv.value = __telaUnica.vendedora; __telaUnica = null; }   // R-413: aproveitado uma vez
   balaoCancelarPreenchimento(main, ()=>{ __conversaoOrcamento = null; modoNovaVenda = false; renderView(); });
   document.getElementById('btnToggleObsVenda').addEventListener('click', ()=>{
     const box = document.getElementById('obsVendaBox');
