@@ -18,7 +18,7 @@ const servidor = chamadas => b => {
 module.exports = { casos: [
   { nome: 'destinos, ajuste, conferência, estoque e via da Fábrica', bug: 'regra nova R-413', rodar: async ({ t, browser }) => {
     const p = await H.abrir(browser, 'painel-ordens.html?modo=unica', { w: 420, servidor: servidor([]) });
-    await p.waitForTimeout(800);
+    await p.waitForTimeout(800); await p.evaluate(() => TelaUnica.abrir('itens'));
     const tela = await p.evaluate(() => ({ titulo: (document.querySelector('.page-title') || {}).textContent, continuar: !!document.getElementById('tuContinuar'),
       pagVisivel: !!(document.getElementById('pagamentoContainerNova') || {}).offsetParent, salvarVisivel: !!(document.getElementById('btnSalvarOrdem') || {}).offsetParent, prods: produtosEstoque.length }));
     t.ok(tela.titulo === 'Nova venda' && tela.continuar && !tela.pagVisivel && !tela.salvarVisivel, 'abre direto em Nova venda, sem pagamento nem salvar antes de conferir: ' + JSON.stringify(tela));
@@ -48,7 +48,7 @@ module.exports = { casos: [
       const o = { telaUnica: true, itens: l, lojaId: 'loja_mc' };
       return { n: l.length, aj: [aj.tipoItem, aj.valorUnitario, aj.pesoMetal, aj.pesoEntrada], semPeso: pesoMetalDoItem(peca), agendaPeca: classeItemAgenda(peca), agendaAj: classeItemAgenda(aj),
         plano: planoConsumoDaOrdem(o).itens.map(i => i.produtoId), minimo: TelaUnica.minimoHoje(itens, 1090), minimoDesc: TelaUnica.minimoHoje(itens, 981), letra: TelaUnica.tipoDaLetra(itens),
-        pag: !!document.getElementById('pagamentoContainerNova').offsetParent, pesoOk: validarPesoEntradaOs({ itens: l }),
+        pag: (TelaUnica.abrir('pagamento'), !!document.getElementById('pagamentoContainerNova').offsetParent), pesoOk: validarPesoEntradaOs({ itens: l }),
         fabr: (() => { const x = { id: 'z', produtoEstoqueId: 'p8', produto: '8 ANEL F1,0 OURO 18K', destino: 'fabricar', quantidade: 1 }; return planoConsumoDaOrdem({ telaUnica: true, itens: [x], lojaId: 'loja_mc' }).itens.length; })() };
     });
     t.ok(r.n === 2 && r.aj[0] === 'servico' && Number(r.aj[1]) === 90 && r.aj[2] === 'ouro' && Number(r.aj[3]) === 3.2, 'o ajuste é um item de serviço ligado à peça: ' + JSON.stringify(r));
@@ -65,10 +65,10 @@ module.exports = { casos: [
   } },
   { nome: 'nada para a Fábrica vira venda; 9 já vem em Leva hoje', bug: 'regra nova R-413', rodar: async ({ t, browser }) => {
     const p = await H.abrir(browser, 'painel-ordens.html?modo=unica', { w: 420, servidor: servidor([]) });
-    await p.waitForTimeout(800);
+    await p.waitForTimeout(800); await p.evaluate(() => TelaUnica.abrir('itens'));
     const inp = p.locator('#itensContainerNova input.prod-ac-input').first();
     await inp.fill('9 BRINCO'); await p.waitForTimeout(300); await inp.press('ArrowDown'); await inp.press('Enter'); await p.waitForTimeout(300);
-    t.ok(await p.locator('[data-tudest="leva"][aria-pressed="true"]').count() === 1 && await p.locator('[data-tudest="fabricar"]').count() === 0, '9 vem em Leva hoje e não tem Fabricar');
+    t.ok(await p.locator('[data-tudest]').allTextContents().then(a => a.join('|')) === 'Ajuste' && await p.evaluate(() => window.__itensHolder.itens[0].destino) === 'leva', '9 só tem o botão Ajuste; sem ele, leva hoje');
     await p.locator('#itensContainerNova [data-itadd]').first().click(); await p.waitForTimeout(300);
     await p.evaluate(() => { location.__ = 0; window.__naoNavegar = true; });
     await p.click('#tuContinuar'); await p.waitForTimeout(200);

@@ -4,6 +4,7 @@
  *   O AJUSTE vira um item de serviço ligado à peça (ajusteDe), que entra como Oficina no total, no peso e no fechamento.
  *   01/01 (Felipe): cada item começa por Venda ou Serviço; OK vira linha e libera o próximo; o ajuste escolhe um SERVIÇO CADASTRADO;
  *   observação só da via; serviço exige peso de entrada e não tem peso de saída; presente e aro ficam em seção própria, depois do Continuar.
+ *   Seções recolhidas: uma aberta por vez; preencheu, abre a próxima. Produto 9: só o botão Ajuste (sem ele, leva hoje).
  *   Nada para a Fábrica = VENDA: segue para a tela de Venda já preenchida. */
 (function(){
   'use strict';
@@ -132,11 +133,19 @@
   .tu-tipo label{ justify-content:center; min-height:40px; border:1px solid var(--line-strong); border-radius:8px; font-size:14px; }
   .tu-tipo label:has(input:checked){ border-color:var(--t-primary-strong, #6d1f3c); box-shadow:inset 0 0 0 1px var(--t-primary-strong, #6d1f3c); }
   .tu-ok{ width:100%; justify-content:center; margin:10px 0 0 !important; min-height:42px; }
-  .tu-mais{ width:100%; min-height:42px; margin:4px 0 0; }
+  .tu-mais{ display:inline-flex; width:auto !important; min-height:38px; margin:2px 0 10px !important; padding:0 16px; }
+  .tu-destinos.tu-um{ grid-auto-columns:max-content; } .tu-destinos.tu-um button{ min-width:130px; }
+  .tu-cab{ display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+  .tu-cab b{ font-size:15px; } .tu-cab span{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; font-size:13px; opacity:.8; }
+  .tu-cab i{ flex:none; width:9px; height:9px; margin:0 4px 4px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg); }
+  .tu-sec:not(.tu-fechada) > .tu-cab{ margin-bottom:10px; } .tu-sec:not(.tu-fechada) > .tu-cab i{ transform:rotate(225deg); margin-bottom:-4px; }
+  .tu-sec.tu-fechada{ padding-top:6px !important; padding-bottom:6px !important; }
+  .tu-fechada > *:not(.tu-cab){ display:none !important; }
+  .tu-sec > .tu-cab + .section-label, .tu-sec #itensContainerNova .section-label, .tu-sec #pagamentoContainerNova > .section-label:first-child{ display:none !important; }
+  .tu-prox{ display:flex; margin:14px 0 0 auto; min-height:40px; }
   .tu-srv{ position:relative; flex:1 1 220px; }
   .tu-srv input{ width:100%; height:40px; padding:0 12px; border:1px solid var(--line-strong); border-radius:8px; font-size:14px; }
   .tu-secao .crm-row input{ min-width:0; }
-  #crmBlocos.tu-secao:empty{ display:none; }
   #tuContinuar{ width:100%; margin-top:14px; min-height:44px; }`;
 
   function iniciar(c){
@@ -161,9 +170,57 @@
       b.addEventListener('click', conferir);
       itens.parentNode.insertBefore(b, itens.nextSibling);
     }
-    const pres = main.querySelector('#crmBlocos');   // presente e aro: seção própria, fora dos itens
-    if(pres && !pres.classList.contains('tu-secao')){ pres.classList.add('tu-secao', 'ticket'); const t = pres.parentNode.closest('.ticket'); if(t) t.insertAdjacentElement('afterend', pres); }
+    montarSecoes(main);
     mostrarResto(false);
+  }
+  /* Seções recolhidas: uma aberta por vez. */
+  const SECOES = [['cliente', 'Cliente e vendedora'], ['itens', 'Itens'], ['presente', 'Presente'], ['obs', 'Observações'], ['agenda', 'Agendamento'], ['pagamento', 'Pagamento']];
+  const sec = id => ctx && ctx.main.querySelector('.tu-sec[data-tusec="' + id + '"]');
+  const valor = id => { const e = ctx.main.querySelector(id); return e ? String(e.value || '').trim() : ''; };
+  const clientePronto = () => !!(ctx.cliente() && ctx.vendedora());
+  function resumo(id){
+    if(id === 'cliente'){ const c = ctx.cliente(), v = ctx.main.querySelector('#f_vendedora'), o = v && v.value && v.selectedOptions[0]; return [c && c.nome, o && o.textContent.trim()].filter(Boolean).join(' · '); }
+    if(id === 'itens'){ const l = lista(ctx.holder.itens), n = l.filter(it => !ehAjuste(it)).length; return n ? n + (n === 1 ? ' item' : ' itens') + ' · ' + window.fmtMoeda(l.reduce((a, it) => a + (it.semCobranca ? 0 : (Number(it.valorUnitario) || 0) * (Number(it.quantidade) || 1)), 0)) : ''; }
+    if(id === 'presente'){ const p = window.__crmPresente; return !p ? '' : p.modo === 'presente' ? ['Presente', p.paraQuem].filter(Boolean).join(' · ') : p.modo === 'propria' ? 'Para a própria cliente' : 'Não informou'; }
+    if(id === 'obs') return [valor('#f_infoInterna'), valor('#f_descricao')].filter(Boolean).join(' · ');
+    if(id === 'agenda') return valor('#f_data').split('-').reverse().join('/');
+    return '';
+  }
+  function resumos(){ SECOES.forEach(([id]) => { const e = sec(id); if(e) e.querySelector('.tu-cab span').textContent = e.classList.contains('tu-fechada') ? resumo(id) : ''; }); }
+  function abrir(id, semRolar){
+    if(!ctx) return;
+    SECOES.forEach(([k]) => { const e = sec(k); if(!e) return; e.classList.toggle('tu-fechada', k !== id); e.querySelector('.tu-cab').setAttribute('aria-expanded', String(k === id)); });
+    resumos();
+    const e = sec(id); if(e && !semRolar){ const r = e.getBoundingClientRect(); if(r.top < 70 || r.top > window.innerHeight * .6) window.scrollTo({ top: Math.max(0, window.scrollY + r.top - 80), behavior: 'auto' }); }
+  }
+  /* Próxima seção visível depois desta (presente some quando só há serviço). */
+  function proxima(id){
+    const i = SECOES.findIndex(x => x[0] === id);
+    const n = SECOES.slice(i + 1).find(([k]) => { const e = sec(k); return e && !e.classList.contains('tu-escondido'); });
+    if(n) abrir(n[0]);
+  }
+  function aoCliente(){ const e = ctx && sec('cliente'); if(!e) return; resumos(); if(!e.classList.contains('tu-fechada') && clientePronto()) abrir('itens'); }
+  function montarSecoes(main){
+    const itens = main.querySelector('#itensContainerNova').closest('.ticket'), cx = {};
+    const nova = () => { const d = document.createElement('div'); d.className = 'ticket'; return d; };
+    cx.cliente = main.querySelector('#f_clienteAcWrap').closest('.ticket'); cx.itens = itens;
+    cx.presente = nova(); cx.obs = nova();
+    const cort = main.querySelector('#crmCortesia'); while(cort.nextSibling) cx.obs.appendChild(cort.nextSibling);   // observações e retirada por terceiro: da via, fora dos itens
+    const pres = main.querySelector('#crmBlocos'); pres.classList.add('tu-secao'); cx.presente.appendChild(pres);
+    itens.insertAdjacentElement('afterend', cx.presente); cx.presente.insertAdjacentElement('afterend', cx.obs);
+    cx.agenda = main.querySelector('#f_data').closest('.ticket'); cx.pagamento = main.querySelector('#pagamentoContainerNova').closest('.ticket');
+    SECOES.forEach(([id, rotulo]) => {
+      const e = cx[id]; e.classList.add('tu-sec'); e.dataset.tusec = id;
+      const c = document.createElement('button'); c.type = 'button'; c.className = 'tu-cab'; c.innerHTML = `<b>${rotulo}</b><span></span><i aria-hidden="true"></i>`;
+      c.addEventListener('click', () => abrir(e.classList.contains('tu-fechada') ? id : '', true)); e.insertBefore(c, e.firstElementChild);
+      if(['cliente', 'presente', 'obs', 'agenda'].includes(id)){ const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-accent tu-prox'; b.textContent = 'Próximo'; b.addEventListener('click', () => proxima(id)); e.appendChild(b); }
+    });
+    main.querySelector('#f_vendedora').addEventListener('change', aoCliente);
+    cx.presente.addEventListener('click', ev => { const m = ev.target.closest && ev.target.closest('[data-m]'); if(m && m.dataset.m !== 'presente' && !pres.querySelector('[data-a]')) proxima('presente'); });
+    /* Ao lançar, abre a seção em que falta algo, para o aviso não apontar para um campo recolhido. */
+    ['#btnSalvarOrdem', '#btnSolicitarPerm'].forEach(q => { const b = main.querySelector(q); if(b) b.addEventListener('click', () => {
+      abrir(!clientePronto() ? 'cliente' : window.CrmCliente && window.CrmCliente.validar() ? 'presente' : !valor('#f_servico') || !valor('#f_data') ? 'agenda' : 'pagamento', clientePronto()); }, true); });
+    abrir(clientePronto() ? 'itens' : 'cliente', true);
   }
   /* Presente, aro, observações, agenda, pagamento e salvar só aparecem depois da conferência. */
   function mostrarResto(sim){
@@ -172,13 +229,14 @@
     if(b) b.style.display = sim ? 'none' : '';
     const alvos = [];
     const ag = main.querySelector('#f_servico'); if(ag){ const g = ag.closest('.grid-3') || ag.closest('.field'); if(g) alvos.push(g.querySelector('#f_vendedora') ? ag.closest('.field') : g); }
-    ['#crmBlocos', '#osObsBox', '#osInfoInternaBox', '#btnToggleObsOS', '#f_data', '#slotBanner', '#codeArea', '#pagamentoContainerNova', '#btnSalvarRascunho', '#btnSalvarOrdem', '#btnSolicitarPerm', '#btnTenhoCodigo', '#solicitacaoBox'].forEach(s => { const e = main.querySelector(s); if(e) alvos.push(s === '#f_data' ? (e.closest('.field') || e) : e); });
-    ['#f_data', '#pagamentoContainerNova'].forEach(s => { const e = main.querySelector(s), t = e && e.closest('.ticket'); if(t) alvos.push(t); });   // sem cartão vazio antes do Continuar
+    ['#f_data', '#slotBanner', '#codeArea', '#pagamentoContainerNova', '#btnSalvarRascunho', '#btnSalvarOrdem', '#btnSolicitarPerm', '#btnTenhoCodigo', '#solicitacaoBox'].forEach(s => { const e = main.querySelector(s); if(e) alvos.push(s === '#f_data' ? (e.closest('.field') || e) : e); });
+    if(sim && window.CrmCliente) window.CrmCliente.atualizar();
+    ['presente', 'obs', 'agenda', 'pagamento'].forEach(id => { const e = sec(id); if(e) alvos.push(e); });
     alvos.forEach(e => { e.classList.toggle('tu-escondido', !sim); });
+    const pr = sec('presente'), cb = main.querySelector('#crmBlocos'); if(pr && sim && cb && !cb.innerHTML) pr.classList.add('tu-escondido');   // só serviço: não pergunta
     const ti = main.querySelector('#btnToggleInfoInternaOS'), ib = main.querySelector('#osInfoInternaBox');   // observação interna: uma só, da via, já aberta
     if(ti) ti.style.display = 'none';
     if(ib) ib.style.display = 'block';
-    if(sim && window.CrmCliente) window.CrmCliente.atualizar();
     if(!document.getElementById('tuCssEsc')){ const s = document.createElement('style'); s.id = 'tuCssEsc'; s.textContent = '.tu-escondido{ display:none !important; }'; document.head.appendChild(s); }
   }
 
@@ -200,11 +258,11 @@
         return;
       }
       if(ops.length){
-        bloco.innerHTML = `<div class="tu-destinos" role="group" aria-label="O que fazer com esta peça">${ops.map(d => `<button type="button" data-tudest="${d}" aria-pressed="${it.destino === d}">${ROTULO[d][0]}</button>`).join('')}</div>`
-          + (it.destino ? `<p class="tu-dica">${ROTULO[it.destino][1]}</p>` : '<p class="tu-falta">Escolha uma opção.</p>');
+        bloco.innerHTML = `<div class="tu-destinos${eh9(it) ? ' tu-um' : ''}" role="group" aria-label="O que fazer com esta peça">${ops.filter(d => !(eh9(it) && d === 'leva')).map(d => `<button type="button" data-tudest="${d}" aria-pressed="${it.destino === d}">${ROTULO[d][0]}</button>`).join('')}</div>`
+          + (it.destino ? `<p class="tu-dica">${eh9(it) && it.destino === 'leva' ? 'O cliente leva hoje. Toque em Ajuste só se a peça for para a Fábrica.' : ROTULO[it.destino][1]}</p>` : '<p class="tu-falta">Escolha uma opção.</p>');
       } else if(it.tipoItem === 'servico') bloco.innerHTML = '<span class="tu-selo">Vai para a Fábrica</span>';
       if(aj && it.destino === 'ajuste') bloco.appendChild(blocoAjuste(aj, holder, redesenhar));
-      bloco.querySelectorAll('[data-tudest]').forEach(b => b.addEventListener('click', () => { definirDestino(holder.itens, it, b.dataset.tudest); redesenhar(); }));
+      bloco.querySelectorAll('[data-tudest]').forEach(b => b.addEventListener('click', () => { definirDestino(holder.itens, it, eh9(it) && it.destino === 'ajuste' ? 'leva' : b.dataset.tudest); redesenhar(); }));
       const peso = el.querySelector('.item-row-peso'), fotos = el.querySelector('.item-row-fotos');
       const est = el.querySelector('.item-row-estoque'); if(est && it.tipoItem === 'servico') est.style.display = 'none';   // serviço não tem estoque
       if(peso && ops.length && it.destino !== 'fabricar') peso.style.display = 'none';
@@ -212,7 +270,7 @@
       const antes = peso || fotos; if(antes) el.insertBefore(bloco, antes); else el.appendChild(bloco);
     });
     wrap.querySelectorAll('.item-row [data-itadd]').forEach(b => { b.classList.add('tu-ok'); b.textContent = 'OK'; b.title = 'Confirmar este item'; b.closest('.item-row').appendChild(b); });
-    const mais = wrap.querySelector('[data-itnovo]'); if(mais){ mais.classList.add('tu-mais'); mais.textContent = '+ Adicionar outro item (venda ou serviço)'; wrap.appendChild(mais); }
+    const mais = wrap.querySelector('[data-itnovo]'); if(mais){ mais.classList.add('tu-mais'); mais.textContent = '+ Adicionar item'; wrap.appendChild(mais); }
   }
   /* Ajuste: serviço do cadastro, valor (ou Cortesia/Garantia), peso e foto. Os campos não redesenham a tela, para o toque no OK não se perder. */
   function blocoAjuste(aj, holder, redesenhar){
@@ -278,7 +336,7 @@
       ${leva8.length ? `<p style="margin:0;font-weight:700;color:#9a3412;">Atenção: o cliente leva hoje, sem ajuste: ${leva8.map(it => esc(nome(it))).join(', ')}.</p>` : ''}`, () => {
       if(!vao.length){ irParaVenda(); return; }
       confirmado = assinatura(itens);
-      mostrarResto(true);
+      mostrarResto(true); proxima('itens');
       if(window.__agendaItensMudou) window.__agendaItensMudou();
     });
   }
@@ -296,11 +354,11 @@
   function liberado(itens){
     if(!ATIVA) return true;
     const e = erro(itens);
-    if(e){ window.showToast(e); return false; }
-    if(!confirmado || confirmado !== assinatura(itens)){ window.showToast('Toque em Continuar e confira o que vai para a Fábrica.'); mostrarResto(false); return false; }
+    if(e){ window.showToast(e); abrir('itens'); return false; }
+    if(!confirmado || confirmado !== assinatura(itens)){ window.showToast('Toque em Continuar e confira o que vai para a Fábrica.'); mostrarResto(false); abrir('itens'); return false; }
     return true;
   }
 
-  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado,
+  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado, abrir, aoCliente,
     _confirmar(itens){ confirmado = assinatura(itens); } };
 })();
