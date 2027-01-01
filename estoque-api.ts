@@ -153,6 +153,19 @@ Deno.serve(async (req: Request) => {
         .eq("origem_tipo", tipo).eq("origem_id", origemId).eq("status", "baixada");
       if (eb) throw eb;
       if (!baixadas || !baixadas.length) return json({ ok: false, error: "este pedido não tem peça baixada do estoque" }, 409);
+      // R-425: só devolve ESTA peça, NESTA loja, e no máximo o que o pedido baixou e ainda não voltou
+      const doItem = (baixadas as any[]).filter((x) => String(x.produto_id) === produtoId && String(x.loja_id) === lojaId);
+      const somaQ = (l: any[]) => l.reduce((t, x) => t + Math.abs(Number(x.quantidade) || 0), 0);
+      const { data: movs, error: emv } = await admin.from("estoque_movimentos").select("quantidade").eq("tipo_movimento", "CANCELAMENTO_PEDIDO").eq("referencia_id", origemId).eq("produto_id", produtoId).eq("loja_id", lojaId);
+      if (emv) throw emv;
+      const { data: estornadas, error: ees } = await admin.from("estoque_reservas").select("quantidade").eq("origem_tipo", tipo).eq("origem_id", origemId).eq("produto_id", produtoId).eq("loja_id", lojaId).eq("status", "liberada").like("observacao", "estornada%");
+      if (ees) throw ees;
+      const semReserva = Math.max(0, somaQ(movs || []) - somaQ(estornadas || []));   // devoluções de item feitas sem apontar a reserva
+      if (!doItem.length || qtd > somaQ(doItem) - semReserva + 1e-9) return json({ ok: false, error: "esta peça já foi devolvida (ou não saiu do estoque por este pedido nesta loja)" }, 409);
+      if (b.reservaId !== undefined && b.reservaId !== null) {
+        const rv0 = doItem.find((x) => Number(x.id) === Number(b.reservaId));
+        if (!rv0 || qtd > Math.abs(Number(rv0.quantidade) || 0) + 1e-9) return json({ ok: false, error: "a quantidade não confere com o que foi baixado" }, 409);
+      }
       if (b.reservaId !== undefined && b.reservaId !== null) {
         const { data: trava, error: et } = await admin.from("estoque_reservas")
           .update({ status: "liberada", updated_at: agoraIso(), observacao: "estornada (pedido cancelado)", usuario: nome })

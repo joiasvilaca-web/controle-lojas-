@@ -124,6 +124,19 @@ const CAMPO_LOJA_POR_TABELA: Record<string, string[]> = {
 // v72 (seg. 17/12): tabelas de RH — fora da gestão, cada um só mexe no que é dele (payload.funcionarioId)
 const TABELAS_DP=["dp_funcionarios","dp_registros"];
 function dpDoProprio(payload: any, user: any): boolean { const meu=user&&user.funcionarioId; return !!meu && !!payload && payload.funcionarioId===meu; }
+// R-425: travas que só existiam na tela
+const DP_CAMPOS_SO_GESTAO=["salario","cargo","status","dataAdmissao","dataDesligamento","motivoDesligamento","tipoContrato","loja","funcionarioId","id","experiencia1Data","experiencia1Dias","experiencia2Data","experiencia2Dias","criadoEm"];
+const KV_SO_SERVIDOR=["pendencias_urgencias","pendencias_correcao_r171","producao_config"];   // gravadas só pelas funções donas (pendencias-api, producao-api)
+/** Chave que só o servidor grava (R-425). Caixa já fechado também não é regravado fora da gestão (ver kvSet). */
+function kvBarrada(table: string, chave: any): boolean { return table==="painel_ordens_kv" && KV_SO_SERVIDOR.includes(String(chave)); }
+/** Escrita (upsert/delete) que o perfil não pode fazer nesta tabela; devolve o motivo ou "". */
+function escritaBarrada(table: string, user: any, op: string): string {
+  if (table==="estoque_movimentos") return "o histórico de movimentos do estoque não é alterado por aqui";
+  if (table==="produtos_estoque" && !ehGestao(user) && !moduloAtivoParaUsuario(user,"config")) return "sem permissão: cadastro de produto é do módulo Cadastro";
+  if (table==="dp_registros" && !ehGestao(user)) return "sem permissão: registro de RH só pela gerência ou diretoria";
+  if (table==="dp_funcionarios" && !ehGestao(user) && op!=="upsert") return "sem permissão: ficha de RH só é excluída pela gerência ou diretoria";
+  return "";
+}
 function ehGestao(user: any): boolean {
   return user && (user.nivel==="diretoria" || user.nivel==="gerente");
 }
@@ -742,6 +755,7 @@ Deno.serve(async (req: Request) => {
       const key=params&&params.key;const value=params&&params.value;
       if (!key||!(key in CHAVES_PERMITIDAS)) return json({error:"chave não permitida"},400);
       if (!moduloAtivoParaUsuario(user,CHAVES_PERMITIDAS[key])) return json({error:"sem permissão"},403);
+      if (key==="metasMensais" && user.nivel!=="diretoria") return json({error:"sem permissão: metas só a diretoria altera"},403);   // R-425
       await rpcConfig("cfg_set_chave",{ p_chave: String(key), p_valor: value===undefined?null:value });   // v64: só a chave
       await auditar(userBase,senha,{acao:"config",modulo:"Configurações",resumo:`Alterou: ${key}`,detalhe:{[key]:{de:cortarValor(config[key],2000),para:cortarValor(value,2000)}}},req);
       return json({ok:true});
@@ -1000,6 +1014,7 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
       return json({value:data?data.value:null});
     }
+    if (op==="kvSet" && kvBarrada(table, params&&params.key)) return json({error:"sem permissão: esta chave só é gravada pelo servidor"},403);   // R-425
     if (op==="kvSet") {
       const chave=params&&params.key;
       if (!chave) return json({error:"chave obrigatória"},400);
@@ -1011,6 +1026,7 @@ Deno.serve(async (req: Request) => {
         const { data: atualKv } = await admin.from(table).select("value").eq("key",chave).maybeSingle();
         const estavaFechado = !!(atualKv && atualKv.value && atualKv.value.fechado===true);
         const novo = params && params.value;
+        if (estavaFechado && novo && novo.fechado===true) return json({ok:true,jaFechado:true});
         if (estavaFechado && !(novo && novo.fechado===true)) {
           const aut = await consumirAutorizacao(user, "reabrir_caixa", String(chave).slice("caixa_fech:".length));
           if (!aut) return json({error:"Reabrir o caixa precisa da senha de um gerente ou da diretoria."},403);
@@ -1106,6 +1122,7 @@ Deno.serve(async (req: Request) => {
     if (op==="upsert") {
       const row=params&&params.row;
       if (!row||typeof row!=="object") return json({error:"registro inválido"},400);
+      { const barra = escritaBarrada(table, user, "upsert"); if (barra) return json({error:barra},403); }   // R-425
       // v47: o registro enviado precisa ser de uma loja do usuário...
       if (!podeEscreverRegistro(row.payload, table, user)) {
         return json({error:"sem permissão: este registro é de outra loja"},403);
@@ -1113,7 +1130,13 @@ Deno.serve(async (req: Request) => {
       // v72 (seg. 17/12): no RH, quem não é gestão só grava o próprio registro (o enviado e o que já está no banco)
       if (TABELAS_DP.includes(table)&&!ehGestao(user)) {
         if (!dpDoProprio(row.payload,user)) return json({error:"sem permissão: registro de RH de outra pessoa"},403);
-        if (row.id!==undefined&&row.id!==null) { const{data:ex}=await admin.from(table).select("payload").eq("id",row.id).maybeSingle(); if (ex&&!dpDoProprio(ex.payload,user)) return json({error:"sem permissão: registro de RH de outra pessoa"},403); }
+        let exDp: any = null;
+        if (row.id!==undefined&&row.id!==null) { const{data:ex}=await admin.from(table).select("payload").eq("id",row.id).maybeSingle(); exDp = ex; if (ex&&!dpDoProprio(ex.payload,user)) return json({error:"sem permissão: registro de RH de outra pessoa"},403); }
+        // R-425: a própria pessoa só muda os dados pessoais; salário, cargo, situação e datas de contrato ficam como estão no banco
+        if (table==="dp_funcionarios") {
+          if (!exDp||!exDp.payload) return json({error:"sem permissão: ficha nova só pela gerência ou diretoria"},403);
+          for (const c of DP_CAMPOS_SO_GESTAO) { if (exDp.payload[c]===undefined) delete row.payload[c]; else row.payload[c]=exDp.payload[c]; }
+        }
       }
       // ...e, se já existir no banco, o que está lá também precisa ser
       if (!(await registroExistentePermitido(table, row.id, user))) {
@@ -1154,6 +1177,7 @@ Deno.serve(async (req: Request) => {
       // v72 (seg. 17/12): exclusão SEMPRE por id e de um registro só (antes, fora das tabelas com loja, dava para apagar em massa por qualquer coluna)
       if (column!=="id") return json({error:"exclusão permitida apenas por id"},400);
       if (value===undefined||value===null||typeof value==="object"||String(value).trim()==="") return json({error:"id inválido"},400);
+      { const barra = escritaBarrada(table, user, "delete"); if (barra) return json({error:barra},403); }   // R-425
       if (TABELAS_DP.includes(table)&&!ehGestao(user)) { const{data:ex}=await admin.from(table).select("payload").eq("id",value).maybeSingle(); if (ex&&!dpDoProprio(ex.payload,user)) return json({error:"sem permissão: registro de RH de outra pessoa"},403); }
       // v47: só apaga registro da própria loja
       if (!ehGestao(user) && CAMPO_LOJA_POR_TABELA[table]) {
@@ -1173,6 +1197,7 @@ Deno.serve(async (req: Request) => {
       const ids=params&&params.ids;
       if (!Array.isArray(ids)||ids.length===0) return json({error:"lista de ids obrigatória"},400);
       if (ids.length>500) return json({error:"no máximo 500 por vez"},400);
+      { const barra = escritaBarrada(table, user, "delete"); if (barra) return json({error:barra},403); }   // R-425
       // R-380: RH fora da gestão — no lote vale a mesma regra do delete (só o que é da própria pessoa)
       if (TABELAS_DP.includes(table)&&!ehGestao(user)) {
         const{data:exs,error:eDp}=await admin.from(table).select("payload").in("id",ids);
