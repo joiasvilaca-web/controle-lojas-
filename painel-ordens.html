@@ -4610,6 +4610,8 @@ function printOrderBase(order, tipoVia){
   if(String(order.descricao||'').trim()){
     linhas.push(`<div class="linha"></div><div><b>Obs.:</b> ${escapeHtml(order.descricao)}</div>`);
   }
+  // R-413 (01/01): sem observação por item, a observação interna da via é o que diz à Fábrica o que fazer. Só na via dela.
+  if(fabrica && order.telaUnica && String(order.infoInterna||'').trim()) linhas.push(`<div class="linha"></div><div><b>OBSERVAÇÃO:</b> ${escapeHtml(order.infoInterna)}</div>`);
 
   if(imp.valores !== false && !fabrica){
     linhas.push(`<div class="linha"></div>`);
@@ -5410,6 +5412,7 @@ function pedidoTemTipo(itens, tipo){
 const itemServicoMetal = it=> itemDeMetal(it) && it.tipoItem==='servico';
 /* R-406: pedido (produto de ouro/prata a fabricar) — a loja diz se vai pedra ou acessório do cliente; se vai, o peso dela é obrigatório. */
 const itemProdutoMetal = it=> itemDeMetal(it) && it.tipoItem!=='servico';
+window.itemProdutoMetalTU = itemProdutoMetal; window.pesoFmtTU = v=> pesoFmt(v);   // R-413 (tela-unica.js)
 /* R-409: o que a loja manda para a Fábrica no pedido — acessório (pedra, fecho: não é metal), ouro (entra no saldo) ou os dois. */
 const ACESS_OPC = { nao:'Não vai nada', sim:'Acessório (pedra, fecho…)', ouro:'Ouro', ambos:'Ouro e acessório' };
 const rotEntradaPedido = it=> it.acessorio==='ouro' || it.acessorio==='ambos' ? 'Ouro' : 'Pedra/acessório';
@@ -5637,8 +5640,8 @@ function recalcularValorAjustado(it){
               })()}</span>
             </div>`;
         __html+=`<div class="item-row" data-idx="${i}">
-          <div class="item-tipo" role="radiogroup" aria-label="Tipo do item" style="display:flex;gap:14px;margin-bottom:8px;font-size:13.5px;font-weight:600;">
-            <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;"><input type="radio" name="ittipo_${i}" data-ittipo="${i}" value="produto" ${it.tipoItem!=='servico'?'checked':''} style="width:auto;margin:0;"> Produto</label>
+          <div class="item-tipo${holder.telaUnica?' tu-tipo':''}" role="radiogroup" aria-label="Tipo do item" style="display:flex;gap:14px;margin-bottom:8px;font-size:13.5px;font-weight:600;">
+            <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;"><input type="radio" name="ittipo_${i}" data-ittipo="${i}" value="produto" ${it.tipoItem!=='servico'?'checked':''} style="width:auto;margin:0;"> ${holder.telaUnica?'Venda':'Produto'}</label>
             <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;"><input type="radio" name="ittipo_${i}" data-ittipo="${i}" value="servico" ${it.tipoItem==='servico'?'checked':''} style="width:auto;margin:0;"> Serviço</label>
           </div>
           <div class="item-row-topo">
@@ -5672,15 +5675,15 @@ function recalcularValorAjustado(it){
           ${it.avulso?`<label class="item-avulso-chk">
             <input type="checkbox" data-itavulso="${i}" checked style="width:auto;margin:0;"> Item avulso (antigo)
           </label>`:''}
-          ${itemEhGravacaoDisparo(it) ? gravSecaoHtml(it, i) : `<div class="item-row-obs">
+          ${itemEhGravacaoDisparo(it) ? gravSecaoHtml(it, i) : `<div class="item-row-obs" ${holder.telaUnica?'style="display:none;"':''}>
             <input type="text" data-itfield="observacaoItem" placeholder="Observação do item (opcional)" aria-label="Observação do item"
               value="${escapeHtml(it.observacaoItem||'')}">
           </div>
           <div class="item-row-peso">
             ${itemProdutoMetal(it) ? `<label><span>O que vai para a Fábrica? *</span><select data-itfield="acessorio" ${soVePeso()?'disabled':''}><option value="">Escolha</option>${Object.keys(ACESS_OPC).map(k=>`<option value="${k}" ${it.acessorio===k?'selected':''}>${ACESS_OPC[k]}</option>`).join('')}</select></label>` : ''}
-            <label data-lbentrada ${itemProdutoMetal(it) && !(it.acessorio && it.acessorio!=='nao') && !pesoTem(it.pesoEntrada) ? 'style="display:none;"' : ''}><span data-rotentrada>${itemProdutoMetal(it) ? 'Peso ' + (rotEntradaPedido(it)==='Ouro' ? 'do ouro' : 'da pedra/acessório') + ' (g)' : 'Peso de entrada (g)'}</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoEntrada" placeholder="${(it.tipoItem==='servico' && pesoMetalDoItem(it)) || itemProdutoMetal(it) ? 'obrigatório' : 'opcional'}" value="${pesoTem(it.pesoEntrada)?it.pesoEntrada:''}" ${soVePeso()?'disabled':''}></label>
+            <label data-lbentrada ${itemProdutoMetal(it) && !(it.acessorio && it.acessorio!=='nao') && !pesoTem(it.pesoEntrada) ? 'style="display:none;"' : ''}><span data-rotentrada>${itemProdutoMetal(it) ? 'Peso ' + (rotEntradaPedido(it)==='Ouro' ? 'do ouro' : 'da pedra/acessório') + ' (g)' : 'Peso de entrada (g)'}</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoEntrada" placeholder="${(holder.telaUnica && TelaUnica.exigePeso(it)) || (it.tipoItem==='servico' && pesoMetalDoItem(it)) || itemProdutoMetal(it) ? 'obrigatório' : 'opcional'}" value="${pesoTem(it.pesoEntrada)?it.pesoEntrada:''}" ${soVePeso()?'disabled':''}></label>
             ${itemProdutoMetal(it) ? `<label data-lbacess ${it.acessorio==='ambos' ? '' : 'style="display:none;"'}><span>Peso do acessório (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoAcessorio" placeholder="obrigatório" value="${pesoTem(it.pesoAcessorio)?it.pesoAcessorio:''}" ${soVePeso()?'disabled':''}></label>` : ''}
-            <label><span>Peso de saída (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoSaida" placeholder="a loja lança ao receber" value="${pesoTem(it.pesoSaida)?it.pesoSaida:''}" ${soVePeso()?'disabled':''}></label>
+            <label ${holder.telaUnica?'style="display:none;"':''}><span>Peso de saída (g)</span><input type="number" min="0" step="0.01" inputmode="decimal" data-itfield="pesoSaida" placeholder="a loja lança ao receber" value="${pesoTem(it.pesoSaida)?it.pesoSaida:''}" ${soVePeso()?'disabled':''}></label>
             <span class="muted" data-pesometal>${(()=>{ const m=pesoMetalDoItem(it); return soVePeso() ? 'Quem lança o peso é a loja. A Fábrica só confere.' : m ? 'Metal: <b>'+PESO_METAL_NOME[m]+'</b> · ' + (itemProdutoMetal(it) ? 'pese separado o ouro e o acessório (pedra, fecho) que vão para a Fábrica; a quebra é só sobre a saída menos o acessório' : 'pese a joia do cliente: o peso é obrigatório em cada item') : (it.produto ? 'Produto sem metal definido (ouro ou prata): o peso fica só anotado na via' : 'Peso da peça, se quiser registrar'); })()}</span>
           </div>`}
           ${_grav ? `<div class="item-row-topo grav-valores">${_valDescHtml}</div>` : ''}
@@ -5704,7 +5707,7 @@ function recalcularValorAjustado(it){
     ligarFotosItens(wrap);
 
     // ── Autocomplete de produto ──
-        { const _bn=wrap.querySelector('[data-itnovo]'); if(_bn) _bn.addEventListener('click',()=>{ holder.itens.splice(0,0,{id:uid('it'),produto:'',metal:'',quantidade:1,valorUnitario:'',produtoEstoqueId:'',precoOriginal:'',ajusteTipo:'nenhum',ajusteModo:'percentual',ajusteQtd:'',ajustePerc:'',ajusteValR:'',observacaoItem:'',_modo:'editar'}); drawRows(); updateTotalHint(); }); }
+        { const _bn=wrap.querySelector('[data-itnovo]'); if(_bn) _bn.addEventListener('click',()=>{ holder.itens.splice(holder.telaUnica ? holder.itens.length : 0,0,{id:uid('it'),produto:'',metal:'',quantidade:1,valorUnitario:'',produtoEstoqueId:'',precoOriginal:'',ajusteTipo:'nenhum',ajusteModo:'percentual',ajusteQtd:'',ajustePerc:'',ajusteValR:'',observacaoItem:'',_modo:'editar'}); drawRows(); updateTotalHint(); }); }
     wrap.querySelectorAll('[data-pac]').forEach(inp=>{
       const i = Number(inp.dataset.pac);
       const drop = document.getElementById('pacDrop_'+i);
@@ -5750,6 +5753,7 @@ function recalcularValorAjustado(it){
       btn.addEventListener('click',()=>{
         const idx=Number(btn.dataset.itadd);
         const it=holder.itens[idx];
+        if(holder.telaUnica && !itemEhGravacaoDisparo(it)){ const e = TelaUnica.erroItem(holder.itens, it); if(e){ showToast(e); return; } }   // R-413
         if(it.avulso){ if(!String(it.produto||'').trim()){ showToast('Descreva o item avulso.'); return; } }
         else if(!it.produtoEstoqueId&&!it.valorUnitario) return;
         if(itemEhGravacaoDisparo(it)){
@@ -6205,7 +6209,7 @@ function renderNovaOrdem(main){
     itensApiNova = mountItens(document.getElementById('itensContainerNova'), tempItensHolder,
       ()=> (window.__lojaAtual ? window.__lojaAtual.id : ''), { semAvisoVias: !!(window.TelaUnica && TelaUnica.ativa), onChange: ()=>{ if(window.__agendaItensMudou) window.__agendaItensMudou(); } });
   } catch(e) { console.error('mountItens OS:', e); }
-  if(window.CrmCliente){ try{ CrmCliente.montarBlocos(document.getElementById('crmBlocos'), ()=>(tempItensHolder.itens||[]).filter(it=>it.produto).map(it=>{ const p=(produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId); return Object.assign({}, it, { genero: (p&&p.genero)||'' }); }), ()=>pedidoTemTipo(tempItensHolder.itens,'produto')); }catch(e){ console.error('crm blocos', e); } try{ CrmCliente.montarCortesia(document.getElementById('crmCortesia'), ()=>window.__clientePedidoSel||collectClienteFields(), ()=>vendasParaHistorico, ()=>pedidoTemTipo(tempItensHolder.itens,'servico')); }catch(e){ console.error('crm cortesia', e); } }   // R-387
+  if(window.CrmCliente){ try{ CrmCliente.montarBlocos(document.getElementById('crmBlocos'), ()=>(tempItensHolder.itens||[]).filter(it=>it.produto && !(tempItensHolder.telaUnica && it.tipoItem==='servico')).map(it=>{ const p=(produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId); return Object.assign({}, it, { genero: (p&&p.genero)||'' }); }), ()=>pedidoTemTipo(tempItensHolder.itens,'produto')); }catch(e){ console.error('crm blocos', e); } try{ window.__crmCortesia = null; if(!tempItensHolder.telaUnica) CrmCliente.montarCortesia(document.getElementById('crmCortesia'), ()=>window.__clientePedidoSel||collectClienteFields(), ()=>vendasParaHistorico, ()=>pedidoTemTipo(tempItensHolder.itens,'servico')); }catch(e){ console.error('crm cortesia', e); } }   // R-387
   // Usado pelo "✓ É este" da lista de orçamentos em aberto do cliente
   window.__novaOrdemCtx = {
     vincularOrcamento(o){

@@ -2,6 +2,8 @@
  * É a tela do Pedido com um destino por item. Nada é reimplementado: pagamento, agenda, peso, código e impressão são os do Pedido.
  *   8: Leva hoje · Ajuste · Fabricar (obrigatório)   9: Leva hoje · Ajuste   serviço: vai sozinho para a Fábrica
  *   O AJUSTE vira um item de serviço ligado à peça (ajusteDe), que entra como Oficina no total, no peso e no fechamento.
+ *   01/01 (Felipe): cada item começa por Venda ou Serviço; OK vira linha e libera o próximo; o ajuste escolhe um SERVIÇO CADASTRADO;
+ *   observação só da via; serviço exige peso de entrada e não tem peso de saída; presente e aro ficam em seção própria, depois do Continuar.
  *   Nada para a Fábrica = VENDA: segue para a tela de Venda já preenchida. */
 (function(){
   'use strict';
@@ -24,13 +26,17 @@
 
   /* Acerta o destino de cada item (9 já vem em Leva hoje; serviço sempre Fábrica; o que não é 8/9 nem serviço é material da Fábrica)
      e tira o ajuste que ficou sem a peça. */
+  const nomeAjuste = (aj, peca) => (aj.ajusteServico ? aj.ajusteServico + ' (' + nome(peca) + ')' : 'AJUSTE - ' + nome(peca)).toUpperCase();
+  function metalDoAjuste(aj){ if(typeof window.pesoMetalDoItem === 'function'){ aj.pesoMetal = window.pesoMetalDoItem(aj) || ''; aj.semMetal = window.semMetalDoItem(aj); } }
   function normalizar(itens){
+    itens.forEach(it => { if(!ehAjuste(it) && !cheio(it)){ it.destino = ''; it.semMetal = false; } });   // trocou o produto ou o tipo: escolhe de novo
     for(let i = itens.length - 1; i >= 0; i--){
       const a = itens[i];
       if(ehAjuste(a) && !itens.some(p => p.id === a.ajusteDe && p.destino === 'ajuste')) itens.splice(i, 1);
     }
     itens.forEach(it => {
-      if(ehAjuste(it) || !cheio(it)) return;
+      if(ehAjuste(it)){ const n = nomeAjuste(it, itens.find(p => p.id === it.ajusteDe)); if(it.produto !== n){ it.produto = n; metalDoAjuste(it); } return; }
+      if(!cheio(it)) return;
       if(it.tipoItem === 'servico') it.destino = 'fabrica';
       else if(eh9(it)){ if(it.destino !== 'ajuste') it.destino = 'leva'; }
       else if(!eh8(it)) it.destino = 'fabricar';
@@ -44,35 +50,60 @@
     else { peca.semMetal = false; if(typeof window.pesoMetalDoItem === 'function'){ peca.pesoMetal = window.pesoMetalDoItem(peca) || ''; peca.semMetal = window.semMetalDoItem(peca); } }
     const tem = itens.find(a => a.ajusteDe === peca.id);
     if(destino === 'ajuste' && !tem){
-      const novo = { id: 'aj_' + peca.id, ajusteDe: peca.id, destino: 'fabrica', tipoItem: 'servico', avulso: true, produtoEstoqueId: '', produto: ('AJUSTE - ' + nome(peca)).toUpperCase(),
+      const novo = { id: 'aj_' + peca.id, ajusteDe: peca.id, destino: 'fabrica', tipoItem: 'servico', avulso: false, produtoEstoqueId: '', produto: 'AJUSTE',
         quantidade: 1, valorUnitario: '', precoOriginal: '', ajusteTipo: 'nenhum', ajusteModo: 'percentual', ajusteQtd: '', ajustePerc: '', ajusteValR: '', observacaoItem: '', semCobranca: '', pesoEntrada: '', fotos: [], _modo: 'ok' };
-      if(typeof window.pesoMetalDoItem === 'function') novo.pesoMetal = window.pesoMetalDoItem(novo) || '';
       itens.splice(itens.indexOf(peca) + 1, 0, novo);
     }
     normalizar(itens);
   }
 
+  /* Serviços do cadastro (sem relógio, que é por Acompanhar pedidos, e sem gravação de copo, que tem tela própria). */
+  function servicosCadastrados(){
+    let l = []; try{ l = produtosEstoque || []; }catch(e){}
+    return l.filter(p => p && p.vendavel !== false && window.produtoEhServico(p) && !/REL[OÓ]GIO/i.test(p.nome || '') && !window.itemEhGravacaoDisparo({ produtoEstoqueId: p.id, produto: p.nome }))
+      .sort((x, y) => String(x.nome || '').localeCompare(String(y.nome || ''), 'pt-BR'));
+  }
+  /* Serviço: peso de entrada obrigatório. Fica fora só o que o cadastro marca como "Não controla metal" e a gravação de copo. */
+  function exigePeso(it){
+    if(!it || it.tipoItem !== 'servico' || window.itemEhGravacaoDisparo(it)) return false;
+    return !window.semMetalDoItem(it);
+  }
+  const semValor = it => !it.semCobranca && !(Number(it.valorUnitario) > 0);
+  const semPeso = it => exigePeso(it) && !(Number(it.pesoEntrada) > 0);
+
+  /* O que falta no item ('' = pode dar OK). */
+  function erroItem(itens, it){
+    const n = nome(it);
+    if(!it.produtoEstoqueId && !(it.avulso && n)) return it.tipoItem === 'servico' ? 'Busque e escolha o serviço.' : 'Busque e escolha o produto.';
+    if(/REL[OÓ]GIO/i.test(n) && it.tipoItem === 'servico') return 'Assistência de relógio: toque em Acompanhar pedidos e lance por lá.';
+    if(opcoes(it).length && !opcoes(it).includes(it.destino)) return 'Escolha Leva hoje, Ajuste ou Fabricar: ' + n + '.';
+    if(semValor(it)) return 'Informe o valor, ou marque Cortesia ou Garantia: ' + n + '.';
+    if(semPeso(it)) return 'Pese a peça do cliente e informe o peso de entrada: ' + n + '.';
+    if(it.destino === 'fabricar' && window.itemProdutoMetalTU && window.itemProdutoMetalTU(it)){
+      if(!it.acessorio) return 'Escolha o que vai para a Fábrica: ' + n + '.';
+      if(it.acessorio !== 'nao' && !(Number(it.pesoEntrada) > 0)) return 'Informe o peso do que vai para a Fábrica: ' + n + '.';
+      if(it.acessorio === 'ambos' && !(Number(it.pesoAcessorio) > 0)) return 'Informe o peso do acessório: ' + n + '.';
+    }
+    if(it.destino === 'ajuste'){
+      const aj = itens.find(x => x.ajusteDe === it.id);
+      if(!aj || !aj.produtoEstoqueId) return 'Escolha o serviço do ajuste: ' + n + '.';
+      if(semValor(aj)) return 'Informe o valor do ajuste, ou marque Cortesia ou Garantia: ' + n + '.';
+      if(semPeso(aj)) return 'Pese a peça que vai para a Fábrica (ajuste): ' + n + '.';
+    }
+    return '';
+  }
   /* O que impede de continuar ('' = pode). */
   function erro(itens){
     const l = lista(itens);
     if(!l.length) return 'Busque e inclua ao menos um item.';
-    if(l.some(it => /REL[OÓ]GIO/i.test(nome(it)) && it.tipoItem === 'servico')) return 'Assistência de relógio: toque em Acompanhar pedidos e lance por lá.';
     for(const it of l){
-      if(ehAjuste(it)){
-        const p = nome(it).replace(/^AJUSTE - /, '');
-        if(!String(it.observacaoItem || '').trim()) return 'Descreva o que fazer no ajuste: ' + p + '.';
-        if(!it.semCobranca && !(Number(it.valorUnitario) > 0)) return 'Informe o valor do ajuste, ou marque Cortesia ou Garantia: ' + p + '.';
-        if(it.pesoMetal && !(Number(it.pesoEntrada) > 0)) return 'Pese a peça que vai para a Fábrica (ajuste): ' + p + '.';
-        continue;
-      }
-      if(it._modo !== 'ok') return 'Toque em Adicionar para confirmar o item: ' + nome(it) + '.';
-      if(opcoes(it).length && !opcoes(it).includes(it.destino)) return 'Escolha Leva hoje, Ajuste ou Fabricar: ' + nome(it) + '.';
-      if(it.tipoItem === 'servico' && !String(it.observacaoItem || '').trim()) return 'Descreva o que fazer no serviço (observação do item): ' + nome(it) + '.';
-      if(!it.semCobranca && !(Number(it.valorUnitario) > 0)) return 'Informe o valor, ou marque Cortesia ou Garantia: ' + nome(it) + '.';
+      if(ehAjuste(it)) continue;   // conferido junto com a peça
+      const e = erroItem(itens, it); if(e) return e;
+      if(it._modo !== 'ok') return 'Toque em OK para confirmar o item: ' + nome(it) + '.';
     }
     return '';
   }
-  const assinatura = itens => JSON.stringify(lista(itens).map(it => [it.id, it.destino, it.produto, it.quantidade, it.valorUnitario, it.semCobranca, it.observacaoItem, it.pesoEntrada]));
+  const assinatura = itens => JSON.stringify(lista(itens).map(it => [it.id, it.destino, it.produto, it.quantidade, it.valorUnitario, it.semCobranca, it.produtoEstoqueId, it.pesoEntrada]));
   const naFabrica = itens => lista(itens).filter(vaiFabrica);
   /* Peças que saem da vitrine hoje: o mínimo que precisa ser pago agora. */
   const minimoHoje = (itens, totalFinal) => {
@@ -96,6 +127,16 @@
   .tu-det .tu-linha{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .tu-selo{ display:inline-block; font-size:11px; font-weight:700; border:1px solid var(--line-strong); border-radius:999px; padding:2px 9px; margin:4px 0; }
   .tu-falta{ color:var(--danger); font-size:12.5px; font-weight:700; }
+  .tu-resumo{ font-size:12.5px; margin:-2px 0 8px 2px; }
+  .tu-tipo{ display:grid !important; grid-template-columns:1fr 1fr; gap:6px !important; max-width:340px; }
+  .tu-tipo label{ justify-content:center; min-height:40px; border:1px solid var(--line-strong); border-radius:8px; font-size:14px; }
+  .tu-tipo label:has(input:checked){ border-color:var(--t-primary-strong, #6d1f3c); box-shadow:inset 0 0 0 1px var(--t-primary-strong, #6d1f3c); }
+  .tu-ok{ width:100%; justify-content:center; margin:10px 0 0 !important; min-height:42px; }
+  .tu-mais{ width:100%; min-height:42px; margin:4px 0 0; }
+  .tu-srv{ position:relative; flex:1 1 220px; }
+  .tu-srv input{ width:100%; height:40px; padding:0 12px; border:1px solid var(--line-strong); border-radius:8px; font-size:14px; }
+  .tu-secao .crm-row input{ min-width:0; }
+  #crmBlocos.tu-secao:empty{ display:none; }
   #tuContinuar{ width:100%; margin-top:14px; min-height:44px; }`;
 
   function iniciar(c){
@@ -120,17 +161,24 @@
       b.addEventListener('click', conferir);
       itens.parentNode.insertBefore(b, itens.nextSibling);
     }
+    const pres = main.querySelector('#crmBlocos');   // presente e aro: seção própria, fora dos itens
+    if(pres && !pres.classList.contains('tu-secao')){ pres.classList.add('tu-secao', 'ticket'); const t = pres.parentNode.closest('.ticket'); if(t) t.insertAdjacentElement('afterend', pres); }
     mostrarResto(false);
   }
-  /* Agenda, pagamento e salvar só aparecem depois da conferência. */
+  /* Presente, aro, observações, agenda, pagamento e salvar só aparecem depois da conferência. */
   function mostrarResto(sim){
     if(!ctx) return;
     const main = ctx.main, b = main.querySelector('#tuContinuar');
     if(b) b.style.display = sim ? 'none' : '';
     const alvos = [];
     const ag = main.querySelector('#f_servico'); if(ag){ const g = ag.closest('.grid-3') || ag.closest('.field'); if(g) alvos.push(g.querySelector('#f_vendedora') ? ag.closest('.field') : g); }
-    ['#f_data', '#slotBanner', '#codeArea', '#pagamentoContainerNova', '#btnSalvarRascunho', '#btnSalvarOrdem', '#btnSolicitarPerm', '#btnTenhoCodigo', '#solicitacaoBox'].forEach(s => { const e = main.querySelector(s); if(e) alvos.push(s === '#f_data' ? (e.closest('.field') || e) : e); });
+    ['#crmBlocos', '#osObsBox', '#osInfoInternaBox', '#btnToggleObsOS', '#f_data', '#slotBanner', '#codeArea', '#pagamentoContainerNova', '#btnSalvarRascunho', '#btnSalvarOrdem', '#btnSolicitarPerm', '#btnTenhoCodigo', '#solicitacaoBox'].forEach(s => { const e = main.querySelector(s); if(e) alvos.push(s === '#f_data' ? (e.closest('.field') || e) : e); });
+    ['#f_data', '#pagamentoContainerNova'].forEach(s => { const e = main.querySelector(s), t = e && e.closest('.ticket'); if(t) alvos.push(t); });   // sem cartão vazio antes do Continuar
     alvos.forEach(e => { e.classList.toggle('tu-escondido', !sim); });
+    const ti = main.querySelector('#btnToggleInfoInternaOS'), ib = main.querySelector('#osInfoInternaBox');   // observação interna: uma só, da via, já aberta
+    if(ti) ti.style.display = 'none';
+    if(ib) ib.style.display = 'block';
+    if(sim && window.CrmCliente) window.CrmCliente.atualizar();
     if(!document.getElementById('tuCssEsc')){ const s = document.createElement('style'); s.id = 'tuCssEsc'; s.textContent = '.tu-escondido{ display:none !important; }'; document.head.appendChild(s); }
   }
 
@@ -145,35 +193,66 @@
       if(ehAjuste(it)){ el.style.display = 'none'; let v = el.nextElementSibling; while(v && !v.hasAttribute('data-idx')){ v.style.display = 'none'; v = v.nextElementSibling; } return; }
       if(!cheio(it)) return;
       const bloco = document.createElement('div'); bloco.className = 'tu-bloco'; bloco.dataset.tu = it.id;
-      const ops = opcoes(it);
+      const ops = opcoes(it), aj = holder.itens.find(a => a.ajusteDe === it.id);
+      if(!el.classList.contains('item-row')){   // confirmado: só a linha, com o resumo
+        bloco.innerHTML = `<div class="tu-resumo"><span class="tu-selo">${it.tipoItem === 'servico' ? 'Serviço · Fábrica' : it.destino === 'ajuste' ? 'Venda · com ajuste' : it.destino === 'leva' ? 'Venda · leva hoje' : 'Fabricar'}</span>${aj ? ` ${esc(aj.ajusteServico || 'Ajuste')} · ${aj.semCobranca ? (aj.semCobranca === 'cortesia' ? 'Cortesia' : 'Garantia') : window.fmtMoeda(Number(aj.valorUnitario) || 0)}${Number(aj.pesoEntrada) > 0 ? ' · ' + window.pesoFmtTU(aj.pesoEntrada) : ''}` : ''}</div>`;
+        el.parentNode.insertBefore(bloco, el.nextSibling);
+        return;
+      }
       if(ops.length){
         bloco.innerHTML = `<div class="tu-destinos" role="group" aria-label="O que fazer com esta peça">${ops.map(d => `<button type="button" data-tudest="${d}" aria-pressed="${it.destino === d}">${ROTULO[d][0]}</button>`).join('')}</div>`
           + (it.destino ? `<p class="tu-dica">${ROTULO[it.destino][1]}</p>` : '<p class="tu-falta">Escolha uma opção.</p>');
-      } else if(it.tipoItem === 'servico') bloco.innerHTML = '<span class="tu-selo">Fábrica</span>';
-      const aj = holder.itens.find(a => a.ajusteDe === it.id);
-      if(aj && it.destino === 'ajuste'){
-        const d = document.createElement('div'); d.className = 'tu-det'; d.dataset.tuaj = aj.id;
-        d.innerHTML = `<label>O que fazer no ajuste *<textarea data-tuf="observacaoItem" rows="2">${esc(aj.observacaoItem)}</textarea></label>
-          <div class="tu-linha">
-            ${aj.semCobranca ? '' : `<label>Valor do ajuste (R$) *<input type="number" min="0" step="0.01" inputmode="decimal" data-tuf="valorUnitario" value="${esc(aj.valorUnitario)}"></label>`}
-            <button type="button" class="btn-ajuste ${aj.semCobranca === 'cortesia' ? 'ativo-semcob' : ''}" data-tusem="cortesia">Cortesia</button>
-            <button type="button" class="btn-ajuste ${aj.semCobranca === 'garantia' ? 'ativo-semcob' : ''}" data-tusem="garantia">Garantia</button>
-            ${aj.pesoMetal ? `<label>Peso da peça (g) *<input type="number" min="0" step="0.01" inputmode="decimal" data-tuf="pesoEntrada" value="${esc(aj.pesoEntrada)}"></label>` : ''}
-          </div>
-          ${(j => `<div class="foto-grid" data-itfotogrid="${j}" data-edit="1"></div>
-            <input type="file" accept="image/*" multiple data-itfotoin="${j}" style="display:none;"><input type="file" accept="image/*" capture="environment" data-itfotocam="${j}" style="display:none;">
-            <div class="tu-linha"><button type="button" class="btn btn-ghost btn-sm" data-itfotobtn="${j}:gal">Anexar foto</button><button type="button" class="btn btn-ghost btn-sm" data-itfotobtn="${j}:cam">Tirar foto</button></div>`)(holder.itens.indexOf(aj))}`;
-        d.querySelectorAll('[data-tuf]').forEach(inp => inp.addEventListener('change', () => { aj[inp.dataset.tuf] = inp.value; redesenhar(); }));
-        d.querySelectorAll('[data-tusem]').forEach(b => b.addEventListener('click', () => {
-          const t = b.dataset.tusem; aj.semCobranca = aj.semCobranca === t ? '' : t; if(aj.semCobranca){ aj.valorCheio = Number(aj.valorUnitario) || 0; aj.valorUnitario = 0; } else aj.valorUnitario = aj.valorCheio || ''; redesenhar(); }));
-        bloco.appendChild(d);
-      }
-      bloco.querySelectorAll('[data-tudest]').forEach(b => b.addEventListener('click', () => { if(it._modo !== 'ok' && it.produtoEstoqueId) it._modo = 'ok'; definirDestino(holder.itens, it, b.dataset.tudest); redesenhar(); }));
-      if(el.classList.contains('item-row')){
-        if(deVitrine(it)){ const p = el.querySelector('.item-row-peso'); if(p) p.style.display = 'none'; }
-        el.appendChild(bloco);
-      } else el.parentNode.insertBefore(bloco, el.nextSibling);
+      } else if(it.tipoItem === 'servico') bloco.innerHTML = '<span class="tu-selo">Vai para a Fábrica</span>';
+      if(aj && it.destino === 'ajuste') bloco.appendChild(blocoAjuste(aj, holder, redesenhar));
+      bloco.querySelectorAll('[data-tudest]').forEach(b => b.addEventListener('click', () => { definirDestino(holder.itens, it, b.dataset.tudest); redesenhar(); }));
+      const peso = el.querySelector('.item-row-peso'), fotos = el.querySelector('.item-row-fotos');
+      const est = el.querySelector('.item-row-estoque'); if(est && it.tipoItem === 'servico') est.style.display = 'none';   // serviço não tem estoque
+      if(peso && ops.length && it.destino !== 'fabricar') peso.style.display = 'none';
+      if(fotos && it.destino === 'ajuste') fotos.style.display = 'none';   // a foto do ajuste fica no bloco do ajuste
+      const antes = peso || fotos; if(antes) el.insertBefore(bloco, antes); else el.appendChild(bloco);
     });
+    wrap.querySelectorAll('.item-row [data-itadd]').forEach(b => { b.classList.add('tu-ok'); b.textContent = 'OK'; b.title = 'Confirmar este item'; b.closest('.item-row').appendChild(b); });
+    const mais = wrap.querySelector('[data-itnovo]'); if(mais){ mais.classList.add('tu-mais'); mais.textContent = '+ Adicionar outro item (venda ou serviço)'; wrap.appendChild(mais); }
+  }
+  /* Ajuste: serviço do cadastro, valor (ou Cortesia/Garantia), peso e foto. Os campos não redesenham a tela, para o toque no OK não se perder. */
+  function blocoAjuste(aj, holder, redesenhar){
+    const d = document.createElement('div'); d.className = 'tu-det'; d.dataset.tuaj = aj.id;
+    const j = holder.itens.indexOf(aj);
+    d.innerHTML = `<label for="tuSrv">Serviço do ajuste *</label>
+      ${aj.produtoEstoqueId ? `<div class="prod-ac-sel"><b>${esc(aj.ajusteServico)}</b><button type="button" class="pa-clr" data-tusrvlimpa aria-label="Trocar serviço" title="Trocar serviço">×</button></div>`
+        : '<div class="tu-srv"><input id="tuSrv" data-tusrv autocomplete="off" spellcheck="false" placeholder="Toque e escolha o serviço cadastrado"><div class="prod-ac-drop" data-tusrvlista style="display:none;"></div></div>'}
+      <div class="tu-linha">
+        ${aj.semCobranca ? '' : `<label>Valor do ajuste (R$) *<input type="number" min="0" step="0.01" inputmode="decimal" data-tuf="valorUnitario" value="${esc(aj.valorUnitario)}"></label>`}
+        <button type="button" class="btn-ajuste ${aj.semCobranca === 'cortesia' ? 'ativo-semcob' : ''}" data-tusem="cortesia">Cortesia</button>
+        <button type="button" class="btn-ajuste ${aj.semCobranca === 'garantia' ? 'ativo-semcob' : ''}" data-tusem="garantia">Garantia</button>
+        ${exigePeso(aj) ? `<label>Peso de entrada (g) *<input type="number" min="0" step="0.01" inputmode="decimal" data-tuf="pesoEntrada" value="${esc(aj.pesoEntrada)}"></label>` : ''}
+      </div>
+      <div class="foto-grid" data-itfotogrid="${j}" data-edit="1"></div>
+      <input type="file" accept="image/*" multiple data-itfotoin="${j}" style="display:none;"><input type="file" accept="image/*" capture="environment" data-itfotocam="${j}" style="display:none;">
+      <div class="tu-linha"><button type="button" class="btn btn-ghost btn-sm" data-itfotobtn="${j}:gal">Anexar foto</button><button type="button" class="btn btn-ghost btn-sm" data-itfotobtn="${j}:cam">Tirar foto</button></div>`;
+    d.querySelectorAll('[data-tuf]').forEach(inp => inp.addEventListener('input', () => { aj[inp.dataset.tuf] = inp.value; }));
+    d.querySelectorAll('[data-tusem]').forEach(b => b.addEventListener('click', () => {
+      const t = b.dataset.tusem; aj.semCobranca = aj.semCobranca === t ? '' : t; if(aj.semCobranca){ aj.valorCheio = Number(aj.valorUnitario) || Number(aj.valorCheio) || 0; aj.valorUnitario = 0; } else aj.valorUnitario = aj.valorCheio || ''; redesenhar(); }));
+    const limpa = d.querySelector('[data-tusrvlimpa]');
+    if(limpa) limpa.addEventListener('click', () => { aj.produtoEstoqueId = ''; aj.ajusteServico = ''; aj.precoOriginal = ''; aj.valorCheio = 0; aj.valorUnitario = aj.semCobranca ? 0 : ''; redesenhar(); });
+    const inp = d.querySelector('[data-tusrv]'), cx = d.querySelector('[data-tusrvlista]');
+    if(inp){
+      const mostrar = () => {
+        const todos = servicosCadastrados(), t = inp.value.trim(), l = t ? window.filtrarProdutosBusca(todos, t) : todos;
+        cx.innerHTML = l.length ? l.map(p => `<div class="prod-ac-item" data-tusrvid="${esc(p.id)}"><b>${esc(p.nome)}</b><span>${p.precoVenda != null && p.precoVenda !== '' ? window.fmtMoeda(p.precoVenda) : ''}</span></div>`).join('') : '<div class="prod-ac-item">Nenhum serviço cadastrado com esse nome.</div>';
+        cx.style.display = 'block';
+        cx.querySelectorAll('[data-tusrvid]').forEach(o => o.addEventListener('mousedown', e => {
+          e.preventDefault(); const p = l.find(x => x.id === o.dataset.tusrvid); if(!p) return;
+          aj.produtoEstoqueId = p.id; aj.ajusteServico = String(p.nome || '').trim(); aj.avulso = false; aj.precoOriginal = p.precoVenda != null ? p.precoVenda : '';
+          if(aj.semCobranca) aj.valorCheio = Number(p.precoVenda) || 0; else aj.valorUnitario = p.precoVenda || '';
+          redesenhar();
+        }));
+      };
+      inp.addEventListener('focus', mostrar); inp.addEventListener('input', mostrar);
+      inp.addEventListener('keydown', e => { if(e.key === 'Escape') cx.style.display = 'none'; if(e.key === 'Enter'){ e.preventDefault(); const u = cx.querySelectorAll('[data-tusrvid]'); if(u.length === 1) u[0].dispatchEvent(new MouseEvent('mousedown')); } });
+      inp.addEventListener('blur', () => setTimeout(() => { cx.style.display = 'none'; }, 150));
+    }
+    return d;
   }
 
   function dialogo(html, aoConfirmar){
@@ -222,6 +301,6 @@
     return true;
   }
 
-  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado,
+  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado,
     _confirmar(itens){ confirmado = assinatura(itens); } };
 })();

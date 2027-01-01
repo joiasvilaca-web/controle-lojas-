@@ -6,7 +6,7 @@ const H = require('../lib/harness');
 const PRODS = [
   { id: 'p8', nome: '8 ANEL F1,0 OURO 18K', precoVenda: 1000, vendavel: true, estoquePorLoja: { loja_mc: 3 } },
   { id: 'p9', nome: '9 BRINCO OURO 18K', precoVenda: 500, vendavel: true, estoquePorLoja: { loja_mc: 3 } },
-  { id: 's1', nome: '1 - SERVIÇO OURO SOLDA', precoVenda: 80, vendavel: true, tipoProduto: 'Serviço', categoria: 'SERVIÇO', estoquePorLoja: {} },
+  { id: 's1', nome: '1 - SERVIÇO OURO SOLDA', precoVenda: 80, vendavel: true, tipoProduto: 'Serviço', tipo: 'Serviço', categoria: 'SERVIÇO', estoquePorLoja: {} },
 ];
 const cfg = Object.assign({}, H.cfg, { serviceTypes: [{ id: 'st1', nome: 'SERVIÇO', prazoMinimoDias: 1, maxPorDia: 10 }, { id: 'st2', nome: 'FABRICAÇÃO', prazoMinimoDias: 7, maxPorDia: 10 }] });
 const servidor = chamadas => b => {
@@ -25,16 +25,23 @@ module.exports = { casos: [
     const inp = p.locator('#itensContainerNova input.prod-ac-input').first();
     await inp.fill('8 ANEL'); await p.waitForTimeout(300); await inp.press('ArrowDown'); await inp.press('Enter'); await p.waitForTimeout(300);
     t.igual(await p.locator('[data-tudest]').allTextContents().then(a => a.join('|')), 'Leva hoje|Ajuste|Fabricar', 'produto 8 mostra os três botões');
+    await p.click('#itensContainerNova [data-itadd]'); await p.waitForTimeout(150);
+    t.ok(await p.locator('.venda-item-compact').count() === 0, 'sem escolher o destino o OK não confirma');
     await p.click('#tuContinuar');
     t.ok(await p.locator('#tuConfere').count() === 0, 'sem escolher o destino não continua');
     await p.click('[data-tudest="ajuste"]'); await p.waitForTimeout(200);
-    t.ok(await p.locator('[data-tuaj] textarea').count() === 1 && await p.locator('[data-tuaj] [data-tusem]').count() === 2, 'ajuste abre descrição, valor, cortesia e garantia');
-    await p.fill('[data-tuaj] textarea', 'diminuir aro'); await p.locator('[data-tuaj] textarea').blur(); await p.waitForTimeout(200);
+    t.ok(await p.locator('[data-tuaj] textarea').count() === 0 && await p.locator('[data-tuaj] [data-tusrv]').count() === 1 && await p.locator('[data-tuaj] [data-tusem]').count() === 2, 'ajuste abre o serviço cadastrado (sem texto livre), valor, cortesia e garantia');
+    await p.click('[data-tuaj] [data-tusrv]'); await p.waitForTimeout(150);
+    t.igual(await p.locator('[data-tusrvid] b').allTextContents().then(a => a.join('|')), '1 - SERVIÇO OURO SOLDA', 'a lista traz os serviços cadastrados');
+    await p.locator('[data-tusrvid]').first().dispatchEvent('mousedown'); await p.waitForTimeout(200);
+    t.igual(await p.inputValue('[data-tuaj] [data-tuf="valorUnitario"]'), '80', 'o preço vem do cadastro');
     await p.fill('[data-tuaj] [data-tuf="valorUnitario"]', '90'); await p.locator('[data-tuaj] [data-tuf="valorUnitario"]').blur(); await p.waitForTimeout(200);
-    await p.fill('[data-tuaj] [data-tuf="pesoEntrada"]', '3.2'); await p.locator('[data-tuaj] [data-tuf="pesoEntrada"]').blur(); await p.waitForTimeout(200);
+    await p.fill('[data-tuaj] [data-tuf="pesoEntrada"]', '3.2');
+    await p.click('#itensContainerNova [data-itadd]'); await p.waitForTimeout(250);   // um toque só, logo depois de digitar
+    t.ok(await p.locator('.item-row').count() === 0 && await p.locator('.venda-item-compact:visible').count() === 1 && await p.locator('[data-itnovo]:visible').count() === 1, 'depois do OK vira uma linha e libera outro item');
     await p.click('#tuContinuar'); await p.waitForTimeout(200);
     const conf = await p.locator('#tuConfere').innerText();
-    t.ok(/Vai para a Fábrica: 1 item/.test(conf) && /AJUSTE - 8 ANEL/.test(conf), 'conferência mostra o que vai: ' + conf.replace(/\s+/g, ' '));
+    t.ok(/Vai para a Fábrica: 1 item/.test(conf) && /SERVIÇO OURO SOLDA \(8 ANEL/.test(conf), 'conferência mostra o que vai: ' + conf.replace(/\s+/g, ' '));
     await p.click('#tuOk'); await p.waitForTimeout(300);
     const r = await p.evaluate(() => {
       const itens = window.__itensHolder.itens, l = TelaUnica.lista(itens), peca = l.find(i => i.destino === 'ajuste'), aj = l.find(i => i.ajusteDe);
@@ -51,7 +58,7 @@ module.exports = { casos: [
     const via = await p.evaluate(() => { let html = ''; const orig = window.abrirImpressaoBobina; window.abrirImpressaoBobina = (t, h) => { html = h; };
       const itens = TelaUnica.lista(window.__itensHolder.itens); const o = { id: 'x', telaUnica: true, itens, cliente: 'C', lojaId: 'loja_mc', data: '2027-01-10', pagamentos: [], valorTotal: 1090, status: 'aguardando' };
       printOrderBase(o, 'fabrica'); const fab = html; printOrderBase(o, 'cliente'); window.abrirImpressaoBobina = orig; return { fab, cli: html }; });
-    t.ok(/AJUSTE - 8 ANEL/.test(via.fab) && !/>8 ANEL F1,0 OURO 18K x1/.test(via.fab), 'via da Fábrica só com o que é dela');
+    t.ok(/SERVIÇO OURO SOLDA \(8 ANEL/.test(via.fab) && !/>8 ANEL F1,0 OURO 18K x1/.test(via.fab), 'via da Fábrica só com o que é dela');
     t.ok(/FOI PARA A FÁBRICA/.test(via.cli) && !/ENTREGUE HOJE/.test(via.cli), 'via do cliente separa o que saiu hoje do que foi para a Fábrica');
     t.igual(p.errosJs.join(), '', 'sem erro de JavaScript');
     await p.context().close();
