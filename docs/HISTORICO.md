@@ -919,3 +919,6 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 ### 30/12 — R-418: devolução/cancelamento sem senha, com aviso à gerência (teste)
 - Item de via paga: opção "Vai trocar" (crédito) além de devolver. Senhas `devolucao_sem_credito` e `cancelar_*` retiradas; `lancadoPor` no registro. Aviso em avisos.html (`AvisosCore.regras.cancelamentosRecentes`). Caso JN788V corrigido no banco (bkp_20261230_jn788v_*).
 - 30/12 (2): R-418 estendida — cancelar/devolver via paga com caixa fechado liberado à vendedora (`CancRegras.bloqueioDiretoria`); editar segue só diretoria. Teste 334.
+
+### 31/12 — R-413: NOVA VENDA vira o cartão único (teste)
+- Cartões VENDA e PEDIDO saem do PDV; atalhos Consultar vendas / Acompanhar pedidos dentro da tela única. Trava de ambiente retirada (publica junto quando aprovado). Teste 329.

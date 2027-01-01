@@ -89,7 +89,8 @@ module.exports = { casos: [
     t.ok(Math.abs(f.FABRICACAO - 0.9) < 1e-9 && Math.abs(f.SERVICO - 0.1) < 1e-9, '8 conta Fabricação e o ajuste conta Serviço: ' + JSON.stringify(f));
     const ins = ler('insumos-api.ts');
     t.ok(/itemDaFabrica = \(i: any\) => !\(i && \(i\.destino === "leva" \|\| i\.destino === "ajuste"\)\)/.test(ins) && (ins.match(/itemDaFabrica\(i\)|filter\(itemDaFabrica\)/g) || []).length === 2, 'Fábrica (lista e link) não recebe peça de vitrine');
-    t.ok(/ativo\('os'\) && location\.hostname!=='vilaca\.app'/.test(ler('index.html')), 'cartão NOVA VENDA ainda não aparece na produção');
+    const ix = ler('index.html'); t.ok(!/location\.hostname!=='vilaca\.app'/.test(ix) && /subs\.includes\('nova'\)\) subs = subs\.filter\(x=>x!=='pdv' && x!=='os'\)/.test(ix), 'NOVA VENDA é o cartão único; Venda e Pedido saem da lista');
+    t.ok(/Consultar vendas/.test(ler('tela-unica.js')) && /Acompanhar pedidos/.test(ler('tela-unica.js')), 'consulta das vias por dentro');
     t.ok(/b\.op === "entradaFabricada"/.test(ler('estoque-api.ts')), 'peça fabricada cancelada pronta tem como entrar no estoque');
   } },
 ] };

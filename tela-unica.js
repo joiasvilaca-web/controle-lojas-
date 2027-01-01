@@ -56,7 +56,7 @@
   function erro(itens){
     const l = lista(itens);
     if(!l.length) return 'Busque e inclua ao menos um item.';
-    if(l.some(it => /REL[OÓ]GIO/i.test(nome(it)) && it.tipoItem === 'servico')) return 'Assistência de relógio continua no cartão Pedido.';
+    if(l.some(it => /REL[OÓ]GIO/i.test(nome(it)) && it.tipoItem === 'servico')) return 'Assistência de relógio: toque em Acompanhar pedidos e lance por lá.';
     for(const it of l){
       if(ehAjuste(it)){
         const p = nome(it).replace(/^AJUSTE - /, '');
@@ -105,6 +105,15 @@
     const main = c.main;
     const h = main.querySelector('.page-title'); if(h) h.textContent = 'Nova venda';
     const sub = main.querySelector('.page-sub'); if(sub) sub.textContent = 'Busque um item de cada vez. O que for para a Fábrica vira pedido; o resto é venda.';
+    if(sub && window.parent !== window && !main.querySelector('#tuAtalhos')){   // R-413: consulta das vias sem os cartões VENDA e PEDIDO
+      const at = document.createElement('div'); at.id = 'tuAtalhos'; at.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px';
+      [['pdv', 'Consultar vendas'], ['os', 'Acompanhar pedidos']].forEach(([alvo, rotulo]) => {
+        const a = document.createElement('button'); a.type = 'button'; a.className = 'btn btn-ghost'; a.dataset.alvo = alvo; a.textContent = rotulo; a.style.minHeight = '40px';
+        a.addEventListener('click', () => window.parent.postMessage({ type:'irParaModulo', alvo }, '*'));
+        at.appendChild(a);
+      });
+      sub.insertAdjacentElement('afterend', at);
+    }
     const itens = main.querySelector('#itensContainerNova');
     if(itens && !main.querySelector('#tuContinuar')){
       const b = document.createElement('button'); b.type = 'button'; b.id = 'tuContinuar'; b.className = 'btn btn-accent'; b.textContent = 'Continuar';
