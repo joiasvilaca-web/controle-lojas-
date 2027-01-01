@@ -51,7 +51,7 @@ module.exports = { casos: [
     await p.click('[data-tusrv]'); await p.fill('[data-tusrv]', 'AJUSTE'); await p.waitForTimeout(150); await p.locator('[data-tusrvid]').first().dispatchEvent('mousedown'); await p.waitForTimeout(200);
     await ok(p); t.igual(await linhas(p), 0, 'ajuste sem peso de entrada não confirma');
     await p.click('[data-tusem="cortesia"]'); await p.waitForTimeout(150); await p.fill('[data-tuaj] [data-tuf="pesoEntrada"]', '3'); await ok(p);
-    t.ok(/AJUSTE DE ANEL · Cortesia · 3 g/.test(await p.locator('.tu-resumo').innerText()), 'a linha resume o ajuste');
+    t.ok(/AJUSTE DE ANEL\s*Peso de entrada: 3 g\s*Cortesia/.test(await p.locator('.tu-resumo').innerText()), 'a linha resume o ajuste');
     await p.click('#tuContinuar'); await p.waitForTimeout(200); await p.click('#tuOk'); await p.waitForTimeout(400);
     t.ok(/Aro/i.test(await p.locator('#crmBlocos').innerText()), 'anel vendido: pergunta o aro');
     const a = await p.evaluate(() => { const l = TelaUnica.lista(window.__itensHolder.itens), aj = l.find(i => i.ajusteDe);

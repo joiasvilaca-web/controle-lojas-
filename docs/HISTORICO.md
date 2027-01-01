@@ -928,3 +928,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - Uma seção aberta por vez, com resumo; produto 9 só com o botão Ajuste; botão Adicionar item menor. Testes 329 e 335.
 ### 01/01 — R-413: foto só em serviço e fabricação (teste)
 - Na Nova venda, Leva hoje e Ajuste (8 ou 9) não mostram o campo de foto. Teste 335.
+### 01/01 — R-419: agendamento automático da Nova venda (teste)
+- Maior prazo manda na data; o resto vai junto sem autorização e ocupa a vaga do tipo dele. Itens lançados em caixas numeradas; valor e peso do ajuste alinhados. Testes 335 e 336.

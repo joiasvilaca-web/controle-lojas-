@@ -128,7 +128,20 @@
   .tu-det .tu-linha{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .tu-selo{ display:inline-block; font-size:11px; font-weight:700; border:1px solid var(--line-strong); border-radius:999px; padding:2px 9px; margin:4px 0; }
   .tu-falta{ color:var(--danger); font-size:12.5px; font-weight:700; }
-  .tu-resumo{ font-size:12.5px; margin:-2px 0 8px 2px; }
+  .tu-item{ border:1px solid var(--line-strong); border-left:5px solid var(--t-primary-strong, #6d1f3c); border-radius:10px; background:var(--surface); margin:0 0 12px; overflow:hidden; }
+  .tu-item .venda-item-compact{ border:0; border-radius:0; margin:0; background:transparent; font-size:14px; }
+  .tu-item .venda-compact-obs, .tu-item .tu-pesolinha{ margin:0 !important; padding:0 12px 8px; }
+  .tu-item .foto-grid{ margin:0 12px 10px !important; }
+  .tu-num{ flex:none; width:24px; height:24px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; background:var(--t-primary-strong, #6d1f3c); color:#fff; }
+  .tu-resumo{ font-size:13px; padding:0 12px 8px; }
+  .tu-resumo .tu-selo{ margin:0; }
+  .tu-sub{ display:flex; gap:10px; align-items:baseline; justify-content:space-between; margin-top:8px; padding-top:8px; border-top:1px dashed var(--line-strong); }
+  .tu-sub b{ white-space:nowrap; } .tu-sub small{ display:block; opacity:.75; font-size:12px; }
+  .tu-campos{ display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:10px; align-items:end; }
+  .tu-campos input, .tu-campos .tu-semcob{ width:100%; height:42px; padding:0 12px; border:1px solid var(--line-strong); border-radius:8px; background:var(--surface); color:var(--ink); font-size:15px; font-weight:400; text-align:left; }
+  .tu-campos .tu-semcob{ display:flex; align-items:center; opacity:.7; }
+  .tu-dois{ display:grid; grid-template-columns:1fr 1fr; gap:8px; } .tu-dois .btn-ajuste{ height:40px; }
+  .tu-ag{ margin:0 0 12px; } .tu-ag p{ margin:0 0 6px; } .tu-ag ul{ margin:0; padding-left:18px; font-size:13px; } .tu-ag .tu-dois{ max-width:340px; margin:6px 0 10px; }
   .tu-tipo{ display:grid !important; grid-template-columns:1fr 1fr; gap:6px !important; max-width:340px; }
   .tu-tipo label{ justify-content:center; min-height:40px; border:1px solid var(--line-strong); border-radius:8px; font-size:14px; }
   .tu-tipo label:has(input:checked){ border-color:var(--t-primary-strong, #6d1f3c); box-shadow:inset 0 0 0 1px var(--t-primary-strong, #6d1f3c); }
@@ -245,6 +258,7 @@
     if(!ATIVA || !holder.telaUnica) return;
     normalizar(holder.itens);
     if(confirmado && confirmado !== assinatura(holder.itens)){ confirmado = ''; mostrarResto(false); }
+    let num = 0;
     wrap.querySelectorAll('.item-row[data-idx], .venda-item-compact[data-idx]').forEach(el => {
       const it = holder.itens[Number(el.dataset.idx)];
       if(!it) return;
@@ -254,8 +268,12 @@
       const bloco = document.createElement('div'); bloco.className = 'tu-bloco'; bloco.dataset.tu = it.id;
       const ops = opcoes(it), aj = holder.itens.find(a => a.ajusteDe === it.id);
       if(!el.classList.contains('item-row')){   // confirmado: só a linha, com o resumo
-        bloco.innerHTML = `<div class="tu-resumo"><span class="tu-selo">${it.tipoItem === 'servico' ? 'Serviço · Fábrica' : it.destino === 'ajuste' ? 'Venda · com ajuste' : it.destino === 'leva' ? 'Venda · leva hoje' : 'Fabricar'}</span>${aj ? ` ${esc(aj.ajusteServico || 'Ajuste')} · ${aj.semCobranca ? (aj.semCobranca === 'cortesia' ? 'Cortesia' : 'Garantia') : window.fmtMoeda(Number(aj.valorUnitario) || 0)}${Number(aj.pesoEntrada) > 0 ? ' · ' + window.pesoFmtTU(aj.pesoEntrada) : ''}` : ''}</div>`;
-        el.parentNode.insertBefore(bloco, el.nextSibling);
+        bloco.innerHTML = `<div class="tu-resumo"><span class="tu-selo">${it.tipoItem === 'servico' ? 'Serviço · Fábrica' : it.destino === 'ajuste' ? 'Venda · com ajuste' : it.destino === 'leva' ? 'Venda · leva hoje' : 'Fabricar'}</span>${aj ? `<div class="tu-sub"><span>${esc(aj.ajusteServico || 'Ajuste')}${Number(aj.pesoEntrada) > 0 ? `<small>Peso de entrada: ${window.pesoFmtTU(aj.pesoEntrada)}</small>` : ''}</span><b>${aj.semCobranca ? (aj.semCobranca === 'cortesia' ? 'Cortesia' : 'Garantia') : window.fmtMoeda(Number(aj.valorUnitario) || 0)}</b></div>` : ''}</div>`;
+        const cx = document.createElement('div'); cx.className = 'tu-item';   // cada item em uma caixa própria, numerada
+        const resto = []; let v = el.nextElementSibling; while(v && !v.hasAttribute('data-idx')){ resto.push(v); v = v.nextElementSibling; }
+        el.parentNode.insertBefore(cx, el); cx.appendChild(el); cx.appendChild(bloco);
+        resto.forEach(x => { if(!x.className || x.classList.contains('muted')) x.classList.add('tu-pesolinha'); cx.appendChild(x); });
+        const n = document.createElement('span'); n.className = 'tu-num'; n.textContent = ++num; el.insertBefore(n, el.firstChild);
         return;
       }
       if(ops.length){
@@ -278,11 +296,13 @@
     d.innerHTML = `<label for="tuSrv">Serviço do ajuste *</label>
       ${aj.produtoEstoqueId ? `<div class="prod-ac-sel"><b>${esc(aj.ajusteServico)}</b><button type="button" class="pa-clr" data-tusrvlimpa aria-label="Trocar serviço" title="Trocar serviço">×</button></div>`
         : '<div class="tu-srv"><input id="tuSrv" data-tusrv autocomplete="off" spellcheck="false" placeholder="Toque e escolha o serviço cadastrado"><div class="prod-ac-drop" data-tusrvlista style="display:none;"></div></div>'}
-      <div class="tu-linha">
-        ${aj.semCobranca ? '' : `<label>Valor do ajuste (R$) *<input type="number" min="0" step="0.01" inputmode="decimal" data-tuf="valorUnitario" value="${esc(aj.valorUnitario)}"></label>`}
+      <div class="tu-campos">
+        <label>Valor do ajuste (R$) *${aj.semCobranca ? '<span class="tu-semcob">Sem cobrança</span>' : `<input type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" data-tuf="valorUnitario" value="${esc(aj.valorUnitario)}">`}</label>
+        ${exigePeso(aj) ? `<label>Peso de entrada (g) *<input type="number" min="0" step="0.01" inputmode="decimal" placeholder="obrigatório" data-tuf="pesoEntrada" value="${esc(aj.pesoEntrada)}"></label>` : ''}
+      </div>
+      <div class="tu-dois">
         <button type="button" class="btn-ajuste ${aj.semCobranca === 'cortesia' ? 'ativo-semcob' : ''}" data-tusem="cortesia">Cortesia</button>
         <button type="button" class="btn-ajuste ${aj.semCobranca === 'garantia' ? 'ativo-semcob' : ''}" data-tusem="garantia">Garantia</button>
-        ${exigePeso(aj) ? `<label>Peso de entrada (g) *<input type="number" min="0" step="0.01" inputmode="decimal" data-tuf="pesoEntrada" value="${esc(aj.pesoEntrada)}"></label>` : ''}
       </div>`;
     d.querySelectorAll('[data-tuf]').forEach(inp => inp.addEventListener('input', () => { aj[inp.dataset.tuf] = inp.value; }));
     d.querySelectorAll('[data-tusem]').forEach(b => b.addEventListener('click', () => {
@@ -307,6 +327,21 @@
       inp.addEventListener('blur', () => setTimeout(() => { cx.style.display = 'none'; }, 150));
     }
     return d;
+  }
+
+  /* R-419: o agendamento sai dos itens. Só a cravação é perguntada (muda o prazo e não está no cadastro da peça). */
+  function desenharAgenda(pl, cravacao, aoResponder){
+    const e = sec('agenda'); if(!e) return;
+    const campo = e.querySelector('#f_servico').closest('.field'); campo.style.display = 'none';
+    const dica = e.querySelector('p.muted'); if(dica) dica.style.display = 'none';
+    let cx = e.querySelector('#tuAgenda'); if(!cx){ cx = document.createElement('div'); cx.id = 'tuAgenda'; cx.className = 'tu-ag'; campo.parentNode.parentNode.insertBefore(cx, campo.parentNode); }
+    const falta = !!(pl && pl.falta); campo.parentNode.style.display = falta || !pl ? 'none' : '';
+    let tipos = []; try{ tipos = config.serviceTypes || []; }catch(x){}
+    const nomeT = id => (tipos.find(t => t.id === id) || {}).nome || '', outros = pl ? Object.keys(pl.vagasTipo).filter(id => id !== pl.principal) : [];
+    cx.innerHTML = (pl && pl.temFabricacao ? `<p><b>A peça a fabricar tem cravação?</b></p><div class="tu-dois" role="group" aria-label="Tem cravação?">${[['nao', 'Não'], ['sim', 'Sim']].map(([v, r]) => `<button type="button" class="btn-ajuste ${cravacao === v ? 'ativo-semcob' : ''}" aria-pressed="${cravacao === v}" data-tucrav="${v}">${r}</button>`).join('')}</div>` : '')
+      + (pl && pl.principal ? `<p>Data marcada sozinha pelo prazo maior: <b>${esc(nomeT(pl.principal))}</b>.</p>${outros.length ? `<ul><li>Vai junto, na mesma data: ${outros.map(id => esc(nomeT(id)) + ' (' + pl.vagasTipo[id] + ')').join(', ')}</li></ul>` : ''}` : '');
+    cx.querySelectorAll('[data-tucrav]').forEach(b => b.addEventListener('click', () => aoResponder(b.dataset.tucrav)));
+    resumos();
   }
 
   function dialogo(html, aoConfirmar){
@@ -355,6 +390,6 @@
     return true;
   }
 
-  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado, abrir, aoCliente,
+  window.TelaUnica = { ativa: ATIVA, normalizar, definirDestino, erro, erroItem, exigePeso, servicosCadastrados, lista, naFabrica, vaiFabrica, deVitrine, minimoHoje, tipoDaLetra, assinatura, iniciar, decorar, conferir, liberado, abrir, aoCliente, desenharAgenda,
     _confirmar(itens){ confirmado = assinatura(itens); } };
 })();

@@ -875,7 +875,7 @@ function ordensDaAgenda(){
   let lista = orders.filter(o=> !ehOficina() || viaVisivelParaFabrica(o));   // R-363: Fábrica não vê assistência
   if(agendaEscopo==='minhas') lista = lista.filter(ordemEhMinha);
   else if(agendaEscopo==='loja'){ const lj=window.__lojaAtual&&window.__lojaAtual.id; lista = lj ? lista.filter(o=>o.lojaId===lj) : lista; }
-  if(agendaFiltroTipo) lista = lista.filter(o=>o.serviceTypeId===agendaFiltroTipo);
+  if(agendaFiltroTipo) lista = lista.filter(o=> vagasDaVia(o).some(([id])=> id===agendaFiltroTipo));
   if(agendaFiltroStatus) lista = lista.filter(o=>o.status===agendaFiltroStatus);
   return lista;
 }
@@ -4246,6 +4246,41 @@ function diaSemVaga(dateStr){
   if(feriadosDoAno(d.getFullYear()).includes(dateStr) || ((config&&config.feriados)||[]).includes(dateStr)) return 'feriado';
   return null;
 }
+/* R-419 (01/01/2027, Felipe): AGENDAMENTO AUTOMÁTICO da Nova venda. Cada item que vai para a Fábrica conta no seu tipo; quem manda na data é o
+   de MAIOR PRAZO, na 1ª data com vaga dele. Os outros vão juntos na mesma data, ocupam as vagas do tipo deles e não pedem autorização, mesmo
+   passando do máximo (o dia fica lotado para os próximos). A cravação muda o prazo e não está no cadastro do produto: é a única pergunta. */
+function tipoAgendaPara(classe, cravado){
+  const ini = { alianca:'ALIANCA', fabricacao:'FABRICA', servico:'SERVIC', gravacao:'GRAVACAO' }[classe];
+  const l = (config.serviceTypes||[]).filter(t=> !t.soOnline && (ini ? semAcento(t.nome).startsWith(ini) : semAcento(t.nome).includes('RELOGIO') && semAcento(t.nome).includes('JUIZ DE FORA')===(classe==='rel_jf')));
+  const t = l.find(x=> semAcento(x.nome).includes('COM CRAV') === !!cravado) || l[0];
+  return t || (classe==='alianca' ? tipoAgendaPara('fabricacao', cravado) : classe==='gravacao' || !ini ? tipoAgendaPara('servico', cravado) : null);
+}
+/** { principal, qtd (vagas que precisa no tipo principal), vagasTipo:{tipo:n}, temFabricacao, falta:'cravacao'|'' } ou null (nada para a Fábrica). `fixo` = tipo escolhido na edição. */
+function planoAgendaVia(itens, cravacao, fixo){
+  const l = (itens||[]).filter(it=> it && !it.devolvido && it._modo!=='editar' && String(it.produto||'').trim() && classeItemAgenda(it));
+  if(!l.length) return null;
+  const prod = it=> it.produtoEstoqueId ? (produtosEstoque||[]).find(x=>x.id===it.produtoEstoqueId) : null;
+  const ehServ = it=> it.tipoItem==='servico', ehPedra = it=> !ehServ(it) && !/^\s*8/.test(String(it.produto||''));
+  const pecas = l.filter(it=> !ehServ(it) && !ehPedra(it)), servs = l.filter(ehServ), pedras = l.filter(ehPedra);
+  const temFabricacao = pecas.length>0;
+  const crav = cravacao || (pedras.length ? 'sim' : '');
+  if(temFabricacao && !crav && !fixo) return { principal:'', qtd:0, vagasTipo:{}, temFabricacao, falta:'cravacao' };
+  const vagasTipo = {}, soma = (t,n)=>{ if(t) vagasTipo[t.id] = (vagasTipo[t.id]||0) + n; };
+  const un = it=> Math.max(1, Math.floor(Number(it.quantidade)||1));
+  pecas.forEach(it=>{ const p = prod(it); soma(tipoAgendaPara(/^alianca/.test(String((p&&p.tipoVenda)||'')) || semAcento(it.produto).includes('ALIANCA') ? 'alianca' : 'fabricacao', crav==='sim'), un(it)); });
+  servs.forEach(it=>{ const n = semAcento(it.produto); const c = classeItemAgenda(it); soma(/^rel_/.test(c) ? tipoAgendaPara(c) : n.includes('GRAVACAO') ? tipoAgendaPara('gravacao') : tipoAgendaPara('servico', n.includes('CRAVACAO') || (!temFabricacao && pedras.length>0)), itemEhGravacaoDisparo(it) ? 1 : un(it)); });
+  if(!pecas.length && !servs.length) soma(tipoAgendaPara('fabricacao', true), 1);   // só pedra
+  const tipo = id=> (config.serviceTypes||[]).find(t=>t.id===id);
+  let principal = Object.keys(vagasTipo).sort((a,b)=> (Number(tipo(b).prazoMinimoDias)||0) - (Number(tipo(a).prazoMinimoDias)||0))[0] || '';
+  if(fixo && tipo(fixo) && !vagasTipo[fixo]){ vagasTipo[fixo] = vagasTipo[principal]||1; delete vagasTipo[principal]; }
+  if(fixo) principal = fixo;
+  if(!principal) return null;
+  const grupo = idsDoMesmoGrupo(principal);
+  const total = grupo.reduce((a,id)=> a + (vagasTipo[id]||0), 0) || 1;
+  return { principal, qtd: Math.min(total, Math.max(1, Number(tipo(principal).maxPorDia)||1)), vagasTipo, temFabricacao, falta:'' };   // mais itens que o máximo do dia: pede um dia inteiro livre
+}
+/** Vagas que a via ocupa, por tipo de ordem (via antiga: tudo no tipo dela). */
+function vagasDaVia(o){ const v = o && o.vagasTipo; return v && Object.keys(v).length ? Object.keys(v).map(id=>[id, Number(v[id])||0]) : [[o.serviceTypeId, Number(o.vagas)||1]]; }
 function checkSlot(serviceTypeId, dateStr, excludeOrderId, qtd){
   const st = config.serviceTypes.find(s=>s.id===serviceTypeId);
   if(!st || !dateStr) return null;
@@ -4255,7 +4290,7 @@ function checkSlot(serviceTypeId, dateStr, excludeOrderId, qtd){
   qtd = Math.max(1, Number(qtd)||1);
   const prazoOk = diffDays >= st.prazoMinimoDias;
   const idsGrupo = idsDoMesmoGrupo(serviceTypeId);
-  const countDay = orders.filter(o=> idsGrupo.includes(o.serviceTypeId) && o.data===dateStr && STATUS_OCUPA_VAGA.includes(o.status) && o.id!==excludeOrderId).reduce((a,o)=> a + (Number(o.vagas)||1), 0);
+  const countDay = orders.filter(o=> o.data===dateStr && STATUS_OCUPA_VAGA.includes(o.status) && o.id!==excludeOrderId).reduce((a,o)=> a + vagasDaVia(o).reduce((x,[id,n])=> x + (idsGrupo.includes(id) ? n : 0), 0), 0);
   const diaFechado = diaSemVaga(dateStr);
   const quantidadeOk = !diaFechado && countDay + qtd <= st.maxPorDia;
   return {
@@ -6317,13 +6352,15 @@ function renderNovaOrdem(main){
     try{ await lancarPedido(); } finally { pendenciaReq = null; btnSolic.disabled = false; }
   });
 
+  function planoNovaVia(){ return tempItensHolder.telaUnica ? planoAgendaVia(tempItensHolder.itens, tempItensHolder.cravacao||'') : null; }
+  function qtdNovaVia(){ const pl = planoNovaVia(); return pl && pl.principal ? pl.qtd : qtdServicosVia(tempItensHolder.itens); }
   function updateBanner(){
     const sid = servicoSel.value;
     const dt = dataInp.value;
     banner.innerHTML = '';
     foraPadrao = false; motivoForaPadrao = '';
     if(!sid || !dt){ atualizarBotoesPermissao(); return; }
-    const qtdVia = qtdServicosVia(tempItensHolder.itens);
+    const qtdVia = qtdNovaVia();
     const res = checkSlot(sid, dt, null, qtdVia);
     if(!res){ atualizarBotoesPermissao(); return; }
     if(res.ok){
@@ -6333,7 +6370,7 @@ function renderNovaOrdem(main){
       if(!res.prazoOk) motivos.push('a data está abaixo do prazo mínimo de confecção (' + res.st.prazoMinimoDias + ' dia(s))');
       if(!res.quantidadeOk){
         const livres = Math.max(0, res.vagas - res.ocupadas);
-        if(qtdVia>1) motivos.push(livres>0 ? ('neste dia cabem só ' + livres + ' de ' + qtdVia + ' serviços: você pode lançar ' + livres + ' aqui e abrir uma NOVA VIA para os ' + (qtdVia-livres) + ' restantes, ou escolher uma data que comporte os ' + qtdVia) : ('não há vaga neste dia para os ' + qtdVia + ' serviços; escolha outra data'));
+        if(qtdVia>1 && !tempItensHolder.telaUnica) motivos.push(livres>0 ? ('neste dia cabem só ' + livres + ' de ' + qtdVia + ' serviços: você pode lançar ' + livres + ' aqui e abrir uma NOVA VIA para os ' + (qtdVia-livres) + ' restantes, ou escolher uma data que comporte os ' + qtdVia) : ('não há vaga neste dia para os ' + qtdVia + ' serviços; escolha outra data'));
         else motivos.push(res.diaFechado ? ('o dia é '+res.diaFechado+' (sem produção)') : 'não há mais vagas neste dia');
       }
       motivoForaPadrao = motivos.join(' e ');
@@ -6349,12 +6386,21 @@ function renderNovaOrdem(main){
   // livre (respeitando prazo mínimo e quantidade máxima cadastrados em Tipos de
   // Ordem). A vendedora pode trocar a data manualmente depois se precisar.
   let dataAuto = true;
-  window.__agendaItensMudou = ()=>{ try{ atualizarOpcoesServico(servicoSel, tempItensHolder.itens, '', true); aoTrocarServico(); }catch(e){ console.error(e); } };
+  window.__agendaItensMudou = ()=>{ try{
+    if(tempItensHolder.telaUnica){   // R-419: o tipo e a data saem dos itens
+      const pl = planoNovaVia(), id = pl ? pl.principal : '';
+      servicoSel.innerHTML = '<option value="">Selecione</option>' + (id ? servicoOptionsHtml(id, [id]) : ''); servicoSel.value = id;
+      if(!id) dataInp.value = '';
+      aoTrocarServico();
+      TelaUnica.desenharAgenda(pl, tempItensHolder.cravacao||'', v=>{ tempItensHolder.cravacao = v; dataAuto = true; window.__agendaItensMudou(); });
+      return;
+    }
+    atualizarOpcoesServico(servicoSel, tempItensHolder.itens, '', true); aoTrocarServico(); }catch(e){ console.error(e); } };
   function aoTrocarServico(){
     const sid = servicoSel.value;
     if(sid && (!dataInp.value || dataAuto)){
       try{
-        const sugerida = proximaDataDisponivel(sid, null, qtdServicosVia(tempItensHolder.itens));
+        const sugerida = proximaDataDisponivel(sid, null, qtdNovaVia());
         if(sugerida) dataInp.value = sugerida;
       }catch(e){
         console.error('Falha ao calcular data automática, usando prazo mínimo simples:', e);
@@ -6378,8 +6424,8 @@ function renderNovaOrdem(main){
   // Roda uma vez já na montagem: cobre o caso raro do navegador restaurar
   // um valor no <select> sem disparar 'change' (acontece ao recriar o
   // formulário via innerHTML logo após um "Limpar", por exemplo).
-  try{ atualizarOpcoesServico(servicoSel, tempItensHolder.itens, '', true); }catch(e){ console.error(e); }
-  aoTrocarServico();
+  if(tempItensHolder.telaUnica) window.__agendaItensMudou();
+  else { try{ atualizarOpcoesServico(servicoSel, tempItensHolder.itens, '', true); }catch(e){ console.error(e); } aoTrocarServico(); }
 
   document.getElementById('btnLimparOrdem').addEventListener('click', ()=>{ novaOrdemPrefill = null; renderView(); });
   balaoCancelarPreenchimento(main, ()=>{ novaOrdemPrefill = null; modoNovaOrdem = false; currentTab = 'painel'; renderTabs(); renderView(); });
@@ -6420,7 +6466,7 @@ function renderNovaOrdem(main){
       descricao: maiusc(document.getElementById('f_descricao').value),
       lojaId: loja,
       serviceTypeId: sid,
-      vagas: qtdServicosVia(tempItensHolder.itens),
+      vagas: qtdNovaVia(), ...(tempItensHolder.telaUnica ? { telaUnica: true, vagasTipo: (planoNovaVia()||{}).vagasTipo || {}, cravacao: tempItensHolder.cravacao||'' } : {}),
       serviceTypeName: st ? st.nome : '',
       data: dataInp.value,
       status: STATUS.RASCUNHO,
@@ -6479,6 +6525,7 @@ function renderNovaOrdem(main){
     { const _cl = new Set(itensOsParaSalvar(tempItensHolder).map(classeItemAgenda).filter(Boolean));
       if(_cl.size > 1){ if(!(window.TelaUnica && TelaUnica.ativa)){ showToast('Produto e serviço (ou relógio) não podem ficar na mesma via: prazos diferentes. Separe em vias diferentes.'); return; } } }
 
+    if((planoNovaVia()||{}).falta==='cravacao'){ showToast('Em Agendamento, responda se a peça tem cravação.'); return; }   // R-419
     // ── Highlight visual dos campos faltando ──────────────────────
     const camposFaltando = [
       { vazio: !cliente,   ids: ['f_clienteAcWrap'],               label: null },
@@ -6553,7 +6600,7 @@ function renderNovaOrdem(main){
       const semCusto = (tempPagHolder.pagamentos||[]).some(p=>p.formaId==='__sem_custo');
       if(!semCusto && pago < minimo - 0.01){ showToast('A peça que sai hoje precisa ser paga agora: no mínimo ' + fmtMoeda(minimo) + '.'); return; }
     }
-    const res = checkSlot(sid, dt, null, qtdServicosVia(tempItensHolder.itens));
+    const res = checkSlot(sid, dt, null, qtdNovaVia());
     let encaixe = false;
     let autorizadoPor = null;
     let codeObjParaUsar = null;
@@ -6589,7 +6636,7 @@ function renderNovaOrdem(main){
     /* 27/11 (Felipe): via pedida fora do padrão é lançada na PRIMEIRA data com vaga (data padrão); a data pedida fica pendente. */
     let dataLancada = dt, dataPadraoPend = null;
     if(pendenciaReq){
-      dataPadraoPend = proximaDataDisponivel(sid, null, qtdServicosVia(tempItensHolder.itens)) || dt;
+      dataPadraoPend = proximaDataDisponivel(sid, null, qtdNovaVia()) || dt;
       dataLancada = dataPadraoPend;
       if(pendenciaReq.via) pendenciaReq.via.dataPadrao = dataPadraoPend;
     }
@@ -6618,7 +6665,7 @@ function renderNovaOrdem(main){
       ...cli,
       via, numeroNota, vendedora, vendedoraId: vendedoraIdPorNome(vendedora), descricao, lojaId: loja,
       serviceTypeId: sid,
-      vagas: qtdServicosVia(tempItensHolder.itens),
+      vagas: qtdNovaVia(), ...(tempItensHolder.telaUnica ? { telaUnica: true, vagasTipo: (planoNovaVia()||{}).vagasTipo || {}, cravacao: tempItensHolder.cravacao||'' } : {}),
       serviceTypeName: st ? st.nome : '',
       data: dataLancada,
       status: STATUS.AGUARDANDO,
@@ -7080,7 +7127,8 @@ function openEditModalCompleto(order, opts){
     }
   });
 
-  function qtdEdit(){ return editItensHolder ? qtdServicosVia(editItensHolder.itens) : (Number(order.vagas)||1); }
+  function agendaEdit(){ return order.vagasTipo && editItensHolder && servicoSel.value ? planoAgendaVia(editItensHolder.itens, order.cravacao||'', servicoSel.value) : null; }   // R-419
+  function qtdEdit(){ const pl = agendaEdit(); if(pl) return pl.qtd; return editItensHolder ? qtdServicosVia(editItensHolder.itens) : (Number(order.vagas)||1); }
   function sameAsOriginal(){
     return servicoSel.value===order.serviceTypeId && dataInp.value===order.data;
   }
@@ -7310,7 +7358,7 @@ function openEditModalCompleto(order, opts){
     Object.assign(order, {
       cliente, telefone, email, cpf, dataNascimento, cep, endereco, numero, complemento, bairro, cidade, estado,
       via, vendedora, vendedoraId: vendedoraIdPorNome(vendedora), descricao, lojaId: loja, status,
-      serviceTypeId: sid, serviceTypeName: st?st.nome:'', data: dt, vagas: qtdEdit(),
+      serviceTypeId: sid, serviceTypeName: st?st.nome:'', data: dt, vagas: qtdEdit(), ...(agendaEdit() ? { vagasTipo: agendaEdit().vagasTipo } : {}),
       encaixe, autorizadoPor, recebidoPor, recebidoEm, statusEm: (status!==order.status ? Date.now() : order.statusEm),
       // Itens e pagamento — pegados dos holders se existirem
       itens: editItensHolder ? itensOsParaSalvar(editItensHolder) : order.itens,
@@ -8480,11 +8528,13 @@ function renderAgenda(main){
       const dayOrders = ordensDaAgenda().filter(o=>dataExibicaoVia(o.data)===iso && o.status!=='entregue');
       const byService = {};
       dayOrders.forEach(o=>{
-        const stO = config.serviceTypes.find(s=>s.id===o.serviceTypeId);
-        const chave = stO && stO.grupoId ? 'g:'+stO.grupoId : o.serviceTypeId; // grupo = um chip só (vagas somadas)
-        if(!byService[chave]) byService[chave] = { aguardando:0, total:0, nome:o.serviceTypeName, grupoId: stO && stO.grupoId, tipoId:o.serviceTypeId };
-        byService[chave].total += (Number(o.vagas)||1);
-        if(STATUS_OCUPA_VAGA.includes(o.status)) byService[chave].aguardando += (Number(o.vagas)||1);
+        vagasDaVia(o).filter(([id])=> !agendaFiltroTipo || id===agendaFiltroTipo).forEach(([tid, n])=>{   // R-419: a via pode ocupar vaga de mais de um tipo
+          const stO = config.serviceTypes.find(s=>s.id===tid);
+          const chave = stO && stO.grupoId ? 'g:'+stO.grupoId : tid; // grupo = um chip só (vagas somadas)
+          if(!byService[chave]) byService[chave] = { aguardando:0, total:0, nome:stO?stO.nome:o.serviceTypeName, grupoId: stO && stO.grupoId, tipoId:tid };
+          byService[chave].total += n;
+          if(STATUS_OCUPA_VAGA.includes(o.status)) byService[chave].aguardando += n;
+        });
       });
       /* com filtro de status ligado o número mostrado é o de vias daquele status (a conta de vagas
          só faz sentido quando a agenda está mostrando todas as etapas). */
