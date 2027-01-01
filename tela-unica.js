@@ -108,7 +108,7 @@
   const naFabrica = itens => lista(itens).filter(vaiFabrica);
   /* R-421: só o que o cliente LEVA hoje é o mínimo de agora; ajuste, fabricação e serviço ficam prontos depois e podem ficar para pagar depois. */
   const minimoHoje = (itens, totalFinal) => {
-    if(totalFinal === null || totalFinal === 0) return 0;   // desconto de 100%
+    if(totalFinal === 0) return 0;   // desconto de 100%
     const soma = f => lista(itens).filter(f).reduce((a, it) => a + (it.semCobranca ? 0 : (Number(it.valorUnitario) || 0) * (Number(it.quantidade) || 1)), 0);
     const bruto = soma(() => true), vitrine = soma(it => it.destino === 'leva');
     const fator = bruto > 0 && Number(totalFinal) > 0 ? Number(totalFinal) / bruto : 1;   // desconto no total: rateado pelo valor de cada item

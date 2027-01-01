@@ -938,3 +938,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - Teste 329 (título) e 339.
 ### 01/01 — R-423: correções da conferência da Lançar via (teste)
 - db-gateway (carimbo do aviso de fiado), estoque-api (travas), lancamentos-api (abandono), SQL da agenda (conversões seguras). Teste 340.
+- 01/01 — R-423 (reconferência): editar não desfaz devolução de item; mínimo não zera sem total; abandono também no DP e na visão Venda do caixa.

@@ -3194,6 +3194,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
     const agora = holder.momentoPagamento==='na_encomenda' || depoisComPag;
     const subtotal = calcTotalItens();
     const totalFinal = calcTotalFinal(subtotal);
+    holder._totalZero = subtotal > 0.009 && totalFinal <= 0.009;   // R-423: desconto de 100%
     const levaHoje = minHoje(totalFinal) > 0.009;   // R-421: tem peça que o cliente leva hoje → só "Pagar agora"
     if(levaHoje && holder.momentoPagamento!=='na_encomenda'){ holder.momentoPagamento = 'na_encomenda'; return draw(); }
     container.innerHTML = `
@@ -3327,7 +3328,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
   }
   function totalPag(){ return Number(holder.valorTotal)||calcTotalItens(); }
   /* R-421 (Nova venda): quanto precisa ser pago agora = o que o cliente leva hoje. 0 fora dela, na edição e sem custo. */
-  function minHoje(total){ return window.TelaUnica && TelaUnica.ativa && !holder.permitirPagarDepois && window.__itensHolder && !(holder.pagamentos||[]).some(p=>p.formaId==='__sem_custo') ? TelaUnica.minimoHoje(window.__itensHolder.itens, total) : 0; }
+  function minHoje(total){ return window.TelaUnica && TelaUnica.ativa && !holder.permitirPagarDepois && window.__itensHolder && !(holder.pagamentos||[]).some(p=>p.formaId==='__sem_custo') ? TelaUnica.minimoHoje(window.__itensHolder.itens, holder._totalZero ? 0 : total) : 0; }
   function pagoHoje(digitando){ return CondPag.somaBase(holder.pagamentos, config, p=> TelaUnica.valeHoje(p) && (p._modo!=='editar' || !!(digitando && p.formaId && Number(p.valor)>0))); }
   function somaConf(){ return CondPag.somaBase(holder.pagamentos, config, p=>p._modo!=='editar'); }
   function drawRows(){
@@ -5675,7 +5676,7 @@ function recalcularValorAjustado(it){
           <span class="venda-compact-val">${it.valorUnitario!==''&&it.valorUnitario!=null?fmtMoeda(it.valorUnitario):''}${Number(it.quantidade)>1&&!it.semCobranca&&Number(it.valorUnitario)>0?` <span class="muted" style="font-weight:400;">un. · total ${fmtMoeda(Number(it.valorUnitario)*Number(it.quantidade))}</span>`:''}${it.semCobranca?`<span class="badge-semcob" title="Sem cobrança${Number(it.valorCheio)>0?' — valor '+fmtMoeda(it.valorCheio):''}">${it.semCobranca==='cortesia'?'Cortesia':'Garantia'}</span>`:descInfoHtml}</span>
           <div class="venda-compact-icones">
             ${temObs?`<button type="button" class="venda-compact-btn tem-obs" data-itobstoggle="${i}" title="Ver observação: ${escapeHtml(it.observacaoItem)}" aria-label="Ver observação do item">${ico('mensagem')}</button>`:''}
-            ${opts.travado && opts.travado(it) ? '<span class="muted" style="font-size:12px;" title="A peça já saiu do estoque: para mudar, use Devolver">já saiu · use Devolver</span>' : `<button type="button" class="venda-compact-btn" data-iteditar="${i}" title="Editar item" aria-label="Editar item">${ico('lapis')}</button>
+            ${it.devolvido ? '<span class="muted" style="font-size:12px;">devolvido</span>' : opts.travado && opts.travado(it) ? '<span class="muted" style="font-size:12px;" title="A peça já saiu do estoque: para mudar, use Devolver">já saiu · use Devolver</span>' : `<button type="button" class="venda-compact-btn" data-iteditar="${i}" title="Editar item" aria-label="Editar item">${ico('lapis')}</button>
             <button type="button" class="venda-compact-btn perigo" data-itdel="${i}" title="Remover item" aria-label="Remover item">${ico('lixeira')}</button>`}
           </div>
         </div>
@@ -6631,7 +6632,7 @@ function renderNovaOrdem(main){
     if(tempPagHolder.momentoPagamento!=='na_volta'){ const eNe = OuroPag.erroNota(tempPagHolder, config); if(eNe){ Destaque.marcar('#neEmitir', eNe); return; } }
     if(tempPagHolder.momentoPagamento!=='na_volta' && !(await validarOuroAntesDeSalvar(tempPagHolder))) return;
     if(window.TelaUnica && TelaUnica.ativa){   // R-421: o que o cliente leva hoje é pago agora; saldo só para o que ainda vai ficar pronto
-      const minimo = TelaUnica.minimoHoje(itensOsParaSalvar(tempItensHolder), tempPagHolder.valorTotal);
+      const minimo = TelaUnica.minimoHoje(itensOsParaSalvar(tempItensHolder), tempPagHolder._totalZero ? 0 : tempPagHolder.valorTotal);
       const pago = tempPagHolder.momentoPagamento==='na_volta' ? 0 : CondPag.somaBase(tempPagHolder.pagamentos, config, p=> p._modo!=='editar' && TelaUnica.valeHoje(p));
       const semCusto = (tempPagHolder.pagamentos||[]).some(p=>p.formaId==='__sem_custo');
       if(!semCusto && pago < minimo - 0.01){ TelaUnica.abrir('pagamento'); showToast('O que o cliente leva hoje precisa ser pago agora: no mínimo ' + fmtMoeda(minimo) + '. Só o que ainda vai ficar pronto pode ficar para depois.'); return; }
@@ -7014,7 +7015,7 @@ function openEditModalCompleto(order, opts){
   mountFotos(document.getElementById('fotoContainerEdit'), order, true, somenteLeitura);
   mountObservacoes(document.getElementById('obsContainerEdit'), order, !somenteLeitura);
   // ── ITENS EDITÁVEIS (igual Nova Ordem) ──
-  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), destino:it.destino, ajusteDe:it.ajusteDe, produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', variacao:it.variacao||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, semMetal:it.semMetal, pesoLoja:it.pesoLoja, acessorio:it.acessorio, pesoAcessorio:it.pesoAcessorio, pesoEntradaLoja:it.pesoEntradaLoja, pesoCorrigido:it.pesoCorrigido, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, _modo:'ok' })) };
+  const editItensHolder = { itens: (order.itens||[]).map(it=>({ id:it.id||uid('it'), destino:it.destino, ajusteDe:it.ajusteDe, produto:it.produto||'', metal:it.metal||'', quantidade:it.quantidade, valorUnitario:it.valorUnitario, produtoEstoqueId:it.produtoEstoqueId||'', variacao:it.variacao||'', avulso:!!it.avulso, precoOriginal:it.precoOriginal!==undefined?it.precoOriginal:'', ajusteTipo:it.ajusteTipo||'nenhum', ajusteModo:it.ajusteModo||'percentual', ajusteQtd:it.ajusteQtd!==undefined?it.ajusteQtd:'', ajustePerc:it.ajustePerc||'', ajusteValR:it.ajusteValR||'', observacaoItem:it.observacaoItem||'', semCobranca:it.semCobranca||'', valorCheio:it.valorCheio, tipoItem:it.tipoItem, pesoEntrada:it.pesoEntrada, pesoSaida:it.pesoSaida, pesoMetal:it.pesoMetal, semMetal:it.semMetal, pesoLoja:it.pesoLoja, acessorio:it.acessorio, pesoAcessorio:it.pesoAcessorio, pesoEntradaLoja:it.pesoEntradaLoja, pesoCorrigido:it.pesoCorrigido, quebraServico:it.quebraServico, avisoQuebraEm:it.avisoQuebraEm, fotos:Array.isArray(it.fotos)?it.fotos.slice():undefined, gravacao:it.gravacao?{...it.gravacao}:undefined, ...(it.devolvido ? { devolvido:it.devolvido, trocado:it.trocado, trocaId:it.trocaId } : {}), ...(it.entrouNoEstoqueEm ? { entrouNoEstoqueEm:it.entrouNoEstoqueEm } : {}), ...(it.ajusteServico!==undefined ? { ajusteServico:it.ajusteServico } : {}), _modo:'ok' })) };   // R-423: editar não desfaz a devolução
   if(!editItensHolder.itens.length) editItensHolder.itens.push({ id:uid('it'), produto:'', metal:'', quantidade:1, valorUnitario:'', produtoEstoqueId:'', precoOriginal:'', ajusteTipo:'nenhum', ajusteModo:'percentual', ajusteQtd:'', ajustePerc:'', ajusteValR:'', observacaoItem:'', _modo:'editar' });
   (order.itens||[]).forEach((src, i)=>{ const h = editItensHolder.itens[i]; if(h && src && src.trocarPeloPadrao && !src.produtoEstoqueId){ h.trocarPeloPadrao = true; h.nomeCliente = src.nomeCliente || src.produto || ''; h.produto = ''; h.avulso = false; h._modo = 'editar'; } });   // 07/12 (R-191)
   window.__itensHolder = editItensHolder;

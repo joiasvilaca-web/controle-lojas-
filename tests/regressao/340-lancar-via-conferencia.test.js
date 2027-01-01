@@ -23,6 +23,10 @@ module.exports = { casos: [
       return { a, c, ab: [ab.pago, ab.credito, ab.levado].join() }; });
     t.ok(r.a === 580 && r.c === 880, 'fiado escolhido da peça levada não é cobrado na entrega; o restante continua: ' + JSON.stringify(r));
     t.igual(r.ab, '500,400,1000', 'abandono: crédito só do que ficou na loja');
+    const d = await p.evaluate(async () => { closeModal(); const o = orders[0]; o.itens[0].devolvido = true; o.itens[0].trocaId = 't1'; snapOrdem(o); await openEditModal('oV'); await new Promise(r => setTimeout(r, 400));
+      return { txt: document.querySelector('#itensContainerEdit').innerText, flag: itensOsParaSalvar(window.__itensHolder)[0].devolvido === true && itensOsParaSalvar(window.__itensHolder)[0].trocaId === 't1', min: [TelaUnica.minimoHoje(o.itens, null), TelaUnica.minimoHoje([{ produto: 'X', destino: 'leva', valorUnitario: 300 }], null), TelaUnica.minimoHoje([{ produto: 'X', destino: 'leva', valorUnitario: 300 }], 0)].join() }; });
+    t.ok(/devolvido/.test(d.txt) && d.flag, 'editar não desfaz a devolução do item');
+    t.igual(d.min, '0,300,0', 'sem total calculado o mínimo continua valendo; só total zero zera');
     t.igual(p.errosJs.join(), '', 'sem erro'); await p.context().close();
   } },
   { nome: 'lançar: cartão aceita valor parcial e o desconto vale no pagamento', bug: 'conferência: cartão puxava o total', rodar: async ({ t, browser }) => {

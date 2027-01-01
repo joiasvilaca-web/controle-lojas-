@@ -189,7 +189,7 @@
         var dt = naVolta ? dataEntrega : (dataLocalV(p.data) || dataCriacao);
         if(dt){ ent(o, true, dt, valorDe(p), 'Pedido', nomeForma(p, dados.formas || [])); houve = true; }
       });
-      if(cancelada && houve) sai(o, true, dataLocalV(o.canceladoEm), recebido(o));
+      if(cancelada && houve) sai(o, true, dataLocalV(o.canceladoEm), Math.max(0, recebido(o) - (Number(o.abandono && o.abandono.levado) || 0)));   // R-423
     });
     var soma = function(l){ return l.reduce(function(a, m){ return a + m.valor; }, 0); };
     return { entradas: entradas, saidas: saidas, totEntradas: soma(entradas), totSaidas: soma(saidas) };
