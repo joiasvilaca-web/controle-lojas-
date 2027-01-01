@@ -390,6 +390,10 @@ Deno.serve(async (req: Request) => {
     if (body && body.op === "abertoAgora") return await abertoAgora(body);
     const seg = await segredos();
     if (!seg.ACOMPANHAMENTO_CRON_TOKEN || req.headers.get("x-cron-token") !== seg.ACOMPANHAMENTO_CRON_TOKEN) return json({ error: "não autorizado" }, 401);
+    const agora = agoraBR();
+    if (!body.ignorarHorario && !(agora.min >= MIN_INI && agora.min < MIN_FIM_ENVIO)) return json({ ok: true, fora_do_horario: true });
+    const podePlanejar = !!body.ignorarHorario || agora.min < MIN_FIM;
+    // R-424: a campanha só passa para a fila da API oficial DENTRO do horário de envio (antes rodava a qualquer hora)
     if (!body.simular) {
       try {
         const fl0 = await oficialFlags();
@@ -400,9 +404,6 @@ Deno.serve(async (req: Request) => {
         }
       } catch (_) {}
     }
-    const agora = agoraBR();
-    if (!body.ignorarHorario && !(agora.min >= MIN_INI && agora.min < MIN_FIM_ENVIO)) return json({ ok: true, fora_do_horario: true });
-    const podePlanejar = !!body.ignorarHorario || agora.min < MIN_FIM;
     const { data: cf } = await admin.from("gestao_config").select("payload").eq("id", "config").maybeSingle();
     const cfg: any = (cf && cf.payload) || {};
     const dryRun = !!body.simular;

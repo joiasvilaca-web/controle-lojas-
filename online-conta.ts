@@ -342,7 +342,10 @@ async function opEu(b: any) {
     producao: !!(p.envio || {}).producao, tipoEnvio: (p.envio || {}).tipo || null, rastreio: (p.envio || {}).codigoRastreio || null, codigoRetirada: ["pago", "conferido", "separado"].includes(p.status) ? (p.envio || {}).codigoRetirada || null : null }));
   let servicos: any[] = [];
   try {
-    const tel = so(conta.telefone); const { data: rs } = await admin.from("reforma_pedidos").select("numero,token,status,created_at").in("telefone_digits", [tel, "55" + tel]).order("created_at", { ascending: false }).limit(20);
+    // R-424: serviços da Reforma só aparecem com o CELULAR PROVADO na conta (telefone digitado não é prova)
+    const telProvados = new Set((Array.isArray(conta.provas) ? conta.provas : []).filter((p: any) => p && p.tipo === "tel").map((p: any) => so(p.v)));
+    const tel = so(conta.telefone); if (!tel || !(telProvados.has(tel) || telProvados.has("55" + tel) || telProvados.has(tel.replace(/^55/, "")))) throw new Error("sem prova de telefone");
+    const { data: rs } = await admin.from("reforma_pedidos").select("numero,token,status,created_at").in("telefone_digits", [tel, "55" + tel]).order("created_at", { ascending: false }).limit(20);
     servicos = (rs || []).map((r: any) => ({ numero: r.numero, status: humano(r.status), criadoEm: r.created_at, link: "/reforma.html?t=" + encodeURIComponent(r.token) }));
   } catch (_e) { /* tabela fora do ar: a conta continua funcionando */ }
   // R-344: pedidos da promoção só aparecem com contato PROVADO (CPF sozinho nunca é prova)

@@ -158,7 +158,11 @@ Deno.serve(async (req: Request) => {
   const orcOn = !!(fl && String(fl.valor || "").trim().toLowerCase() === "on");
   await carregaMapa();
   await admin.from("marketing_fila").update({ status: "cloud_fila" }).eq("status", "cloud_envio").lt("atualizado_em", new Date(Date.now() - 5 * 60000).toISOString());
-  const { data: pend } = await admin.from("marketing_fila").select("id").eq("status", "cloud_fila").order("id", { ascending: true }).limit(80);
+  // R-424: campanha e aniversário só saem das 9h às 20h de Brasília (mensagem da via, cobrança e avisos seguem a qualquer hora)
+  const horaBR = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", hour12: false }).format(new Date())) % 24;
+  let qPend = admin.from("marketing_fila").select("id").eq("status", "cloud_fila");
+  if (!(horaBR >= 9 && horaBR < 20)) qPend = qPend.not("tipo", "in", "(campanha,aniversario)");
+  const { data: pend } = await qPend.order("id", { ascending: true }).limit(80);
   const ini = Date.now();
   let enviados = 0, falhas = 0, parou = "";
   for (const alvo of pend || []) {
