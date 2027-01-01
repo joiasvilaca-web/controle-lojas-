@@ -47,7 +47,7 @@
   }
   function definirDestino(itens, peca, destino){
     peca.destino = destino;
-    if(deVitrine(peca)){ peca.acessorio = ''; peca.pesoEntrada = ''; peca.pesoAcessorio = ''; peca.pesoMetal = ''; peca.semMetal = true; }
+    if(deVitrine(peca)){ peca.acessorio = ''; peca.pesoEntrada = ''; peca.pesoAcessorio = ''; peca.pesoMetal = ''; peca.semMetal = true; peca.fotos = []; }
     else { peca.semMetal = false; if(typeof window.pesoMetalDoItem === 'function'){ peca.pesoMetal = window.pesoMetalDoItem(peca) || ''; peca.semMetal = window.semMetalDoItem(peca); } }
     const tem = itens.find(a => a.ajusteDe === peca.id);
     if(destino === 'ajuste' && !tem){
@@ -249,6 +249,7 @@
       const it = holder.itens[Number(el.dataset.idx)];
       if(!it) return;
       if(ehAjuste(it)){ el.style.display = 'none'; let v = el.nextElementSibling; while(v && !v.hasAttribute('data-idx')){ v.style.display = 'none'; v = v.nextElementSibling; } return; }
+      const fotos = el.querySelector('.item-row-fotos'); if(fotos && !vaiFabrica(it)) fotos.style.display = 'none';   // foto só de serviço e do que vai ser fabricado
       if(!cheio(it)) return;
       const bloco = document.createElement('div'); bloco.className = 'tu-bloco'; bloco.dataset.tu = it.id;
       const ops = opcoes(it), aj = holder.itens.find(a => a.ajusteDe === it.id);
@@ -263,19 +264,17 @@
       } else if(it.tipoItem === 'servico') bloco.innerHTML = '<span class="tu-selo">Vai para a Fábrica</span>';
       if(aj && it.destino === 'ajuste') bloco.appendChild(blocoAjuste(aj, holder, redesenhar));
       bloco.querySelectorAll('[data-tudest]').forEach(b => b.addEventListener('click', () => { definirDestino(holder.itens, it, eh9(it) && it.destino === 'ajuste' ? 'leva' : b.dataset.tudest); redesenhar(); }));
-      const peso = el.querySelector('.item-row-peso'), fotos = el.querySelector('.item-row-fotos');
+      const peso = el.querySelector('.item-row-peso');
       const est = el.querySelector('.item-row-estoque'); if(est && it.tipoItem === 'servico') est.style.display = 'none';   // serviço não tem estoque
       if(peso && ops.length && it.destino !== 'fabricar') peso.style.display = 'none';
-      if(fotos && it.destino === 'ajuste') fotos.style.display = 'none';   // a foto do ajuste fica no bloco do ajuste
       const antes = peso || fotos; if(antes) el.insertBefore(bloco, antes); else el.appendChild(bloco);
     });
     wrap.querySelectorAll('.item-row [data-itadd]').forEach(b => { b.classList.add('tu-ok'); b.textContent = 'OK'; b.title = 'Confirmar este item'; b.closest('.item-row').appendChild(b); });
     const mais = wrap.querySelector('[data-itnovo]'); if(mais){ mais.classList.add('tu-mais'); mais.textContent = '+ Adicionar item'; wrap.appendChild(mais); }
   }
-  /* Ajuste: serviço do cadastro, valor (ou Cortesia/Garantia), peso e foto. Os campos não redesenham a tela, para o toque no OK não se perder. */
+  /* Ajuste: serviço do cadastro, valor (ou Cortesia/Garantia) e peso. Os campos não redesenham a tela, para o toque no OK não se perder. */
   function blocoAjuste(aj, holder, redesenhar){
     const d = document.createElement('div'); d.className = 'tu-det'; d.dataset.tuaj = aj.id;
-    const j = holder.itens.indexOf(aj);
     d.innerHTML = `<label for="tuSrv">Serviço do ajuste *</label>
       ${aj.produtoEstoqueId ? `<div class="prod-ac-sel"><b>${esc(aj.ajusteServico)}</b><button type="button" class="pa-clr" data-tusrvlimpa aria-label="Trocar serviço" title="Trocar serviço">×</button></div>`
         : '<div class="tu-srv"><input id="tuSrv" data-tusrv autocomplete="off" spellcheck="false" placeholder="Toque e escolha o serviço cadastrado"><div class="prod-ac-drop" data-tusrvlista style="display:none;"></div></div>'}
@@ -284,10 +283,7 @@
         <button type="button" class="btn-ajuste ${aj.semCobranca === 'cortesia' ? 'ativo-semcob' : ''}" data-tusem="cortesia">Cortesia</button>
         <button type="button" class="btn-ajuste ${aj.semCobranca === 'garantia' ? 'ativo-semcob' : ''}" data-tusem="garantia">Garantia</button>
         ${exigePeso(aj) ? `<label>Peso de entrada (g) *<input type="number" min="0" step="0.01" inputmode="decimal" data-tuf="pesoEntrada" value="${esc(aj.pesoEntrada)}"></label>` : ''}
-      </div>
-      <div class="foto-grid" data-itfotogrid="${j}" data-edit="1"></div>
-      <input type="file" accept="image/*" multiple data-itfotoin="${j}" style="display:none;"><input type="file" accept="image/*" capture="environment" data-itfotocam="${j}" style="display:none;">
-      <div class="tu-linha"><button type="button" class="btn btn-ghost btn-sm" data-itfotobtn="${j}:gal">Anexar foto</button><button type="button" class="btn btn-ghost btn-sm" data-itfotobtn="${j}:cam">Tirar foto</button></div>`;
+      </div>`;
     d.querySelectorAll('[data-tuf]').forEach(inp => inp.addEventListener('input', () => { aj[inp.dataset.tuf] = inp.value; }));
     d.querySelectorAll('[data-tusem]').forEach(b => b.addEventListener('click', () => {
       const t = b.dataset.tusem; aj.semCobranca = aj.semCobranca === t ? '' : t; if(aj.semCobranca){ aj.valorCheio = Number(aj.valorUnitario) || Number(aj.valorCheio) || 0; aj.valorUnitario = 0; } else aj.valorUnitario = aj.valorCheio || ''; redesenhar(); }));

@@ -81,6 +81,17 @@ module.exports = { casos: [
     t.igual(await aberta(), 'cliente', 'ao lançar faltando o cliente, abre a seção dele');
     t.igual(p.errosJs.join(), '', 'sem erro de JavaScript'); await p.context().close();
   } },
+  { nome: 'foto só em serviço e em produto 8 para fabricar', bug: 'R-413 (01/01)', rodar: async ({ t, browser }) => {
+    const p = await abrir(browser, 'painel-ordens.html?modo=unica'); const foto = () => p.locator('[data-itfotobtn]:visible').count(); const r = [await foto()];
+    await escolher(p, '8 ANEL'); r.push(await foto());
+    for (const d of ['leva', 'ajuste', 'fabricar']) { await p.click(`[data-tudest="${d}"]`); await p.waitForTimeout(150); r.push(await foto()); }
+    await p.evaluate(() => { window.__itensHolder.itens[0].fotos = ['data:image/png;base64,AA']; }); await p.click('[data-tudest="leva"]'); await p.waitForTimeout(150);
+    t.igual(await p.evaluate(() => window.__itensHolder.itens[0].fotos.length), 0, 'saiu de Fabricar: a foto não fica escondida na via');
+    await p.click('[data-paclear]'); await p.waitForTimeout(150); await escolher(p, '9 BRINCO'); r.push(await foto()); await p.click('[data-tudest="ajuste"]'); await p.waitForTimeout(150); r.push(await foto());
+    await p.locator('.item-tipo label', { hasText: 'Serviço' }).click(); await p.waitForTimeout(150); r.push(await foto());
+    t.igual(r.join(), '0,0,0,0,2,0,0,2', 'vazio, 8 sem destino, leva, ajuste, fabricar, 9 leva, 9 ajuste, serviço');
+    t.igual(p.errosJs.join(), '', 'sem erro de JavaScript'); await p.context().close();
+  } },
   { nome: 'só serviço não mostra a seção do presente', bug: 'R-413', rodar: async ({ t, browser }) => {
     const p = await abrir(browser, 'painel-ordens.html?modo=unica');
     await p.locator('.item-tipo label', { hasText: 'Serviço' }).click(); await p.waitForTimeout(150); await escolher(p, 'AJUSTE DE ANEL'); await p.fill('[data-itfield="pesoEntrada"]', '2'); await ok(p);

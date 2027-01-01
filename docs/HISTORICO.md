@@ -926,3 +926,5 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - Venda ou Serviço a cada item; OK vira linha; ajuste com serviço do cadastro; peso de entrada obrigatório no serviço e sem saída; observação única da via (impressa na via da Fábrica); presente/aro em seção própria; sem a cortesia repetida. O Pedido antigo não muda. Testes 329 e 335.
 ### 01/01 — R-413: Nova venda em seções recolhidas (teste)
 - Uma seção aberta por vez, com resumo; produto 9 só com o botão Ajuste; botão Adicionar item menor. Testes 329 e 335.
+### 01/01 — R-413: foto só em serviço e fabricação (teste)
+- Na Nova venda, Leva hoje e Ajuste (8 ou 9) não mostram o campo de foto. Teste 335.
