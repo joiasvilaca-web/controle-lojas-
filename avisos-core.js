@@ -61,13 +61,15 @@
     fiadosRecentes: function(vendas, ordens, agora){
       var lim = (agora || Date.now()) - 7*86400000, out = [];
       var ver = function(r, tipo){
-        if(!r || !(Number(r.criadoEm) >= lim) || ['cancelada','cancelado','rascunho','abandonada'].indexOf(String(r.status||''))>=0 || r.tipo==='recebimentoFiado' || r.tipo==='recargaCredito') return;
+        var av = r && r.fiadoAviso;   // R-423: carimbo do servidor
+        if(!r || !(Number(av ? av.em : r.criadoEm) >= lim) || ['cancelada','cancelado','rascunho','abandonada'].indexOf(String(r.status||''))>=0 || r.tipo==='recebimentoFiado' || r.tipo==='recargaCredito') return;
         var v = (r.pagamentos||[]).reduce(function(a,p){ return a + (p && p.formaId==='__fiado' && !p.resto ? (Number(p.valor)||0) : 0); }, 0);
-        if(v > 0.009) out.push({ id:'fiado:'+r.id, em:Number(r.criadoEm), lojaId:r.lojaId, titulo:(r.codigoVia||'sem via') + ' — ' + (r.cliente||'Sem cliente'), oque:tipo + ' no fiado', por:r.vendedora||'',
+        if(av) v = Number(av.valor)||0;
+        if(v > 0.009) out.push({ id:'fiado:'+r.id, em:Number(av ? av.em : r.criadoEm), lojaId:r.lojaId, titulo:(r.codigoVia||'sem via') + ' — ' + (r.cliente||'Sem cliente'), oque:tipo + ' no fiado', por:r.vendedora||'',
           valor:'R$ ' + (Math.round(v*100)/100).toLocaleString('pt-BR', { minimumFractionDigits:2, maximumFractionDigits:2 }) });
       };
       (vendas||[]).forEach(function(r){ ver(r, 'Venda'); });
-      (ordens||[]).forEach(function(r){ if(r && r.telaUnica) ver(r, 'Pedido'); });
+      (ordens||[]).forEach(function(r){ if(r && (r.telaUnica || r.fiadoAviso)) ver(r, 'Pedido'); });
       return out.sort(function(a,b){ return b.em - a.em; });
     },
     /* R-082: pendência com Ciente some para todos, menos a Fábrica */

@@ -183,6 +183,12 @@ Deno.serve(async (req: Request) => {
       if (eo) throw eo;
       const p: any = os && (os as any).payload;
       const it = p && p.telaUnica && Array.isArray(p.itens) ? p.itens.find((x: any) => x && String(x.id) === itemId) : null;
+      // R-423: só entra peça de via cancelada (ou item devolvido), na loja da via e que seja do usuário
+      if (!Number.isInteger(qtd)) return json({ error: "quantidade inteira" }, 400);
+      if (p && lojaId !== String(p.lojaSaidaId || p.lojaId || "")) return json({ ok: false, error: "a loja não é a da via" }, 409);
+      const minhas: string[] = Array.isArray((user as any).lojas) ? (user as any).lojas : [];
+      if ((user as any).nivel !== "diretoria" && minhas.length && !minhas.includes(String(p && p.lojaId || ""))) return json({ ok: false, error: "via de outra loja" }, 403);
+      if (it && !(it.devolvido || /^cancel/i.test(String(p.status || "")))) return json({ ok: false, error: "a via não está cancelada nem o item devolvido" }, 409);
       if (!it || it.destino !== "fabricar" || String(it.produtoEstoqueId) !== produtoId || qtd > (Number(it.quantidade) || 1)) return json({ ok: false, error: "item da via não confere" }, 409);
       const marca = "peça fabricada " + itemId;
       const { data: ja, error: ej } = await admin.from("estoque_movimentos").select("id").eq("referencia_id", origemId).like("observacao", "%" + marca + "%").limit(1);

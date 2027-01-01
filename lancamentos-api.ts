@@ -267,7 +267,7 @@ function calcularAutoCompleto(mes: string, base: any) {
     }
     if (cancelada && houveEntrada) {
       const saiu = recebido(o);   // v29: abandonada ou cancelada (dinheiro ou crédito): desconta o que foi recebido
-      somar(o, "devolucao", dataLocal(o.canceladoEm), saiu, "os");
+      somar(o, "devolucao", dataLocal(o.canceladoEm), Math.max(0, r2(saiu - (Number(o.abandono && o.abandono.levado) || 0))), "os");   // R-423: menos o que o cliente levou
     }
   }
   // fechamento das lojas: arredonda e joga a diferença de centavos na maior categoria (soma das categorias = bruto − devolução)

@@ -3,8 +3,8 @@
 create or replace function public.agenda_vagas_via(p jsonb, p_tipos text[])
 returns int language sql immutable set search_path = public as $$
   select case when jsonb_typeof(p->'vagasTipo') = 'object' and p->'vagasTipo' <> '{}'::jsonb
-    then (select coalesce(sum(nullif(e.value,'')::numeric), 0)::int from jsonb_each_text(p->'vagasTipo') e where e.key = any(p_tipos))
-    when p->>'serviceTypeId' = any(p_tipos) then coalesce(nullif(nullif(p->>'vagas','')::int, 0), 1) else 0 end
+    then (select coalesce(sum(case when e.value ~ '^[0-9]{1,4}(\.[0-9]+)?$' then e.value::numeric else 0 end), 0)::int from jsonb_each_text(p->'vagasTipo') e where e.key = any(p_tipos))
+    when p->>'serviceTypeId' = any(p_tipos) then coalesce(nullif(case when p->>'vagas' ~ '^[0-9]{1,4}$' then (p->>'vagas')::int end, 0), 1) else 0 end
 $$;
 revoke all on function public.agenda_vagas_via(jsonb, text[]) from public, anon, authenticated;
 

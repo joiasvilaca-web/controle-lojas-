@@ -1835,7 +1835,7 @@ async function saveOrders(){
   for(let i=0; i<mudadas.length; i+=6){
     await Promise.all(mudadas.slice(i, i+6).map(async order=>{
       const r = await gatewayCall({ op:'upsert', table:'ordens_servico', params:{ row:{ id: order.id, payload: order, updated_at: new Date().toISOString() } } });
-      if(r && r.error) console.error('erro ao salvar O.S.', order.id, r.error); else { snapOrdem(order); if(order.pesoSinc) comPeso.push(order.id); }
+      if(r && r.error) console.error('erro ao salvar O.S.', order.id, r.error); else { snapOrdem(order); if(order.pesoSinc) comPeso.push(order.id); await enviarEntradasFabricadas([order.id]); }
     }));
   }
   for(const id of comPeso) await sincronizarPesoOficina(id);   // peso de entrada/saída → saldo de metal da Fábrica
@@ -2126,8 +2126,11 @@ async function calculoAbandonoOrdem(order){
   const direto = valorRecebidoDe(order);
   const credComum = (order.pagamentos||[]).filter(p=>p && p.formaId==='__credito' && p._modo!=='editar').reduce((a,p)=> a + Math.max(0, (Number(p.valor)||0) - (Number(p.creditoOuro)||0)), 0);
   const fiadoPago = order.fiadoDebitoId ? await fiadoPagoDaOrdem(order) : 0;
-  const pago = r2(direto + credComum + fiadoPago), taxa = r2(pago * TAXA_PERDA_ABANDONO);
-  return { pago, taxa, credito: r2(pago - taxa), creditoOuro: r2(creditoOuroDe(order)), direto: r2(direto), credComum: r2(credComum), fiadoPago: r2(fiadoPago) };
+  // R-423: o que o cliente já LEVOU fica fora do abandono (a peça é dele); o crédito sai só do que ficou na loja.
+  const levou = order.telaUnica && window.TelaUnica ? TelaUnica.minimoHoje(order.itens||[], order.valorTotal) : 0;
+  const recebidoTudo = r2(direto + credComum + fiadoPago);
+  const pago = r2(Math.max(0, recebidoTudo - levou)), taxa = r2(pago * TAXA_PERDA_ABANDONO);
+  return { levado: r2(Math.min(levou, recebidoTudo)), deveLevado: r2(Math.max(0, levou - recebidoTudo)), pago, taxa, credito: r2(pago - taxa), creditoOuro: r2(creditoOuroDe(order)), direto: r2(direto), credComum: r2(credComum), fiadoPago: r2(fiadoPago) };
 }
 function confirmarAbandono(order, c){
   return new Promise(resolve=>{
@@ -2136,7 +2139,8 @@ function confirmarAbandono(order, c){
       <p>${escapeHtml(order.cliente||'Cliente não identificado')} · Via ${escapeHtml(viaTxt(order)||'—')} · <b>${fmtMoeda(order.valorTotal)}</b></p>
       <div class="aviso-linha excede" style="margin-bottom:10px;">${ico('alerta')}<span>A peça é recolhida e entregue à diretoria (desmanche). Esta baixa não pode ser desfeita.</span></div>
       <ul style="margin:0 0 12px 18px;font-size:13px;line-height:1.7;">
-        <li>Valor pago pelo cliente: <b>${fmtMoeda(c.pago)}</b></li>
+        ${c.levado>0 ? `<li>Peça que o cliente já levou (fica de fora): <b>${fmtMoeda(c.levado)}</b></li>` : ''}
+        <li>Valor pago ${c.levado>0 ? 'pelo que ficou na loja' : 'pelo cliente'}: <b>${fmtMoeda(c.pago)}</b></li>
         <li>Taxa de perda da fabricação (20%): <b>${fmtMoeda(c.taxa)}</b></li>
         <li>Fica como <b>crédito no cadastro do cliente: ${fmtMoeda(c.credito)}</b> (não passa pelo caixa)</li>
         ${c.creditoOuro>0 ? `<li>Crédito de ouro usado (${fmtMoeda(c.creditoOuro)}) <b>não volta</b>: o ouro retorna à diretoria.</li>` : ''}
@@ -2159,7 +2163,7 @@ async function aplicarAbandonoOrdem(order){
   if(!cli && c.credito > 0.009){ showToast('Cliente não encontrado no cadastro: o crédito não pode ser lançado. Corrija o cadastro e tente de novo.'); return false; }
   if(cli){
     let mudou = false;
-    if(order.fiadoDebitoId && Array.isArray(cli.fiadoDebitos)){ const i = cli.fiadoDebitos.findIndex(d=>d.id===order.fiadoDebitoId); if(i>-1){ cli.fiadoDebitos.splice(i,1); mudou = true; } }
+    if(order.fiadoDebitoId && Array.isArray(cli.fiadoDebitos)){ const i = cli.fiadoDebitos.findIndex(d=>d.id===order.fiadoDebitoId); if(i>-1){ if(c.deveLevado > 0.009) cli.fiadoDebitos[i].valor = Math.round((c.fiadoPago + c.deveLevado)*100)/100; else cli.fiadoDebitos.splice(i,1); mudou = true; } }
     if(c.credito > 0.009){
       cli.credito = Math.round(((Number(cli.credito)||0) + c.credito)*100)/100;
       (cli.creditoMovimentos = cli.creditoMovimentos || []).push({ data: hojeStr(), valor: c.credito, tipo:'abandono', obs:`Via ${viaTxt(order)||''} ABANDONADA: pago ${fmtMoeda(c.pago)} − taxa de perda 20% ${fmtMoeda(c.taxa)}`, por: currentUser.nome, viaId: order.id });
@@ -2169,7 +2173,7 @@ async function aplicarAbandonoOrdem(order){
   }
   if(order.cashback && order.cashback.clienteId && window.Cashback){ const _ok = await Cashback.estornar(gatewayCall, order.cashback.clienteId, order.id); if(!_ok) showToast('Atenção: não consegui estornar o cashback deste pedido.'); }
   const agora = Date.now();
-  order.abandono = Object.assign({}, order.abandono||{}, { em: agora, por: currentUser.nome, pago: c.pago, direto: c.direto, taxa: c.taxa, credito: c.credito, creditoOuro: c.creditoOuro, obs: ok.obs||'' });
+  order.abandono = Object.assign({}, order.abandono||{}, { em: agora, por: currentUser.nome, pago: c.pago, direto: c.direto, levado: c.levado, taxa: c.taxa, credito: c.credito, creditoOuro: c.creditoOuro, obs: ok.obs||'' });
   order.status = 'abandonada'; order.statusEm = agora;
   order.motivoCancelamento = 'VIA ABANDONADA' + (ok.obs ? ' — ' + ok.obs : '');
   addHistorico(order, 'Via lançada como abandonada' + (ok.obs ? ': '+ok.obs : ''));
@@ -3260,6 +3264,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
         <div class="muted" id="pagNotaPfHint" style="font-size:12px;margin-top:6px;"></div>
         </div></div>` : ''}
     `;
+    if(totalFinal>0) holder.valorTotal = Math.round(totalFinal*100)/100;   // R-423: o desconto vale antes de refazer o cartão
     drawRows();
     container.querySelectorAll('input[name="pagMomento"]').forEach(r=>{
       r.addEventListener('change', ()=>{ holder.momentoPagamento = r.value; draw(); });
@@ -3330,13 +3335,14 @@ function mountPagamentos(container, holder, getLojaVendaId){
     const wrap = container.querySelector('#pagRows');
     if(!wrap){ updateHint(); return; }
     const falta = totalPag() - somaConf();
+    const cartaoLivre = minHoje(totalPag()) > 0.009;   // R-423: pode passar no cartão só o que leva hoje
     const temEdicao = holder.pagamentos.some(p=>p._modo==='editar');
     const podeNovo = !temEdicao && (holder.pagamentos.length===0 || falta>0.009);
     const editHtml = holder.pagamentos.map((p,i)=> p._modo!=='editar' ? '' : `
       <div class="pag-linha pag-edit">
         <select data-pagform="${i}" aria-label="Forma de pagamento"><option value="" ${p.formaId?'':'selected'}>Escolher…</option>${opcoesFormaPagamentoHtml(p.formaId, holder.permitirCredito)}</select>
         ${pessoaPixHtml(p,i)}${CondPag.ehCartao(p.formaId, config, p) ? CondPag.selectParcelasHtml(p, i, fmtMoeda) : ''}
-        <input type="number" step="0.01" min="0" data-pagvalor="${i}" placeholder="0,00" aria-label="Valor" ${CondPag.ehCartao(p.formaId, config, p) ? 'readonly title="Cartão: o sistema calcula o valor (o que falta + 20%)"' : ''} value="${p.valor!==undefined && p.valor!==null && p.valor!=='' ? p.valor : ''}">
+        <input type="number" step="0.01" min="0" data-pagvalor="${i}" placeholder="0,00" aria-label="Valor" ${CondPag.ehCartao(p.formaId, config, p) ? (cartaoLivre ? 'title="Valor na maquininha (à vista + 20%). Pode digitar menos que o total."' : 'readonly title="Cartão: o sistema calcula o valor (o que falta + 20%)"') : ''} value="${p.valor!==undefined && p.valor!==null && p.valor!=='' ? p.valor : ''}">
         <button type="button" class="btn btn-accent btn-sm" data-pagok="${i}">${ico('check',14)} Adicionar</button>
         <button type="button" class="icon-btn perigo" data-pagdel="${i}" title="Remover forma de pagamento" aria-label="Remover forma de pagamento">${ico('lixeira')}</button>
       </div>`).join('');
@@ -3364,7 +3370,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
       b.addEventListener('click', async ()=>{ const pg=holder.pagamentos[Number(b.dataset.pagpessoa)]; const t=await perguntarPixTipo(); if(t){ pg.pessoa=t; if(container.isConnected) drawRows(); } });
     });
     wrap.querySelectorAll('[data-pagvalor]').forEach(inp=>{
-      inp.addEventListener('input', ()=>{ holder.pagamentos[Number(inp.dataset.pagvalor)].valor = inp.value === '' ? '' : parseFloat(inp.value); { const _pg = holder.pagamentos[Number(inp.dataset.pagvalor)]; if(CondPag.ehCartao(_pg.formaId, config, _pg)){ _pg._auto = true; drawRows(); return; } delete _pg._auto; } updateHint(); });
+      inp.addEventListener('input', ()=>{ holder.pagamentos[Number(inp.dataset.pagvalor)].valor = inp.value === '' ? '' : parseFloat(inp.value); { const _pg = holder.pagamentos[Number(inp.dataset.pagvalor)]; if(CondPag.ehCartao(_pg.formaId, config, _pg) && !cartaoLivre){ _pg._auto = true; drawRows(); return; } delete _pg._auto; } updateHint(); });
     });
     wrap.querySelectorAll('[data-pagok]').forEach(b=>{
       b.addEventListener('click', ()=>{
@@ -3380,7 +3386,7 @@ function mountPagamentos(container, holder, getLojaVendaId){
       });
     });
     wrap.querySelectorAll('[data-pagedit]').forEach(b=>{
-      b.addEventListener('click', ()=>{ { const _pe = holder.pagamentos[Number(b.dataset.pagedit)]; _pe._modo='editar'; if(CondPag.ehCartao(_pe.formaId, config, _pe)) _pe._auto = true; } drawRows(); });
+      b.addEventListener('click', ()=>{ { const _pe = holder.pagamentos[Number(b.dataset.pagedit)]; _pe._modo='editar'; if(CondPag.ehCartao(_pe.formaId, config, _pe) && !cartaoLivre) _pe._auto = true; } drawRows(); });
     });
     wrap.querySelectorAll('[data-pagdel]').forEach(b=>{
       b.addEventListener('click', ()=>{ holder.pagamentos.splice(Number(b.dataset.pagdel),1); drawRows(); });
@@ -3668,8 +3674,15 @@ async function fiadoPagoDaOrdem(o){
 }
 async function saldoRealDaOrdem(o){
   let pend = valorAReceberDe({ valorTotal:o.valorTotal, pagamentos:(o.pagamentos||[]).filter(p=>p._modo!=='editar') });
-  if(pend > 0.009 && o.fiadoDebitoId) pend = Math.max(0, pend - await fiadoPagoDaOrdem(o));
-  return pend;
+  const levado = fiadoLevadoDe(o), pago = pend > 0.009 && o.fiadoDebitoId ? await fiadoPagoDaOrdem(o) : 0;
+  return Math.max(0, pend - Math.max(pago, levado));
+}
+/* R-423: peça que o cliente levou no FIADO escolhido já é dívida no cadastro: não cobra de novo para entregar o resto. */
+function fiadoLevadoDe(o){
+  if(o && o.fiadoLevado !== undefined) return Number(o.fiadoLevado)||0;
+  if(!o || !o.telaUnica || !window.TelaUnica) return 0;
+  const fiado = (o.pagamentos||[]).filter(p=>p.formaId==='__fiado' && p._modo!=='editar' && !p.resto && !p.pendurado).reduce((a,p)=>a+(Number(p.valor)||0),0);
+  return Math.min(fiado, TelaUnica.minimoHoje(o.itens||[], o.valorTotal));
 }
 /* ── R-384 (18/12, Felipe): PENDURAR o saldo e entregar a peça — só com autorização da gerência/diretoria pedida à distância.
    O saldo vira fiado no cadastro do cliente (Cadastro › Clientes › Fiado), com forma prevista e parcelas; o cliente recebe
@@ -5025,10 +5038,18 @@ async function estoqueAoEntregar(order){
 async function entradaPecaFabricada(order, it){
   if(!order || !order.telaUnica || !it || it.destino!=='fabricar' || !it.produtoEstoqueId || it.entrouNoEstoqueEm) return;
   if(!confirm('A peça "' + (it.produto||'') + '" já está pronta?\n\nOK = entra no estoque da loja como peça de vitrine.')) return;
+  it.entrouNoEstoqueEm = Date.now();
+  (window.__entradasFab = window.__entradasFab || []).push({ order, it });   // R-423: só entra depois que o cancelamento/devolução está gravado (o servidor confere)
+}
+async function enviarEntradasFabricadas(ids){
+  const fila = (window.__entradasFab||[]).filter(e=> !ids || ids.includes(e.order.id));
+  window.__entradasFab = (window.__entradasFab||[]).filter(e=> !fila.includes(e));
+  for(const e of fila) await enviarEntradaFabricada(e.order, e.it);
+}
+async function enviarEntradaFabricada(order, it){
   const lojaId = estoqueLojaIdDaOrdem(order) || order.lojaId;
   const r = await estoqueApi('entradaFabricada', { origemTipo:'os', origemId: order.id, itemId: it.id, produtoId: it.produtoEstoqueId, lojaId, quantidade: Number(it.quantidade)||1, variacao: it.variacao||'' });
-  if(estoqueApiFalhou(r)){ showToast('A peça não entrou no estoque: ' + ((r&&r.error)||'erro') + '. Lance a entrada à mão.'); return; }
-  it.entrouNoEstoqueEm = Date.now();
+  if(estoqueApiFalhou(r)){ showToast('A peça não entrou no estoque: ' + ((r&&r.error)||'erro') + '. Lance a entrada à mão.', 9000); return; }
   const p = produtosEstoque.find(x=>x.id===it.produtoEstoqueId);
   if(p && typeof r.saldoNovo==='number'){ p.estoquePorLoja = p.estoquePorLoja||{}; p.estoquePorLoja[lojaId] = r.saldoNovo; }
   showToast('Peça fabricada entrou no estoque da loja.');
@@ -5036,7 +5057,7 @@ async function entradaPecaFabricada(order, it){
 /** Cancelamento/exclusão: libera reservas e, se já tinha baixado, oferece devolver. Muta `order` (não salva). */
 async function estoqueAoCancelarOuExcluir(order, motivo){
   try{
-    if(order && order.telaUnica) for(const it of (order.itens||[])) await entradaPecaFabricada(order, it);
+    if(order && order.telaUnica && motivo!=='excluído') for(const it of (order.itens||[])) await entradaPecaFabricada(order, it);
     if(!order || (!order.reservaLojaId && !order.estoqueBaixadoEm)) return;
     const r = await estoqueApi('liberar', { origemTipo:'os', origemId: order.id, motivo });
     if(estoqueApiFalhou(r)) showToast('Não foi possível liberar a reserva de estoque: ' + ((r&&r.error)||'erro desconhecido') + '.');
@@ -5186,7 +5207,7 @@ async function abrirDevolverItemOrdem(order){
       if(qtd < Number(item.quantidade)){ alvoDev = CancRegras.dividirItem(item, qtd, uid('it')); order.itens.splice(idx+1, 0, alvoDev); }
       // Estoque: se já baixou, a peça volta agora. Se era só reserva, marcar como devolvido já tira da reserva.
       if(order.telaUnica && alvoDev.destino==='fabricar') await entradaPecaFabricada(order, alvoDev);
-      else if(order.estoqueBaixadoEm && !item.avulso && item.produtoEstoqueId){
+      else if(order.estoqueBaixadoEm && !item.avulso && item.produtoEstoqueId && !(order.telaUnica && alvoDev.tipoItem==='servico')){
         const consumo = consumoDoItemOrdem(alvoDev, lojaEstoque);
         for(const [pid, q] of Object.entries(consumo)){
           if(!q) continue;
@@ -5222,6 +5243,7 @@ async function abrirDevolverItemOrdem(order){
       if(!order.estoqueBaixadoEm){ try{ await sincronizarReservasOrdem(order); }catch(e){ console.error('reserva após devolução', e); } }
       const rr = await gatewayCall({ op:'upsert', table:'ordens_servico', params:{ row:{ id:order.id, payload:order, updated_at:new Date().toISOString() } } });
       if(rr && rr.error){ showToast('Não consegui salvar a devolução: '+rr.error); return; }
+      await enviarEntradasFabricadas([order.id]);
       showToast('Devolução registrada.' + (comNota ? ' Falta emitir a nota de devolução.' : ''));
       closeModal(); renderView();
     } finally { btn.disabled = false; }
@@ -5653,8 +5675,8 @@ function recalcularValorAjustado(it){
           <span class="venda-compact-val">${it.valorUnitario!==''&&it.valorUnitario!=null?fmtMoeda(it.valorUnitario):''}${Number(it.quantidade)>1&&!it.semCobranca&&Number(it.valorUnitario)>0?` <span class="muted" style="font-weight:400;">un. · total ${fmtMoeda(Number(it.valorUnitario)*Number(it.quantidade))}</span>`:''}${it.semCobranca?`<span class="badge-semcob" title="Sem cobrança${Number(it.valorCheio)>0?' — valor '+fmtMoeda(it.valorCheio):''}">${it.semCobranca==='cortesia'?'Cortesia':'Garantia'}</span>`:descInfoHtml}</span>
           <div class="venda-compact-icones">
             ${temObs?`<button type="button" class="venda-compact-btn tem-obs" data-itobstoggle="${i}" title="Ver observação: ${escapeHtml(it.observacaoItem)}" aria-label="Ver observação do item">${ico('mensagem')}</button>`:''}
-            <button type="button" class="venda-compact-btn" data-iteditar="${i}" title="Editar item" aria-label="Editar item">${ico('lapis')}</button>
-            <button type="button" class="venda-compact-btn perigo" data-itdel="${i}" title="Remover item" aria-label="Remover item">${ico('lixeira')}</button>
+            ${opts.travado && opts.travado(it) ? '<span class="muted" style="font-size:12px;" title="A peça já saiu do estoque: para mudar, use Devolver">já saiu · use Devolver</span>' : `<button type="button" class="venda-compact-btn" data-iteditar="${i}" title="Editar item" aria-label="Editar item">${ico('lapis')}</button>
+            <button type="button" class="venda-compact-btn perigo" data-itdel="${i}" title="Remover item" aria-label="Remover item">${ico('lixeira')}</button>`}
           </div>
         </div>
         <div class="venda-compact-obs" id="vendaObs_${i}">${temObs?escapeHtml(it.observacaoItem):''}</div>
@@ -6466,6 +6488,7 @@ function renderNovaOrdem(main){
       showToast('Informe ao menos o nome do cliente para salvar o rascunho.');
       return;
     }
+    if(window.TelaUnica && TelaUnica.ativa && TelaUnica.lista(tempItensHolder.itens).some(i=>i.destino==='leva')){ showToast('Com item que o cliente leva hoje, lance a via (rascunho não baixa estoque nem cobra).'); return; }   // R-423
     const loja = lojaSel.value;
     const sid = servicoSel.value;
     const st = config.serviceTypes.find(s=>s.id===sid);
@@ -6997,7 +7020,7 @@ function openEditModalCompleto(order, opts){
   window.__itensHolder = editItensHolder;
   let itensApiEdit = null;
   if(!somenteLeitura){
-    try { itensApiEdit = mountItens(document.getElementById('itensContainerEdit'), editItensHolder, ()=>order.lojaId||'', { excluirOrigemId: order.id, onChange: ()=>{ try{ const _s=document.getElementById('e_servico'); if(_s && atualizarOpcoesServico(_s, editItensHolder.itens, order.serviceTypeId, false)) _s.dispatchEvent(new Event('change')); }catch(e){} } }); } catch(e){ console.error('mountItens edit:', e); }
+    try { itensApiEdit = mountItens(document.getElementById('itensContainerEdit'), editItensHolder, ()=>order.lojaId||'', { excluirOrigemId: order.id, semAvisoVias: !!order.telaUnica, travado: it => !!(order.telaUnica && order.estoqueBaixadoEm && (it.destino==='leva' || it.destino==='ajuste')), onChange: ()=>{ try{ const _s=document.getElementById('e_servico'); if(_s && atualizarOpcoesServico(_s, editItensHolder.itens, order.serviceTypeId, false)) _s.dispatchEvent(new Event('change')); }catch(e){} } }); } catch(e){ console.error('mountItens edit:', e); }
   }
   // ── PAGAMENTO COMPLETO (com desconto/acréscimo e nota fiscal) ──
   const editPagHolder = {
@@ -7275,7 +7298,7 @@ function openEditModalCompleto(order, opts){
     let recebidoPor = order.recebidoPor || null;
     let recebidoEm = order.recebidoEm || null;
     if(status === 'entregue'){
-      if(await bloqueioSaldoEntrega({ fiadoDebitoId: order.fiadoDebitoId, telefone: order.telefone, cliente: order.cliente, valorTotal: editPagHolder ? editPagHolder.valorTotal : order.valorTotal, pagamentos: editPagHolder ? editPagHolder.pagamentos : order.pagamentos })) return;
+      if(await bloqueioSaldoEntrega({ fiadoLevado: fiadoLevadoDe({ telaUnica: order.telaUnica, itens: order.itens, valorTotal: editPagHolder ? editPagHolder.valorTotal : order.valorTotal, pagamentos: editPagHolder ? editPagHolder.pagamentos : order.pagamentos }), fiadoDebitoId: order.fiadoDebitoId, telefone: order.telefone, cliente: order.cliente, valorTotal: editPagHolder ? editPagHolder.valorTotal : order.valorTotal, pagamentos: editPagHolder ? editPagHolder.pagamentos : order.pagamentos })) return;
       if(order.status !== 'entregue'){
         const ret = await entregarComCodigo(order, true);
         if(!ret){ showToast('Entrega não confirmada: falta conferir o código do cliente.' + DICA_MUDAR_STATUS); return; }
@@ -7295,7 +7318,7 @@ function openEditModalCompleto(order, opts){
       { const trP = status!==order.status ? bloqueioPesoStatus(Object.assign({}, order, { itens: itensOsParaSalvar(editItensHolder) }), status) : ''; if(trP){ showToast(trP + DICA_MUDAR_STATUS); return; } }   // R-175
       if(editPagHolder && editPagHolder._excede > 0 && currentUser.nivel!=='oficina'){ showToast('Os pagamentos passam do total da via em ' + fmtMoeda(editPagHolder._excede) + '. Corrija os valores antes de salvar.'); return; }   // R-172
       if(!order.estoqueBaixadoEm){
-        planoEdit = planoConsumoDaOrdem({ itens: itensOsParaSalvar(editItensHolder), lojaId: loja, lojaSaidaId: editPagHolder ? editPagHolder.lojaSaidaId : order.lojaSaidaId });
+        planoEdit = planoConsumoDaOrdem({ telaUnica: !!order.telaUnica, itens: itensOsParaSalvar(editItensHolder), lojaId: loja, lojaSaidaId: editPagHolder ? editPagHolder.lojaSaidaId : order.lojaSaidaId });
         if(!(await confirmarDisponibilidadeOrdem(planoEdit, order.id))) return;
       }
     }
@@ -7361,6 +7384,11 @@ function openEditModalCompleto(order, opts){
       // Antes gravava já: se o cashback barrasse o salvamento, o crédito ficava no cliente e o pedido voltava
       // ao que era — e o próximo Salvar somava o crédito de novo.
       if(Math.abs(_mov) > 0.009) _credOuroPendente = { cli: _cli, mov: _mov };
+    }
+    if(order.telaUnica && editPagHolder && window.TelaUnica && status!=='rascunho' && status!=='cancelado'){   // R-421/R-423: o mínimo vale também ao editar
+      const _min = TelaUnica.minimoHoje(editItensHolder ? itensOsParaSalvar(editItensHolder) : order.itens, editPagHolder.valorTotal);
+      const _pago = CondPag.somaBase(editPagHolder.pagamentos, config, p=> p._modo!=='editar' && TelaUnica.valeHoje(p));
+      if(!(editPagHolder.pagamentos||[]).some(p=>p.formaId==='__sem_custo') && _pago < _min - 0.01){ showToast('O que o cliente levou precisa continuar pago: no mínimo ' + fmtMoeda(_min) + '. Para desfazer a compra, use Devolver.', 8000); return; }
     }
     const _fiadoEd = await prepararFiadoEdicao(order, { cliente, telefone, status, pagamentos: editPagHolder ? editPagHolder.pagamentos : order.pagamentos, clienteCarregado: _credOuroPendente && _credOuroPendente.cli });   // R-403
     if(!_fiadoEd.ok){ showToast(_fiadoEd.erro, 8000); return; }

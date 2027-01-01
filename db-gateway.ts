@@ -392,6 +392,24 @@ function fiadoAutorizavel(table: string, p: any): number {
   if (table==="vendas_pdv") return r2((Array.isArray(p.pagamentos)?p.pagamentos:[]).filter((x: any)=>x&&x.formaId==="__fiado").reduce((s: number,x: any)=>s+(Number(x.valor)||0),0));
   return 0;
 }
+/* R-423: o aviso de fiado da tela única é gravado pelo SERVIDOR (a tela não consegue tirar). Conta o fiado escolhido e,
+   se a peça levada não estiver paga sem fiado, também a parte dela. */
+function carimbarAvisoFiado(row: any, antes: any, user: any) {
+  const p = row && row.payload; if (!p) return;
+  const prev = antes && antes.fiadoAviso; delete p.fiadoAviso;
+  if (prev) { p.fiadoAviso = prev; return; }
+  if (!(p.telaUnica || (antes && antes.telaUnica)) || viaCancelada(p) || /^(rascunho|abandonada)$/.test(String(p.status||""))) return;
+  const pags: any[] = Array.isArray(p.pagamentos) ? p.pagamentos.filter(Boolean) : [];
+  const soma = (f: (x: any)=>boolean) => pags.filter(f).reduce((s: number,x: any)=>s+(Number(x.valor)||0),0);
+  const itens: any[] = Array.isArray(p.itens) ? p.itens.filter((i: any)=>i && !i.devolvido && !i.semCobranca) : [];
+  const val = (i: any) => (Number(i.valorUnitario)||0) * (Number(i.quantidade)||1);
+  const bruto = itens.reduce((s: number,i: any)=>s+val(i),0), levado = itens.filter((i: any)=>i.destino==="leva").reduce((s: number,i: any)=>s+val(i),0);
+  const levadoFinal = bruto>0 ? levado * ((Number(p.valorTotal)||0) / bruto) : 0;
+  const escolhido = soma((x: any)=>x.formaId==="__fiado" && !x.resto && !x.pendurado);
+  const semFiado = soma((x: any)=>x.formaId!=="__fiado");
+  const valor = r2(Math.max(escolhido, soma((x: any)=>x.formaId==="__fiado") > 0 || pags.length === 0 ? levadoFinal - semFiado : 0));
+  if (valor > 0.009) p.fiadoAviso = { em: Date.now(), por: String((user && user.nome) || ""), valor };
+}
 function gestaoDaLoja(user: any, lojaId: string): boolean {
   if (!ehGestao(user)) return false;
   if (user.nivel==="diretoria") return true;
@@ -1103,6 +1121,7 @@ Deno.serve(async (req: Request) => {
       }
       let antesRow: any = null;
       if (AUDITAR_TABELAS.includes(table) && row.id !== undefined && row.id !== null) { try { const { data: a } = await admin.from(table).select("payload").eq("id",row.id).maybeSingle(); antesRow = a; } catch {} }
+      if (table==="ordens_servico") carimbarAvisoFiado(row, antesRow ? antesRow.payload : null, user);   // R-423
       // R-384: fiado (Venda) e saldo pendurado (Pedido) que aumentaram só passam com autorização aprovada da gestão
       const autF = await conferirAutFiado(table, row, antesRow ? antesRow.payload : null, user);
       if (autF.erro) return json({error:autF.erro,fiadoAutorizacao:true},403);
