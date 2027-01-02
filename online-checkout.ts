@@ -354,6 +354,8 @@ async function indicacaoValida(bruta: any, cfg: any): Promise<string> {
 // R-379: COMPRA REPETIDA — outro pedido do mesmo CPF com a mesma peça (Loja On Line ou Promoção) nas últimas 24 h.
 const prodIdsRep = (itens: any[]) => [...new Set((itens || []).map((i: any) => String((i && i.produtoId) || "")).filter(Boolean))];
 const contatoRep = (a: any, b: any) => { const ea = String((a && a.email) || "").toLowerCase().trim(), eb = String((b && b.email) || "").toLowerCase().trim(); const ta = so(a && a.telefone).slice(-9), tb = so(b && b.telefone).slice(-9); return (!!ea && ea === eb) || (ta.length === 9 && ta === tb); };
+// R-430: teto de pedidos novos por aparelho (IP) em 1 hora — reserva falsa em série segurava o estoque. Se o contador falhar, nunca barra a venda.
+async function muitosDoAparelho(nome: string, max: number): Promise<boolean> { if (!ipReq) return false; try { const { data } = await admin.rpc("rl_gerencial_falha", { p_chave: nome + ":" + ipReq, p_janela_seg: 3600 }); return Number(data) > max; } catch (_e) { return false; } }
 async function comprasRepetidas(cli: any, produtos: string[], semId: any = null) {
   const out = { pagos: [] as any[], abertos: [] as any[] }; const cpf = so(cli && cli.cpf);
   if (cpf.length !== 11 || !produtos.length) return out;
@@ -363,7 +365,7 @@ async function comprasRepetidas(cli: any, produtos: string[], semId: any = null)
     if ((p.envio || {}).orcamento) continue;   // pedido do Orçamento On Line tem fluxo próprio (R-378)
     if (!prodIdsRep(p.itens).some((x) => produtos.includes(x))) continue;
     const pg = p.pagamento || {}; const meu = contatoRep(cli, p.cliente);   // o link do outro pedido só volta se o e-mail ou o celular também batem
-    const base = { id: p.id, numero: p.numero, origem: p.origem, grupo: p.grupo, token: meu ? p.token : null };
+    const base = { id: p.id, numero: p.numero, origem: p.origem, grupo: p.grupo, token: meu ? p.token : null, meu };
     if (PAGOS.includes(p.status)) out.pagos.push({ ...base, pagoEm: pg.pagoEm || p.created_at });
     else if (["reservado", "aguardando_pagamento"].includes(p.status)) {
       const analise = pg.metodo === "cartao" && !pg.cartaoRecusado && pg.yapayId;
@@ -402,6 +404,8 @@ async function opReservar(b: any, daFila = false, orc: any = null) {   // R-378:
   let repConf: any = null;
   if (!orc && !daFila) {
     const rep = await comprasRepetidas(cli, [...new Set(linhas.map((l: any) => String(l.produtoId || "")).filter(Boolean))]);
+    // R-430: só o pedido de quem tem o MESMO e-mail ou celular aparece e pode ser fechado — CPF sozinho não revela nem cancela pedido de ninguém
+    rep.pagos = rep.pagos.filter((x: any) => x.meu); rep.abertos = rep.abertos.filter((x: any) => x.meu);
     if (rep.pagos.length && !b.confirmarRepeticao) return { repetida: { tipo: "pago", numero: rep.pagos[0].numero, token: rep.pagos[0].token, pagoEm: rep.pagos[0].pagoEm, origem: rep.pagos[0].origem } };
     const abertos = rep.abertos.filter((x: any) => x.origem === "online");
     if (abertos.length && !b.novoPedido) return { repetida: { tipo: "aberto", numero: abertos[0].numero, token: abertos[0].token, expiraEm: abertos[0].expiraEm, origem: "online" } };
@@ -436,6 +440,7 @@ async function opReservar(b: any, daFila = false, orc: any = null) {   // R-378:
   for (const l of linhas) if (l.campanhaItemId) { const { data: ci } = await admin.from("campanha_itens").select("campanha_id").eq("id", l.campanhaItemId).maybeSingle(); const { data: ca } = ci ? await admin.from("campanhas").select("reserva_min").eq("id", ci.campanha_id).maybeSingle() : { data: null }; if (ca && num(ca.reserva_min) > 0) minutos = Math.min(minutos, num(ca.reserva_min)); }
   await expirarVencidos();
   const grupo = crypto.randomUUID();
+  if (!orc && !daFila && await muitosDoAparelho("reserva-online", 20)) return { error: "Muitos pedidos deste aparelho em pouco tempo. Aguarde alguns minutos e tente de novo." };
   const { data, error } = await admin.rpc("online_reservar", { p_grupo: grupo, p_cliente: { ...cli, endereco: end.cep ? end : null }, p_minutos: minutos, p_pedidos: pedidos });
   if (error) { const m = String(error.message || ""); const ix = m.indexOf("ERRO:"); return { error: ix >= 0 ? m.slice(ix + 5).split("\n")[0] : "Não foi possível reservar agora. Tente de novo." }; }
   // R-270: a compra cria/atualiza a conta da cliente (CPF) e liga os pedidos a ela — nunca atrapalha o pedido se a tabela ainda não existir

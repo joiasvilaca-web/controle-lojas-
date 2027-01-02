@@ -61,6 +61,9 @@ async function contatoDaConta(conta: any, canal?: string): Promise<{ tipo: "emai
   if (conta.email) return { tipo: "email", v: String(conta.email).toLowerCase() };
   return null;
 }
+// R-430: teto de códigos por e-mail em 24 h (protege a cota do Gmail, que também manda os avisos de pedido)
+const EMAIL_DIA = 200;
+async function emailsNoTeto(): Promise<boolean> { try { const { count } = await admin.from("clientes_codigos").select("id", { count: "exact", head: true }).eq("canal", "email").gte("created_at", new Date(Date.now() - 86400e3).toISOString()); return (count || 0) >= EMAIL_DIA; } catch (_e) { return false; } }
 async function emitir(c: { tipo: "email" | "tel"; v: string }, ip: string): Promise<{ ok: boolean; chave: string; limite?: boolean }> {
   const chave = c.tipo + ":" + c.v; const agora = Date.now();
   const [{ count: porContato }, { count: porIp }] = await Promise.all([
@@ -68,6 +71,7 @@ async function emitir(c: { tipo: "email" | "tel"; v: string }, ip: string): Prom
     ip ? admin.from("clientes_codigos").select("id", { count: "exact", head: true }).eq("ip", ip).gte("created_at", new Date(agora - 3600e3).toISOString()) : Promise.resolve({ count: 0 }),
   ]);
   if ((porContato || 0) >= 3 || (porIp || 0) >= 10) return { ok: false, chave, limite: true };
+  if (c.tipo === "email" && await emailsNoTeto()) return { ok: false, chave, limite: true };
   const codigo = codigo6(); const hash = await sha256((await pepper()) + "|" + chave + "|" + codigo);
   await admin.from("clientes_codigos").update({ usado: true }).eq("contato", chave).eq("usado", false);
   await admin.from("clientes_codigos").insert({ contato: chave, canal: c.tipo === "tel" ? "whatsapp" : "email", codigo_hash: hash, expira_em: new Date(agora + VALE_CODIGO_MIN * 60e3).toISOString(), ip: ip || null });
@@ -185,6 +189,7 @@ async function emitirCompra(c: { tipo: "email" | "tel"; v: string }, ip: string)
     ip ? admin.from("clientes_codigos").select("id", { count: "exact", head: true }).eq("ip", ip).gte("created_at", new Date(agora - 3600e3).toISOString()) : Promise.resolve({ count: 0 }),
   ]);
   if ((porContato || 0) >= 3 || (porIp || 0) >= 10) return muitos;
+  if (c.tipo === "email" && await emailsNoTeto()) return { erro: "O código por e-mail está indisponível agora. Tente de novo mais tarde." };
   const simulado = await simulando(); let modelo: { nome: string; botao: boolean } | null = null;
   if (c.tipo === "tel" && !simulado) {
     modelo = await modeloWhats(); if (!modelo) return { erro: "O código pelo WhatsApp está indisponível. Informe o seu e-mail." };

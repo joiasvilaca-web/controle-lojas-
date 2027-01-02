@@ -317,6 +317,10 @@ Deno.serve(async (req) => {
           historico: [{ em: new Date().toISOString(), status: "aguardando_pagamento", obs: ctx.canal === "reforma" ? "Pedido criado no site Reforma Joias" : "Pedido criado no site" }],
         };
       });
+      // R-430: teto de 10 pedidos por aparelho (IP) em 1 hora; se o contador falhar, não barra
+      { const ipS = String(req.headers.get("x-forwarded-for") || "").split(",")[0].trim(); let n = 0;
+        if (ipS) { try { const { data: c } = await sb.rpc("rl_gerencial_falha", { p_chave: "pedido-site:" + ipS, p_janela_seg: 3600 }); n = Number(c) || 0; } catch (_e) { n = 0; } }
+        if (n > 10) return json({ erro: "Muitos pedidos deste aparelho em pouco tempo. Aguarde alguns minutos e tente de novo." }, 429); }
       const { data, error } = await sb.from("site_pedidos").insert(linhas).select("id,numero,loja_id,total");
       if (error) throw error;
       return json({
