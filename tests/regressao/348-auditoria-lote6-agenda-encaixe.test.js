@@ -6,8 +6,8 @@ module.exports = { casos: [
     t.ok(!/codeObj\.usado = true;\s*codeObj\.usadoEm = Date\.now\(\);\s*encaixe = true;/.test(po), 'a edição não consome mais o código na hora');
     t.ok(po.indexOf('if(_codEncaixeEd){') > po.indexOf('_codEncaixeEd = codeObj;') && /if\(_codEncaixeEd\)\{[\s\S]{0,420}await saveCodes\(\);\s*\}\s*await saveOrders\(\);/.test(po), 'consome logo antes de gravar a via');
     t.ok(/const countDay = viasQueOcupamVaga\(\)\.filter/.test(po), 'a contagem usa as vias de todas as lojas');
-    const op = gw.slice(gw.indexOf('if (op==="agendaOcupacao")'), gw.indexOf('if (op==="versaoTabela")'));
-    t.ok(op.length > 100 && !/cliente|telefone|valorTotal|cpf/.test(op.replace(/\/\/[^\n]*/g, '')), 'a operação não devolve cliente, telefone nem valor');
+    const op = gw.slice(gw.indexOf('if (op==="agendaOcupacao")'), gw.indexOf('if (!table||!(table in TABELAS_PERMITIDAS))'));
+    t.ok(op.length > 100 && op.length < 1200 && !/cliente|telefone|valorTotal|cpf/.test(op.replace(/\/\/[^\n]*/g, '')), 'a operação não devolve cliente, telefone nem valor');
     t.ok(gw.indexOf('if (op==="agendaOcupacao")') > gw.indexOf('const user = comLojaExtra(userBase,senha);'), 'só responde depois de conferir a sessão');
   } },
   { nome: 'Vaga ocupada por outra loja conta para a vendedora', bug: 'contava só as vias da própria loja', rodar: async ({ t, browser }) => {
