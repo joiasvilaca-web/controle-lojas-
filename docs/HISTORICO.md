@@ -947,3 +947,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 02/01 — R-429 (auditoria total, Lote 6): teto diário de senha da gerência errada, envio de arquivo sem tipos perigosos e com limite, Caixa não fecha com dados incompletos. Teste 346.
 - 02/01 — R-430 (auditoria total, Lote 6, compra pública): CPF sozinho não revela nem fecha pedido, teto de pedidos por aparelho, teto diário de códigos por e-mail. Teste 347.
 - 02/01 — R-431 (auditoria total, Lote 6, telas): vagas da agenda contam todas as lojas; código de encaixe só é consumido ao gravar a edição. Teste 348.
+- 02/01 — R-432: crédito do cliente (comum ou de ouro) quita o A receber da venda e do pedido; só o fiado fica a receber. Teste 27.

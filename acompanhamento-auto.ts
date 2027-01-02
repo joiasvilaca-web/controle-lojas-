@@ -342,7 +342,7 @@ function saldoAbertoOS(o: any, cfg: any): number {
   };
   const base = (p: any) => { const v = Number(p && p.valor) || 0; if (p && p.noTotal) return v; return ehCartao(p) ? Math.round(v / 1.2 * 100) / 100 : v; };
   const pags = (Array.isArray(o.pagamentos) ? o.pagamentos : []).filter((p: any) => p && p._modo !== "editar");
-  const credOuro = pags.reduce((a: number, p: any) => { if (p.formaId !== "__credito") return a; const c = Number(p.creditoOuro); return isFinite(c) && c > 0 ? a + Math.min(c, Number(p.valor) || 0) : a; }, 0);
+  const credOuro = pags.reduce((a: number, p: any) => { if (p.formaId !== "__credito") return a; return a + (Number(p.valor) || 0); }, 0);   // R-432: crédito do cliente (comum ou de ouro) quita
   const pago = pags.filter((p: any) => !(p.formaId === "__fiado" || p.formaId === "__credito" || p.formaId === "__cashback")).reduce((a: number, p: any) => a + base(p), 0);
   return Math.max(0, (Number(o.valorTotal) || 0) - credOuro - pago);
 }
