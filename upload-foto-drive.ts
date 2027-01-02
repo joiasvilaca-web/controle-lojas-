@@ -136,6 +136,10 @@ Deno.serve(async (req: Request) => {
     const match = String(dataUrl).match(/^data:(.+);base64,(.*)$/);
     if (!match) return json({ error: "dataUrl invalido" }, 400);
     let mimeType = match[1]; let base64Data = match[2];
+    // R-429: o arquivo fica público no Drive — não aceita página, script ou programa, nem arquivo acima de 60 MB
+    { const tipo = String(mimeType).toLowerCase().split(";")[0].trim(); const nomeArq = String(filename).toLowerCase();
+      if (/^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/javascript|application\/javascript|application\/x-javascript|application\/x-msdownload|application\/x-msdos-program|application\/x-sh|application\/x-httpd-php|application\/vnd\.android\.package-archive|application\/java-archive)$/.test(tipo) || /\.(html?|xhtml|svg|js|mjs|exe|bat|cmd|com|scr|msi|sh|php|apk|jar|vbs|ps1)$/.test(nomeArq)) return json({ error: "Tipo de arquivo não permitido. Envie foto, vídeo, áudio ou PDF." }, 400);
+      if (base64Data.length > 80_000_000) return json({ error: "Arquivo grande demais (limite de 60 MB)." }, 413); }
     let tratamentoAplicado = false; let motorTratamento: string | null = null; let motivoSemTratamento: string | null = null; let avisoPhotoroom: string | null = null;
     if (tratar && mimeType.startsWith("image/")) {
       try {
