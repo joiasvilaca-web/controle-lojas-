@@ -129,10 +129,22 @@ Deno.serve(async (req: Request) => {
           .eq("id", r.id).eq("status", "ativa").select("id");
         if (et) throw et;
         if (!trava || !trava.length) continue;
-        const { data: saldo, error: em } = await admin.rpc("registrar_movimento_estoque", {
+        const movimentar = () => admin.rpc("registrar_movimento_estoque", {
           p_produto_id: r.produto_id, p_loja_id: r.loja_id, p_tipo_movimento: tipoMov,
           p_quantidade: -Number(r.quantidade), p_usuario: nome, p_referencia_id: origemId, p_observacao: (r.variacao ? "@@VAR:" + r.variacao + "@@" : "") + "baixa de reserva " + tipo,   // R-331
         });
+        let { data: saldo, error: em } = await movimentar();
+        // R-436 (02/01/2027): a linha que falha não fica mais presa para sempre.
+        // Produto que não existe mais: não há o que descontar — a reserva é solta. Outro erro: tenta mais uma vez antes de devolver a reserva para "ativa".
+        if (em) {
+          const { data: existeP, error: eEx } = await admin.from("produtos_estoque").select("id").eq("id", r.produto_id).maybeSingle();
+          if (!eEx && !existeP) {
+            await admin.from("estoque_reservas").update({ status: "liberada", updated_at: agoraIso(), observacao: "produto não existe mais (baixa não feita)", usuario: nome }).eq("id", r.id);
+            falhas.push(r.produto_id + ": produto não existe mais no estoque — reserva solta, nada foi descontado");
+            continue;
+          }
+          const de_novo = await movimentar(); saldo = de_novo.data; em = de_novo.error;
+        }
         if (em) {
           await admin.from("estoque_reservas").update({ status: "ativa", updated_at: agoraIso() }).eq("id", r.id);
           falhas.push(r.produto_id + ": " + em.message);
