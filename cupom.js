@@ -168,5 +168,10 @@
       + '<div class="linha"></div><div class="sub">Confira: as duas bordas inteiras, nenhuma letra cortada e a última linha abaixo, antes do corte.</div>';
     imprimir(config, 'Teste de impressão', conteudo, '', tipo || 'vendas');
   }
-  window.Cupom = { topoFabrica: topoFabrica, cfg: cfg, html: html, imprimir: imprimir, previa: previa, exemplo: exemplo, padraoTermico: padraoTermico, teste: teste, TIPOS: TIPOS_CUPOM, TIPO_POR_TITULO: TIPO_POR_TITULO };
+  /* R-434: tarja preta com o texto em branco no topo da via. É um desenho (SVG), não cor de fundo: sai na impressão mesmo com "gráficos de plano de fundo" desligado. */
+  function tarja(texto){
+    var t = String(texto||'').replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; });
+    return '<div class="cupom-tarja" style="margin:0 0 6px;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 50" width="100%" role="img" aria-label="'+t+'" style="display:block;"><rect width="300" height="50" fill="#000"/><text x="150" y="36" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="900" font-size="32" letter-spacing="8" fill="#fff">'+t+'</text></svg></div>';
+  }
+  window.Cupom = { tarja: tarja, topoFabrica: topoFabrica, cfg: cfg, html: html, imprimir: imprimir, previa: previa, exemplo: exemplo, padraoTermico: padraoTermico, teste: teste, TIPOS: TIPOS_CUPOM, TIPO_POR_TITULO: TIPO_POR_TITULO };
 })();

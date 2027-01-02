@@ -3,7 +3,10 @@
 // (estoque_reservas, origem_tipo='reserva') até payload.venceEm (prazo em config.reservaPrazoDias, padrão 7).
 // Vencida: aparece como vencida, não edita mais; o cron liberar_reservas_vencidas() solta o estoque.
 // Mesmo cliente não reserva a mesma peça de novo por 90 dias (a contar da reserva anterior).
-// POST { senha, op, ... }   op: listar | salvar | cancelar | converter | obter | publico (sem senha)
+// POST { senha, op, ... }   op: listar | salvar | cancelar | converter | obter | publico (sem senha) | viasParaRetirar | confirmarViaRetirada
+// R-434 (02/01/2027): RESERVA DE VITRINE feita pelo Orçamento (reserva.vitrine = true): foto da joia obrigatória (fotoVitrine), data de término
+// escolhida (fimReserva, vale até o fim desse dia) e, quando a reserva acaba (vencida ou cancelada), a vendedora e o gerente são avisados
+// até alguém confirmar que tirou a via da reserva da peça (viaRetirada).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -92,6 +95,22 @@ Deno.serve(async (req: Request) => {
       const lista = (data || []).map((x: any) => x.payload).filter((r: any) => r && podeLoja(r.lojaId));
       return json({ ok: true, data: lista, prazoDias: Number(config.reservaPrazoDias) || 7 });
     }
+    // R-434: reservas de vitrine que acabaram e ainda estão com a via na peça — aviso para a vendedora (as dela) e o gerente (as das lojas dele)
+    if (b.op === "viasParaRetirar") {
+      try { await admin.rpc("liberar_reservas_vencidas"); } catch (_e) { /* segue */ }
+      const { data, error } = await admin.from("reservas").select("payload").order("created_at", { ascending: false }).limit(2000);
+      if (error) throw error;
+      const nv = String(user.nivel || "").toLowerCase();
+      const meu = (r: any) => nv === "gerente" ? (!lojasUser.length || lojasUser.includes(r.lojaId))
+        : nv === "vendedora" ? (lojasUser.includes(r.lojaId) && [r.criadoPor, r.vendedora].some((n: any) => normNome(n) === normNome(nome)))
+        : false;
+      const lista = (data || []).map((x: any) => x.payload)
+        .filter((r: any) => r && r.vitrine === true && !r.viaRetirada && ["vencida", "cancelada"].includes(situacao(r)) && meu(r))
+        .map((r: any) => ({ id: r.id, codigoVia: r.codigoVia || "", cliente: r.cliente || "", vendedora: r.vendedora || "", lojaId: r.lojaId, loja: nomeLoja(r.lojaId),
+          venceEm: r.venceEm || null, situacao: situacao(r), fotoVitrine: r.fotoVitrine || "", orcamentoCodigo: r.orcamentoCodigo || "",
+          itens: (r.itens || []).map((it: any) => String(it.produto || "")) }));
+      return json({ ok: true, data: lista });
+    }
     if (b.op === "obter") {
       const r = await lerReserva(String(b.id || ""));
       if (!r || !podeLoja(r.lojaId)) return json({ error: "Reserva não encontrada." });
@@ -115,6 +134,18 @@ Deno.serve(async (req: Request) => {
           if (sit !== "reservada") return json({ error: sit === "vencida" ? "Reserva vencida: não pode mais ser editada." : "Esta reserva não pode mais ser editada (" + sit + ")." });
           if (!podeLoja(atual.lojaId)) return json({ error: "sem permissão" });
         }
+      }
+      // R-434: reserva de vitrine (vinda do Orçamento) — foto obrigatória e data de término escolhida
+      const vitrine = !atual && r.vitrine === true;
+      let venceVitrine: string | null = null;
+      if (vitrine) {
+        if (!/^https:\/\/\S+$/.test(String(r.fotoVitrine || ""))) return json({ error: "Tire a foto da joia para reservar." });
+        const fim = String(r.fimReserva || "");
+        const hojeBr = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+        const t = /^\d{4}-\d{2}-\d{2}$/.test(fim) ? Date.parse(fim + "T23:59:59-03:00") : NaN;
+        if (!isFinite(t) || fim < hojeBr) return json({ error: "Informe a data em que a reserva termina (hoje ou depois)." });
+        if (t - Date.now() > 366 * DIA) return json({ error: "A data de término da reserva está longe demais. Confira o ano." });
+        venceVitrine = new Date(t).toISOString();
       }
       const id = atual ? atual.id : ("res_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
       // 90 dias: mesmo cliente não reserva a mesma peça de novo
@@ -156,8 +187,12 @@ Deno.serve(async (req: Request) => {
         ...(atual || {}), ...r, id, lojaId, itens, codigoVia, tipoRegistro: "reserva", status: "reservada",
         data: atual ? atual.data : agora.toISOString().slice(0, 10),
         criadoEm: atual ? atual.criadoEm : agora.getTime(), criadoPor: atual ? atual.criadoPor : nome,
-        prazoDias: atual ? atual.prazoDias : prazo,
-        venceEm: atual ? atual.venceEm : new Date(agora.getTime() + prazo * DIA).toISOString(),
+        prazoDias: atual ? atual.prazoDias : (venceVitrine ? Math.max(1, Math.ceil((Date.parse(venceVitrine) - agora.getTime()) / DIA)) : prazo),
+        venceEm: atual ? atual.venceEm : (venceVitrine || new Date(agora.getTime() + prazo * DIA).toISOString()),
+        vitrine: atual ? !!atual.vitrine : vitrine,                               // R-434: não muda na edição
+        fotoVitrine: atual ? atual.fotoVitrine : (vitrine ? String(r.fotoVitrine) : undefined),
+        fimReserva: atual ? atual.fimReserva : (vitrine ? String(r.fimReserva) : undefined),
+        viaRetirada: atual ? atual.viaRetirada : undefined,                       // só o servidor grava (confirmarViaRetirada)
         historico: [...((atual && atual.historico) || []), { em: agora.toISOString(), por: nome, acao: atual ? "editada" : "reservada" }],
         pagamentos: [], valorTotal: Number(r.valorTotal) || 0,
       };
@@ -172,6 +207,16 @@ Deno.serve(async (req: Request) => {
     const r = await lerReserva(id);
     if (!r || !podeLoja(r.lojaId)) return json({ error: "Reserva não encontrada." });
 
+    if (b.op === "confirmarViaRetirada") {
+      if (r.vitrine !== true) return json({ error: "Esta reserva não é de vitrine." });
+      if (situacao(r) === "reservada") return json({ error: "A reserva ainda está valendo: a via fica na peça até ela acabar." });
+      if (!r.viaRetirada) {
+        r.viaRetirada = { por: nome, em: new Date().toISOString() };
+        r.historico = [...(r.historico || []), { em: r.viaRetirada.em, por: nome, acao: "via da reserva retirada da peça" }];
+        await gravar(r);
+      }
+      return json({ ok: true, data: r });
+    }
     if (b.op === "cancelar") {
       if (r.status === "convertida") return json({ error: "Reserva já virou venda." });
       r.status = "cancelada"; r.canceladaEm = new Date().toISOString(); r.canceladaPor = nome; r.motivoCancelamento = String(b.motivo || "").slice(0, 300);
