@@ -4405,28 +4405,17 @@ function renderNovaVenda(main){
         tempPagHolder.__fiadoAut = { id: _a.id, registroId: venda.id, valor: totalFiado, lojaId: venda.lojaId };
       }
     }
+    const _ctxEf = { totalCredito, creditoGerado, totalFiado, novoFiadoDebitoId, reservas, lojaEstoque, convResId: convRes ? convRes.reserva.id : null, ts: Date.now() };
+    EfeitosPend.guardar(venda.id, _ctxEf);   // R-426: se o envio falhar, os efeitos ficam guardados para quando a venda subir
     const ok = await vendaSalvar(venda);
+    if(!ok){
+      if(EfeitosPend.naFila(venda.id)){
+        __conversaoOrcamento = null; currentTab = 'vendas'; modoNovaVenda = false; renderTabs(); renderView();
+        alert('A venda ' + (venda.codigoVia||'') + ' NÃO chegou ao servidor e ficou guardada neste aparelho.\n\nQuando a internet voltar, toque em ENVIAR AGORA na faixa vermelha: o estoque, o crédito/fiado do cliente e o cashback serão lançados nessa hora.\n\nNÃO lance esta venda de novo.');
+      } else EfeitosPend.tirar(venda.id);
+    }
     if(ok){
-      if(venda.cashback){ const _cb = await cashbackProcessar(venda, 'Venda', (venda.valorAVista ?? venda.valorTotal), 'gravar', null, venda.cashback.clienteId); if(!_cb.ok) showToast('Venda lançada, mas o cashback não foi gravado: '+_cb.erro); }
-      if(clienteCadastro){
-        if(totalCredito>0){
-          clienteCadastro.credito = (Number(clienteCadastro.credito)||0) - totalCredito;
-          if(!clienteCadastro.creditoMovimentos) clienteCadastro.creditoMovimentos = [];
-          clienteCadastro.creditoMovimentos.push({ data: venda.data, valor: -totalCredito, tipo:'uso', ouro: Number(venda.creditoOuroUsado)||0, obs:`Venda ${String(venda.id).slice(-8)}` });
-        }
-        if(creditoGerado>0){
-          clienteCadastro.credito = (Number(clienteCadastro.credito)||0) + creditoGerado;
-          if(!clienteCadastro.creditoMovimentos) clienteCadastro.creditoMovimentos = [];
-          clienteCadastro.creditoMovimentos.push({ data: venda.data, valor: creditoGerado, tipo:'ouro', obs:`Sobra do ouro — venda ${String(venda.id).slice(-8)}` });
-        }
-        if(totalFiado>0){
-          if(!clienteCadastro.fiadoDebitos) clienteCadastro.fiadoDebitos = [];
-          clienteCadastro.fiadoDebitos.push({ id:novoFiadoDebitoId, origem:'Venda', numero:String(venda.id).slice(-8), data:venda.data, valor:totalFiado, valorPago:0, loja:venda.loja||'' });
-        }
-        if(totalCredito>0 || totalFiado>0 || creditoGerado>0) await salvarUmCliente(clienteCadastro);
-      }
-      await aplicarConsumosEstoque(reservas, lojaEstoque, venda.id);
-      await registrarOuroDaVia(venda);
+      if(EfeitosPend.tirar(venda.id)) await efeitosDaVendaNova(venda, _ctxEf, clienteCadastro);
       vendas.unshift(venda);
       if(venda.orcamentoId) await marcarOrcamentoConvertidoEmVenda(venda.orcamentoId, venda);
       if(convRes){ const rc = await reservasApi('converter', { id: convRes.reserva.id, vendaId: venda.id, vendaCodigoVia: venda.codigoVia||'' }); if(rc && rc.error) showToast('Venda lançada, mas a reserva não foi marcada como convertida: ' + rc.error); __conversaoReserva = null; window.__excluirOrigemEstoque = null; }
@@ -4575,7 +4564,7 @@ function perguntarDestinoEstorno(recebido, temCliente, quem){
   });
 }
 /* Desfaz os efeitos da venda: estoque volta, crédito usado volta, fiado some, cashback é estornado. */
-async function reverterEfeitosVenda(venda, acao){
+async function reverterEfeitosVenda(venda, acao, opts){
   // Devolve estoque — sempre na mesma loja de onde foi descontado (venda.estoqueLojaId).
   // Vendas antigas (antes do estoque virar por loja) não têm esse campo; nesse caso não
   // dá pra saber com certeza a loja certa, então pula a devolução automática.
@@ -4609,7 +4598,7 @@ async function reverterEfeitosVenda(venda, acao){
       clienteCadastro.creditoMovimentos.push({ data: hoje(), valor: venda.creditoUsado, tipo:'estorno', ouro: Number(venda.creditoOuroUsado)||0, obs:`${acao} venda ${String(venda.id).slice(-8)}` });
       mudou = true;
     }
-    if(venda.creditoGerado > 0){
+    if(venda.creditoGerado > 0 && !(opts && opts.ouroFica)){   // R-426: se o ouro ficou na loja, a sobra continua sendo crédito do cliente
       const tirar = Math.min(Number(venda.creditoGerado)||0, Math.max(0, Number(clienteCadastro.credito)||0));   // se o cliente já gastou parte, tira só o que ainda tem
       if(tirar > 0){
         clienteCadastro.credito = (Number(clienteCadastro.credito)||0) - tirar;
@@ -4664,6 +4653,69 @@ const registrarOuroDaVia = v=> OuroVia.registrar(v);
 const estornarOuroDaVia = v=> OuroVia.estornar(v);
 const refazerOuroDaVia = v=> OuroVia.refazer(v);
 
+/* R-426 (01/01/2027): efeitos de uma venda NOVA (cashback, crédito/fiado do cliente, estoque, ouro). Rodam logo depois de salvar;
+   se o envio falhou e a venda subiu depois pela faixa ENVIAR AGORA, rodam nessa hora (antes ficavam sem lançar). */
+const EfeitosPend = {
+  CH: 'vilaca_efeitos_venda_v1',
+  ler(){ try{ const m = JSON.parse(localStorage.getItem(this.CH)||'{}'); return (m && typeof m==='object' && !Array.isArray(m)) ? m : {}; }catch(e){ return {}; } },
+  gravar(m){ try{ localStorage.setItem(this.CH, JSON.stringify(m)); }catch(e){} },
+  guardar(id, ctx){ const m = this.ler(); m[id] = ctx; this.gravar(m); },
+  tirar(id){ const m = this.ler(); const c = m[id] || null; if(c){ delete m[id]; this.gravar(m); } return c; },
+  naFila(id){ try{ return !!(window.SalvarSeguro && SalvarSeguro.pendentes().some(p=>p.k==='vendas_pdv:'+id)); }catch(e){ return false; } },
+};
+async function efeitosDaVendaNova(venda, ctx, clienteCadastro){
+  const { totalCredito, creditoGerado, totalFiado, novoFiadoDebitoId, reservas, lojaEstoque } = ctx;
+      if(venda.cashback){ const _cb = await cashbackProcessar(venda, 'Venda', (venda.valorAVista ?? venda.valorTotal), 'gravar', null, venda.cashback.clienteId); if(!_cb.ok) showToast('Venda lançada, mas o cashback não foi gravado: '+_cb.erro); }
+      if(clienteCadastro){
+        if(totalCredito>0){
+          clienteCadastro.credito = (Number(clienteCadastro.credito)||0) - totalCredito;
+          if(!clienteCadastro.creditoMovimentos) clienteCadastro.creditoMovimentos = [];
+          clienteCadastro.creditoMovimentos.push({ data: venda.data, valor: -totalCredito, tipo:'uso', ouro: Number(venda.creditoOuroUsado)||0, obs:`Venda ${String(venda.id).slice(-8)}` });
+        }
+        if(creditoGerado>0){
+          clienteCadastro.credito = (Number(clienteCadastro.credito)||0) + creditoGerado;
+          if(!clienteCadastro.creditoMovimentos) clienteCadastro.creditoMovimentos = [];
+          clienteCadastro.creditoMovimentos.push({ data: venda.data, valor: creditoGerado, tipo:'ouro', obs:`Sobra do ouro — venda ${String(venda.id).slice(-8)}` });
+        }
+        if(totalFiado>0){
+          if(!clienteCadastro.fiadoDebitos) clienteCadastro.fiadoDebitos = [];
+          clienteCadastro.fiadoDebitos.push({ id:novoFiadoDebitoId, origem:'Venda', numero:String(venda.id).slice(-8), data:venda.data, valor:totalFiado, valorPago:0, loja:venda.loja||'' });
+        }
+        if(totalCredito>0 || totalFiado>0 || creditoGerado>0) await salvarUmCliente(clienteCadastro);
+      }
+      await aplicarConsumosEstoque(reservas, lojaEstoque, venda.id);
+      await registrarOuroDaVia(venda);
+}
+let __efeitosRodando = false;
+async function processarEfeitosPendentes(){
+  if(__efeitosRodando) return; __efeitosRodando = true;
+  try{
+    const ids = Object.keys(EfeitosPend.ler()); if(!ids.length) return;
+    if(!Array.isArray(produtosEstoque) || !produtosEstoque.length) return;   // a tela ainda não carregou o estoque
+    let fez = 0;
+    for(const id of ids){
+      if(EfeitosPend.naFila(id)) continue;   // ainda não subiu
+      const r = await gatewayCallBruto({ op:'selectOne', table:'vendas_pdv', params:{ column:'id', value:id } });
+      if(!r || r.error) continue;
+      const ctx = EfeitosPend.tirar(id); if(!ctx) continue;
+      const venda = r.data && r.data.payload;
+      if(!venda || venda.status==='cancelada') continue;   // descartada ou cancelada: nada a lançar
+      const cli = (ctx.totalCredito>0 || ctx.totalFiado>0 || ctx.creditoGerado>0) ? await acharClienteDaVenda(venda) : null;
+      if(!cli && (ctx.totalCredito>0 || ctx.totalFiado>0 || ctx.creditoGerado>0)) alert('A venda ' + (venda.codigoVia||'') + ' subiu, mas o cliente não foi achado no cadastro: o crédito/fiado dela NÃO foi lançado. Avise a gerência.');
+      await efeitosDaVendaNova(venda, ctx, cli);
+      if(venda.orcamentoId){ try{ await marcarOrcamentoConvertidoEmVenda(venda.orcamentoId, venda); }catch(e){ console.error('orçamento da venda enviada depois', e); } }
+      if(ctx.convResId){ try{ await reservasApi('converter', { id: ctx.convResId, vendaId: venda.id, vendaCodigoVia: venda.codigoVia||'' }); }catch(e){ console.error('reserva da venda enviada depois', e); } }
+      if(!vendas.some(x=>x.id===venda.id)) vendas.unshift(venda);
+      fez++;
+      showToast('Venda ' + (venda.codigoVia||'') + ' enviada: estoque, crédito/fiado e cashback lançados agora.', 6000);
+    }
+    if(fez){ try{ invalidarReservadas(); renderTabs(); renderView(); }catch(e){} }
+  }catch(e){ console.error('efeitos pendentes', e); }
+  finally{ __efeitosRodando = false; }
+}
+window.SalvarSeguroEnviado = ()=>{ processarEfeitosPendentes(); };
+[8000, 30000, 90000].forEach(ms=> setTimeout(processarEfeitosPendentes, ms));
+
 const __cancelandoVendas = new Set();   // R-424: a mesma venda não é cancelada duas vezes (duplo clique, duas abas do modal)
 async function executarCancelamentoVenda(venda, motivo, dest){
   if(!venda || venda.status === 'cancelada' || __cancelandoVendas.has(venda.id)) return;
@@ -4673,7 +4725,8 @@ async function executarCancelamentoVenda(venda, motivo, dest){
 }
 async function executarCancelamentoVendaDeFato(venda, motivo, dest){
   const recebido = valorRecebidoDe(venda);
-  const clienteCadastro = await reverterEfeitosVenda(venda, 'Cancelamento');
+  const _ouroFica = !!(dest && (dest.tipo==='credito' || (dest.plano && dest.plano.manterOuro)) && window.OuroPag && OuroPag.temOuro(venda.pagamentos, config));   // R-426
+  const clienteCadastro = await reverterEfeitosVenda(venda, 'Cancelamento', { ouroFica: _ouroFica });
   venda.status = 'cancelada';
   venda.motivoCancelamento = motivo;
   venda.canceladoPor = currentUser.nome;
@@ -4695,7 +4748,7 @@ async function executarCancelamentoVendaDeFato(venda, motivo, dest){
       }
     }
   }
-  if(!(dest && dest.plano && dest.plano.manterOuro)) await estornarOuroDaVia(venda);   // R-402: a loja ficou com o ouro e devolveu o valor
+  if(!_ouroFica && !(dest && dest.plano && dest.plano.manterOuro)) await estornarOuroDaVia(venda);   // R-402: a loja ficou com o ouro e devolveu o valor
   await vendaSalvar(venda);
   showToast('Venda cancelada.');
   renderTabs(); renderView();
@@ -5041,7 +5094,9 @@ async function abrirDevolucaoItem(venda){
   const elItem = document.getElementById('dv_item'), elForma = document.getElementById('dv_forma'), elHint = document.getElementById('dv_hint');
   const elQtd = document.getElementById('dv_qtd'), elEstBox = document.getElementById('dv_estBox'), elEstValor = document.getElementById('dv_estValor');
   const qtdDev = ()=>{ const it = venda.itens[Number(elItem.value)]; const q = Math.floor(Number(elQtd.value)||0); return Math.max(1, Math.min(q||1, Number(it.quantidade)||1)); };
-  const valorDoItem = ()=>{ const it = venda.itens[Number(elItem.value)]; return Math.round(qtdDev()*Number(it.valorUnitario||0)*100)/100; };
+  /* R-426: venda com desconto no total devolve o item já com o desconto (antes devolvia o preço cheio) */
+  const fatorDescVenda = (()=>{ if(venda.descTotalTipo!=='desconto') return 1; const bruto=(venda.itens||[]).reduce((a,it)=>a+(Number(it.quantidade)||0)*(Number(it.valorUnitario)||0),0); const fin=Number(venda.valorAVista ?? venda.valorTotal); return (bruto>0 && fin>0 && fin<bruto-0.009) ? fin/bruto : 1; })();
+  const valorDoItem = ()=>{ const it = venda.itens[Number(elItem.value)]; return Math.round(qtdDev()*Number(it.valorUnitario||0)*fatorDescVenda*100)/100; };
   const opSel = ()=> (opcDev.lista||[]).filter(o=> '__dev:'+o.formaId===elForma.value)[0] || null;
   const ehEstorno = ()=>{ const o = opSel(); return !!o && (o.tipo==='cartao' || o.tipo==='debito'); };
   const valorEstornoPadrao = ()=> Math.round(valorDoItem()*((opSel()&&opSel().fator)||1)*100)/100;
@@ -5050,7 +5105,7 @@ async function abrirDevolucaoItem(venda){
     if(Number(elQtd.value) > (Number(it.quantidade)||1)) elQtd.value = String(Number(it.quantidade)||1);
     const est = ehEstorno(); elEstBox.style.display = est ? '' : 'none';
     if(est && !elEstValor.dataset.mexeu) elEstValor.value = valorEstornoPadrao().toFixed(2);
-    elHint.textContent = (elForma.value==='__credito' ? 'Crédito para o cliente: ' : 'Valor a devolver: ') + fmtMoeda(est ? (Number(elEstValor.value)||valorEstornoPadrao()) : valorDoItem());
+    elHint.textContent = (elForma.value==='__credito' ? 'Crédito para o cliente: ' : 'Valor a devolver: ') + fmtMoeda(est ? (Number(elEstValor.value)||valorEstornoPadrao()) : valorDoItem()) + (fatorDescVenda<1 ? ' (já com o desconto dado na venda)' : '');
   };
   elItem.addEventListener('input', ()=>{ elQtd.value = '1'; delete elEstValor.dataset.mexeu; atualizarHint(); });
   elQtd.addEventListener('input', ()=>{ delete elEstValor.dataset.mexeu; atualizarHint(); });
@@ -5226,7 +5281,7 @@ function abrirTrocaVenda(venda){
   atualizarDiferenca();
 
   document.getElementById('tr_fechar').addEventListener('click', closeModal);
-  document.getElementById('tr_confirmar').addEventListener('click', async ()=>{
+  document.getElementById('tr_confirmar').addEventListener('click', travarCliqueDuplo(async ()=>{   // R-426: um clique só
     const idx = Number(elItemAntigo.value);
     const antigo = venda.itens[idx];
     const produtoEstoqueIdNovo = elProduto ? elProduto.value : '';
@@ -5266,6 +5321,12 @@ function abrirTrocaVenda(venda){
       const cliPre = await acharClienteDaVenda(venda);
       if(!cliPre){ showToast(diferenca < 0 ? 'Pra devolver como crédito, o cliente precisa estar no cadastro.' : 'Pra usar Crédito ou Fiado na diferença, o cliente precisa estar no cadastro.'); return; }
       if(diferenca > 0 && formaDiferenca==='__credito' && (Number(cliPre.credito)||0) < diferenca - 0.001){ showToast(`Crédito insuficiente: o cliente tem ${fmtMoeda(cliPre.credito)}.`); return; }
+    }
+
+    let _autFiadoTroca = null;   // R-426 (R-384): fiado na diferença da troca também só com autorização, pedida antes de mexer no estoque
+    if(diferenca > 0 && formaDiferenca==='__fiado'){
+      _autFiadoTroca = await pedirAutorizacaoFiado({ registroId: venda.id, lojaId: venda.lojaId, valor: Math.round(diferenca*100)/100, cliente: venda.cliente, telefone: venda.telefone, vendedora: venda.vendedora, viaCodigo: venda.codigoVia||'', totalVenda: Number(venda.valorTotal)||0 });
+      if(!_autFiadoTroca){ showToast('Troca não registrada: o fiado precisa de autorização da gerência ou diretoria.'); return; }
     }
 
     // Devolve estoque do item antigo (mesma loja)
@@ -5338,6 +5399,7 @@ function abrirTrocaVenda(venda){
       criadoEm: Date.now(),
       fiscal: fiscalDevolucaoDe(venda),
     };
+    if(_autFiadoTroca){ troca.fiadoAutorizacaoId = _autFiadoTroca.id; troca.fiadoLiberadoPor = _autFiadoTroca.respondidoPor || ''; }
     antigo.trocado = true;
     antigo.trocaId = troca.id;
     if(!venda.trocas) venda.trocas = [];
@@ -5347,7 +5409,7 @@ function abrirTrocaVenda(venda){
     showToast('Troca registrada.');
     closeModal();
     renderTabs(); renderView();
-  });
+  }));
 }
 
 /* ============================================================
@@ -5923,8 +5985,7 @@ function abrirFormularioEdicaoCompleta(v){
 
   wireTelefoneMask('ed');
   document.getElementById('ed_fechar').addEventListener('click', closeModal);
-  document.getElementById('ed_salvar').addEventListener('click', async (ev)=>{
-    { const __b = ev.currentTarget; if(__b.dataset.salvando) return; __b.dataset.salvando = '1'; setTimeout(()=>{ delete __b.dataset.salvando; }, 2500); }   // 24/11: clique duplo desfazia o estoque/crédito duas vezes
+  document.getElementById('ed_salvar').addEventListener('click', travarCliqueDuplo(async (ev)=>{   // R-426: trava até terminar (antes vencia em 2,5 s e a rede lenta desfazia estoque/crédito duas vezes)
     const lojaId = document.getElementById('ed_loja').value;
     const vendedora = document.getElementById('ed_vendedora').value.trim();
     const data = document.getElementById('ed_data').value;
@@ -5979,6 +6040,11 @@ function abrirFormularioEdicaoCompleta(v){
       const credSim = pagsSim.filter(p=>p.formaId==='__credito').reduce((a,p)=>a+(Number(p.valor)||0),0);
       const fiadoSim = pagsSim.filter(p=>p.formaId==='__fiado').reduce((a,p)=>a+(Number(p.valor)||0),0);
       const exSim = OuroPag.excesso(pagsSim, Number(pagHolder.valorTotal)||0, config);
+      { /* R-426: pagamento não pode passar do total (tolera só a sobra que a venda já tinha antes desta edição) */
+        const _tv = Number(pagHolder.valorTotal)||0, _tp = CondPag.somaBase(pagsSim, config);
+        const _sobraAnt = Math.max(0, CondPag.somaBase(v.pagamentos||[], config) - (Number(v.valorTotal)||0));
+        if(_tv > 0 && _tp - _tv > _sobraAnt + 0.009 && !(exSim.ex > 0.009 && exSim.ok)){ showToast(`Pagamento maior que o total: sobram ${fmtMoeda(_tp-_tv)}. Ajuste os valores antes de salvar.`); return; }
+      }
       if(credSim>0 || fiadoSim>0 || (exSim.ex > 0.009 && exSim.ok)){
         const cliNovoSim = await acharClienteDaVenda({ telefone, cliente });
         if(!cliNovoSim){ showToast('Para usar Crédito ou Fiado, o cliente precisa estar cadastrado.'); return; }
@@ -6166,7 +6232,7 @@ function abrirFormularioEdicaoCompleta(v){
       closeModal();
       renderTabs(); renderView();
     }
-  });
+  }));
 }
 
 function abrirDetalheVenda(v){

@@ -414,7 +414,7 @@ function prazoHtml(g){
   return '';
 }
 const fmtDate = d=>{if(!d)return'—';const[y,m,di]=d.split('-');return`${di}/${m}/${y}`;};
-const hoje = ()=>new Date().toISOString().slice(0,10);
+const hoje = ()=>{ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };   // R-426: dia local (em UTC, depois das 21h caía no dia seguinte)
 const uid = p=>(p||'g')+Math.random().toString(36).slice(2,9)+Date.now().toString(36);
 // Ordena uma cópia da lista alfabeticamente (nunca muta a lista original — a ordem de
 // gravação/config continua intacta, só a exibição nos selects muda).
@@ -680,11 +680,14 @@ function renderLancamentos(){
 
 async function marcarStatus(id,statusId){
   const g=gastos.find(x=>x.id===id);if(!g)return;
+  const _antes={ status:g.status, pago:g.pago, dataPagamento:g.dataPagamento };
+  const _eraPago=!!g.pago;
   g.status=statusId;
   g.pago=ehPago(g);
-  if(g.pago) g.dataPagamento=hoje(); else g.dataPagamento=null;
-  await gw({op:'upsert',table:'gastos',params:{row:{id:g.id,payload:g}}});
-  showToast('Status atualizado!');
+  if(g.pago){ if(!(_eraPago && g.dataPagamento)) g.dataPagamento=hoje(); } else g.dataPagamento=null;
+  const _rS=await gw({op:'upsert',table:'gastos',params:{row:{id:g.id,payload:g}}});
+  if(_rS && _rS.error){ Object.assign(g,_antes); }   // R-426
+  else showToast('Status atualizado!');
   // Sincroniza TUDO que depende do status deste gasto — notificação, lista de
   // Lançamentos e Agenda — não importa qual tela iniciou a troca.
   renderAlertasVencimento();
@@ -925,11 +928,13 @@ function abrirModalGasto(g,onSave){
         status:document.getElementById('gStatus').value,
       };
       base.pago = !!(gastosCfg().status.find(s=>s.id===base.status)||{}).tipoPago;
-      if(base.pago) base.dataPagamento=hoje();
+      if(base.pago) base.dataPagamento=(isEdit && g && g.pago && g.dataPagamento) ? g.dataPagamento : hoje();   // R-426: editar conta paga não muda o dia do pagamento
+      else base.dataPagamento=null;
 
       if(isEdit){
         const atualizado={...g,...base};
-        await gw({op:'upsert',table:'gastos',params:{row:{id:atualizado.id,payload:atualizado}}});
+        const _rE=await gw({op:'upsert',table:'gastos',params:{row:{id:atualizado.id,payload:atualizado}}});
+        if(_rE && _rE.error){ btnSalvar.disabled=false; btnSalvar.textContent=textoOriginalBtn; return; }   // R-426
         const idx=gastos.findIndex(x=>x.id===atualizado.id);
         if(idx>=0)gastos[idx]=atualizado;
         showToast('Lançamento atualizado!');
@@ -940,7 +945,7 @@ function abrirModalGasto(g,onSave){
           if(!(q>=2)){ showToast('Informe quantas vezes repete (2 ou mais), ou escolha "Sempre".'); btnSalvar.disabled=false; btnSalvar.textContent=textoOriginalBtn; return; }
           fixo.repeticoes=q;
         }
-        await gw({op:'upsert',table:'gastos_fixos',params:{row:{id:fixo.id,payload:fixo}}});
+        { const _rF=await gw({op:'upsert',table:'gastos_fixos',params:{row:{id:fixo.id,payload:fixo}}}); if(_rF && _rF.error) { btnSalvar.disabled=false; btnSalvar.textContent=textoOriginalBtn; return; } }   // R-426: o erro já foi avisado; não diz que salvou
         fixos.push(fixo);
         await gerarInstanciasFixos();
         showToast('Despesa recorrente criada!');
@@ -952,13 +957,14 @@ function abrirModalGasto(g,onSave){
             parcelaInfo:{numero:i,total,grupoId}, criadoEm:hoje(),
             status: i===1 ? base.status : 'apagar', pago: i===1 ? base.pago : false };
           if(!p.pago) delete p.dataPagamento;
-          await gw({op:'upsert',table:'gastos',params:{row:{id:p.id,payload:p}}});
+          const _rP=await gw({op:'upsert',table:'gastos',params:{row:{id:p.id,payload:p}}});
+          if(_rP && _rP.error){ if(i>1) showToast(`Só ${i-1} de ${total} parcelas foram salvas. Confira a lista antes de lançar de novo.`,7000); btnSalvar.disabled=false; btnSalvar.textContent=textoOriginalBtn; if(i>1 && onSave) onSave(); return; }   // R-426
           gastos.push(p);
         }
         showToast(`${total} parcelas criadas!`);
       } else {
         const novo={ id:uid('g'), ...base, criadoEm:hoje() };
-        await gw({op:'upsert',table:'gastos',params:{row:{id:novo.id,payload:novo}}});
+        { const _rN=await gw({op:'upsert',table:'gastos',params:{row:{id:novo.id,payload:novo}}}); if(_rN && _rN.error) { btnSalvar.disabled=false; btnSalvar.textContent=textoOriginalBtn; return; } }   // R-426: o erro já foi avisado; não diz que salvou
         gastos.push(novo);
         showToast('Gasto adicionado!');
       }

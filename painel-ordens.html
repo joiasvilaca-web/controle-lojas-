@@ -1862,7 +1862,7 @@ function podeCancelarOrdem(order){
 }
 /* Excluir (apagar o registro) só a diretoria — o normal é CANCELAR, que mantém o registro. */
 function podeExcluirOrdem(order){ return !!(currentUser && currentUser.nivel==='diretoria'); }
-async function reverterFiadoECreditoOrdem(order, rotulo){
+async function reverterFiadoECreditoOrdem(order, rotulo, opts){
   rotulo = rotulo || 'Cancelamento';
   const telD = onlyDigits(order.telefone||'');
   const nomeL = (order.cliente||'').trim().toLowerCase();
@@ -1883,7 +1883,7 @@ async function reverterFiadoECreditoOrdem(order, rotulo){
     cliCad.creditoMovimentos.push({ data: hojeStr(), valor: order.creditoUsado, tipo:'estorno', ouro: Number(order.creditoOuroUsado)||0, obs:`${rotulo} O.S. ${viaTxt(order)||''}` });
     mudou = true;
   }
-  if(order.creditoGerado > 0){
+  if(order.creditoGerado > 0 && !(opts && opts.ouroFica)){   // R-426: se o ouro ficou na loja, a sobra continua sendo crédito do cliente
     const tirar = Math.min(Number(order.creditoGerado)||0, Math.max(0, Number(cliCad.credito)||0));
     if(tirar > 0){
       cliCad.credito = (Number(cliCad.credito)||0) - tirar;
@@ -2048,9 +2048,10 @@ async function aplicarCancelamentoOrdem(order, motivo, plano){
     if(!dest.por) dest.lancadoPor = currentUser.nome;   // 30/12 R-418: a vendedora faz direto; a gerência é avisada em Avisos
   }
   closeModal();   // 27/11: a janela fecha assim que o cancelamento é confirmado (antes ficava parada até tudo terminar)
-  await reverterFiadoECreditoOrdem(order);
+  const _ouroFica = !!(dest && (dest.tipo==='credito' || (dest.plano && dest.plano.manterOuro)) && window.OuroPag && OuroPag.temOuro(order.pagamentos, config));   // R-426
+  await reverterFiadoECreditoOrdem(order, 'Cancelamento', { ouroFica: _ouroFica });
   if(order.cashback && order.cashback.clienteId && window.Cashback){ const _ok = await Cashback.estornar(gatewayCall, order.cashback.clienteId, order.id); if(!_ok) showToast('Atenção: não consegui estornar o cashback deste pedido.'); }
-  if(!(dest && dest.plano && dest.plano.manterOuro)) await estornarOuroDaVia(order);   // R-402: a loja ficou com o ouro e devolveu o valor
+  if(!_ouroFica && !(dest && dest.plano && dest.plano.manterOuro)) await estornarOuroDaVia(order);   // R-402: a loja ficou com o ouro e devolveu o valor
   order.status = 'cancelado';
   order.motivoCancelamento = motivo;
   order.canceladoPor = currentUser.nome;

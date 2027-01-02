@@ -268,6 +268,12 @@ function calcularAutoCompleto(mes: string, base: any) {
     if (cancelada && houveEntrada) {
       const saiu = recebido(o);   // v29: abandonada ou cancelada (dinheiro ou crédito): desconta o que foi recebido
       somar(o, "devolucao", dataLocal(o.canceladoEm), Math.max(0, r2(saiu - (Number(o.abandono && o.abandono.levado) || 0))), "os");   // R-423: menos o que o cliente levou
+    } else if (!cancelada) {
+      for (const t of (o.trocas || [])) {   // R-426: devolução de item do pedido desconta, igual à venda e ao DP
+        const dif = nb(t.diferenca); const dt = dataLocal(t.data);
+        if (dif > 0 && !NAO_RECEBIDAS.includes(t.formaDiferenca)) somar(o, "venda", dt, dif, "os");
+        else if (dif < 0) somar(o, "devolucao", dt, Math.abs(dif), "os");
+      }
     }
   }
   // fechamento das lojas: arredonda e joga a diferença de centavos na maior categoria (soma das categorias = bruto − devolução)

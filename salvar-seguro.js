@@ -65,6 +65,7 @@
       }catch(e){ falhou++; }
     }
     enviando = false; desenhar();
+    try{ if(ok && typeof window.SalvarSeguroEnviado === 'function') window.SalvarSeguroEnviado(); }catch(e){}   // R-426: a tela lança o que ficou pendente da venda
     if(typeof showToast === 'function') showToast(falhou ? ('Enviei ' + ok + ' e ' + falhou + ' ainda não foi. Confira a internet e tente de novo.') : ('Tudo enviado: ' + ok + ' lançamento(s) salvo(s).'));
   }
   function descartar(){
