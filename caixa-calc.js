@@ -117,8 +117,21 @@
         }
       }
     }
+    /* R-426: troca e devolução de item também mexem na gaveta — sai (ou entra) no dia em que foi feita, na forma escolhida */
+    function addTrocas(r, ehOS){
+      if(!r || !daLoja(r.lojaId) || anulada(r)) return;
+      (r.trocas || []).forEach(function(t){
+        var dif = Number(t && t.diferenca) || 0, dia = String((t && t.data) || '').slice(0, 10);
+        if(Math.abs(dif) < 0.005 || !dentro(dia) || !t.formaDiferenca || NAO_DINHEIRO.indexOf(t.formaDiferenca) >= 0) return;
+        var mov = { dia: dia, lojaId: r.lojaId || '', via: r.codigoVia || r.via || '', cliente: r.cliente || '', forma: nomeForma({ formaId: t.formaDiferenca }, formas), formaId: t.formaDiferenca, valor: Math.abs(dif), reg: r, ehOS: !!ehOS, obs: t.itemAntigoDescricao || '' };
+        if(dif < 0) saidas.push(Object.assign(mov, { tipo: t.tipoMov === 'devolucao' ? 'Devolução de item' : 'Troca (diferença devolvida)' }));
+        else entradas.push(Object.assign(mov, { tipo: 'Troca (diferença)', usado: Math.abs(dif), creditoSobra: 0 }));
+      });
+    }
     (dados.vendas || []).forEach(function(v){ add(v, false); });
     (dados.ordens || []).forEach(function(o){ add(o, true); });   // inclui rascunho com pagamento (o dinheiro entrou)
+    (dados.vendas || []).forEach(function(v){ addTrocas(v, false); });
+    (dados.ordens || []).forEach(function(o){ addTrocas(o, true); });
     (dados.gastos || []).filter(function(g){ return g.pago && dentro(String(g.dataPagamento || '').slice(0, 10)); }).forEach(function(g){
       var lid = lojaIdDoGasto(g, lojas); if(!daLoja(lid)) return;
       saidas.push({ dia: String(g.dataPagamento).slice(0, 10), lojaId: lid, tipo: 'Conta paga', via: '', cliente: g.nome || g.categoria || 'Conta', forma: String(g.formaPagamento || 'CONTA').toUpperCase(), valor: Number(g.valor) || 0, reg: g, obs: g.categoria || '' });
@@ -190,6 +203,11 @@
         if(dt){ ent(o, true, dt, valorDe(p), 'Pedido', nomeForma(p, dados.formas || [])); houve = true; }
       });
       if(cancelada && houve) sai(o, true, dataLocalV(o.canceladoEm), Math.max(0, recebido(o) - (Number(o.abandono && o.abandono.levado) || 0)));   // R-423
+      else if(!cancelada) (o.trocas || []).forEach(function(t){   // R-426: devolução de item do pedido desconta, igual à venda e ao DP
+        var dif = Number(t.diferenca) || 0, dt = dataLocalV(t.data);
+        if(dif > 0 && NAO_RECEBIDAS_V.indexOf(t.formaDiferenca) < 0) ent(o, true, dt, dif, 'Pedido', 'TROCA (DIFERENÇA)');
+        else if(dif < 0) sai(o, true, dt, Math.abs(dif), 'devolução/troca');
+      });
     });
     var soma = function(l){ return l.reduce(function(a, m){ return a + m.valor; }, 0); };
     return { entradas: entradas, saidas: saidas, totEntradas: soma(entradas), totSaidas: soma(saidas) };
