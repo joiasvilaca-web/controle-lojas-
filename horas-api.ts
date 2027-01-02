@@ -55,16 +55,21 @@ const vigenciaEm = (cfg: any, dia: string) => { let v = cfg.vigencias[0]; for (c
 
 /** batidas efetivas: as originais trocadas por uma solicitação aprovada saem; o ajuste aprovado entra no lugar */
 async function efetivas(funcIds: string[] | null, de: string, ate: string, lojaId?: string) {
-  let q = admin.from("horas_batidas").select("*").gte("dia", de).lte("dia", ate).order("em", { ascending: true }).limit(5000);
-  if (funcIds) q = q.in("funcionario_id", funcIds);
-  if (lojaId) q = q.eq("loja_id", lojaId);
-  const { data, error } = await q;
-  if (error) throw error;
-  const linhas = data || [];
+  // R-428: o servidor devolve no máximo 1.000 linhas por leitura — lê em páginas (antes o período longo saía a menor)
+  const linhas: any[] = [];
+  for (let from = 0; from < 60000; from += 1000) {
+    let q = admin.from("horas_batidas").select("*").gte("dia", de).lte("dia", ate).order("em", { ascending: true }).order("id", { ascending: true }).range(from, from + 999);
+    if (funcIds) q = q.in("funcionario_id", funcIds);
+    if (lojaId) q = q.eq("loja_id", lojaId);
+    const { data, error } = await q;
+    if (error) throw error;
+    linhas.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
   const ids = linhas.map((b: any) => b.id);
   const trocadas: Record<number, any> = {};
-  if (ids.length) {
-    const { data: sols } = await admin.from("horas_solicitacoes").select("id,batida_id,batida_nova_id,hora_original,hora_nova,motivo,decidido_por,decidido_em").eq("status", "aprovada").in("batida_id", ids);
+  for (let i = 0; i < ids.length; i += 300) {
+    const { data: sols } = await admin.from("horas_solicitacoes").select("id,batida_id,batida_nova_id,hora_original,hora_nova,motivo,decidido_por,decidido_em").eq("status", "aprovada").in("batida_id", ids.slice(i, i + 300));
     for (const s of sols || []) trocadas[s.batida_id] = s;
   }
   const porNova: Record<number, any> = {};

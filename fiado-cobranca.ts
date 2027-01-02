@@ -86,14 +86,16 @@ function situacao(pd: any, debito: any, dia: string) {
 }
 async function debitoDe(pd: any): Promise<{ cli: any; debito: any } | null> {
   if (!pd.fiado_debito_id) return null;
-  const { data } = await admin.from("clientes_cadastro").select("id,payload").contains("payload", { fiadoDebitos: [{ id: pd.fiado_debito_id }] }).limit(1);
+  const { data, error } = await admin.from("clientes_cadastro").select("id,payload").contains("payload", { fiadoDebitos: [{ id: pd.fiado_debito_id }] }).limit(1);
+  if (error) throw error;   // R-428: falha de leitura não é "débito não existe"
   const c = data && data[0];
   if (!c) return null;
   return { cli: c, debito: (c.payload.fiadoDebitos || []).find((x: any) => x && x.id === pd.fiado_debito_id) || null };
 }
 async function viaCancelada(pd: any): Promise<boolean> {
   const t = pd.via_tipo === "pedido" ? "ordens_servico" : "vendas_pdv";
-  const { data } = await admin.from(t).select("payload").eq("id", pd.via_id).maybeSingle();
+  const { data, error } = await admin.from(t).select("payload").eq("id", pd.via_id).maybeSingle();
+  if (error) throw error;   // R-428
   if (!data) return true;
   const p = data.payload || {};
   return p.cancelada === true || /cancel/i.test(String(p.status || ""));
@@ -191,11 +193,13 @@ async function criarModelo(chave: string = CHAVE) {
 /** Monta a fila do dia: quem recebe e com qual texto. Também fecha penduras quitadas ou canceladas. */
 async function fila(dia: string, gravar: boolean) {
   const out: any[] = [];
-  let quitadas = 0, canceladas = 0;
+  let quitadas = 0, canceladas = 0, adiadas = 0;
   const { data } = await admin.from("fiado_penduras").select("*").eq("status", "ativa").order("criado_em").limit(2000);
   for (const pd of data || []) {
-    const dd = await debitoDe(pd);
-    if (!dd || !dd.debito || await viaCancelada(pd)) {
+    // R-428: se a leitura do cliente ou da via falhar (queda passageira), a cobrança NÃO é encerrada: fica para a próxima rodada
+    let dd: any = null, semVia = false;
+    try { dd = await debitoDe(pd); semVia = !dd || !dd.debito || await viaCancelada(pd); } catch (e) { console.error("fiado-cobranca leitura", pd.id, e); adiadas++; continue; }
+    if (semVia) {
       if (gravar) await admin.from("fiado_penduras").update({ status: "cancelada", atualizado_em: new Date().toISOString() }).eq("id", pd.id).eq("status", "ativa");
       canceladas++; continue;
     }
