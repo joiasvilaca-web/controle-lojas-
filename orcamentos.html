@@ -2983,6 +2983,120 @@ function converterOrcamentoEm(orcId, alvo){
   parent.postMessage({ type:'irParaModulo', alvo: alvo==='os' ? 'os' : 'pdv', converterOrcamento: o.id }, '*');
 }
 
+/* ============================================================
+   R-434 (02/01/2027) — RESERVAR PEÇA DA VITRINE pelo Orçamento.
+   Só para item do estoque com código iniciado em 9 (peça que já está na vitrine). Exige FOTO da joia e a DATA em que a reserva
+   termina; grava pela mesma Reserva do PDV (reservas-api, reserva.vitrine = true), que segura a peça no estoque, e imprime a via
+   com a tarja preta RESERVA. Quando a reserva acaba, a vendedora e o gerente são avisados (tela inicial) até confirmar que a via saiu da peça.
+   ============================================================ */
+const RESERVAS_API_URL = SUPABASE_URL + "/functions/v1/reservas-api";
+async function reservasApi(op, params){
+  try{
+    const res = await fetch(RESERVAS_API_URL, { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey': SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY },
+      body: JSON.stringify({ senha: __gatewaySenha, op, ...(params||{}) }) });
+    return await res.json();
+  }catch(e){ return { error:'Não foi possível conectar. Verifique sua internet.' }; }
+}
+function itemDeVitrine(it){ return !!(it && it.produtoEstoqueId && String(it.produto||'').trim().startsWith('9')); }
+function reservaVitrineDoItem(o, it){
+  return (Array.isArray(o && o.reservasVitrine) ? o.reservasVitrine : []).filter(r=> r && r.produtoEstoqueId===it.produtoEstoqueId).slice(-1)[0] || null;
+}
+function reservaVitrineValendo(r){ return !!(r && !r.canceladaEm && r.venceEm && new Date(r.venceEm).getTime() > Date.now()); }
+function reservaVitrineItemHtml(o, it, ix){
+  if(!itemDeVitrine(it)) return '';
+  const r = reservaVitrineDoItem(o, it);
+  if(reservaVitrineValendo(r)) return `<span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;"><span class="badge" style="background:#000;color:#fff;letter-spacing:.06em;">RESERVA</span><span class="muted" style="font-size:12.5px;">${escapeHtml(r.codigoVia||'')} · até ${escapeHtml(fmtDate(String(r.fimReserva||'').slice(0,10) || r.venceEm))}</span><button type="button" class="btn btn-ghost btn-sm" data-resvit-print="${ix}">${ic('impressora',14)} Imprimir via</button></span>`;
+  const info = statusInfoDe(o.status);
+  if((info && info.encerra) || estaVencido(o)) return '';
+  return `<span style="display:block;margin-top:6px;"><button type="button" class="btn btn-ghost btn-sm" data-resvit="${ix}">${ic('etiqueta',14)} Reservar</button>${r ? `<span class="muted" style="font-size:12px;margin-left:8px;">reserva anterior ${escapeHtml(r.codigoVia||'')} encerrada</span>` : ''}</span>`;
+}
+function ligarReservaVitrine(o){
+  const box = document.getElementById('modalBox') || document;
+  box.querySelectorAll('[data-resvit]').forEach(b=> b.addEventListener('click', ()=> abrirReservarVitrine(o, Number(b.dataset.resvit))));
+  box.querySelectorAll('[data-resvit-print]').forEach(b=> b.addEventListener('click', ()=>{ const it = (o.itens||[])[Number(b.dataset.resvitPrint)]; const r = it && reservaVitrineDoItem(o, it); if(r) printReservaVitrine(o, r); }));
+}
+function comprimirFotoReserva(file, maxDim, q){
+  return new Promise((ok, erro)=>{ const rd = new FileReader(); rd.onerror = ()=> erro(new Error('Não consegui ler a foto.')); rd.onload = ()=>{ const img = new Image(); img.onerror = ()=> erro(new Error('O arquivo não é uma foto.'));
+    img.onload = ()=>{ let w = img.width, h = img.height; if(w > maxDim || h > maxDim){ if(w > h){ h = Math.round(h*maxDim/w); w = maxDim; } else { w = Math.round(w*maxDim/h); h = maxDim; } } const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); ok(c.toDataURL('image/jpeg', q)); };
+    img.src = rd.result; }; rd.readAsDataURL(file); });
+}
+async function enviarFotoReserva(dataUrl, nome){
+  const res = await fetch(SUPABASE_URL + '/functions/v1/upload-foto-drive', { method:'POST', headers:{ 'Content-Type':'application/json', 'apikey':SUPABASE_ANON_KEY, 'Authorization':'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ dataUrl, filename: nome, senha: __gatewaySenha }) });
+  const j = await res.json().catch(()=>({}));
+  if(!res.ok || !j || !j.url) throw new Error((j && (j.error || j.message)) || ('envio recusado ('+res.status+')'));
+  return j.url;
+}
+function hojeLocalISO(){ const d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function abrirReservarVitrine(o, ix){
+  const it = (o.itens||[])[ix];
+  if(!it || !itemDeVitrine(it)){ showToast('Só peça que já está na vitrine (código 9, do estoque) pode ser reservada.'); return; }
+  if(!o.lojaId){ showToast('Este orçamento está sem loja. Edite o orçamento e escolha a loja.'); return; }
+  let fotoDataUrl = '';
+  openModal(`
+    <h3>Reservar peça da vitrine</h3>
+    <p style="margin:-4px 0 12px;"><b>${escapeHtml(it.produto)}</b><span class="muted"> · ${escapeHtml(o.cliente||'')}${o.codigoVia?' · orçamento '+escapeHtml(o.codigoVia):''}</span></p>
+    <div class="field"><label for="rv_foto">Foto da joia <span class="muted">(obrigatória)</span></label>
+      <input type="file" id="rv_foto" accept="image/*" capture="environment">
+      <div id="rv_previa" style="margin-top:8px;"></div></div>
+    <div class="field"><label for="rv_fim">A reserva termina em</label><input type="date" id="rv_fim" min="${hojeLocalISO()}"></div>
+    <p class="muted" style="font-size:12.5px;margin:0 0 4px;">A peça fica separada no estoque até o fim desse dia. Ao salvar, imprima a via com a tarja <b>RESERVA</b> e deixe junto da peça. Quando a reserva acabar, você e o gerente serão avisados para tirar a via.</p>
+    <div id="rv_msg" role="alert" style="color:var(--danger);font-weight:700;min-height:20px;margin-top:6px;"></div>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" id="rv_voltar">Voltar</button><button type="button" class="btn btn-accent" id="rv_ok">${ic('etiqueta')} Reservar e imprimir</button></div>`);
+  const msg = t=>{ document.getElementById('rv_msg').textContent = t || ''; };
+  document.getElementById('rv_voltar').addEventListener('click', ()=> abrirDetalheOrcamento(o));
+  document.getElementById('rv_foto').addEventListener('change', async e=>{
+    const f = (e.target.files||[])[0]; fotoDataUrl = ''; document.getElementById('rv_previa').innerHTML = '';
+    if(!f) return;
+    try{ fotoDataUrl = await comprimirFotoReserva(f, 1600, 0.82); document.getElementById('rv_previa').innerHTML = `<img src="${fotoDataUrl}" alt="Foto da joia reservada" style="max-width:100%;max-height:220px;border-radius:10px;border:1px solid var(--line);">`; msg(''); }
+    catch(err){ msg(err.message || 'Não consegui abrir a foto.'); }
+  });
+  document.getElementById('rv_ok').addEventListener('click', async ()=>{
+    const fim = document.getElementById('rv_fim').value;
+    if(!fotoDataUrl){ msg('Tire a foto da joia para reservar.'); document.getElementById('rv_foto').focus(); return; }
+    if(!fim){ msg('Informe a data em que a reserva termina.'); document.getElementById('rv_fim').focus(); return; }
+    if(fim < hojeLocalISO()){ msg('A data de término não pode ser antes de hoje.'); return; }
+    const btn = document.getElementById('rv_ok'); btn.disabled = true; msg('');
+    try{
+      btn.textContent = 'Enviando a foto…';
+      const fotoUrl = await enviarFotoReserva(fotoDataUrl, 'reserva_' + (o.codigoVia || o.id) + '_' + Date.now() + '.jpg');
+      btn.textContent = 'Reservando…';
+      const item = { ...it }; delete item._modo;
+      const qtd = Number(item.quantidade) || 1;
+      const r = await reservasApi('salvar', { reserva: {
+        lojaId: o.lojaId, loja: o.loja || '', vendedora: o.vendedora || (currentUser && currentUser.nome) || '', cliente: o.cliente || '', telefone: o.telefone || '', cpf: o.cpf || '', clienteId: o.clienteId || '',
+        itens: [item], valorTotal: qtd * (Number(item.valorUnitario)||0), subtotalItens: qtd * (Number(item.valorUnitario)||0),
+        vitrine: true, fotoVitrine: fotoUrl, fimReserva: fim, orcamentoId: o.id, orcamentoCodigo: o.codigoVia || '',
+        observacaoGeral: 'Reserva de vitrine feita pelo orçamento ' + (o.codigoVia || '') } });
+      if(!r || !r.ok){ btn.disabled = false; btn.innerHTML = ic('etiqueta') + ' Reservar e imprimir'; msg((r && r.error) || 'Não foi possível reservar.'); return; }
+      const reg = { reservaId: r.data.id, codigoVia: r.data.codigoVia || '', produtoEstoqueId: it.produtoEstoqueId, produto: it.produto, quantidade: qtd, valorUnitario: Number(item.valorUnitario)||0,
+        fimReserva: fim, venceEm: r.data.venceEm, fotoUrl, por: (currentUser && currentUser.nome) || '', em: new Date().toISOString() };
+      o.reservasVitrine = [...(Array.isArray(o.reservasVitrine) ? o.reservasVitrine : []), reg];
+      addHistorico(o, 'Peça reservada na vitrine: ' + it.produto + ' — reserva ' + reg.codigoVia + ' até ' + fmtDate(fim));
+      await orcamentoSalvar(o);
+      invalidarReservadas();
+      showToast('Peça reservada. Imprima a via e deixe junto da peça.');
+      abrirDetalheOrcamento(o);
+      printReservaVitrine(o, reg);
+    }catch(err){ console.error('reserva de vitrine', err); btn.disabled = false; btn.innerHTML = ic('etiqueta') + ' Reservar e imprimir'; msg('Não consegui enviar a foto: ' + (err.message || 'tente de novo') + '.'); }
+  });
+}
+/* Via da reserva de vitrine: tarja preta RESERVA no topo (Cupom.tarja), para ficar junto da peça. */
+function printReservaVitrine(o, r){
+  const linhas = [];
+  linhas.push(`<div class="sub">${escapeHtml(o.loja||'')}</div>`);
+  linhas.push(`<div class="sub">${escapeHtml(fmtDataHora(r.em))}</div>`);
+  linhas.push(`<div class="linha"></div>`);
+  linhas.push(`<div><b>Cliente:</b> ${escapeHtml(o.cliente||'—')}</div>`);
+  if(o.telefone) linhas.push(`<div><b>Telefone:</b> ${escapeHtml(o.telefone)}</div>`);
+  linhas.push(`<div><b>Vendedora:</b> ${escapeHtml(o.vendedora||r.por||'—')}</div>`);
+  if(o.codigoVia) linhas.push(`<div><b>Orçamento:</b> ${escapeHtml(o.codigoVia)}</div>`);
+  linhas.push(`<div class="linha"></div><div><b>JOIA RESERVADA</b></div>`);
+  linhas.push(`<div>${escapeHtml(r.produto||'')} x${r.quantidade||1} — ${fmtMoeda(r.valorUnitario)}</div>`);
+  linhas.push(`<div class="linha"></div><div style="font-size:15px;"><b>Reservada até ${escapeHtml(fmtDate(r.fimReserva))}</b></div>`);
+  linhas.push(`<div style="font-size:11px;">Reserva sem pagamento. Depois dessa data a peça volta para a venda e esta via sai da peça.</div>`);
+  if(!window.Cupom){ showToast('Não foi possível carregar o cupom. Recarregue a página.'); return; }
+  Cupom.imprimir(config, 'Reserva', linhas.join(''), r.codigoVia, 'reservas', Cupom.tarja ? Cupom.tarja('RESERVA') : '<div class="titulo">RESERVA</div>');
+}
 function abrirDetalheOrcamento(o){
   if(!o) return;
   const infoAtual = statusInfoDe(o.status);
@@ -2998,7 +3112,7 @@ function abrirDetalheOrcamento(o){
     </div>
     <table>
       <thead><tr><th>Produto</th><th class="num">Qtd.</th><th class="num">Valor unit.</th></tr></thead>
-      <tbody>${(o.itens||[]).length ? (o.itens||[]).map(it=>`<tr><td>${escapeHtml(it.produto)}${it.observacaoItem?`<span class="muted" style="display:block;font-size:12px;">${escapeHtml(it.observacaoItem)}</span>`:''}${ajusteItemHtml(it)}</td><td class="num">${it.quantidade}</td><td class="num">${fmtMoeda(it.valorUnitario)}</td></tr>`).join('') : `<tr><td colspan="3" class="muted">Nenhum item registrado.</td></tr>`}</tbody>
+      <tbody>${(o.itens||[]).length ? (o.itens||[]).map((it,ix)=>`<tr><td>${escapeHtml(it.produto)}${it.observacaoItem?`<span class="muted" style="display:block;font-size:12px;">${escapeHtml(it.observacaoItem)}</span>`:''}${ajusteItemHtml(it)}${reservaVitrineItemHtml(o, it, ix)}</td><td class="num">${it.quantidade}</td><td class="num">${fmtMoeda(it.valorUnitario)}</td></tr>`).join('') : `<tr><td colspan="3" class="muted">Nenhum item registrado.</td></tr>`}</tbody>
     </table>
     <div class="total-linha"><span>Total</span><b>${fmtMoeda(o.valorTotal)}</b></div>
     ${o.observacoes ? `<p class="obs-detalhe">${escapeHtml(o.observacoes)}</p>` : ''}
@@ -3027,6 +3141,7 @@ function abrirDetalheOrcamento(o){
 
   // Converter orçamento em Venda (PDV) ou Pedido (O.S.) — o shell abre a sub-tela certa
   ligarBotoesConversao(document.getElementById('modalBox') || document);
+  ligarReservaVitrine(o);   // R-434
 
   // Excluir dentro do modal
   const btnExcluirOrc = document.getElementById('btnExcluirOrc');

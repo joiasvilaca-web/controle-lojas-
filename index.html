@@ -1841,7 +1841,7 @@ async function finalizarLogin(r){
   salvarSessao();
   enterShell();
   try{ await mostrarAvisosPopup(); }catch(e){ console.error(e); }   // 07/11: avisos em vermelho (Configurações › Avisos aos usuários)
-  try{ Promise.resolve(mostrarPopupsDaVia()).catch(e=>console.error(e)).then(()=> mostrarAuditoriaCredito()).catch(e=>console.error(e)); }catch(e){ console.error(e); }   // 01/12 (R-149) vias com pendência; 02/12 (R-156) créditos para a diretoria conferir
+  try{ Promise.resolve(mostrarPopupsDaVia()).catch(e=>console.error(e)).then(()=> mostrarAuditoriaCredito()).catch(e=>console.error(e)).then(()=> mostrarReservasVitrine()).catch(e=>console.error(e)); }catch(e){ console.error(e); }   // 01/12 (R-149) vias com pendência; 02/12 (R-156) créditos para a diretoria conferir
 }
 
 /* Ao abrir/atualizar a página: se houver uma sessão válida salva, reentra sozinho
@@ -1861,7 +1861,7 @@ async function tentarRestaurarSessao(){
   __restauracaoSessao = true;
   enterShell(s.modulo || null, s.sub || null);
   atualizarBannerComo();
-  try{ Promise.resolve(mostrarPopupsDaVia()).catch(e=>console.error(e)).then(()=> mostrarAuditoriaCredito()).catch(e=>console.error(e)); }catch(e){ console.error(e); }   // 01/12 (R-149) vias com pendência; 02/12 (R-156) créditos para a diretoria conferir
+  try{ Promise.resolve(mostrarPopupsDaVia()).catch(e=>console.error(e)).then(()=> mostrarAuditoriaCredito()).catch(e=>console.error(e)).then(()=> mostrarReservasVitrine()).catch(e=>console.error(e)); }catch(e){ console.error(e); }   // 01/12 (R-149) vias com pendência; 02/12 (R-156) créditos para a diretoria conferir
   return true;
 }
 window.addEventListener('DOMContentLoaded', ()=>{ tentarRestaurarSessao(); });
@@ -4181,6 +4181,32 @@ function popAbrirPendencia(item){
 }
 /* 02/12 (Felipe, R-156): AUDITORIA DE CRÉDITO — ao entrar, a diretoria vê as mudanças de crédito de cliente que o banco
  * marcou para conferir (crédito alto, saldo que não bate com os movimentos, histórico sumido…). "Conferido" tira da lista. */
+/* R-434 (02/01/2027): reserva de vitrine que ACABOU (venceu ou foi cancelada) e ainda está com a via na peça.
+ * Aparece para a vendedora que reservou e para o gerente da loja toda vez que abrem o app, até alguém confirmar "Já tirei a via". */
+async function mostrarReservasVitrine(){
+  if(!currentUser || !/^(vendedora|gerente)$/.test(String(currentUser.nivel||'')) || !__gatewaySenha) return;
+  let lista = [];
+  try{
+    const res = await fetch(SUPABASE_URL + '/functions/v1/reservas-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __gatewaySenha, op:'viasParaRetirar' }) });
+    const j = await res.json(); lista = (j && Array.isArray(j.data)) ? j.data : [];
+  }catch(e){ console.error('reservas de vitrine', e); return; }
+  for(let i=0;i<lista.length;i++){
+    const r = lista[i];
+    const quando = r.venceEm ? new Date(r.venceEm).toLocaleDateString('pt-BR') : '';
+    const resp = await popAviso({ titulo:'Tire a via da reserva', contador: lista.length>1 ? (i+1)+' de '+lista.length : '',
+      html: `<p style="margin:0 0 8px;">A reserva <b>${escapeHtml(r.codigoVia||'')}</b> ${r.situacao==='cancelada' ? 'foi <b>cancelada</b>' : 'acabou em <b>'+escapeHtml(quando)+'</b>'}. A peça voltou para a venda.</p>
+        <p style="margin:0 0 8px;"><b>${escapeHtml((r.itens||[]).join(', '))}</b><br><span class="muted">Cliente: ${escapeHtml(r.cliente||'—')} · Vendedora: ${escapeHtml(r.vendedora||'—')} · ${escapeHtml(r.loja||'')}</span></p>
+        ${r.fotoVitrine ? `<img src="${escapeHtml(r.fotoVitrine)}" alt="Foto da joia reservada" style="max-width:100%;max-height:220px;border-radius:10px;border:1px solid var(--line,#ddd);display:block;margin:0 0 8px;">` : ''}
+        <p style="margin:0;">Tire a via com a tarja <b>RESERVA</b> que está junto da peça e confirme aqui. Este aviso volta até alguém confirmar.</p>`,
+      botoes: [{ id:'depois', rotulo:'Depois' }, { id:'tirei', rotulo:'Já tirei a via', primario:true }] });
+    if(resp === 'tirei'){
+      try{
+        const res = await fetch(SUPABASE_URL + '/functions/v1/reservas-api', { method:'POST', headers:{ 'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+SUPABASE_ANON_KEY }, body: JSON.stringify({ senha: __gatewaySenha, op:'confirmarViaRetirada', id: r.id }) });
+        const j = await res.json(); showToast(j && j.ok ? 'Confirmado: via da reserva retirada.' : ((j && j.error) || 'Não consegui confirmar. O aviso volta depois.'));
+      }catch(e){ showToast('Não consegui confirmar. O aviso volta depois.'); }
+    }
+  }
+}
 async function mostrarAuditoriaCredito(){
   if(!currentUser || currentUser.nivel !== 'diretoria' || !window.CreditoGuardas) return;
   if(window.__audCredFeito === currentUser.id) return;

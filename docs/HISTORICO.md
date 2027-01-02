@@ -949,3 +949,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 02/01 — R-431 (auditoria total, Lote 6, telas): vagas da agenda contam todas as lojas; código de encaixe só é consumido ao gravar a edição. Teste 348.
 - 02/01 — R-432: crédito do cliente (comum ou de ouro) quita o A receber da venda e do pedido; só o fiado fica a receber. Teste 27.
 - 02/01 — R-433: inventário ajusta pela diferença da contagem; segunda entrega pede código; venda guarda o id do cliente; nota fiscal relê a via; reabrir caixa pela gerência; mesclar duplicados leva o cashback. Teste 349.
+- 02/01 — R-434: botão Reservar no orçamento para peça da vitrine (foto e data obrigatórias), via com tarja preta RESERVA, aviso para tirar a via quando a reserva acaba. Teste 350.
