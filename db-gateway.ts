@@ -126,6 +126,7 @@ const TABELAS_DP=["dp_funcionarios","dp_registros"];
 function dpDoProprio(payload: any, user: any): boolean { const meu=user&&user.funcionarioId; return !!meu && !!payload && payload.funcionarioId===meu; }
 // R-425: travas que só existiam na tela
 const DP_CAMPOS_SO_GESTAO=["salario","cargo","status","dataAdmissao","dataDesligamento","motivoDesligamento","tipoContrato","loja","funcionarioId","id","experiencia1Data","experiencia1Dias","experiencia2Data","experiencia2Dias","criadoEm"];
+const CLIENTE_SALDOS=["credito","creditoMovimentos","fiadoDebitos","cashback"];   // R-427
 const KV_SO_SERVIDOR=["pendencias_urgencias","pendencias_correcao_r171","producao_config"];   // gravadas só pelas funções donas (pendencias-api, producao-api)
 /** Chave que só o servidor grava (R-425). Caixa já fechado também não é regravado fora da gestão (ver kvSet). */
 function kvBarrada(table: string, chave: any): boolean { return table==="painel_ordens_kv" && KV_SO_SERVIDOR.includes(String(chave)); }
@@ -1137,6 +1138,12 @@ Deno.serve(async (req: Request) => {
           if (!exDp||!exDp.payload) return json({error:"sem permissão: ficha nova só pela gerência ou diretoria"},403);
           for (const c of DP_CAMPOS_SO_GESTAO) { if (exDp.payload[c]===undefined) delete row.payload[c]; else row.payload[c]=exDp.payload[c]; }
         }
+      }
+      // R-427: edição de CADASTRO do cliente (tela aberta há tempo) não devolve crédito, fiado e cashback ao valor antigo
+      if (table==="clientes_cadastro" && params.manterSaldos===true && !Array.isArray(row) && row.id!==undefined && row.id!==null && row.payload && typeof row.payload==="object") {
+        const{data:exC,error:eC}=await admin.from(table).select("payload").eq("id",row.id).maybeSingle();
+        if (eC) throw eC;
+        if (exC&&exC.payload) for (const c of CLIENTE_SALDOS) { if (exC.payload[c]===undefined) delete row.payload[c]; else row.payload[c]=exC.payload[c]; }
       }
       // ...e, se já existir no banco, o que está lá também precisa ser
       if (!(await registroExistentePermitido(table, row.id, user))) {
