@@ -765,6 +765,8 @@ const mesmoEnd = (a: any, b: any) => !!a && !!b && so(a.cep) === so(b.cep) && St
 // O site avisa antes de reservar (pedido em aberto → continua nele; já pago → pede confirmação) e o painel marca "Possível compra repetida".
 const prodIdsRep = (itens: any[]) => [...new Set((itens || []).map((i: any) => String((i && i.produtoId) || "")).filter(Boolean))];
 const contatoRep = (a: any, b: any) => { const ea = String((a && a.email) || "").toLowerCase().trim(), eb = String((b && b.email) || "").toLowerCase().trim(); const ta = so(a && a.telefone).slice(-9), tb = so(b && b.telefone).slice(-9); return (!!ea && ea === eb) || (ta.length === 9 && ta === tb); };
+// R-430: teto de pedidos novos por aparelho (IP) em 1 hora — reserva falsa em série segurava o estoque. Se o contador falhar, nunca barra a venda.
+async function muitosDoAparelho(nome: string, max: number): Promise<boolean> { if (!ipReq) return false; try { const { data } = await admin.rpc("rl_gerencial_falha", { p_chave: nome + ":" + ipReq, p_janela_seg: 3600 }); return Number(data) > max; } catch (_e) { return false; } }
 async function comprasRepetidas(cli: any, produtos: string[], semId: any = null) {
   const out = { pagos: [] as any[], abertos: [] as any[] }; const cpf = so(cli && cli.cpf);
   if (cpf.length !== 11 || !produtos.length) return out;
@@ -773,7 +775,7 @@ async function comprasRepetidas(cli: any, produtos: string[], semId: any = null)
     if (semId && String(p.id) === String(semId)) continue;
     if (!prodIdsRep(p.itens).some((x) => produtos.includes(x))) continue;
     const pg = p.pagamento || {}; const meu = contatoRep(cli, p.cliente);   // o link do outro pedido só volta se o e-mail ou o celular também batem
-    const base = { id: p.id, numero: p.numero, origem: p.origem, token: meu ? p.token : null };
+    const base = { id: p.id, numero: p.numero, origem: p.origem, token: meu ? p.token : null, meu };
     if (PAGOS.includes(p.status)) out.pagos.push({ ...base, pagoEm: pg.pagoEm || p.created_at });
     else if (["reservado", "aguardando_pagamento"].includes(p.status)) {
       const analise = pg.metodo === "cartao" && !pg.cartaoRecusado && (pg.yapayId || pg.vindiBillId);
@@ -834,6 +836,8 @@ async function opReservar(b: any) {
   // R-379: compra repetida — pago nas últimas 24 h pede confirmação; pedido em aberto continua nele (ou é fechado antes do novo)
   let repConf: any = null;
   { const rep = await comprasRepetidas(cliente, [String(promo.produto_id)]);
+    // R-430: só o pedido de quem tem o MESMO e-mail ou celular aparece e pode ser fechado — CPF sozinho não revela nem cancela pedido de ninguém
+    rep.pagos = rep.pagos.filter((x: any) => x.meu); rep.abertos = rep.abertos.filter((x: any) => x.meu);
     if (rep.pagos.length && !b.confirmarRepeticao) return { repetida: { tipo: "pago", numero: rep.pagos[0].numero, token: rep.pagos[0].token, pagoEm: rep.pagos[0].pagoEm, origem: rep.pagos[0].origem } };
     const abertos = rep.abertos.filter((x: any) => x.origem === "promo");
     if (abertos.length && !b.novoPedido) return { repetida: { tipo: "aberto", numero: abertos[0].numero, token: abertos[0].token, expiraEm: abertos[0].expiraEm, origem: "promo" } };
@@ -865,6 +869,7 @@ async function opReservar(b: any) {
   const preco = num(promo.preco_promo);
   const subtotal = r2(preco * qtd);
   const itens = [{ promoId: promo.id, produtoId: promo.produto_id, nome: promo.titulo || (prod && prod.payload && prod.payload.nome) || "Peça", preco, precoCheio: num(promo.preco_cheio), quantidade: qtd, indicacao: indOpc.id, indicacaoNome: indOpc.nome }];
+  if (await muitosDoAparelho("reserva-promo", 20)) return { error: "Muitos pedidos deste aparelho em pouco tempo. Aguarde alguns minutos e tente de novo." };
   const { data, error } = await admin.rpc("promo_reservar", { p_promo_id: promo.id, p_loja_id: lojaId, p_cpf: cliente.cpf, p_limite_cpf: limCpf, p_minutos: num(pc.reservaMin) || 15, p_qtd: qtd,
     p_pedido: { cliente, itens, subtotal, frete, total: r2(subtotal + frete), envio } });
   if (error) throw error; if (data && data.erro) return { error: data.erro };
