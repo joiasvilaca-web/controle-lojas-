@@ -159,7 +159,9 @@
           };
         };
       }
-      desenhar();
+      /* R-433: via que já teve uma entrega gravada e vai ser entregue de novo — o código volta a ser exigido */
+      if(o.entregaAnteriorEm){ chamar(Object.assign({acao:'novaEntrega', aplicadaEm:o.entregaAnteriorEm},base)).then(function(){ desenhar(); }, function(){ desenhar(); }); }
+      else desenhar();
     });
   }
   /* Comprovante completo da via: todos os passos (criação, alterações, cientes do cliente, códigos, retirada), com impressão/PDF. */

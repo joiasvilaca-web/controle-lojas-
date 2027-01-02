@@ -471,6 +471,15 @@ Deno.serve(async (req) => {
       ev.sort((a, b2) => String(a.em || "").localeCompare(String(b2.em || "")));
       return json({ ok: true, via: resumoVia(tipo, via, await lojaNome(via.lojaId)), retirada: publico(reg), eventos: ev, geradoEm: new Date().toISOString(), por });
     }
+    // R-433: SEGUNDA ENTREGA da mesma via (pedido reaberto depois de entregue, volta de ajuste…): a retirada anterior já foi
+    // gravada no pedido (aplicadaEm = data dela), então o código volta a ser exigido. Retirada conferida e ainda não gravada no pedido não é tocada.
+    if (acao === "novaEntrega") {
+      const aplic = Date.parse(String(b.aplicadaEm || ""));
+      if (!reg || reg.status !== "usado" || !isFinite(aplic) || aplic !== new Date(reg.usado_em).getTime()) return json({ ok: true, nada: true });
+      const row = await gravar(tipo, id, { status: "sem_codigo", code_hash: null, usado_em: null, usado_por: null, recebido_por: null, metodo: null, motivo: null, tent_rot: 0, bloq_ate: null },
+        { acao: "nova entrega da mesma via: código exigido de novo (entrega anterior em " + new Date(aplic).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) + ", recebida por " + (reg.recebido_por || "—") + ")", por });
+      return json({ ok: true, retirada: publico(row) });
+    }
     if (acao === "habilitar") {
       const on = !!b.on;
       if (!on && reg?.status === "usado") return json({ error: "A retirada já foi feita." });

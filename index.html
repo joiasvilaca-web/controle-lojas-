@@ -5701,7 +5701,12 @@ function agruparDuplicadosInteligente(lista){
       if(ta && tb && ta===tb){ const xa=tokensNomeCli(a.nome), xb=tokensNomeCli(b.nome); if(nomeCabeEm(xa.length<=xb.length?xa:xb, xa.length<=xb.length?xb:xa)) { unir(a,b,'telefone'); continue; } }
       if(!nomesCompativeis(a.nome,b.nome)) continue;
       if(ta && tb && ta===tb){ unir(a,b,'telefone'); continue; }
-      if(!!ca !== !!cb && !(ta && tb && ta!==tb)){ unir(a,b,'cpf'); continue; }
+      if(!!ca !== !!cb && !(ta && tb && ta!==tb)){
+        /* R-433: um tem CPF e o outro não, sem telefone igual para confirmar — só junta sozinho se o nome completo for idêntico (3 partes ou mais); senão vai para "conferir" (homônimos) */
+        const xa=tokensNomeCli(a.nome), xb=tokensNomeCli(b.nome);
+        if(xa.length>=3 && xa.join(' ')===xb.join(' ')){ unir(a,b,'cpf'); continue; }
+        conferir.push({a,b,motivo:'um sem CPF e sem telefone igual para confirmar'}); continue;
+      }
       conferir.push({a,b,motivo: (ta&&tb&&ta!==tb)?'telefones diferentes':'sem CPF para confirmar'});
     }
   });
@@ -5743,6 +5748,12 @@ function mesclarGrupo(itens){
       base.creditoMovimentos = [...(base.creditoMovimentos||[]), ...outro.creditoMovimentos];
     if(Array.isArray(outro.fiadoDebitos) && outro.fiadoDebitos.length)
       base.fiadoDebitos = [...(base.fiadoDebitos||[]), ...outro.fiadoDebitos];
+    /* R-433: o cashback do cadastro repetido vem junto (antes era perdido quando o repetido era apagado) */
+    if(outro.cashback && Array.isArray(outro.cashback.lotes) && outro.cashback.lotes.length){
+      const meus = (base.cashback && Array.isArray(base.cashback.lotes)) ? base.cashback.lotes : [];
+      const ids = new Set(meus.map(l=>String(l && l.id)));
+      base.cashback = { ...(outro.cashback||{}), ...(base.cashback||{}), lotes: [...meus, ...outro.cashback.lotes.filter(l=> l && !ids.has(String(l.id)))] };
+    }
     if(outro.ultimoAniversarioEnviado && !base.ultimoAniversarioEnviado)
       base.ultimoAniversarioEnviado = outro.ultimoAniversarioEnviado;
     // observações: junta (sem repetir); tags: união
@@ -5849,6 +5860,8 @@ function openMesclarClientesCadastro(){
       await respirar();
     }
     // 2) só então remove os repetidos
+    /* R-433: se a gravação dos dados juntados falhou, NÃO apaga os repetidos (senão o crédito e o histórico deles se perdem) */
+    if(erros){ progresso('Não consegui gravar os cadastros juntados. Nada foi apagado: confira a internet e tente de novo.', 50); showToast('Mesclagem interrompida: nada foi apagado.'); return; }
     let removidos = 0;
     for(let i=0;i<excluir.length;i+=500){
       const lote = excluir.slice(i,i+500);
