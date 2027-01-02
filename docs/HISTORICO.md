@@ -952,3 +952,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 02/01 — R-434: botão Reservar no orçamento para peça da vitrine (foto e data obrigatórias), via com tarja preta RESERVA, aviso para tirar a via quando a reserva acaba. Teste 350.
 - 02/01 — R-435: login não é mais travado por senha errada vinda de fora no aparelho que já entrou na conta; via nova/cancelada com o caixa de hoje fechado fica no Log. Teste 351.
 - 02/01 — R-436: baixa de estoque do pedido não deixa reserva presa quando o produto não existe mais; erro passageiro é tentado de novo. Teste 352.
+- 02/01 — R-438: código de retirada com sorteio forte; Avisos confere a origem; aniversário só marca enviado se enviou; devolução de item avisa quando a peça não volta ao estoque. Teste 354.

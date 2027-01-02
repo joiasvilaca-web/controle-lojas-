@@ -668,7 +668,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
   // R-417: sinais de risco travam a etiqueta até a loja conferir
   let risco: any = null; try { const mot = await motivosRisco(admin, p); if (mot.length) risco = { em: new Date().toISOString(), motivos: mot }; } catch (e) { console.error("risco", e); }
   const hist = [...(p.historico || []), ...(risco ? [{ em: risco.em, por: "SISTEMA", acao: "PEDIDO TRAVADO para conferência antes de postar: " + risco.motivos.join("; ") }] : []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""})` + (codigoVia ? ` — venda ${codigoVia} no PDV` : "") + (fabrica.length ? " — peça(s) de produção aguardam a agenda da fábrica" : "") }];
-  const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(Math.floor(100000 + Math.random() * 900000)) } : env;
+  const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000))   /* R-438: sorteio forte */ } : env;
   await admin.from("site_pedidos").update({ historico: hist, envio, pagamento: { ...pg, pagoEm: new Date().toISOString(), vendaId: vendaId || null, codigoVia: codigoVia || null, aguardaFabrica: fabrica.length > 0, ...(risco ? { risco } : {}) }, updated_at: new Date().toISOString() }).eq("id", p.id);
   if (fabrica.length) { try { await agendarFabrica(p.id); } catch (e) { console.error("agendarFabrica", e); } }   // R-272: se falhar, fica aguardaFabrica e o status/cron tenta de novo
   return { ok: true, codigoVia };

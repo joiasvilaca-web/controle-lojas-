@@ -415,7 +415,7 @@ async function confirmarPago(pedidoId: string, origem: string) {
   await admin.rpc("registrar_movimento_estoque", { p_produto_id: it.produtoId, p_loja_id: p.loja_id, p_tipo_movimento: "venda", p_quantidade: -qtd, p_usuario: "PROMOÇÃO ONLINE", p_referencia_id: vendaId, p_observacao: "Promoção online #" + p.numero });
   await admin.from("estoque_reservas").update({ status: "baixada", updated_at: new Date().toISOString() }).eq("origem_tipo", "promo").eq("origem_id", String(p.id)).eq("status", "ativa");
   const hist = [...(p.historico || []), { em: new Date().toISOString(), acao: `Pago (${pg.metodo || ""}) — venda ${codigoVia} no PDV` }, ...(risco ? [{ em: risco.em, por: "SISTEMA", acao: "PEDIDO TRAVADO para conferência antes de postar: " + risco.motivos.join("; ") }] : [])];
-  const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(Math.floor(100000 + Math.random() * 900000)) } : env;
+  const envio = env.tipo === "retirada" ? { ...env, codigoRetirada: String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000))   /* R-438: sorteio forte */ } : env;
   await admin.from("site_pedidos").update({ historico: hist, envio, pagamento: { ...pg, pagoEm: new Date().toISOString(), vendaId, codigoVia, clienteId, ...(risco ? { risco } : {}) }, updated_at: new Date().toISOString() }).eq("id", p.id);
   try { await notificarCompra({ ...p, envio }, codigoVia, vendaId); } catch (e) { console.error("aviso compra", e); }
   return { ok: true, codigoVia };
