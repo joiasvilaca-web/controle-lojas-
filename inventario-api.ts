@@ -214,6 +214,7 @@ Deno.serve(async (req: Request) => {
     const gestao = ehGestao(user);
     const lojasUser: string[] = lojasDaSessao(user, b.senha);
     const lojaPermitida = (id: string) => gestao || lojasUser.includes(id);
+    const privilegio = gestao || user.nivel === "vendedora";   // 04/11: vendedora = gerente, só nas lojas dela
     const lojasConfig = (config.lojas || []).filter((l: any) => l && !l.interna);
     const por = user.nome || "";
 
@@ -225,7 +226,7 @@ Deno.serve(async (req: Request) => {
         itens: ((i.payload && i.payload.itens) || []).length, resumo: i.payload && i.payload.relatorio ? i.payload.relatorio.resumo : null, ajustado: !!(i.payload && i.payload.ajustes && i.payload.ajustes.length),
       }));
       return json({
-        ok: true, gestao, usuario: por,
+        ok: true, gestao: privilegio, usuario: por,
         lojas: lojasConfig.filter((l: any) => lojaPermitida(l.id)).map((l: any) => ({ id: l.id, nome: l.nome, abrev: l.abrev || l.sigla || "" })),
         categorias: ((config.produtosOtica || {}).categorias || []).map((c: any) => ({ id: c.id, nome: c.nome })),
         subcategorias: ((config.produtosOtica || {}).subcategorias || []).map((c: any) => ({ id: c.id, nome: c.nome, categoriaId: c.categoriaId || null })),
@@ -280,7 +281,7 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, sig: assinatura(await carregarLeituras(inv.id)) });
     }
     if (b.op === "cancelar") {
-      if (!gestao && inv.criado_por !== por) return json({ error: "só quem criou ou a gestão pode cancelar" }, 403);
+      if (!privilegio && inv.criado_por !== por) return json({ error: "só quem criou ou a gestão pode cancelar" }, 403);
       if (inv.status !== "em_andamento") return json({ error: "só dá para cancelar um inventário em andamento" }, 409);
       await admin.from("inventarios").update({ status: "cancelado", updated_at: new Date().toISOString() }).eq("id", inv.id);
       return json({ ok: true });
@@ -297,7 +298,7 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, relatorio });
     }
     if (b.op === "ajustar") {
-      if (!gestao) return json({ error: "só diretoria/gerente pode ajustar o estoque" }, 403);
+      if (!privilegio) return json({ error: "só diretoria/gerente pode ajustar o estoque" }, 403);
       if (inv.status !== "concluido" || !inv.payload.relatorio) return json({ error: "conclua o inventário antes de ajustar" }, 409);
       const rel = inv.payload.relatorio;
       const jaFeitos = new Set(((inv.payload.ajustes as any[]) || []).map((a) => a.produtoId));
