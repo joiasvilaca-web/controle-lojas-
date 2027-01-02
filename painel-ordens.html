@@ -1521,6 +1521,7 @@ async function loadAll(){
   produtosEstoque = aplicarPrecoPedras(produtosR || []);
   setTimeout(sincronizarAutorizacoesPendentes, 1500); setInterval(sincronizarAutorizacoesPendentes, 20000);
   ligarAtualizacaoAutomaticaOS();   // R-351
+  carregarAgendaOutrasLojas(true);   // R-431
   if(!clientes) clientes = [];
   // Clientes NÃO são mais baixados aqui, nem em segundo plano (22 mil+ linhas, ~7,5 MB
   // em 23 viagens a cada abertura). Busca e checagem de duplicidade consultam o servidor.
@@ -1740,6 +1741,7 @@ async function sincronizarOrdensRemotas(){
   __osSincOcupado = true;
   try{
     let mudou = false;
+    carregarAgendaOutrasLojas();   // R-431: vagas das outras lojas (no máximo 1 vez por minuto)
     for(let volta = 0; volta < 5; volta++){
       const r = await gatewayCallBruto({ op:'mudancas', table:'ordens_servico', params:{ desde: __osCursor } });
       if(!r || r.error || !Array.isArray(r.data)) break;
@@ -4333,6 +4335,20 @@ function planoAgendaVia(itens, cravacao, fixo){
 }
 /** Vagas que a via ocupa, por tipo de ordem (via antiga: tudo no tipo dela). */
 function vagasDaVia(o){ const v = o && o.vagasTipo; return v && Object.keys(v).length ? Object.keys(v).map(id=>[id, Number(v[id])||0]) : [[o.serviceTypeId, Number(o.vagas)||1]]; }
+/* R-431: a Fábrica é uma só. A vendedora só recebe as vias da própria loja, então contava vaga livre em dia que as outras lojas já tinham lotado.
+   O servidor devolve só o mínimo das vias das OUTRAS lojas que ocupam vaga (data, tipo e vagas — sem cliente nem valor). */
+let agendaOutrasLojas = [], __agendaOutrasEm = 0;
+async function carregarAgendaOutrasLojas(forcar){
+  if(!currentUser || currentUser.nivel==='diretoria' || currentUser.nivel==='oficina') return;   // já recebem todas as lojas
+  if(!forcar && Date.now() - __agendaOutrasEm < 60000) return;
+  __agendaOutrasEm = Date.now();
+  try{ const r = await gatewayCallBruto({ op:'agendaOcupacao' }); if(r && Array.isArray(r.data)) agendaOutrasLojas = r.data; }catch(e){ /* sem internet: fica com a última lista */ }
+}
+function viasQueOcupamVaga(){
+  if(!agendaOutrasLojas.length) return orders;
+  const meus = new Set(orders.map(o=>o.id));
+  return orders.concat(agendaOutrasLojas.filter(x=> x && !meus.has(x.id)));
+}
 function checkSlot(serviceTypeId, dateStr, excludeOrderId, qtd){
   const st = config.serviceTypes.find(s=>s.id===serviceTypeId);
   if(!st || !dateStr) return null;
@@ -4342,7 +4358,7 @@ function checkSlot(serviceTypeId, dateStr, excludeOrderId, qtd){
   qtd = Math.max(1, Number(qtd)||1);
   const prazoOk = diffDays >= st.prazoMinimoDias;
   const idsGrupo = idsDoMesmoGrupo(serviceTypeId);
-  const countDay = orders.filter(o=> o.data===dateStr && STATUS_OCUPA_VAGA.includes(o.status) && o.id!==excludeOrderId).reduce((a,o)=> a + vagasDaVia(o).reduce((x,[id,n])=> x + (idsGrupo.includes(id) ? n : 0), 0), 0);
+  const countDay = viasQueOcupamVaga().filter(o=> o.data===dateStr && STATUS_OCUPA_VAGA.includes(o.status) && o.id!==excludeOrderId).reduce((a,o)=> a + vagasDaVia(o).reduce((x,[id,n])=> x + (idsGrupo.includes(id) ? n : 0), 0), 0);
   const diaFechado = diaSemVaga(dateStr);
   const quantidadeOk = !diaFechado && countDay + qtd <= st.maxPorDia;
   return {
@@ -7351,6 +7367,7 @@ function openEditModalCompleto(order, opts){
 
     let encaixe = order.encaixe;
     let autorizadoPor = order.autorizadoPor;
+    let _codEncaixeEd = null;
 
     if(status !== 'rascunho' && (!sameAsOriginal() || qtdEdit() > (Number(order.vagas)||1))){
       const res = checkSlot(sid, dt, order.id, qtdEdit());
@@ -7371,11 +7388,10 @@ function openEditModalCompleto(order, opts){
           showToast('Este código foi liberado para outra via (' + (codeObj.viaNumero||'—') + ').');
           return;
         }
-        codeObj.usado = true;
-        codeObj.usadoEm = Date.now();
+        // R-431: o código só é consumido quando a alteração for gravada (mais abaixo) — antes, um aviso que barrava o salvamento já deixava o código perdido
+        _codEncaixeEd = codeObj;
         encaixe = true;
         autorizadoPor = codeObj.autorizadoPor;
-        await saveCodes();
       } else {
         encaixe = false;
         autorizadoPor = null;
@@ -7477,6 +7493,12 @@ function openEditModalCompleto(order, opts){
     }
     await refazerOuroDaVia(order);   // peças mudaram: tira o ouro antigo do estoque e lança o novo
     if(_fiadoEd.cli) order.fiadoDebitoId = (_fiadoEd.valor > 0.009 || _fiadoEd.pago > 0.009) ? _fiadoEd.debitoId : null;   // R-403
+    if(_codEncaixeEd){   // R-431: consome o código de encaixe só agora, relendo a lista para não apagar códigos gerados com a tela aberta
+      const atuais = await storageGet('codes', true) || codes;
+      const alvo = atuais.find(c=>c.codigo===_codEncaixeEd.codigo);
+      if(alvo){ alvo.usado = true; alvo.usadoEm = Date.now(); alvo.usadoPor = currentUser.nome; }
+      codes = atuais; await saveCodes();
+    }
     await saveOrders();
     await aplicarFiadoEdicao(order, _fiadoEd);
     await upsertClienteFromOrder({ cliente, telefone, email, cpf, dataNascimento, cep, endereco, numero, complemento, bairro, cidade, estado });

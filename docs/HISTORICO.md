@@ -946,3 +946,4 @@ Relatório longo no doc "Auditoria Técnica — Vilaça App". Resumo do que foi 
 - 02/01 — R-428 (auditoria total, Lote 5): MARKETING OFF na API oficial, trava de campanha repetida enxerga a fila oficial, cobrança de fiado não desliga por falha passageira, lembrete de presente único, duplo clique em fiado/crédito, relatório de horas completo. Teste 345.
 - 02/01 — R-429 (auditoria total, Lote 6): teto diário de senha da gerência errada, envio de arquivo sem tipos perigosos e com limite, Caixa não fecha com dados incompletos. Teste 346.
 - 02/01 — R-430 (auditoria total, Lote 6, compra pública): CPF sozinho não revela nem fecha pedido, teto de pedidos por aparelho, teto diário de códigos por e-mail. Teste 347.
+- 02/01 — R-431 (auditoria total, Lote 6, telas): vagas da agenda contam todas as lojas; código de encaixe só é consumido ao gravar a edição. Teste 348.
