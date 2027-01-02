@@ -3,6 +3,7 @@
 <head>
 <script src="supabase-config.js"></script>
 <script src="tema.js"></script>
+<script src="mesclar3.js"></script>
 <script src="maiusculas.js"></script>
 <script src="busca.js"></script>
 <script src="icones.js"></script>
@@ -1582,6 +1583,7 @@ function ajudaPonto(texto){
       const { data, error } = await supabaseClient.from("transferencias_controle").select("id,payload").order("created_at", { ascending: true });
       if(error) throw error;
       state.transferencias = (data || []).map(row => normalizeTransfer(row.payload));
+      state.transferencias.forEach(guardarBaseTransf);   // R-427
     }catch(e){ console.error("Erro ao carregar transferências:", e); state.transferencias = []; state.erroCarga = true; }
     try{
       const { data, error } = await supabaseClient.from("reposicao_controle").select("id,payload").order("created_at", { ascending: true });
@@ -1773,12 +1775,40 @@ function ajudaPonto(texto){
     Object.keys(record).forEach(k=>{ if(/^obsCiclo\d+$/.test(k) && typeof record[k] === "string") record[k] = maiusc(record[k]); });
   }
 
+  /* R-427: origem e destino abrem a mesma transferência em computadores diferentes. Antes de gravar, junta o que o outro lado
+     gravou (botões de baixa/entrada e as marcas de estoque já movido) — sem isso a tela antiga apagava a marca e a baixa repetia. */
+  const __baseTransf = new Map();
+  function guardarBaseTransf(r){ if(r && r.id) try{ __baseTransf.set(r.id, JSON.stringify(r)); }catch(e){} }
+  async function lerTransfServidor(id){
+    try{ const f = await gatewayCall({ op:'selectOne', table:'transferencias_controle', params:{ column:'id', value:id } }); return (f && !f.error && f.data && f.data.payload) ? normalizeTransfer(f.data.payload) : null; }catch(e){ return null; }
+  }
+  /** Excluir só quando o estoque está inteiro: com a baixa feita na origem e sem a entrada no destino, a peça sumiria. */
+  async function podeExcluirTransf(tab, r){
+    if(tab !== 'transferencias' || !r) return true;
+    const f = (await lerTransfServidor(r.id)) || r;
+    if(f.tipoTransf === 'SAÍDA' && f.estoqueBaixaMovida && !f.estoqueEntradaMovida){
+      alert('Esta transferência já deu BAIXA no estoque da origem e ainda não ENTROU no destino.\n\nSe for excluída agora, a peça some do estoque. Antes de excluir, desfaça a baixa (desmarque o botão da baixa e salve) ou conclua a entrada no destino.');
+      return false;
+    }
+    return true;
+  }
+  /** Depois da baixa, as peças e quantidades não mudam (o estoque já saiu com a quantidade antiga). */
+  function itensMudaramDepoisDaBaixa(r, antes){
+    if(!r || !antes || r.tipoTransf !== 'SAÍDA' || !antes.estoqueBaixaMovida) return false;
+    const chave = x=> (x.transferItens||[]).filter(it=> it && it.produtoEstoqueId).map(it=> it.produtoEstoqueId + '|' + (it.variacao||'') + '|' + (Number(it.quantidade)||0)).sort().join(';');
+    return chave(r) !== chave(antes);
+  }
   async function saveRecord(tab, record){
     maiusculasTextoLivre(record);
     const table = tableName(tab);
     try{
+      if(tab === 'transferencias' && window.Mesclar3 && __baseTransf.has(record.id)){
+        const f = await lerTransfServidor(record.id);
+        if(f){ try{ Mesclar3.objeto(record, JSON.parse(__baseTransf.get(record.id)), f, {}); }catch(e){ console.error('conferência antes de gravar a transferência', e); } }
+      }
       const { error } = await supabaseClient.from(table).upsert({ id: record.id, payload: record, updated_at: new Date().toISOString() });
       if(error) throw error;
+      if(tab === 'transferencias') guardarBaseTransf(record);
       return true;
     }catch(e){ console.error("Erro ao salvar registro:", e); return false; }
   }
@@ -2456,6 +2486,7 @@ function ajudaPonto(texto){
         const tab = btn.dataset.tab, id = btn.dataset.id;
         requestPassword("Excluir este registro não tem volta. Digite a senha da gerência para confirmar.").then(async ok=>{
           if(!ok) return;
+          if(!(await podeExcluirTransf(tab, state[tab].find(x=>x.id===id)))) return;   // R-427
           const sucesso = await deleteRecord(tab, id);
           if(!sucesso){
             showToast("Não foi possível excluir. Confira a internet; o registro continua na lista.");
@@ -3816,6 +3847,10 @@ function ajudaPonto(texto){
         const estavaEditando = state.editIds.has(r.id);
         if(estavaEditando){
           const antes = state.editSnapshots.get(r.id);
+          if(state.tab === "transferencias" && itensMudaramDepoisDaBaixa(r, antes)){   // R-427
+            alert("Esta transferência já deu BAIXA no estoque.\n\nPara mudar as peças ou as quantidades, primeiro desfaça a baixa (desmarque o botão da baixa e conclua a edição); depois edite e dê a baixa de novo. Assim o estoque não fica errado.");
+            return;
+          }
           if(state.tab === "transferencias"){
             // Catálogo obrigatório para gravar a transferência final (rascunho pode
             // ficar incompleto). Itens antigos inalterados não travam vistos.
@@ -3890,10 +3925,11 @@ function ajudaPonto(texto){
     const delBtn = body.querySelector('[data-action="delete"]');
     if(delBtn){
       delBtn.addEventListener("click", ()=>{
-        requestPassword("Excluir este registro não tem volta. Digite a senha da gerência para confirmar.").then(ok=>{
+        requestPassword("Excluir este registro não tem volta. Digite a senha da gerência para confirmar.").then(async ok=>{
           if(!ok) return;
           const key = state.tab;
           const wasUnsavedNew = state.unsavedNew.has(r.id);
+          if(!wasUnsavedNew && !(await podeExcluirTransf(key, r))) return;   // R-427
           state[key] = state[key].filter(x=>x.id !== r.id);
           state.openIds.delete(r.id);
           state.editIds.delete(r.id);

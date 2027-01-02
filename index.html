@@ -28,6 +28,7 @@
 })();
 </script>
 <script src="tema.js"></script>
+<script src="mesclar3.js"></script>
 <script src="leitor-codigo.js"></script>
 <script src="maiusculas.js"></script>
 <script src="icones.js"></script>
@@ -1345,19 +1346,26 @@ document.addEventListener('keydown', (e)=>{
 });
 
 let __configCarregadaOk = false; // patch de segurança: só salva se a config real carregou
+let __configBase = null;   // R-427: a configuração como esta tela a leu (para juntar o que mudou no servidor antes de gravar)
 async function configGet(){
   try{
     const r = await gatewayCall({ op:'getConfig' });
     if(r && r.error) throw new Error(r.error);
     __configCarregadaOk = true;
+    try{ __configBase = (r && r.data) ? JSON.parse(JSON.stringify(r.data)) : null; }catch(e){ __configBase = null; }
     return (r && r.data) ? r.data : null;
   }catch(e){ console.error('erro ao carregar config', e); __configCarregadaOk = false; return null; }
 }
 async function configSave(){
   if(!__configCarregadaOk){ showToast('Configuração não carregada — recarregue a página antes de salvar.'); return false; }
   try{
+    /* R-427: a configuração é gravada inteira — antes, junta o que outra pessoa mudou desde que esta tela carregou (meta, permissão, usuário novo) */
+    if(window.Mesclar3 && __configBase){
+      try{ const f = await gatewayCall({ op:'getConfig' }); if(f && !f.error && f.data) Mesclar3.objeto(config, __configBase, f.data, {}); }catch(e){ console.error('conferência da configuração antes de salvar', e); }
+    }
     const r = await gatewayCall({ op:'saveConfig', params:{ payload: config } });
     if(!r || r.error) throw new Error((r && r.error) || 'falha ao salvar');
+    try{ __configBase = JSON.parse(JSON.stringify(config)); }catch(e){}
     return true;
   }catch(e){ console.error('erro ao salvar config', e); showToast('Erro ao salvar. Tente novamente.'); return false; }
 }
@@ -4736,7 +4744,7 @@ function montarTagsEditor(box, sel, opcoes){
       if(sel) sel.delete(id);
       // tira a tag dos clientes que a tinham (só os que já estão carregados; o resto some da tela por não achar a tag)
       const afetados = (clientesCacheIdx||[]).filter(c=>(c.tags||[]).includes(id));
-      for(const c of afetados){ c.tags = c.tags.filter(x=>x!==id); await gatewayCall({ op:'upsert', table:'clientes_cadastro', params:{ row:{ id:c.id, payload:c } } }); }
+      for(const c of afetados){ c.tags = c.tags.filter(x=>x!==id); await gatewayCall({ op:'upsert', table:'clientes_cadastro', params:{ row:{ id:c.id, payload:c }, manterSaldos:true } }); }
       editando = null; desenhar(); if(opcoes.aoMudar) opcoes.aoMudar(); if(afetados.length) avisarClientesAtualizados();
     });
   }
@@ -5600,7 +5608,7 @@ function openClienteModalCadastro(cli, somenteVer){
         if(!dono){ try{ const rs = await gatewayCall({ op:'searchClients', params:{ termo:_cpfD } }); dono = ((rs&&rs.data)||[]).find(x=> x.id!==novo.id && onlyDigitsCli(x.cpf)===_cpfD); }catch(e){} }
         if(dono){ showToast('Este CPF já está cadastrado para '+(dono.nome||'outro cliente')+'. Não é permitido o mesmo CPF em dois cadastros.'); return; }
       } }
-    const r = await gatewayCall({ op:'upsert', table:'clientes_cadastro', params:{ row:{ id:novo.id, payload:novo } } });
+    const r = await gatewayCall({ op:'upsert', table:'clientes_cadastro', params:{ row:{ id:novo.id, payload:novo }, manterSaldos:true } });   // R-427: crédito, fiado e cashback ficam como estão no servidor
     if(r.error){ showToast(String(r.error).includes('cpf') || String(r.error).includes('duplicate') ? 'Este CPF já está cadastrado em outro cliente.' : 'Não foi possível salvar o cliente. Confira a internet e tente de novo.'); return; }
     if(clientesCacheIdx){
       const idx = clientesCacheIdx.findIndex(x=>x.id===novo.id);

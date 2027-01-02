@@ -381,6 +381,22 @@ function fraseCreditoAbandono(pago: number, credito: number) {
 }
 type Item = { etapa?: string; tipo: "orcamento" | "posvenda" | "os_pronto" | "os_posvenda" | "os_abandono"; tabela: string; id: string; reg: any; passo: number; tel: string | null; texto: string; statusDestino: string; nomeAcao: string; pulados: number; agenda: any };
 
+/* R-427: o envio leva segundos. Em vez de regravar o registro inteiro lido ANTES do envio (apagava pagamento ou status lançado nesse meio-tempo),
+   relê e aplica só os campos que o robô mudou; em acoesLog entram só as linhas novas. */
+async function gravarSoMudancas(tabela: string, id: string, lidoJson: string, reg: any, quando: string) {
+  let antes: any = {}; try { antes = JSON.parse(lidoJson) || {}; } catch (_) {}
+  const { data: row } = await admin.from(tabela).select("payload").eq("id", id).maybeSingle();
+  const atual: any = row && row.payload;
+  if (!atual) return;   // excluído durante o envio: não recria
+  for (const k of new Set([...Object.keys(antes), ...Object.keys(reg)])) {
+    if (JSON.stringify(antes[k]) === JSON.stringify(reg[k])) continue;
+    if (k === "acoesLog" && Array.isArray(reg[k])) { const n = Array.isArray(antes[k]) ? antes[k].length : 0; atual[k] = [...(Array.isArray(atual[k]) ? atual[k] : []), ...reg[k].slice(n)]; }
+    else if (reg[k] === undefined) delete atual[k];
+    else atual[k] = reg[k];
+  }
+  await admin.from(tabela).update({ payload: atual, updated_at: quando }).eq("id", id);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   const inicio = Date.now();
@@ -639,6 +655,7 @@ Deno.serve(async (req: Request) => {
       const viaNuvem = nuvem(f);
       const { data: row } = await admin.from(f.tabela).select("payload").eq("id", f.id).maybeSingle();
       const reg = row && row.payload; if (!reg) continue;
+      const regLido = JSON.stringify(reg);   // R-427: para gravar só o que o robô mudou
       if (f.tipo === "orcamento" && (Number(reg.autoMensagensEnviadas || 0) > f.passo || reg.convertidoEm || reg.rascunho)) continue;
       if (f.tipo === "posvenda" && reg.posVendaEnviadoEm) continue;
       if (f.tipo === "os_pronto" && (reg.status !== "pronto" || (reg.msgEnviadas && reg.msgEnviadas.pronto))) continue;
@@ -676,7 +693,7 @@ Deno.serve(async (req: Request) => {
         if (!ok) {
           const tent = Number((reg.autoAgenda && reg.autoAgenda.tent) || 0) + 1;
           reg.autoAgenda = tent >= 3 ? { dia: agora.dia, em: 9e15, passo: f.passo, tent } : { dia: agora.dia, em: Date.now() + 5 * 60000, passo: f.passo, tent };
-          await admin.from(f.tabela).update({ payload: reg, updated_at: new Date().toISOString() }).eq("id", f.id);
+          await gravarSoMudancas(f.tabela, f.id, regLido, reg, new Date().toISOString());
           falhasSeguidas++;
           if (status === 401 || status === 403 || falhasSeguidas >= FALHAS_PARA_PAUSAR) { pausar = status === 401 || status === 403 ? `O WhatsApp negou o acesso (${status}) — número possivelmente restrito` : `${falhasSeguidas} falhas seguidas no envio automático de orçamentos/pós-venda`; break; }
           const idx = cand.findIndex((x) => x.id === f.id); if (idx >= 0) { cand[idx].agenda = reg.autoAgenda; feitos.delete(f.id); }
@@ -708,7 +725,7 @@ Deno.serve(async (req: Request) => {
         if (!motivoSem) { reg.msgEnviadas = reg.msgEnviadas || {}; reg.msgEnviadas.posvenda = agoraIso; }
         (reg.acoesLog = reg.acoesLog || []).push({ em: agoraIso, passo: "os_posvenda", nome: "Pós-venda", por: "sistema", via: motivoSem ? "sem mensagem (" + motivoSem + ")" : "whatsapp", auto: true });
       } else { reg.posVendaEnviadoEm = agoraIso; reg.posVendaPor = motivoSem ? "sistema (sem mensagem: " + motivoSem + ")" : "sistema"; }
-      await admin.from(f.tabela).update({ payload: reg, updated_at: agoraIso }).eq("id", f.id);
+      await gravarSoMudancas(f.tabela, f.id, regLido, reg, agoraIso);
       if (!motivoSem) enviados++;
     }
     if (pausar) {

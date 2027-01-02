@@ -22,6 +22,7 @@
 <script src="cadastro-incompleto.js"></script>
 <script src="crm-cliente.js"></script>
 <script src="salvar-seguro.js"></script>
+<script src="mesclar3.js"></script>
 <script src="cupom.js"></script>
 <script src="vias-impressao.js"></script>
 <script src="condicoes-pagamento.js"></script>
@@ -1833,12 +1834,33 @@ async function saveOrders(){
      ENTREGUE marcada "na loja" (a tela da Fábrica lê esse campo). Agora toda via que vai ser
      gravada tem o local conferido aqui, num lugar só. Só toca nas vias que já iam ser salvas. */
   mudadas.forEach(o=>{ try{ if(o.status && LOCAL_POR_STATUS[o.status]) sincronizarLocalPorStatus(o); }catch(e){} });
-  const comPeso = [];
+  const comPeso = [], __sumidas = [];
   for(let i=0; i<mudadas.length; i+=6){
     await Promise.all(mudadas.slice(i, i+6).map(async order=>{
+      /* R-427: a via é gravada inteira — antes, junta o que mudou no servidor desde a última leitura (pagamento lançado em outro
+         computador, status da Fábrica, aviso do robô). Via que já existia e foi EXCLUÍDA não é recriada. */
+      const __base = __ordemSnap.get(order.id);
+      if(__base && window.Mesclar3){
+        try{
+          const f = await gatewayCallBruto({ op:'selectOne', table:'ordens_servico', params:{ column:'id', value: order.id } });
+          if(f && !f.error){
+            if(f.data && f.data.payload){
+              const m = Mesclar3.objeto(order, JSON.parse(__base), f.data.payload, { uniao:['historico','acoesLog'] });
+              const graves = m.conflitos.filter(k=> k==='pagamentos' || k==='status');
+              if(graves.length){ addHistorico(order, 'Gravado por cima de alteração feita em outro computador: ' + graves.join(', ')); showToast('Atenção: a via ' + (viaTxt(order)||'') + ' também foi alterada em outro computador (' + graves.map(k=> k==='pagamentos' ? 'pagamento' : 'status').join(' e ') + '). Valeu o que você salvou agora — confira a via.', 9000); }
+            } else if(await storageGet('os_excluida_'+order.id, true)){ __sumidas.push(order); return; }
+          }
+        }catch(e){ console.error('conferência antes de gravar a via', order.id, e); }
+      }
       const r = await gatewayCall({ op:'upsert', table:'ordens_servico', params:{ row:{ id: order.id, payload: order, updated_at: new Date().toISOString() } } });
       if(r && r.error) console.error('erro ao salvar O.S.', order.id, r.error); else { snapOrdem(order); if(order.pesoSinc) comPeso.push(order.id); await enviarEntradasFabricadas([order.id]); }
     }));
+  }
+  if(__sumidas.length){   // R-427: pedido excluído em outro computador não volta
+    __sumidas.forEach(o=>{ const ix = orders.indexOf(o); if(ix >= 0) orders.splice(ix, 1); __ordemSnap.delete(o.id); });
+    mudadas = mudadas.filter(o=> !__sumidas.includes(o));
+    showToast('O pedido ' + __sumidas.map(o=> viaTxt(o)||'').filter(Boolean).join(', ') + ' foi EXCLUÍDO em outro computador e saiu da sua tela (a alteração que você fez nele não foi gravada).', 9000);
+    try{ osRedesenhar(); }catch(e){}
   }
   for(const id of comPeso) await sincronizarPesoOficina(id);   // peso de entrada/saída → saldo de metal da Fábrica
   /* 07/12 (R-186): via que veio do Serviço On Line mudou de status → completa a linha do tempo do on line (produção/pronto/entregue) */
