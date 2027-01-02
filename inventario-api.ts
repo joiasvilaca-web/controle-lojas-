@@ -302,9 +302,11 @@ Deno.serve(async (req: Request) => {
       const rel = inv.payload.relatorio;
       const jaFeitos = new Set(((inv.payload.ajustes as any[]) || []).map((a) => a.produtoId));
       const pedidos = new Set<string>((Array.isArray(b.produtoIds) ? b.produtoIds : []).map(String));
-      const alvos: { produtoId: string; contado: number }[] = [];
-      for (const l of rel.linhas) if (pedidos.has(l.produtoId) && l.status !== "ok") alvos.push({ produtoId: l.produtoId, contado: l.contado });
-      for (const e of rel.extras) if (e.produtoId && pedidos.has(e.produtoId) && (e.status === "vendido" || e.status === "outra_loja")) alvos.push({ produtoId: e.produtoId, contado: e.contado });
+      // R-433: o ajuste é a DIFERENÇA apurada na contagem (contado − sistema do relatório), aplicada sobre o saldo de agora.
+      // Antes era (contado − saldo de agora): venda ou entrada feita depois da contagem era desfeita ou escondia a falta.
+      const alvos: { produtoId: string; contado: number; sistema: number }[] = [];
+      for (const l of rel.linhas) if (pedidos.has(l.produtoId) && l.status !== "ok") alvos.push({ produtoId: l.produtoId, contado: l.contado, sistema: num(l.esperado) });
+      for (const e of rel.extras) if (e.produtoId && pedidos.has(e.produtoId) && (e.status === "vendido" || e.status === "outra_loja")) alvos.push({ produtoId: e.produtoId, contado: e.contado, sistema: num(e.esperado) });
       if (!alvos.length) return json({ error: "nenhum item elegível para ajuste" }, 400);
       const catalogo = await carregarProdutos(); const ix = indices(catalogo);
       const feitos: any[] = [], pulados: any[] = [];
@@ -312,11 +314,12 @@ Deno.serve(async (req: Request) => {
         if (jaFeitos.has(a.produtoId)) { pulados.push({ produtoId: a.produtoId, motivo: "já ajustado" }); continue; }
         const p = ix.porId.get(a.produtoId); if (!p) continue;
         const atual = num(p.estoque[inv.loja_id]);
-        const delta = r2(a.contado - atual);
-        if (delta === 0) { pulados.push({ produtoId: a.produtoId, motivo: "saldo já igual" }); continue; }
+        let delta = r2(a.contado - a.sistema);
+        if (delta < 0 && atual + delta < 0) delta = r2(-atual);   // nunca deixa o saldo negativo
+        if (delta === 0) { pulados.push({ produtoId: a.produtoId, motivo: "sem diferença na contagem" }); continue; }
         const { data, error } = await admin.rpc("registrar_movimento_estoque", {
           p_produto_id: a.produtoId, p_loja_id: inv.loja_id, p_tipo_movimento: "AJUSTE_INVENTARIO", p_quantidade: delta, p_usuario: por,
-          p_referencia_id: inv.id, p_observacao: `Inventário "${inv.nome}": contado ${a.contado}, sistema ${atual}`,
+          p_referencia_id: inv.id, p_observacao: `Inventário "${inv.nome}": contado ${a.contado}, sistema na contagem ${a.sistema}` + (atual !== a.sistema ? ` (saldo agora ${atual}: houve movimento depois da contagem)` : ""),
         });
         if (error) throw error;
         feitos.push({ produtoId: a.produtoId, codigo: p.codigo, nome: p.nome, de: atual, para: data, delta, em: new Date().toISOString(), por });

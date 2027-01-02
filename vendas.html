@@ -4325,6 +4325,7 @@ function renderNovaVenda(main){
       id: uid('venda'),
       loja: loja ? loja.nome : '',
       lojaId, vendedora, vendedoraId: vendedoraIdPorNome(vendedora), data, cliente, telefone,
+      clienteId: (window.__cliSelReserva && window.__cliSelReserva.id && String(window.__cliSelReserva.nome||'').trim().toUpperCase()===String(cliente||'').trim().toUpperCase()) ? window.__cliSelReserva.id : '',   // R-433: a venda guarda o cadastro escolhido
       itens: itensValidos,
       valorTotal: tempPagHolder.valorTotal,
       subtotalItens: itensValidos.reduce((a,it)=>a+(Number(it.quantidade)||1)*(Number(it.valorUnitario)||0),0),
@@ -4804,19 +4805,31 @@ function lojaEstoqueDaVenda(lojaIdVenda, dadosNota){
    ============================================================ */
 /* Os clientes não ficam todos em memória: se não achar no cache, procura no servidor (telefone e depois nome exato). */
 async function acharClienteDaVenda(venda){
+  const cid = idClienteDaVenda(venda);
+  if(cid && !clientes.some(x=>x.id===cid)){   // R-433: cadastro da venda fora da memória — busca pelo id
+    try{ const g = await gatewayCall({ op:'selectOne', table:'clientes_cadastro', params:{ column:'id', value: cid } }); const c = g && !g.error && g.data && g.data.payload; if(c && c.id===cid){ clientes.push(c); return c; } }catch(e){ console.error('acharClienteDaVenda id', e); }
+  }
   const local = encontrarClienteDaVenda(venda);
   if(local) return window.CreditoGuardas ? await CreditoGuardas.atualizarCliente(gatewayCall, local) : local;   // 02/12 (R-156): saldo sempre o do servidor, nunca o da tela aberta há horas
   try{
     if((venda.telefone||'').replace(/\D/g,'')){ const c = await buscarClientePorTelefoneOuCpf(venda.telefone, ''); if(c) return c; }
     const termo = (venda.cliente||'').trim();
-    if(termo){ const r = await gatewayCall({ op:'searchClients', params:{ termo } }); const nomeL = termo.toLowerCase(); const ach = ((r&&r.data)||[]).find(c=>(c.nome||'').trim().toLowerCase()===nomeL); if(ach){ if(!clientes.some(x=>x.id===ach.id)) clientes.push(ach); return ach; } }
+    if(termo){ const r = await gatewayCall({ op:'searchClients', params:{ termo } }); const nomeL = termo.toLowerCase(); const iguais = ((r&&r.data)||[]).filter(c=>(c.nome||'').trim().toLowerCase()===nomeL); const ach = iguais.length===1 ? iguais[0] : null; if(ach){ if(!clientes.some(x=>x.id===ach.id)) clientes.push(ach); return ach; } }
   }catch(e){ console.error('acharClienteDaVenda', e); }
   return null;
 }
+function idClienteDaVenda(venda){ return (venda && (venda.clienteId || (venda.cashback && venda.cashback.clienteId))) || ''; }
+/* R-433: primeiro pelo id gravado na venda; depois telefone + nome; telefone ou nome sozinho só vale quando aponta para UM cadastro (homônimo / telefone repetido não recebe crédito de outro). */
 function encontrarClienteDaVenda(venda){
+  const cid = idClienteDaVenda(venda);
+  if(cid){ const c = clientes.find(x=>x.id===cid); if(c) return c; }
   const telD = (venda.telefone||'').replace(/\D/g,'');
   const nomeL = (venda.cliente||'').trim().toLowerCase();
-  return clientes.find(c=> (telD && (c.telefone||'').replace(/\D/g,'')===telD) || (nomeL && (c.nome||'').trim().toLowerCase()===nomeL)) || null;
+  const tel = c=> (c.telefone||'').replace(/\D/g,''), nom = c=> (c.nome||'').trim().toLowerCase();
+  if(telD && nomeL){ const a = clientes.find(c=> tel(c)===telD && nom(c)===nomeL); if(a) return a; }
+  if(telD){ const l = clientes.filter(c=> tel(c)===telD); if(l.length===1) return l[0]; if(l.length>1) return null; }
+  if(nomeL){ const l = clientes.filter(c=> nom(c)===nomeL); if(l.length===1 && (!telD || !tel(l[0]))) return l[0]; }
+  return null;
 }
 /* ============================================================
    DEVOLVER / TROCAR ITEM — porta de entrada e camada fiscal
