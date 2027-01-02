@@ -14,12 +14,14 @@ module.exports = { casos: [
       const ouro = { valorTotal: 16510, pagamentos: [{ formaId: '__credito', valor: 16510, creditoOuro: 16510 }] };
       t.ok(c.valorRecebidoExibir(ouro) === 16510, arq + ' recebido (ouro)'); t.ok(c.valorAReceberDe(ouro) === 0, arq + ' a receber (ouro)');
       const comum = { valorTotal: 1000, pagamentos: [{ formaId: '__credito', valor: 1000 }] };
-      t.ok(c.valorRecebidoExibir(comum) === 0, arq + ' crédito comum não é recebido'); t.ok(c.valorAReceberDe(comum) === 1000, arq + ' crédito comum segue a receber');
+      t.ok(c.valorRecebidoExibir(comum) === 0, arq + ' crédito comum não é recebido'); t.ok(c.valorAReceberDe(comum) === 0, arq + ' crédito comum quita: a receber = 0 (R-432, 02/01/2027 — Felipe mudou a regra)');
       t.ok(c.valorRecebidoDe(ouro) === 0, arq + ' cancelar/devolver segue sem contar o crédito');
       const cb = { valorTotal: 568.59, pagamentos: [{ formaId: '__cashback', valor: 6.99 }, { formaId: 'pt_cartao', valor: 561.6, noTotal: true }] };
       t.ok(Math.abs(c.valorAReceberDe(cb)) < 0.005, arq + ' cashback usado quita: a receber = 0 (16/12)'); t.ok(c.valorRecebidoExibir(cb) === 561.6, arq + ' cashback não vira recebido/comissão');
       const misto = { valorTotal: 1000, pagamentos: [{ formaId: '__credito', valor: 1000, creditoOuro: 400 }] };
-      t.ok(c.valorRecebidoExibir(misto) === 400, arq + ' misto'); t.ok(c.valorAReceberDe(misto) === 600, arq + ' misto a receber');
+      t.ok(c.valorRecebidoExibir(misto) === 400, arq + ' misto'); t.ok(c.valorAReceberDe(misto) === 0, arq + ' misto: crédito quita tudo (R-432)');
+      const parte = { valorTotal: 1000, pagamentos: [{ formaId: '__credito', valor: 300 }, { formaId: '__fiado', valor: 700 }] };
+      t.ok(c.valorAReceberDe(parte) === 700, arq + ' o fiado continua a receber');
     }
   } },
 ] };

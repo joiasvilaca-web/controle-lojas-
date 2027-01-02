@@ -110,7 +110,7 @@ function saldoDe(tipo: string, v: any) {
   if (!v || tipo === "orc") return 0;
   const total = Number(v.valorTotal) || 0;
   const pago = (Array.isArray(v.pagamentos) ? v.pagamentos : [])
-    .filter((p: any) => p && p.formaId !== "__fiado" && p.formaId !== "__credito")
+    .filter((p: any) => p && p.formaId !== "__fiado")   // R-432: crédito do cliente quita
     .reduce((a: number, p: any) => a + (Number(p.valor) || 0), 0);
   return Math.max(0, Math.round((total - pago) * 100) / 100);
 }
