@@ -164,6 +164,7 @@ Deno.serve(async (req: Request) => {
   if (!(horaBR >= 9 && horaBR < 20)) qPend = qPend.not("tipo", "in", "(campanha,aniversario)");
   const { data: pend } = await qPend.order("id", { ascending: true }).limit(80);
   const ini = Date.now();
+  const idTagOff = (() => { const n = (x: any) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase(); const t = ((CFG && CFG.tagsClientes) || []).find((x: any) => x && n(x.nome) === "marketing off"); return t ? String(t.id) : ""; })();   // R-428
   let enviados = 0, falhas = 0, parou = "";
   for (const alvo of pend || []) {
     if (Date.now() - ini > 42000) break;
@@ -173,6 +174,12 @@ Deno.serve(async (req: Request) => {
     if (!item) continue;
     const numero = normalizaTelefone(item.telefone);
     if (!numero) { await admin.from("marketing_fila").update({ status: "cancelado", erro: "Telefone fora do padrão", atualizado_em: agoraIso() }).eq("id", item.id); continue; }
+    // R-428: campanha, pós-venda e aniversário pela API oficial também respeitam a tag MARKETING OFF (antes só o número antigo conferia)
+    if (item.tipo !== "via" && idTagOff) {
+      let off: any = null;
+      try { const q = await admin.rpc("cliente_marketing_off", { p_id: String(item.cliente_id || ""), p_fone8: fone8(numero), p_tag: idTagOff }); off = q.data; } catch (_) {}
+      if (off === true) { await admin.from("marketing_fila").update({ status: "cancelado", erro: "Cliente com a tag MARKETING OFF", atualizado_em: agoraIso() }).eq("id", item.id); continue; }
+    }
     const r: any = await enviaCloud(item, numero, orcOn);
     const tent = Number(item.tentativas || 0) + 1;
     if (r.ok) {

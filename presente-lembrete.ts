@@ -109,7 +109,9 @@ async function enviar() {
     if (Date.now() - ini > 45000) { parou = "tempo"; break; }
     if (Array.isArray(f.p.tags) && f.p.tags.some((x: string) => off.includes(x))) continue;
     const reg = `${f.cid}:${f.pr.id}:${f.oc}:${f.data}`;
+    // R-428: a mensagem é a mesma para qualquer presenteado; o mesmo cliente não recebe duas pela mesma data (nem pelo mesmo lembrete de novo)
     const { data: jaEnv } = await admin.from("disparo_envios").select("id").eq("tipo", TIPO).eq("registro_id", reg).limit(1); if (jaEnv && jaEnv.length) { ja++; continue; }
+    { const { data: jaCli } = await admin.from("disparo_envios").select("id").eq("tipo", TIPO).like("registro_id", `${f.cid}:%:${f.data}`).limit(1); if (jaCli && jaCli.length) { ja++; continue; } }
     const numero = normalizaTelefone(f.p.telefone); if (!numero) { semFone++; continue; }
     const r: any = await envia(numero, valores(f));
     if (r.ok) { enviados++; try { await admin.from("disparo_envios").insert({ fone8: fone8(numero), telefone: numero, loja_id: null, vendedora: null, tipo: TIPO, registro_id: reg, origem: "cloud_api", modelo: NOME_MODELO, categoria: categoriaReal }); } catch (_) {} }

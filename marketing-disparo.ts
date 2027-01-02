@@ -146,13 +146,14 @@ async function montarLinhas(itens: any[], user: any) {
     let recentes = new Set<string>();
     if (camp.length) {
       const desde = new Date(Date.now() - DIAS_ENTRE_CAMPANHAS * 86400000).toISOString();
-      const { data: rec } = await admin.from("marketing_fila").select("telefone").in("tipo", ["campanha", "posVenda"]).in("status", ["enviado", "pendente"]).gte("criado_em", desde).limit(20000);
+      const { data: rec } = await admin.from("marketing_fila").select("telefone").in("tipo", ["campanha", "posVenda"]).in("status", ["enviado", "pendente", "enviando", "cloud_fila", "cloud_envio"]).gte("criado_em", desde).limit(20000);
       recentes = new Set((rec || []).map((r: any) => normalizaTelefone(r.telefone) || ""));
     }
+    // R-428: a trava de "já recebeu" enxerga também o que está na fila da API oficial (cloud_fila/cloud_envio) e o que está saindo agora
     // aniversário: o mesmo telefone não recebe duas vezes no dia (automático + botão)
     let anivHoje = new Set<string>();
     if (validos.some((l: any) => l.tipo === "aniversario")) {
-      const { data: ah } = await admin.from("marketing_fila").select("telefone").eq("tipo", "aniversario").eq("dia_criacao", hoje).in("status", ["enviado", "pendente"]).limit(5000);
+      const { data: ah } = await admin.from("marketing_fila").select("telefone").eq("tipo", "aniversario").eq("dia_criacao", hoje).in("status", ["enviado", "pendente", "enviando", "cloud_fila", "cloud_envio"]).limit(5000);
       anivHoje = new Set((ah || []).map((r: any) => normalizaTelefone(r.telefone) || ""));
     }
     for (const l of validos) {

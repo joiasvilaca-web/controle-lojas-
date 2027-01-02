@@ -5135,6 +5135,16 @@ function fmtMoedaCli(v){ return 'R$ '+Number(v||0).toLocaleString('pt-BR',{minim
 function saldoDevedorCliente(c){
   return (c.fiadoDebitos||[]).reduce((a,d)=>a+Math.max(0,(Number(d.valor)||0)-(Number(d.valorPago)||0)),0);
 }
+/** R-428: o botão fica travado enquanto a gravação não termina (duplo clique não repete o lançamento). */
+function travarCliqueDuplo(fn){
+  return async function(ev){
+    const btn = ev && ev.currentTarget;
+    if(btn && btn.dataset.salvando) return;
+    if(btn){ btn.dataset.salvando = '1'; btn.disabled = true; }
+    try{ return await fn.apply(this, arguments); }
+    finally{ if(btn){ delete btn.dataset.salvando; btn.disabled = false; } }
+  };
+}
 async function salvarClienteCadastro(c){
   const r = await gatewayCall({ op:'upsert', table:'clientes_cadastro', params:{ row:{ id:c.id, payload:c } } });
   if(clientesCacheIdx){
@@ -5218,7 +5228,7 @@ function abrirCreditoModal(cli){
     closeModal(); openClienteModalCadastro(cli);
   });
   { const _an=document.getElementById('crAnterior'), _fb=document.getElementById('crFormaBox'); if(_an&&_fb) _an.addEventListener('change', ()=>{ _fb.style.display=_an.checked?'none':''; }); }
-  document.getElementById('crAdicionar').addEventListener('click', async ()=>{
+  document.getElementById('crAdicionar').addEventListener('click', travarCliqueDuplo(async ()=>{   // R-428: dois cliques não lançam o crédito duas vezes
     const anterior=!!(document.getElementById('crAnterior')&&document.getElementById('crAnterior').checked);
     const valor=parseFloat(document.getElementById('crValor').value);
     const senha=document.getElementById('crSenha').value;
@@ -5241,7 +5251,7 @@ function abrirCreditoModal(cli){
     await gatewayCall({ op:'upsert', table:'vendas_pdv', params:{ row:{ id:reg.id, payload:reg, updated_at:new Date().toISOString() } } });
     showToast('Crédito adicionado e lançado no caixa!');
     closeModal(); openClienteModalCadastro(cli);
-  });
+  }));
 }
 function abrirDebitosModal(cli){
   const debitos=(cli.fiadoDebitos||[]);
@@ -5298,7 +5308,7 @@ function abrirReceberFiado(cli, idx){
     </div>
   `);
   document.getElementById('rfCancelar').addEventListener('click', ()=>{ closeModal(); abrirDebitosModal(cli); });
-  document.getElementById('rfConfirmar').addEventListener('click', async ()=>{
+  document.getElementById('rfConfirmar').addEventListener('click', travarCliqueDuplo(async ()=>{   // R-428: dois cliques não recebem o fiado duas vezes
     const valor=parseFloat(document.getElementById('rfValor').value);
     if(isNaN(valor)||valor<=0||valor>resta+0.001){ showToast('Informe um valor entre R$ 0,01 e '+cadBrl(resta)+'.'); return; }
     const formaId=document.getElementById('rfForma').value;
@@ -5315,7 +5325,7 @@ function abrirReceberFiado(cli, idx){
     await gatewayCall({ op:'upsert', table:'vendas_pdv', params:{ row:{ id:reg.id, payload:reg, updated_at:new Date().toISOString() } } });
     showToast('Recebimento registrado no caixa!');
     closeModal(); abrirDebitosModal(cli);
-  });
+  }));
 }
 async function abrirHistoricoCliente(cli){
   openModal(`<h3>Histórico de compras, O.S. e orçamentos</h3><p class="muted" style="margin:-8px 0 12px;">${escapeHtml(cli.nome)}</p><div id="histCliBody"><div class="cad-carregando">Carregando o histórico…</div></div>
