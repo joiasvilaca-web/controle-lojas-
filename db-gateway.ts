@@ -1003,6 +1003,18 @@ Deno.serve(async (req: Request) => {
       return json({ok:true,data:out});
     }
 
+    if (op==="agendaOcupacao") {
+      // R-431: ocupação da agenda da Fábrica em TODAS as lojas — só data, tipo e vagas das vias que ocupam vaga (sem cliente, telefone ou valor).
+      const out: any[] = [];
+      for (let de=0; de<5000; de+=1000) {
+        const{data,error}=await admin.from("ordens_servico").select("id,data:payload->>data,status:payload->>status,serviceTypeId:payload->>serviceTypeId,vagas:payload->vagas,vagasTipo:payload->vagasTipo")
+          .in("payload->>status",["aguardando","enviado_fabrica","em_producao","pendencia"]).order("id").range(de,de+999);
+        if (error) throw error;
+        for (const r of data||[]) out.push(r);
+        if (!data||data.length<1000) break;
+      }
+      return json({data:out});
+    }
     if (!table||!(table in TABELAS_PERMITIDAS)) return json({error:"tabela inválida"},400);
     const modulosPermitidos=TABELAS_PERMITIDAS[table];
     const listaModulos=Array.isArray(modulosPermitidos)?modulosPermitidos:[modulosPermitidos];
@@ -1048,18 +1060,6 @@ Deno.serve(async (req: Request) => {
       // v72 (seg. 17/12): ficha/registro de RH de outra pessoa não sai (igual selectAll/selectPage)
       if (data&&TABELAS_DP.includes(table)&&!ehGestao(user)&&!dpDoProprio(data.payload,user)) return json({data:null});
       return json({data});
-    }
-    if (op==="agendaOcupacao") {
-      // R-431: ocupação da agenda da Fábrica em TODAS as lojas — só data, tipo e vagas das vias que ocupam vaga (sem cliente, telefone ou valor).
-      const out: any[] = [];
-      for (let de=0; de<5000; de+=1000) {
-        const{data,error}=await admin.from("ordens_servico").select("id,data:payload->>data,status:payload->>status,serviceTypeId:payload->>serviceTypeId,vagas:payload->vagas,vagasTipo:payload->vagasTipo")
-          .in("payload->>status",["aguardando","enviado_fabrica","em_producao","pendencia"]).order("id").range(de,de+999);
-        if (error) throw error;
-        for (const r of data||[]) out.push(r);
-        if (!data||data.length<1000) break;
-      }
-      return json({data:out});
     }
     if (op==="versaoTabela") {
       // R-339: versão leve da tabela (nº de linhas + última alteração) — o app compara com a cópia guardada no aparelho
