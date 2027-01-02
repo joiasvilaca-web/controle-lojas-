@@ -1,4 +1,5 @@
 // db-gateway v76 (18/12/2026, R-373): links de troca de senha (tokenConvite/tokenCadastro) fora do getConfig e protegidos no saveConfig; fora da diretoria o saveConfig não troca o funcionarioId do usuário.
+// db-gateway v85 (02/01/2027, R-435): login — aparelho que já entrou na conta não é travado por senha errada vinda de fora; via nova/cancelada com o caixa de hoje fechado fica no Log.
 // db-gateway v75 (18/12/2026, R-372): reabrir caixa fechado fora da gestão exige autorização da gerência conferida no servidor (uso único, 15 min).
 // db-gateway v74 (18/12/2026, R-371): login sem bloqueio permanente (pausa de 15 min após 6 erros; 30 erros por IP em 15 min); resposta única para usuário inexistente/sem senha/bloqueado/senha errada.
 // db-gateway v73 (17/12/2026, R-370): searchClients limpa vírgula, parênteses, aspas, barra e dois-pontos do termo (não muda o filtro do banco).
@@ -303,6 +304,11 @@ function aparelhoDe(ua: string): string {
   if (/Edg\//i.test(u)) nav = "Edge"; else if (/OPR\/|Opera/i.test(u)) nav = "Opera"; else if (/SamsungBrowser/i.test(u)) nav = "Samsung"; else if (/Firefox\//i.test(u)) nav = "Firefox"; else if (/CriOS|Chrome\//i.test(u)) nav = "Chrome"; else if (/Safari\//i.test(u)) nav = "Safari";
   return so + " · " + nav;
 }
+/** R-435: este aparelho JÁ entrou nesta conta (conferência estrita: sem id, não conta). */
+async function aparelhoJaEntrou(userId: string, aparelhoId: string): Promise<boolean> {
+  if (!aparelhoId || aparelhoId.length<8) return false;
+  try { const { data } = await admin.from("auditoria_log").select("id").eq("usuario_id", String(userId)).eq("acao", "login").eq("detalhe->>aparelhoId", aparelhoId).limit(1); return !!(data && data.length); } catch { return false; }
+}
 async function aparelhoConhecido(userId: string, aparelhoId: string): Promise<boolean> {
   if (!aparelhoId) return true;   // app antigo em cache, sem id: não alarma
   const { data } = await admin.from("auditoria_log").select("id").eq("usuario_id", String(userId)).eq("acao", "login").eq("detalhe->>aparelhoId", aparelhoId).limit(1);
@@ -399,6 +405,11 @@ const AUT_FIADO_MIN = 15;
 const AUT_FIADO_USO_MIN = 120;
 function r2(n: any): number { return Math.round((Number(n)||0)*100)/100; }
 function hojeBRT(): string { return new Date(Date.now()-3*3600000).toISOString().slice(0,10); }
+/** R-435: via nova ou cancelamento com o caixa de HOJE da loja já fechado — devolve quem fechou (ou null). Só registra; não barra. */
+async function caixaHojeFechadoPor(lojaId: string): Promise<string|null> {
+  if (!lojaId) return null;
+  try { const { data } = await admin.from("painel_ordens_kv").select("value").eq("key","caixa_fech:"+lojaId+":"+hojeBRT()).maybeSingle(); return data && data.value && data.value.fechado===true ? String(data.value.por||"—") : null; } catch { return null; }
+}
 function viaCancelada(p: any): boolean { return !!p && (p.cancelada===true || /cancel/i.test(String(p.status||""))); }
 function fiadoAutorizavel(table: string, p: any): number {
   if (!p || viaCancelada(p)) return 0;
@@ -596,17 +607,29 @@ Deno.serve(async (req: Request) => {
       const agora = Date.now();
       const emPausa = (u: any)=>Number(u&&u.pausaAte)>agora;
       const testaveis = candidatos.filter((u: any)=>!u.bloqueado&&u.senhaHash&&!emPrimeiroAcesso(u));
-      const livres = testaveis.filter((u: any)=>!emPausa(u));
+      // R-435 (02/01/2027): a pausa da conta (erros vindos de qualquer lugar) não vale para o aparelho que JÁ entrou nela;
+      // esse aparelho tem a contagem própria (6 erros = 15 min só para ele). Assim, quem está de fora não trava o login da equipe.
+      const apLogin = String(body.aparelhoId||"").slice(0,64);
+      const chaveAp = (u: any)=>"login:ap:"+String(u.id)+":"+apLogin;
+      const doAparelho = new Set<string>();
+      for (const u of testaveis) { if (await aparelhoJaEntrou(String(u.id), apLogin)) doAparelho.add(String(u.id)); }
+      const livres: any[] = [];
+      for (const u of testaveis) {
+        if (doAparelho.has(String(u.id))) { if (await rlLoginAtual(chaveAp(u)) < MAX_TENTATIVAS) livres.push(u); }
+        else if (!emPausa(u)) livres.push(u);
+      }
       if (testaveis.length>0 && livres.length===0) {
-        const ate = Math.min(...testaveis.map((u: any)=>Number(u.pausaAte)));
-        return json({ok:false,pausa:true,motivo:"Muitas senhas erradas. Tente de novo às "+horaBrasilia(ate)+"."});
+        const ates = testaveis.map((u: any)=>Number(u.pausaAte)).filter((n: number)=>n>agora);
+        return json({ok:false,pausa:true,motivo: ates.length ? "Muitas senhas erradas. Tente de novo às "+horaBrasilia(Math.min(...ates))+"." : "Muitas senhas erradas neste aparelho. Aguarde "+LOGIN_PAUSA_MIN+" minutos e tente de novo."});
       }
       let achado: any = null;
       // v64: hash de "primeiro acesso" (aleatório) nunca confere com senha nenhuma — sem senha padrão
       for (const u of livres) { if (bcrypt.compareSync(String(senha),u.senhaHash)){achado=u;break;} }
       if (!achado) {
         await rlLoginFalha(chaveIp);
-        const res: any[] = livres.length ? ((await rpcConfig("cfg_login_falhou",{ p_user_ids: livres.map((u: any)=>String(u.id)), p_max: LOGIN_NUNCA_BLOQUEIA })) || []) : [];
+        for (const u of livres) if (doAparelho.has(String(u.id))) await rlLoginFalha(chaveAp(u));   // R-435: erro no aparelho conhecido conta só para ele
+        const deFora = livres.filter((u: any)=>!doAparelho.has(String(u.id)));
+        const res: any[] = deFora.length ? ((await rpcConfig("cfg_login_falhou",{ p_user_ids: deFora.map((u: any)=>String(u.id)), p_max: LOGIN_NUNCA_BLOQUEIA })) || []) : [];
         let pausou = false;
         for (const x of res) {
           if (x && Number(x.tentativasFalhas)>=MAX_TENTATIVAS) { pausou = true; await rpcConfig("cfg_usuario_patch",{ p_user_id: String(x.id), p_patch: { tentativasFalhas:0, pausaAte: agora+LOGIN_PAUSA_MIN*60000 } }); }
@@ -1170,6 +1193,15 @@ Deno.serve(async (req: Request) => {
       const{error}=await admin.from(table).upsert(row);
       if (error) throw error;
       if (autF.aut) await registrarPendura(table, row, autF.aut, autF.aumento);
+      // R-435: via nova ou cancelamento com o caixa de hoje FECHADO fica no Log (a tela já pede confirmação; aqui vale mesmo sem a tela)
+      if ((table==="vendas_pdv"||table==="ordens_servico") && row.payload && typeof row.payload==="object" && row.id!==undefined && row.id!==null) {
+        const paC = antesRow ? antesRow.payload : null;
+        const novaVia = !antesRow, cancelou = !!paC && !viaCancelada(paC) && viaCancelada(row.payload);
+        if (novaVia || cancelou) {
+          const por = await caixaHojeFechadoPor(String(row.payload.lojaId||(paC&&paC.lojaId)||""));
+          if (por!==null) await auditar(userBase,senha,{acao:"caixa_fechado_movimento",modulo:"Caixa",tabela:table,registro_id:row.id,resumo:(novaVia?"Via lançada":"Via cancelada")+" com o caixa de hoje FECHADO (fechado por "+por+"): "+nomeDoRegistro(row.payload,row.id),detalhe:{ lojaId: row.payload.lojaId||null, tipo: novaVia?"nova":"cancelamento", fechadoPor: por }},req);
+        }
+      }
       if ((table==="vendas_pdv"||table==="ordens_servico") && row.payload && row.payload.fiadoAutorizacaoId) {
         try {
           if (viaCancelada(row.payload)) await admin.from("fiado_penduras").update({ status:"cancelada", atualizado_em:new Date().toISOString() }).eq("via_id",String(row.id)).eq("status","ativa");

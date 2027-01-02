@@ -15,6 +15,7 @@ function montarLogin(estado) {
     emPrimeiroAcesso: u => !!u.primeiroAcesso,
     bcrypt: { compareSync: (s, h) => h === 'hash:' + s },
     ipDe: () => '1.2.3.4', aparelhoDe: () => 'PC',
+    aparelhoJaEntrou: async () => false,   // R-435: aqui ninguém vem de aparelho conhecido
     auditar: async (a, b, reg) => { estado.audit.push(reg.acao); },
     rlLoginAtual: async k => estado.ip[k] || 0,
     rlLoginFalha: async k => { estado.ip[k] = (estado.ip[k] || 0) + 1; },
