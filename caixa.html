@@ -461,25 +461,28 @@ function mensagemConfiavel(ev){
   /* 05/11: a tela guardava os dados de quando foi aberta (edição feita depois em Venda/Pedido não aparecia).
      Agora Pesquisar, Hoje e Fechar caixa buscam de novo no servidor se a última carga tem mais de 20 s. */
   let ultimaCargaCaixa = 0;
+  let caixaCargaFalhou = [];
   async function garantirDadosAtuais(){ if(Date.now() - ultimaCargaCaixa > 20000) await carregarTudo(true); }
   async function carregarTudo(forcar){
     ultimaCargaCaixa = Date.now();
+    caixaCargaFalhou = [];   // R-429: o que não carregou fica anotado (antes a lista ficava vazia em silêncio e o Caixa dizia "pode fechar")
     await carregarConfig();
     try{
       const r = await gatewayCall({ op:'selectAll', table:'vendas_pdv' });
       if(r && r.error) throw new Error(r.error);
       vendas = ((r && r.data) || []).map(row=>row.payload);
-    }catch(e){ console.error('erro ao carregar vendas p/ caixa', e); vendas = []; }
+    }catch(e){ console.error('erro ao carregar vendas p/ caixa', e); vendas = []; caixaCargaFalhou.push('vendas'); }
     try{
       const r = await gatewayCall({ op:'selectAll', table:'gastos' });
       if(r && r.error) throw new Error(r.error);
       caixaGastos = ((r && r.data) || []).map(row=>row.payload);
-    }catch(e){ console.error('erro ao carregar gastos p/ caixa', e); caixaGastos = []; }
+    }catch(e){ console.error('erro ao carregar gastos p/ caixa', e); caixaGastos = []; caixaCargaFalhou.push('gastos'); }
     try{
       const r = await gatewayCall({ op:'selectAll', table:'ordens_servico' });
       if(r && r.error) throw new Error(r.error);
       caixaOrdens = ((r && r.data) || []).map(row=>row.payload);
-    }catch(e){ console.error('erro ao carregar O.S. p/ caixa', e); caixaOrdens = []; }
+    }catch(e){ console.error('erro ao carregar O.S. p/ caixa', e); caixaOrdens = []; caixaCargaFalhou.push('pedidos'); }
+    if(caixaCargaFalhou.length && typeof showToast === 'function') showToast('Atenção: o Caixa não conseguiu carregar ' + caixaCargaFalhou.join(', ') + '. Os valores estão INCOMPLETOS. Confira a internet e abra o Caixa de novo.', 10000);
   }
 
   /* ================= TELA PRINCIPAL ================= */
@@ -954,7 +957,8 @@ function mensagemConfiavel(ev){
     let listaAut = []; try{ const r = await gatewayCall({ op:'kvGet', table:'painel_ordens_kv', params:{ key:'autorizacoes' } }); const v = r && r.value; listaAut = Array.isArray(v) ? v : []; }catch(e){}
     const respondida = o=>{ const id = o.autorizacao && o.autorizacao.solicitacaoId; const q = listaAut.find(x=>x && x.id===id); return !!(q && (q.status==='liberado' || q.status==='recusado')); };
     const faltaLiberar = todos.filter(x=> x.reg.autorizacao && x.reg.autorizacao.status==='pendente' && x.reg.status!=='cancelado' && x.reg.status!=='cancelada' && !respondida(x.reg));
-    const tudoOk = !emitir.length && !faltaNum.length && !faltaEntrada.length && !faltaLiberar.length;
+    const cargaOk = !caixaCargaFalhou.length;   // R-429
+    const tudoOk = cargaOk && !emitir.length && !faltaNum.length && !faltaEntrada.length && !faltaLiberar.length;
     // 05/11: cancelamentos do período aparecem no fechamento (informativo — não trava o fechamento)
     const noPeriodoC = ms=>{ const d0 = dataDeTimestamp(ms); return d0 && d0>=de && d0<=ate; };
     const cancelados = [
@@ -972,6 +976,7 @@ function mensagemConfiavel(ev){
     if(!umDia) acao = `<div class="muted" style="margin:10px 0;">Para conferir o caixa, escolha <b>um único dia</b> e <b>uma loja</b> nos filtros.</div>`;
     else if(fechado) acao = `<div style="padding:12px 14px;border-radius:10px;background:var(--ok-soft);color:var(--ok);font-weight:700;margin:10px 0;">${ic('cadeado')} Caixa fechado por ${escapeHtml(fech.por||'—')} em ${quando(fech.em)}.</div>
       ${gestao ? '' : `<div class="muted" style="margin-bottom:8px;">Para reabrir, use a senha de um gerente ou da diretoria.</div>`}`;
+    else if(!cargaOk) acao = `<div style="padding:12px 14px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-weight:700;margin:10px 0;">O Caixa não conseguiu carregar ${escapeHtml(caixaCargaFalhou.join(', '))}. Os valores estão incompletos: confira a internet e abra o Caixa de novo antes de fechar.</div>`;
     else if(!tudoOk) acao = `<div style="padding:12px 14px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-weight:700;margin:10px 0;">Corrija suas pendências. Você não está autorizado a fechar o caixa.</div>`;
     else acao = `<div style="padding:12px 14px;border-radius:10px;background:var(--ok-soft);color:var(--ok);font-weight:700;margin:10px 0;">Parabéns! O caixa está correto, pode fechar.</div>`;
     openModal(`<h3>Conferir caixa · ${periodo}${lojaId?' · '+escapeHtml(nomeLojaCaixa(lojaId)):' · todas as lojas'}</h3>

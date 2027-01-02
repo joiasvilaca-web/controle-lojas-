@@ -27,6 +27,9 @@ Deno.serve(async (req) => {
     const desde = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     const { count } = await admin.from("auditoria_log").select("id", { count: "exact", head: true }).eq("acao", "autorizacao_negada").eq("usuario_id", String(u.id || u.nome)).gte("em", desde);
     if ((count || 0) >= 5) return json({ ok: false, error: "Muitas senhas erradas. Aguarde 10 minutos." });
+    // R-429: teto por dia — sem ele dava para testar 720 senhas por dia contra todos os gestores
+    { const { count: dia } = await admin.from("auditoria_log").select("id", { count: "exact", head: true }).eq("acao", "autorizacao_negada").eq("usuario_id", String(u.id || u.nome)).gte("em", new Date(Date.now() - 24 * 3600 * 1000).toISOString());
+      if ((dia || 0) >= 20) return json({ ok: false, error: "Muitas senhas erradas hoje neste login. Peça à gerência para autorizar no próprio acesso ou tente amanhã." }); }
     const senha = String(b.senhaGestor || "");
     const g = senha ? (cfg.users || []).find((x: any) => (x.nivel === "diretoria" || x.nivel === "gerente") && x.senhaHash && !x.bloqueado && bcrypt.compareSync(senha, x.senhaHash)) : null;
     const base = { usuario_id: String(u.id || u.nome), usuario_nome: corta(u.nome, 80), nivel: u.nivel || null, modulo: corta(b.modulo || "", 60), registro_id: corta(b.registroId || "", 120), agente: corta(req.headers.get("user-agent"), 200) };
